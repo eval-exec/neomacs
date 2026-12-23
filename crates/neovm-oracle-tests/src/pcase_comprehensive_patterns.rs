@@ -4,8 +4,6 @@
 //! pattern combinators, `let` binding patterns, `pcase-let`/`pcase-let*`,
 //! `pcase-dolist`, `pcase-exhaustive`, and nested pattern combinations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_pcase_literal_and_wildcard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -69,8 +65,6 @@ fn oracle_prop_pcase_literal_and_wildcard() {
 
 #[test]
 fn oracle_prop_pcase_pred_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -127,8 +121,6 @@ fn oracle_prop_pcase_pred_patterns() {
 
 #[test]
 fn oracle_prop_pcase_guard_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -169,8 +161,6 @@ fn oracle_prop_pcase_guard_patterns() {
 
 #[test]
 fn oracle_prop_pcase_app_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -215,8 +205,6 @@ fn oracle_prop_pcase_app_patterns() {
 
 #[test]
 fn oracle_prop_pcase_backquote_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -266,8 +254,6 @@ fn oracle_prop_pcase_backquote_patterns() {
 
 #[test]
 fn oracle_prop_pcase_and_or_combinators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -323,8 +309,6 @@ fn oracle_prop_pcase_and_or_combinators() {
 
 #[test]
 fn oracle_prop_pcase_let_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -363,8 +347,6 @@ fn oracle_prop_pcase_let_patterns() {
 
 #[test]
 fn oracle_prop_pcase_let_star() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -409,8 +391,6 @@ fn oracle_prop_pcase_let_star() {
 
 #[test]
 fn oracle_prop_pcase_dolist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -464,8 +444,6 @@ fn oracle_prop_pcase_dolist() {
 
 #[test]
 fn oracle_prop_pcase_exhaustive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -502,8 +480,6 @@ fn oracle_prop_pcase_exhaustive() {
 
 #[test]
 fn oracle_prop_pcase_complex_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   ;; Build a simple expression evaluator using pcase

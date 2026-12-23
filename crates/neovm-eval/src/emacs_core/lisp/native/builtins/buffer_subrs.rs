@@ -1,7 +1,7 @@
 //! Canonical descriptors and Context adapters for edit-owned buffer primitives.
 
 use crate::emacs_core::eval::Context;
-use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::subr::{FixedMin1, SubrSpec};
 use neovm_value::error::EvalResult;
 use neovm_value::value::Value;
 
@@ -18,13 +18,16 @@ fn bobp_entry(ctx: &mut Context) -> EvalResult {
 /// Production and unit registration share the optional-buffer descriptor.
 #[doc(hidden)]
 pub static BUFFER_LINE_STATISTICS_SUBR: SubrSpec =
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "buffer-line-statistics",
-        NativeFn::ContextVec(buffer_line_statistics_entry),
-        SubrArity::new(0, Some(1)),
+        buffer_line_statistics_entry,
+        FixedMin1::Zero,
     ));
 
 #[inline]
-fn buffer_line_statistics_entry(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    neovm_edit::emacs_core::buffer::builtin_buffer_line_statistics(&mut ctx.edit.buffers, args)
+fn buffer_line_statistics_entry(ctx: &mut Context, buffer: Value) -> EvalResult {
+    neovm_edit::emacs_core::buffer::builtin_buffer_line_statistics(
+        &mut ctx.edit.buffers,
+        std::slice::from_ref(&buffer),
+    )
 }

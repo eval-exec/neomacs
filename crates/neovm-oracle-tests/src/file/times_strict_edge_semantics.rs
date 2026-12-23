@@ -6,12 +6,9 @@
 //! optionals passed as nil.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_set_file_times_handler_and_timestamp_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defun neomacs--oracle-times-handler (operation &rest args)

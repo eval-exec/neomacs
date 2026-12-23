@@ -3,12 +3,9 @@
 //! GNU31.1 treesit.c:Ftreesit_node_parser calls CHECK_TS_NODE. Generic records
 //! remain PVEC_RECORD, including records whose type slot says treesit-node.
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn treesit_node_parser_rejects_forged_record_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Placeholder only: refresh from the attested GNU oracle before verify.
     // An empty-expectation failure is not the regression's RED evidence.
     common::assert_oracle_parity_expect(

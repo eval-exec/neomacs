@@ -1,12 +1,10 @@
 //! Complex combo batch 56 — continued MEGA combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx56_process_filter_hash_env_exitcode_coding_narrow_overlay_textprop_evaporate_undo_display_mega()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -49,7 +47,6 @@ fn div_cx56_process_filter_hash_env_exitcode_coding_narrow_overlay_textprop_evap
 #[test]
 fn div_cx56_subword_superword_default_cycle_kill_capitalize_undo_marker_overlay_narrow_env_exitcode_timer_display_evaporate_mega()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"v\" 3 :t :errored)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -96,7 +93,6 @@ fn div_cx56_subword_superword_default_cycle_kill_capitalize_undo_marker_overlay_
 
 #[test]
 fn div_cx56_json_xml_dom_coerce_hash_struct_backquote_read_print_circle_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -129,7 +125,6 @@ fn div_cx56_json_xml_dom_coerce_hash_struct_backquote_read_print_circle_mega() {
 #[test]
 fn div_cx56_cl_defmethod_full_hierarchy_advice_eql_static_error_recovery_call_next_print_read_circle_mega()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Unsupported qualifiers in function neo-cx56-fn: (:static)\")""#
     ]];
@@ -164,7 +159,6 @@ fn div_cx56_cl_defmethod_full_hierarchy_advice_eql_static_error_recovery_call_ne
 #[test]
 fn div_cx56_window_register_split_merge_narrow_widen_hscroll_vscroll_margins_fringes_dedicated_marker_overlay_textprop_display_evaporate_undo_env_exitcode_timer_mega()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"v\" 1 :t :errored)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -221,7 +215,6 @@ fn div_cx56_window_register_split_merge_narrow_widen_hscroll_vscroll_margins_fri
 #[test]
 fn div_cx56_set_buffer_multibyte_narrow_overlay_marker_textprop_display_evaporate_undo_env_exitcode_coding_weak_hash_full_mega()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Changing multibyteness in a narrowed buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -267,7 +260,6 @@ fn div_cx56_set_buffer_multibyte_narrow_overlay_marker_textprop_display_evaporat
 #[test]
 fn div_cx56_regex_casefold_replace_undo_marker_overlay_narrow_display_textprop_evaporate_superword_subword_env_exitcode_mega()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 45)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -307,7 +299,6 @@ fn div_cx56_regex_casefold_replace_undo_marker_overlay_narrow_display_textprop_e
 #[test]
 fn div_cx56_print_circle_gensym_struct_vector_propertized_escape_length_level_backquote_read_cl_coerce_hash_secure_mega()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -341,7 +332,6 @@ fn div_cx56_print_circle_gensym_struct_vector_propertized_escape_length_level_ba
 #[test]
 fn div_cx56_process_output_decode_encode_hash_overlay_narrow_textprop_evaporate_undo_display_cl_coerce_json_xml_env_exitcode_timer_mega()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -389,7 +379,6 @@ fn div_cx56_process_output_decode_encode_hash_overlay_narrow_textprop_evaporate_
 #[test]
 fn div_cx56_read_eval_backquote_destructuring_lexical_cl_loop_hash_secure_print_circle_env_exitcode_mega()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"v\" 8 (\"café\" \"世界\" \"😀\") 6 3 \"0b7266c3aceacb4062dda9d723270ddd85f00c71150be592677d9700f35bc614\")""#
     ]];

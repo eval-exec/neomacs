@@ -3,8 +3,6 @@
 //! variable resolution / scope analysis, code generation to a stack machine,
 //! and end-to-end pipeline from source string to evaluated result.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_compiler_lexer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Lexer for a tiny language with: let, if, fn, return, identifiers,
     // integers, operators, parens, braces, semicolons
     let form = r#"(progn
@@ -97,8 +93,6 @@ fn oracle_prop_compiler_lexer() {
 
 #[test]
 fn oracle_prop_compiler_ast_builder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build AST from a simplified expression grammar:
     // expr     = term (('+' | '-') term)*
     // term     = unary (('*' | '/') unary)*
@@ -204,8 +198,6 @@ fn oracle_prop_compiler_ast_builder() {
 
 #[test]
 fn oracle_prop_compiler_constant_folding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Walk an AST, fold constant sub-expressions
     // AST: (lit N), (ref X), (neg E), (binop OP L R)
     let form = r#"(progn
@@ -296,8 +288,6 @@ fn oracle_prop_compiler_constant_folding() {
 
 #[test]
 fn oracle_prop_compiler_scope_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Analyze an AST with let-bindings and report:
     // - free variables (referenced but not bound)
     // - unused bindings (bound but never referenced)
@@ -409,8 +399,6 @@ fn oracle_prop_compiler_scope_analysis() {
 
 #[test]
 fn oracle_prop_compiler_codegen_stack_machine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate instructions for a stack-based VM:
     // (push N), (load X), (add), (sub), (mul), (div), (negate)
     // Then simulate execution of the instruction sequence.
@@ -504,8 +492,6 @@ fn oracle_prop_compiler_codegen_stack_machine() {
 
 #[test]
 fn oracle_prop_compiler_end_to_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full pipeline combining all phases:
     // 1. Lex source string
     // 2. Parse tokens into AST

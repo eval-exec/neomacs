@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_prop_gde_overlay_sorted_category_and_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(save-window-excursion
 (with-temp-buffer (insert "abcdef")
 (let ((w1 (selected-window)) (w2 (split-window))

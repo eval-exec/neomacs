@@ -1,12 +1,9 @@
 //! Divergence tests: read/write objects, obarray operations, symbol shorthands.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_read_syntax_numbers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((42 . 2) (-3 . 2) (1.5 . 3) (255 . 4))""#]];
     crate::common::assert_oracle_parity_expect(
         "(list\n  (read-from-string \"42\")\n  (read-from-string \"-3\")\n  (read-from-string \"1.5\")\n  (read-from-string \"#xFF\"))",
@@ -16,8 +13,6 @@ fn divergence_read_syntax_numbers() {
 
 #[test]
 fn divergence_read_syntax_binary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((10 . 6) (63 . 4))""#]];
     crate::common::assert_oracle_parity_expect(
         "(list\n  (read-from-string \"#b1010\")\n  (read-from-string \"#o77\"))",
@@ -27,8 +22,6 @@ fn divergence_read_syntax_binary() {
 
 #[test]
 fn divergence_read_syntax_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((65 . 2) (92 . 3) (10 . 3) (9 . 3) (32 . 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -43,8 +36,6 @@ fn divergence_read_syntax_char() {
 
 #[test]
 fn divergence_obarray_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function make-obarray)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ob (make-obarray 511)))
@@ -59,8 +50,6 @@ fn divergence_obarray_size() {
 
 #[test]
 fn divergence_obarray_count_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function make-obarray)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ob (make-obarray 31))
@@ -75,8 +64,6 @@ fn divergence_obarray_count_symbols() {
 
 #[test]
 fn divergence_symbol_function_interactive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -90,8 +77,6 @@ fn divergence_symbol_function_interactive() {
 
 #[test]
 fn divergence_symbol_accessors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"my-accessor-test\" 42 value nil (prop value) my-accessor-test)""#
     ]];
@@ -111,8 +96,6 @@ fn divergence_symbol_accessors() {
 
 #[test]
 fn divergence_kill_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable my-kill-sym)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -127,8 +110,6 @@ fn divergence_kill_symbol() {
 
 #[test]
 fn divergence_fmakunbound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 42 my-fmakunbound-test nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -143,8 +124,6 @@ fn divergence_fmakunbound() {
 
 #[test]
 fn divergence_special_form_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

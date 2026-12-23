@@ -2,10 +2,9 @@
 //! recursive, org-capture-dynamic, org-datetree-insert-line,
 //! org-element-cache-after-change, org-footnote-new, org-habit-
 //! toggle, org-id-locations-load/save, org-list-repair.
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn strict_babel_ob_org_recursive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:ob-org-loaded t :org-exec-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (condition-case nil (require 'ob-org) (error nil)) (list
@@ -15,7 +14,6 @@ fn strict_babel_ob_org_recursive() {
 }
 #[test]
 fn strict_babel_ob_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:ob-eval-loaded t :eval-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (condition-case nil (require 'ob-eval) (error nil)) (list
@@ -25,7 +23,6 @@ fn strict_babel_ob_eval() {
 }
 #[test]
 fn strict_capture_dynamic_insertion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:dynamic-fbound t :expand-fbound t :fill-fbound t :template-fbound t)""#
     ]];
@@ -40,7 +37,6 @@ fn strict_capture_dynamic_insertion() {
 }
 #[test]
 fn strict_datetree_insert_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-datetree)
@@ -54,7 +50,6 @@ fn strict_datetree_insert_line() {
 }
 #[test]
 fn strict_element_cache_after_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:after-change-fbound t :before-change-fbound t :cache-sync-fbound t)""#
     ]];
@@ -68,7 +63,6 @@ fn strict_element_cache_after_change() {
 }
 #[test]
 fn strict_footnote_new() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:footnote-new-fbound t :insert-fbound nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (list
@@ -79,7 +73,6 @@ fn strict_footnote_new() {
 }
 #[test]
 fn strict_habit_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:toggle-fbound nil :insert-fbound t :build-graph-fbound t)""#
     ]];
@@ -93,7 +86,6 @@ fn strict_habit_toggle() {
 }
 #[test]
 fn strict_id_locations_load_save() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:locations-load-fbound t :locations-save-fbound t :locations-file-bound t :add-fbound t)""#
     ]];
@@ -108,7 +100,6 @@ fn strict_id_locations_load_save() {
 }
 #[test]
 fn strict_list_repair() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:repair-fbound t :repair-bullet-fbound t :indent-item-fbound t)""#
     ]];
@@ -122,7 +113,6 @@ fn strict_list_repair() {
 }
 #[test]
 fn strict_mobile_suom_agenda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:sumo-fbound t :push-fbound t :pull-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-mobile) (list

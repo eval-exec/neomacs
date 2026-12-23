@@ -1,12 +1,9 @@
 //! Divergence tests: goto-char, search, match-data edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_goto_char_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 32)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -23,8 +20,6 @@ fn divergence_goto_char_bounds() {
 
 #[test]
 fn divergence_search_forward_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 4 9 12 9 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -44,8 +39,6 @@ fn divergence_search_forward_backward() {
 
 #[test]
 fn divergence_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 7 4 7 \"123\" \"123\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -64,8 +57,6 @@ fn divergence_match_data() {
 
 #[test]
 fn divergence_match_data_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"2024-01-15\" \"2024\" \"01\" \"15\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -82,8 +73,6 @@ fn divergence_match_data_groups() {
 
 #[test]
 fn divergence_re_search_no_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil 6 \"hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -98,8 +87,6 @@ fn divergence_re_search_no_match() {
 
 #[test]
 fn divergence_replace_match_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"baz bar foo\"""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -114,8 +101,6 @@ fn divergence_replace_match_deep() {
 
 #[test]
 fn divergence_re_search_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -131,8 +116,6 @@ fn divergence_re_search_backward() {
 
 #[test]
 fn divergence_case_fold_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -151,8 +134,6 @@ fn divergence_case_fold_search() {
 
 #[test]
 fn divergence_word_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 6 nil 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -168,8 +149,6 @@ fn divergence_word_search() {
 
 #[test]
 fn divergence_save_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t \"abc\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

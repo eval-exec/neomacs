@@ -150,12 +150,10 @@ fn every_context_offset_is_mains() {
     // `processes` instrumentation boundary (`9136 -> 4992`), and both Context totals
     // shift by -4144 (debug 44712 -> 40568, release 44704 -> 40560). Every JIT
     // Context offset is computed via `offset_of!(Context, ...)`, so no hardcoded
-    // ABI offset past 4048 exists.
-    assert_eq!(
-        size_of::<neomacs_display_protocol::VisualConfig>(),
-        4144,
-        "VisualConfig size removed from Context"
-    );
+    // ABI offset past 4048 exists. 4144 is VisualConfig's size at that
+    // move; it is no longer part of Context, so its later growth or
+    // shrinkage (window-animation effect settings) moves no Context offset
+    // and is not pinned here.
     // The lift batch removed `input_rx` (`HostInputReceiver`, 16 bytes, offset
     // 3024): less 16 for input_rx -> World host_input (lift batch). Every owner
     // reads the World's one host input slot through an accessor, so an owner
@@ -204,6 +202,44 @@ fn every_context_offset_is_mains() {
     // G6 appends `reclaim_participant: Box<ReclaimParticipant>` (+8 bytes) at
     // the tail of Context without shifting any pinned offset.
     const RECLAIM_PARTICIPANT_EXTRA: usize = 8;
+    // Per-owner nested key-reader scope stack appended after the pinned layout
+    // (`Vec<KeyReaderFrame>` plus the scope-token counter = 32 bytes): only the
+    // Context total grows.
+    const KEY_READER_SCOPES_EXTRA: usize = 32;
+    // Late graphical-connection establisher slot appended after the pinned
+    // layout (`GraphicalConnectionEstablisherSlot` = 24 bytes): only the
+    // Context total grows.
+    const GRAPHICAL_ESTABLISHER_EXTRA: usize = 24;
+    assert_eq!(
+        size_of::<super::protocol::GraphicalConnectionEstablisherSlot>(),
+        GRAPHICAL_ESTABLISHER_EXTRA,
+        "GraphicalConnectionEstablisherSlot size"
+    );
+    // `command_loop` (offset 464, stored inline) grows 1136 -> 1176 bytes:
+    // GNU `single_kboard` / `kboard_stack` (keyboard.c:112, 862-868) give
+    // `KeyboardRuntime` an `input_lock: KboardInputLock` and a
+    // `kboard_stack: Vec<StackedKboard>`, and #840 folds `CommandLoop`'s two
+    // `Option<Instant>` idle epochs into one `IdleClock`. Every field after
+    // `command_loop` and both totals move +40. JIT Context offsets come from
+    // `offset_of!`, so no baked offset moves with them.
+    const COMMAND_LOOP_GROWTH: usize = 1176 - 1136;
+    assert_eq!(
+        size_of::<crate::emacs_core::eval::data::command_loop::CommandLoop>(),
+        1176,
+        "CommandLoop size"
+    );
+    // #1211 replaces `automatic_retired_processes: Option<Vec<ProcessId>>`
+    // (24 bytes) with `automatic_ephemerons: Option<Box<..>>` (8 bytes).
+    const AUTOMATIC_EPHEMERONS_REDUCTION: usize = 24 - 8;
+    // #1297 replaces `named_call_cache: FxHashMap<SymId, NamedCallCacheEntry>`
+    // (32 bytes) with `NamedCallCache` (direct-mapped `Box<[NamedCallSlot; 4096]>`,
+    // 8 bytes), matching `SymbolByteCodeCallCache`.
+    const NAMED_CALL_CACHE_REDUCTION: usize = 32 - 8;
+    assert_eq!(
+        size_of::<super::NamedCallCache>(),
+        32 - NAMED_CALL_CACHE_REDUCTION,
+        "named-call cache size"
+    );
     // Each of the 512 source-head slots shrinks from 64 bytes to 40.
     // VM profiling retains the native subroutine's symbol in its payload.
     const FORM_HEAD_CACHE_REDUCTION: usize = if cfg!(feature = "vm-profile") {
@@ -219,24 +255,28 @@ fn every_context_offset_is_mains() {
     #[cfg(debug_assertions)]
     assert_eq!(
         size_of::<Context>(),
-        40328
+        40328 + COMMAND_LOOP_GROWTH - AUTOMATIC_EPHEMERONS_REDUCTION - NAMED_CALL_CACHE_REDUCTION
             + TEST_EXTRA
             + NMJIT_ERA_CACHE_EXTRA
             + DISPLAY_VAR_MEMO_EXTRA
             + QUIT_SUSPENSIONS_EXTRA
             + RECLAIM_PARTICIPANT_EXTRA
+            + KEY_READER_SCOPES_EXTRA
+            + GRAPHICAL_ESTABLISHER_EXTRA
             - FORM_HEAD_CACHE_REDUCTION,
         "Context size (debug with test instrumentation)"
     );
     #[cfg(not(debug_assertions))]
     assert_eq!(
         size_of::<Context>(),
-        40320
+        40320 + COMMAND_LOOP_GROWTH - AUTOMATIC_EPHEMERONS_REDUCTION - NAMED_CALL_CACHE_REDUCTION
             + TEST_EXTRA
             + NMJIT_ERA_CACHE_EXTRA
             + DISPLAY_VAR_MEMO_EXTRA
             + QUIT_SUSPENSIONS_EXTRA
             + RECLAIM_PARTICIPANT_EXTRA
+            + KEY_READER_SCOPES_EXTRA
+            + GRAPHICAL_ESTABLISHER_EXTRA
             - FORM_HEAD_CACHE_REDUCTION,
         "Context size (release with test instrumentation)"
     );
@@ -885,11 +925,20 @@ fn every_context_offset_is_mains() {
     let debug_extra = size_of::<MatchData>() - 224;
     let adjusted = |pinned: usize| {
         pinned
+            - if pinned > 5880 {
+                NAMED_CALL_CACHE_REDUCTION
+            } else {
+                0
+            }
             - if pinned > 6592 {
                 FORM_HEAD_CACHE_REDUCTION
             } else {
                 0
             }
+            // `command_loop` sits at 464; every later pin moves with it.
+            // `automatic_ephemerons` follows the last pinned field, so its
+            // reduction shows only in the totals above.
+            + if pinned > 464 { COMMAND_LOOP_GROWTH } else { 0 }
             + if pinned > 2800 { debug_extra } else { 0 }
             + if pinned > 3264 { INTERACTIVE_EXTRA } else { 0 }
             + if pinned > 3536 { MINIBUFFER_EXTRA } else { 0 }

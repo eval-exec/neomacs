@@ -822,7 +822,7 @@ impl<'text, 'item> DisplaySourceTextPositionedRenderPlanRequest<'text, 'item> {
         }
     }
 
-    fn text(self) -> &'text [u8] {
+    fn text(self) -> crate::unicode::EmacsTextSlice<'text> {
         self.source.text()
     }
 

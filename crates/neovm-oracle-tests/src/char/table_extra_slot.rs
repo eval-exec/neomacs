@@ -1,13 +1,9 @@
 //! Oracle parity tests for char-table parent/subtype/extra-slot primitives.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_err_kind, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_char_table_parent_and_subtype_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let* ((p (make-char-table 'generic 'p)) (c (make-char-table 'generic 'c))) (set-char-table-parent c p) (list (eq (char-table-parent c) p) (char-table-subtype c)))";
     let expect = expect_test::expect![[r#""OK (t generic)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(form, expect);
@@ -16,8 +12,6 @@ fn oracle_prop_char_table_parent_and_subtype_basics() {
 
 #[test]
 fn oracle_prop_char_table_parent_fallback_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK p""#];
     crate::common::assert_oracle_parity_expect(
         "(let* ((p (make-char-table 'generic 'p)) (c (make-char-table 'generic nil))) (set-char-table-parent c p) (char-table-range c ?A))",
@@ -27,8 +21,6 @@ fn oracle_prop_char_table_parent_fallback_lookup() {
 
 #[test]
 fn oracle_prop_char_table_extra_slot_out_of_range_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (args-out-of-range #^[nil nil generic nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] 0)""#
     ]];
@@ -50,8 +42,6 @@ fn oracle_prop_char_table_extra_slot_out_of_range_get() {
 
 #[test]
 fn oracle_prop_char_table_extra_slot_out_of_range_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (args-out-of-range #^[nil nil generic nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] 0)""#
     ]];
@@ -73,8 +63,6 @@ fn oracle_prop_char_table_extra_slot_out_of_range_set() {
 
 #[test]
 fn oracle_prop_char_table_parent_and_extra_slot_wrong_type_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument char-table-p 1)""#]];
     let (oracle_parent, neovm_parent) =
         crate::common::eval_oracle_and_neovm_expect("(char-table-parent 1)", expect);

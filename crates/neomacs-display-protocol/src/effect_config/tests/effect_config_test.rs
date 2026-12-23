@@ -304,12 +304,16 @@ fn buffer_transition_is_the_canonical_transition_configuration() {
 }
 
 #[test]
-fn dormant_transition_defaults_match_lisp() {
-    // lisp/neomacs-effects.el: `neomacs-buffer-transition-effect' is
-    // `crossfade', and `neomacs-cursor-size-transition-duration' is 0.1s.
-    // Both ship disabled; the values apply once the user enables them.
+fn transition_defaults_match_lisp() {
+    // lisp/neomacs-effects.el: buffer switches ship off. The effect is
+    // `page-curl' once `neomacs-buffer-transition-enabled' is turned on.
+    // Scroll and cursor-size transitions stay off. The cursor-size duration
+    // is 0.1s and applies once that option is enabled.
     let config = VisualConfig::default();
-    assert_eq!(config.buffer_transition.effect, TransitionEffect::Crossfade);
+    assert!(!config.buffer_transition.enabled);
+    assert_eq!(config.buffer_transition.effect, TransitionEffect::PageCurl);
+    assert!(!config.scroll_transition.enabled);
+    assert!(!config.cursor_size_transition.enabled);
     assert_eq!(
         config.cursor_size_transition.duration,
         Duration::from_millis(100)
@@ -2703,120 +2707,81 @@ fn every_effect_in_the_registry_can_report_its_values() {
 }
 
 #[test]
-fn every_window_animation_slot_reaches_the_registry_as_scalars() {
+fn the_window_animation_master_reaches_the_registry_as_scalars() {
     use crate::motion_spec::MotionSpec;
 
     let config = VisualConfig::default();
-    for slot in [
-        "window-open",
-        "window-close",
-        "window-resize",
-        "window-movement",
-    ] {
-        // Sorted, not in declaration order: the registry walks a serde JSON
-        // map, which orders its keys. Which properties exist is the contract;
-        // the order they arrive in is not.
-        let mut values: Vec<String> = config
-            .effect_values(slot)
-            .unwrap_or_else(|_| panic!("{slot} is a registry effect"))
-            .into_iter()
-            .map(|(property, _)| property)
-            .collect();
-        values.sort();
-        assert_eq!(
-            values,
-            vec![
-                "bezier-x1",
-                "bezier-x2",
-                "bezier-y1",
-                "bezier-y2",
-                "damping-ratio",
-                "duration",
-                "easing",
-                "enabled",
-                "kind",
-                "stiffness"
-            ],
-            "{slot} carries every scalar whichever kind it is"
-        );
-    }
-
-    let mut globals: Vec<String> = config
+    // Sorted, not in declaration order: the registry walks a serde JSON
+    // map, which orders its keys. Which properties exist is the contract;
+    // the order they arrive in is not.
+    let mut values: Vec<String> = config
         .effect_values("window-animations")
         .expect("window-animations is a registry effect")
         .into_iter()
         .map(|(property, _)| property)
         .collect();
-    globals.sort();
-    assert_eq!(globals, vec!["off", "slowdown"]);
+    values.sort();
+    assert_eq!(
+        values,
+        vec!["damping-ratio", "enabled", "slowdown", "stiffness"]
+    );
 
-    // Every slot carries all six properties whichever `kind` it is, and that is
-    // the registry's requirement rather than a modelling choice: a property key
-    // is validated against the value already stored, so a shape holding only
-    // the active variant's fields would make switching kind unreachable.
     let sprung = config
-        .apply_effects(&[
-            // The window-animation master ships off; clear it so the slot's
-            // curve is observable. This test is about the slot's registry
-            // shape, not the product default.
-            EffectOperation::set("window-animations", [("off", EffectValue::Bool(false))]),
-            EffectOperation::set(
-                "window-open",
-                [
-                    ("kind", EffectValue::Symbol("spring".into())),
-                    ("stiffness", EffectValue::Number(1000.0)),
-                ],
-            ),
-        ])
-        .expect("an easing slot accepts spring properties");
+        .apply_effects(&[EffectOperation::set(
+            "window-animations",
+            [
+                ("enabled", EffectValue::Bool(true)),
+                ("stiffness", EffectValue::Number(1000.0)),
+                ("damping-ratio", EffectValue::Number(1.0)),
+            ],
+        )])
+        .expect("window-animations accepts stiffness and damping");
     assert!(matches!(
-        sprung.window_open.motion(sprung.window_animations),
+        sprung.window_animations.motion(),
         MotionSpec::Spring(_)
     ));
-    // And the registry still answers about it. This is the case that would
-    // break if a slot stored a `MotionSpec` directly: every variant but
-    // `Instant` serializes to an object, which the registry cannot represent,
-    // so `neomacs-effect-get` would fail for the slot — and
-    // `neomacs-effects-apply`, which walks every effect, with it.
-    assert!(sprung.effect_values("window-open").is_ok());
+    // The registry still answers. A `MotionSpec` stored directly would
+    // serialize to an object, which the registry cannot represent, and
+    // `neomacs-effect-get` would fail for the master.
+    assert!(sprung.effect_values("window-animations").is_ok());
+
+    let unknown = VisualConfig::default().apply_effects(&[EffectOperation::set(
+        "window-open",
+        [("enabled", EffectValue::Bool(true))],
+    )]);
+    assert!(
+        unknown.is_err(),
+        "window-open is not a layout effect; the picture rule is not a toggle"
+    );
 }
 
 #[test]
-fn the_master_switch_and_a_zero_duration_both_resolve_to_instant() {
+fn a_disabled_window_animation_master_resolves_to_instant() {
     use crate::motion_spec::MotionSpec;
 
     let off = VisualConfig::default()
         .apply_effects(&[EffectOperation::set(
             "window-animations",
-            [("off", EffectValue::Bool(true))],
+            [("enabled", EffectValue::Bool(false))],
         )])
         .expect("window-animations accepts its own properties");
-    assert_eq!(
-        off.window_resize.motion(off.window_animations),
-        MotionSpec::Instant
-    );
-
-    let instant = VisualConfig::default()
-        .apply_effects(&[EffectOperation::set(
-            "window-open",
-            [("duration", EffectValue::Number(0.0))],
-        )])
-        .expect("window-open accepts a zero duration");
-    assert_eq!(
-        instant.window_open.motion(instant.window_animations),
-        MotionSpec::Instant
-    );
+    assert_eq!(off.window_animations.motion(), MotionSpec::Instant);
 }
 
 #[test]
-fn default_visual_config_animates_only_the_cursor_and_its_color_cycle() {
+fn default_visual_config_animates_the_cursor() {
     use crate::motion_spec::MotionSpec;
 
     let config = VisualConfig::default();
 
-    // The exceptions: cursor motion, the cursor color cycle, and GNU's own
-    // cursor blink (which follows `blink-cursor-mode' rather than an effect
-    // default). Decorative and layout animations all ship off.
+    // Cursor motion, the cursor color cycle, and GNU's own cursor blink
+    // (which follows `blink-cursor-mode') stay on. Window layout animation,
+    // buffer switches, child frames, scroll, cursor-size, and the decorative
+    // gallery stay off.
+    assert!(
+        config.visual_effects.enabled,
+        "neomacs-visual-effects-mode ships on"
+    );
     assert!(config.cursor_motion.enabled, "cursor motion stays on");
     assert!(
         config.cursor_blink.enabled,
@@ -2827,15 +2792,18 @@ fn default_visual_config_animates_only_the_cursor_and_its_color_cycle() {
         "the cursor color cycle stays on"
     );
     assert!(
-        config.window_animations.off,
-        "window animations ship off through the master switch"
+        !config.window_animations.enabled,
+        "window animations ship off"
     );
     assert!(
-        config.child_frame_animations.off,
-        "child-frame animations ship off through the master switch"
+        !config.child_frame_animations.enabled,
+        "child-frame animations ship disabled through the master switch"
     );
     assert!(!config.cursor_size_transition.enabled);
-    assert!(!config.buffer_transition.enabled);
+    assert!(
+        !config.buffer_transition.enabled,
+        "buffer transitions ship off"
+    );
     assert!(!config.scroll_transition.enabled);
     assert!(
         !config
@@ -2845,26 +2813,15 @@ fn default_visual_config_animates_only_the_cursor_and_its_color_cycle() {
     );
 
     // The flags above are only the control plane; assert the motion the
-    // renderer actually receives. The four window and four child-frame slots
-    // must all resolve to Instant even though their per-slot defaults are
-    // preserved for the day the master is cleared.
+    // renderer actually receives. Layout is instant until the user turns the
+    // master on. The four child-frame slots stay instant because their master
+    // ships disabled.
+    assert_eq!(
+        config.window_animations.motion(),
+        MotionSpec::Instant,
+        "window layout ships instant"
+    );
     for (label, motion) in [
-        (
-            "window-open",
-            config.window_open.motion(config.window_animations),
-        ),
-        (
-            "window-close",
-            config.window_close.motion(config.window_animations),
-        ),
-        (
-            "window-resize",
-            config.window_resize.motion(config.window_animations),
-        ),
-        (
-            "window-movement",
-            config.window_movement.motion(config.window_animations),
-        ),
         (
             "child-frame-open",
             config
@@ -2895,6 +2852,119 @@ fn default_visual_config_animates_only_the_cursor_and_its_color_cycle() {
 }
 
 #[test]
+fn visual_effects_off_projects_a_plain_snapshot_without_forgetting_the_request() {
+    use crate::motion_spec::MotionSpec;
+
+    let mut requested = VisualConfig::default();
+    requested.cursor_motion.enabled = true;
+    requested.buffer_transition.enabled = true;
+    requested.scroll_transition.enabled = true;
+    requested.window_animations.enabled = true;
+    requested.child_frame_animations.enabled = true;
+    requested.effects.cursor_glow.enabled = true;
+    requested.effects.bg_pattern.style = 2;
+    requested.effects.mode_line_separator.style = 1;
+    requested.effects.scroll_bar.width = 9;
+    let blink = requested.cursor_blink.clone();
+
+    let disabled = requested
+        .apply_effects(&[EffectOperation::set(
+            "visual-effects",
+            [("enabled", EffectValue::Bool(false))],
+        )])
+        .expect("visual-effects is a registry effect");
+    assert!(!disabled.visual_effects.enabled);
+    assert!(
+        disabled.cursor_motion.enabled,
+        "the switch stores a flag; it does not erase the other options"
+    );
+    assert!(disabled.effects.cursor_glow.enabled);
+
+    let plain = disabled.without_visual_effects();
+    assert!(!plain.visual_effects.enabled);
+    assert!(!plain.cursor_motion.enabled);
+    assert!(!plain.cursor_size_transition.enabled);
+    assert!(!plain.buffer_transition.enabled);
+    assert!(!plain.scroll_transition.enabled);
+    assert!(!plain.window_animations.enabled);
+    assert!(!plain.child_frame_animations.enabled);
+    assert!(!plain.effects.cursor_color_cycle.enabled);
+    assert!(!plain.effects.cursor_glow.enabled);
+    assert_eq!(plain.effects.bg_pattern.style, 0);
+    assert_eq!(plain.effects.mode_line_separator.style, 0);
+    assert_eq!(plain.effects.scroll_bar.width, 9);
+    assert_eq!(plain.cursor_blink, blink);
+    assert_eq!(plain.window_animations.motion(), MotionSpec::Instant);
+    assert_eq!(
+        plain.child_frame_open.motion(plain.child_frame_animations),
+        MotionSpec::Instant
+    );
+    assert!(
+        disabled.cursor_motion.enabled && disabled.effects.cursor_glow.enabled,
+        "projecting the plain snapshot must not mutate the stored request"
+    );
+
+    let restored = disabled
+        .apply_effects(&[EffectOperation::reset("visual-effects")])
+        .expect("reset restores the default");
+    assert!(restored.visual_effects.enabled);
+    assert!(restored.effects.cursor_glow.enabled);
+
+    let mut value = serde_json::to_value(&VisualConfig::default()).unwrap();
+    value.as_object_mut().unwrap().remove("visual_effects");
+    let legacy: VisualConfig = serde_json::from_value(value).unwrap();
+    assert!(
+        legacy.visual_effects.enabled,
+        "a snapshot from before the switch existed stays enabled"
+    );
+}
+
+#[test]
+fn partial_json_objects_inherit_struct_defaults_for_missing_fields() {
+    let mut value = serde_json::to_value(&VisualConfig::default()).unwrap();
+    let root = value.as_object_mut().unwrap();
+    root.insert(
+        "window_animations".to_owned(),
+        serde_json::json!({ "slowdown": 2.0 }),
+    );
+    root.insert(
+        "buffer_transition".to_owned(),
+        serde_json::json!({ "effect": "slide" }),
+    );
+    root.insert("visual_effects".to_owned(), serde_json::json!({}));
+    root.insert(
+        "child_frame_animations".to_owned(),
+        serde_json::json!({ "slowdown": 1.5 }),
+    );
+    root.insert("cursor_blink".to_owned(), serde_json::json!({}));
+
+    let parsed: VisualConfig = serde_json::from_value(value).unwrap();
+    assert!(
+        !parsed.window_animations.enabled,
+        "window_animations.enabled must inherit Default::default() (false) when omitted"
+    );
+    assert_eq!(parsed.window_animations.slowdown, 2.0);
+    assert!(
+        !parsed.buffer_transition.enabled,
+        "buffer_transition.enabled must inherit Default::default() (false) when omitted"
+    );
+    assert_eq!(parsed.buffer_transition.effect, TransitionEffect::Slide);
+    assert!(
+        parsed.visual_effects.enabled,
+        "visual_effects.enabled must inherit Default::default() (true) when omitted"
+    );
+    assert!(
+        !parsed.child_frame_animations.enabled,
+        "child_frame_animations.enabled must inherit Default::default() (false) when omitted"
+    );
+    assert_eq!(parsed.child_frame_animations.slowdown, 1.5);
+    assert!(
+        parsed.cursor_blink.enabled,
+        "cursor_blink.enabled must inherit Default::default() (true) when omitted"
+    );
+}
+
+#[test]
 fn every_effect_publishes_a_schema_for_every_property_it_accepts() {
     // The schema is emitted from the same declaration that defines the fields,
     // so it cannot list a property the struct lacks. What it *can* do is fall
@@ -2911,10 +2981,6 @@ fn every_effect_publishes_a_schema_for_every_property_it_accepts() {
         // way but through `effect_schema!` because their defaults differ per
         // instance. These are the ones a user actually tunes, so a drift here
         // matters more than in the gallery.
-        (
-            "window-resize",
-            crate::window_animation::WindowAnimation::PROPERTIES,
-        ),
         (
             "window-animations",
             crate::window_animation::WindowAnimationsConfig::PROPERTIES,

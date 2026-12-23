@@ -1267,7 +1267,7 @@ fn regex_bench_fontlock_engine() {
         // (identical match engine + fastmap; the ONLY difference is the SIMD
         // multi-literal skip), so this is an apples-to-apples before/after.
         let mut cp_off = cp.clone();
-        cp_off.prefilter = std::cell::OnceCell::from(None);
+        cp_off.prefilter = regex_emacs::TickedCache::from_permanent(None);
 
         let matches = regex_bench_engine_scan(&cp, bytes);
         // Semantics unchanged: the prefilter must never alter the match count.

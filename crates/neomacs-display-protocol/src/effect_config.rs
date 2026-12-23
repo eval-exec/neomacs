@@ -366,11 +366,11 @@ impl PropertySchema {
 /// A `PROPERTIES` table for a config struct the `effect_config!` macro does not
 /// declare.
 ///
-/// The behavioural slots — the window-animation four, cursor blink and motion,
-/// the buffer and scroll transitions — are hand-written because their defaults
-/// differ per instance (`window-open` is an easing, `window-resize` a spring)
-/// and the macro derives one `Default` from the field list. They still have to
-/// publish a schema, so this states one from the same field-and-type pairs.
+/// The behavioural configs — the layout spring, cursor blink and motion, the
+/// buffer and scroll transitions, the child-frame slots — are hand-written
+/// because their defaults differ per instance and the macro derives one
+/// `Default` from the field list. They still have to publish a schema, so this
+/// states one from the same field-and-type pairs.
 #[macro_export]
 macro_rules! effect_schema {
     ($name:ty { $($field:ident : $ty:ty),* $(,)? }) => {
@@ -2307,6 +2307,7 @@ macro_rules! effect_schema_table {
                 $(stringify!($field) => Some(<$ty>::PROPERTIES),)*
                 // The behavioural slots are not fields of `EffectsConfig`; they
                 // sit beside it on `VisualConfig`.
+                "visual_effects" => Some(crate::visual_config::VisualEffectsConfig::PROPERTIES),
                 "cursor_blink" => Some(crate::visual_config::CursorBlinkConfig::PROPERTIES),
                 "cursor_motion" => Some(crate::visual_config::CursorMotionConfig::PROPERTIES),
                 "cursor_size_transition" => {
@@ -2316,9 +2317,6 @@ macro_rules! effect_schema_table {
                 "scroll_transition" => Some(crate::visual_config::ScrollTransitionConfig::PROPERTIES),
                 "window_animations" => {
                     Some(crate::window_animation::WindowAnimationsConfig::PROPERTIES)
-                }
-                "window_open" | "window_close" | "window_resize" | "window_movement" => {
-                    Some(crate::window_animation::WindowAnimation::PROPERTIES)
                 }
                 "child_frame_animations" => {
                     Some(crate::child_frame_animation::ChildFrameAnimationsConfig::PROPERTIES)

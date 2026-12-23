@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-w3m-get-url
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn uf30_w3m() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -26,7 +25,6 @@ fn uf30_w3m() {
 
 #[test]
 fn uf30_eww() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -42,7 +40,6 @@ fn uf30_eww() {
 
 #[test]
 fn uf30_info() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -58,7 +55,6 @@ fn uf30_info() {
 
 #[test]
 fn uf30_man() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -74,7 +70,6 @@ fn uf30_man() {
 
 #[test]
 fn uf30_gnus() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -90,7 +85,6 @@ fn uf30_gnus() {
 
 #[test]
 fn uf30_irc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -106,7 +100,6 @@ fn uf30_irc() {
 
 #[test]
 fn uf30_bbdb() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -122,7 +115,6 @@ fn uf30_bbdb() {
 
 #[test]
 fn uf30_mhe() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -138,7 +130,6 @@ fn uf30_mhe() {
 
 #[test]
 fn uf30_rmail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -154,7 +145,6 @@ fn uf30_rmail() {
 
 #[test]
 fn uf30_vm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -170,7 +160,6 @@ fn uf30_vm() {
 
 #[test]
 fn uf30_wl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -186,7 +175,6 @@ fn uf30_wl() {
 
 #[test]
 fn uf30_collector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -205,7 +193,6 @@ fn uf30_collector() {
 
 #[test]
 fn uf30_collector_entries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -224,7 +211,6 @@ fn uf30_collector_entries() {
 
 #[test]
 fn uf30_expiry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"* T\\n:PROPERTIES:\\n:CREATED: [2026-01-15]\\n:END:\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -246,7 +232,6 @@ fn uf30_expiry() {
 
 #[test]
 fn uf30_expiry_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* T\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -267,7 +252,6 @@ fn uf30_expiry_insert() {
 
 #[test]
 fn uf30_expiry_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -287,7 +271,6 @@ fn uf30_expiry_get() {
 
 #[test]
 fn uf30_expiry_process() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"* T\\n:PROPERTIES:\\n:CREATED: [2026-01-15]\\n:END:\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -308,7 +291,6 @@ fn uf30_expiry_process() {
 
 #[test]
 fn uf30_contacts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -324,7 +306,6 @@ fn uf30_contacts() {
 
 #[test]
 fn uf30_contacts_find() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -340,7 +321,6 @@ fn uf30_contacts_find() {
 
 #[test]
 fn uf30_contacts_email() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -356,7 +336,6 @@ fn uf30_contacts_email() {
 
 #[test]
 fn uf30_contacts_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -372,7 +351,6 @@ fn uf30_contacts_name() {
 
 #[test]
 fn uf30_contacts_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -388,7 +366,6 @@ fn uf30_contacts_prop() {
 
 #[test]
 fn uf30_contacts_buf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -404,7 +381,6 @@ fn uf30_contacts_buf() {
 
 #[test]
 fn uf30_contacts_tag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -420,7 +396,6 @@ fn uf30_contacts_tag() {
 
 #[test]
 fn uf30_contacts_addr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -436,7 +411,6 @@ fn uf30_contacts_addr() {
 
 #[test]
 fn uf30_contacts_phone() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -452,7 +426,6 @@ fn uf30_contacts_phone() {
 
 #[test]
 fn uf30_contacts_note() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil

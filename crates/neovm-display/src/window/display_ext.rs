@@ -198,8 +198,6 @@ pub trait DisplayFrameExt {
 
     fn clear_pending_gui_resize(&mut self);
 
-    fn child_frame_viewport_origin(&self) -> (f32, f32);
-
     fn window_text_area_bounds_with_chrome(&self, reserve_chrome: bool) -> Rect;
 
     fn window_text_area_bounds(&self) -> Rect;
@@ -237,6 +235,8 @@ pub trait DisplayFrameExt {
     fn sync_bar_heights_from_parameters(&mut self);
 
     fn leaf_window_paths(&self, generation: u64) -> Vec<(WindowId, WindowTreePath)>;
+
+    fn leaf_window_path(&self, target: WindowId, generation: u64) -> Option<WindowTreePath>;
 
     fn window_at_path(&self, path: &WindowTreePath) -> Option<&Window>;
 
@@ -598,16 +598,9 @@ impl DisplayFrameExt for Frame {
         total_lines: i64,
         host_target: Option<(u32, u32, crate::window::SentResizeDeadline)>,
     ) -> GuiResizeRequestId {
-        let non_text_w = (self.horizontal_non_text_width().max(0) as u32)
-            .saturating_add((self.internal_border_width().max(0) as u32).saturating_mul(2));
-        let non_text_h = self
-            .menu_bar_height
-            .saturating_add(self.reserved_tool_bar_height())
-            .saturating_add(self.tab_bar_height)
-            .saturating_add((self.internal_border_width().max(0) as u32).saturating_mul(2));
         let committed_text = (
-            self.width.saturating_sub(non_text_w).max(1),
-            self.height.saturating_sub(non_text_h).max(1),
+            self.pixel_to_text_width(self.width).max(1),
+            self.pixel_to_text_height(self.height).max(1),
         );
         self.queue_pending_gui_resize_with_committed(
             width_cols,
@@ -665,10 +658,6 @@ impl DisplayFrameExt for Frame {
 
     fn clear_pending_gui_resize(&mut self) {
         self.pending_gui_resize = None;
-    }
-
-    fn child_frame_viewport_origin(&self) -> (f32, f32) {
-        (0.0, self.chrome_top_height().min(self.height as f32))
     }
 
     fn window_text_area_bounds_with_chrome(&self, reserve_chrome: bool) -> Rect {
@@ -957,6 +946,28 @@ impl DisplayFrameExt for Frame {
         paths
     }
 
+    /// Build the checked route for one target leaf without allocating routes
+    /// for sibling windows.
+    fn leaf_window_path(&self, target: WindowId, generation: u64) -> Option<WindowTreePath> {
+        if let Some(minibuffer) = self.minibuffer_leaf.as_ref()
+            && minibuffer.id() == target
+        {
+            return Some(WindowTreePath {
+                generation,
+                target,
+                route: WindowTreeRoute::Minibuffer,
+            });
+        }
+        let mut route = Vec::new();
+        find_leaf_window_path(
+            &self.tree,
+            self.tree.root_id(),
+            target,
+            generation,
+            &mut route,
+        )
+    }
+
     /// Resolve a route captured by [`Self::leaf_window_paths`].
     fn window_at_path(&self, path: &WindowTreePath) -> Option<&Window> {
         let window = match &path.route {
@@ -1068,6 +1079,7 @@ impl DisplayFrameExt for Frame {
             self.top_pos,
             self.width,
             self.height,
+            self.external_bar_insets_px(),
             self.z_order,
             snapshots.clone(),
         )
@@ -1792,6 +1804,8 @@ pub trait DisplayFrameManagerExt {
 
     fn leaf_window_paths(&self, frame_id: FrameId) -> Option<Vec<(WindowId, WindowTreePath)>>;
 
+    fn leaf_window_path(&self, frame_id: FrameId, window_id: WindowId) -> Option<WindowTreePath>;
+
     fn frame_and_window_at_path(
         &self,
         frame_id: FrameId,
@@ -1809,12 +1823,14 @@ pub trait DisplayFrameManagerExt {
     fn create_frame(&mut self, name: &str, width: u32, height: u32, buffer_id: BufferId)
     -> FrameId;
 
+    /// A frame whose root window shows DISPLAY (GNU `make_frame` runs
+    /// `set_window_buffer` on the root window).
     fn create_frame_value(
         &mut self,
         name: Value,
         width: u32,
         height: u32,
-        buffer_id: BufferId,
+        display: FreshWindowDisplay,
     ) -> FrameId;
 
     fn create_frame_on_terminal(
@@ -1832,7 +1848,7 @@ pub trait DisplayFrameManagerExt {
         terminal_id: u64,
         width: u32,
         height: u32,
-        buffer_id: BufferId,
+        display: FreshWindowDisplay,
     ) -> FrameId;
 
     fn force_resize_mini_window_to_one_line(&mut self, id: FrameId);
@@ -2121,6 +2137,14 @@ impl DisplayFrameManagerExt for FrameManager {
         )
     }
 
+    /// Capture one generation-bound leaf route for `window_id` on `frame_id`
+    /// without enumerating sibling windows.
+    fn leaf_window_path(&self, frame_id: FrameId, window_id: WindowId) -> Option<WindowTreePath> {
+        self.frames
+            .get(&frame_id)?
+            .leaf_window_path(window_id, self.window_topology_generation)
+    }
+
     /// Resolve one route only in the exact topology generation that produced
     /// it. A stale route is rejected before callers can publish live state or
     /// execute Lisp for the wrong frame attempt.
@@ -2213,7 +2237,12 @@ impl DisplayFrameManagerExt for FrameManager {
         height: u32,
         buffer_id: BufferId,
     ) -> FrameId {
-        self.create_frame_value(Value::string(name), width, height, buffer_id)
+        self.create_frame_value(
+            Value::string(name),
+            width,
+            height,
+            FreshWindowDisplay::at_buffer_start(buffer_id),
+        )
     }
 
     fn create_frame_value(
@@ -2221,9 +2250,9 @@ impl DisplayFrameManagerExt for FrameManager {
         name: Value,
         width: u32,
         height: u32,
-        buffer_id: BufferId,
+        display: FreshWindowDisplay,
     ) -> FrameId {
-        self.create_frame_value_on_terminal(name, 0, width, height, buffer_id)
+        self.create_frame_value_on_terminal(name, 0, width, height, display)
     }
 
     fn create_frame_on_terminal(
@@ -2239,7 +2268,7 @@ impl DisplayFrameManagerExt for FrameManager {
             terminal_id,
             width,
             height,
-            buffer_id,
+            FreshWindowDisplay::at_buffer_start(buffer_id),
         )
     }
 
@@ -2249,7 +2278,7 @@ impl DisplayFrameManagerExt for FrameManager {
         terminal_id: u64,
         width: u32,
         height: u32,
-        buffer_id: BufferId,
+        display: FreshWindowDisplay,
     ) -> FrameId {
         let frame_id = FrameId(self.next_frame_id);
         self.next_frame_id += 1;
@@ -2263,7 +2292,7 @@ impl DisplayFrameManagerExt for FrameManager {
 
         let window_id = self.next_window_id();
         let bounds = Rect::new(0.0, 0.0, width as f32, height as f32);
-        let root = Window::new_leaf(window_id, buffer_id, bounds);
+        let root = Window::new_leaf_showing(window_id, display, bounds);
 
         // GNU `make_frame' creates the root window first, then the minibuffer
         // window, both drawing from the same global window sequence counter
@@ -2285,7 +2314,7 @@ impl DisplayFrameManagerExt for FrameManager {
             init(&mut frame);
         }
         let selected_wid = frame.selected_window;
-        self.frames.insert(frame_id, frame);
+        self.adopt_frame(frame);
         self.terminal_top_frames
             .entry(terminal_id)
             .or_insert(frame_id);
@@ -2570,32 +2599,10 @@ impl DisplayFrameManagerExt for FrameManager {
     }
 
     fn frame_origin_in_root(&self, id: FrameId) -> Option<(f32, f32)> {
-        if !self.frames.contains_key(&id) {
-            return None;
-        }
-
-        let mut x = 0_i64;
-        let mut y = 0_i64;
-        let mut viewport_x = 0.0_f32;
-        let mut viewport_y = 0.0_f32;
-        let mut current = Some(id);
-        let mut seen = HashSet::default();
-        while let Some(frame_id) = current {
-            if !seen.insert(frame_id) {
-                return None;
-            }
-            let frame = self.frames.get(&frame_id)?;
-            x += frame.left_pos;
-            y += frame.top_pos;
-            current = self.frame_parent_id(frame_id);
-            if let Some(parent_id) = current {
-                let parent = self.frames.get(&parent_id)?;
-                let (dx, dy) = parent.child_frame_viewport_origin();
-                viewport_x += dx;
-                viewport_y += dy;
-            }
-        }
-        Some((x as f32 + viewport_x, y as f32 + viewport_y))
+        let offset = self.frame_child_offset_in_root(id)?;
+        let root = self.frames.get(&offset.root_id)?;
+        let (x, y) = offset.surface_origin((root.left_pos, root.top_pos));
+        Some((x as f32, y as f32))
     }
 
     /// Resolve immutable parent-relative child placement through only accepted
@@ -4388,7 +4395,8 @@ impl FramePixelwiseResizePlan {
 
         let char_width = frame.char_width.max(1.0).round();
         let char_height = frame.char_height.max(1.0).round();
-        let text_width = (i64::from(width) - frame.horizontal_non_text_width()).max(1) as f32;
+        // GNU `FRAME_PIXEL_TO_TEXT_WIDTH`.
+        let text_width = frame.pixel_to_text_width(width).max(1) as f32;
         let cols = (text_width / char_width).floor().max(1.0) as i64;
         let params = if frame.effective_window_system().is_none()
             && frame.parent_frame.as_frame_id().is_none()

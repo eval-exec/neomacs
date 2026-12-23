@@ -5,8 +5,6 @@
 //! nested patterns, or-patterns, binding patterns (capture variables),
 //! and match failure. Tests with various data structures and complex nesting.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_pattern_match_core_engine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a pattern matcher as functions. Patterns are:
     //   'wildcard         - matches anything
     //   (quote val)       - matches literal val
@@ -101,8 +97,6 @@ fn oracle_prop_pattern_match_core_engine() {
 
 #[test]
 fn oracle_prop_pattern_match_list_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Match against list patterns by encoding them as nested cons patterns.
     // (list a b c) = (cpat a (cpat b (cpat c (literal nil))))
     let form = r#"(progn
@@ -182,8 +176,6 @@ fn oracle_prop_pattern_match_list_destructuring() {
 
 #[test]
 fn oracle_prop_pattern_match_guards() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Guard patterns check an additional predicate after the structural match.
     let form = r#"(progn
   (fset 'neovm--pm-match
@@ -270,8 +262,6 @@ fn oracle_prop_pattern_match_guards() {
 
 #[test]
 fn oracle_prop_pattern_match_or_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--pm-match
     (lambda (pattern value bindings)
@@ -349,8 +339,6 @@ fn oracle_prop_pattern_match_or_patterns() {
 
 #[test]
 fn oracle_prop_pattern_match_dispatcher() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a match-case dispatcher: list of (pattern . action) clauses,
     // try each pattern, run action of first match with captured bindings.
     let form = r#"(progn
@@ -438,8 +426,6 @@ fn oracle_prop_pattern_match_dispatcher() {
 
 #[test]
 fn oracle_prop_pattern_match_deep_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Match against deeply nested tree structures
     let form = r#"(progn
   (fset 'neovm--pm-match
@@ -533,8 +519,6 @@ fn oracle_prop_pattern_match_deep_nesting() {
 
 #[test]
 fn oracle_prop_pattern_match_expression_evaluator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use pattern matching to build a tiny arithmetic expression evaluator.
     // Expressions: numbers, (+ e1 e2), (- e1 e2), (* e1 e2), (neg e)
     let form = r#"(progn
@@ -634,8 +618,6 @@ fn oracle_prop_pattern_match_expression_evaluator() {
 
 #[test]
 fn oracle_prop_pattern_match_failure_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test various failure modes and the absence of false positives.
     let form = r#"(progn
   (fset 'neovm--pm-match

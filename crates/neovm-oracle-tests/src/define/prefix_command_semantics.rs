@@ -1,13 +1,9 @@
 //! Oracle parity tests for GNU `subr.el' `define-prefix-command'.
 
-use crate::common::{
-    assert_ok_eq, eval_oracle_and_neovm, return_if_neovm_enable_oracle_proptest_not_set,
-};
+use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_define_prefix_command_installs_function_and_value_keymaps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((command 'neomacs--oracle-prefix-command)
       (mapvar 'neomacs--oracle-prefix-map))

@@ -11,6 +11,7 @@ use std::path::Path;
 use neomacs_melpa_test_support::MelpaSandbox;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::{FirstEntryLoop, SteadyVmLoop, VmLoopScenario};
 use crate::harness::{
     CorrectnessMismatch, EditorProvenance, HostProvenance, Measurement, MetricName,
     PreparedScenario, PreparedWorkload, RunRequest, SCENARIO_RESULT_SCHEMA_VERSION, ScenarioId,
@@ -22,14 +23,18 @@ use crate::harness::{
 pub(crate) fn prepare(
     workspace_root: &Path,
     request: &RunRequest,
+    scenario: VmLoopScenario,
     run_directory: &Path,
 ) -> Result<PreparedScenario, String> {
     let sandbox = MelpaSandbox::new(&format!("perf-{}", request.scenario))?;
     let editor = collect_editor_provenance(request.editor(), &sandbox)?;
-    let workload_source = if request.scenario.first_hot_loop_iterations().is_some() {
-        "crates/neomacs-perf/fixtures/first-hot-loop.el"
-    } else {
-        "crates/neomacs-perf/fixtures/vm-loop.el"
+    let (workload_source, first_call_inner_iterations, first_call_branches) = match scenario {
+        VmLoopScenario::FirstEntry(first_entry) => (
+            "crates/neomacs-perf/fixtures/first-hot-loop.el",
+            Some(first_entry.inner_iterations()),
+            first_entry.branches(),
+        ),
+        VmLoopScenario::Steady(_) => ("crates/neomacs-perf/fixtures/vm-loop.el", None, None),
     };
     let fixture_source = workspace_root.join(workload_source);
     if !fixture_source.is_file() {
@@ -55,8 +60,8 @@ pub(crate) fn prepare(
         editor,
         host: collect_host_provenance(request.machine_policy()),
         workload_source,
-        first_call_inner_iterations: request.scenario.first_hot_loop_iterations(),
-        first_call_branches: request.scenario.first_call_branches(),
+        first_call_inner_iterations,
+        first_call_branches,
         workload_source_sha256: sha256_file(&fixture_source)?,
         execution_policy: "editor-default-with-recorded-overrides",
         environment_policy: "closed-v1",
@@ -88,7 +93,7 @@ pub(crate) fn prepare(
         gui_weston_log: run_directory.join("weston.log"),
         gui_runtime_directory: prepare_gui_runtime_directory(workspace_root)?,
         sandbox,
-        workload: PreparedWorkload::VmLoop,
+        workload: PreparedWorkload::FixtureOnly,
     })
 }
 
@@ -163,13 +168,8 @@ fn expected_sum(iterations: u32) -> i64 {
     (n * n.saturating_sub(1) / 2) as i64
 }
 
-fn expected_loop_sum(scenario: ScenarioId, iterations: u32) -> i64 {
-    if matches!(
-        scenario,
-        ScenarioId::DynamicVariableReadLoop
-            | ScenarioId::DynamicAliasReadLoop
-            | ScenarioId::BufferLocalReadLoop
-    ) {
+fn expected_loop_sum(scenario: SteadyVmLoop, iterations: u32) -> i64 {
+    if scenario.reads_variable() {
         i64::from(iterations) * 7
     } else {
         expected_sum(iterations)
@@ -178,6 +178,7 @@ fn expected_loop_sum(scenario: ScenarioId, iterations: u32) -> i64 {
 
 pub(crate) fn validate_vm_loop_result(
     request: &RunRequest,
+    scenario: SteadyVmLoop,
     result: &VmLoopResult,
 ) -> Vec<CorrectnessMismatch> {
     let mut mismatches = Vec::new();
@@ -210,7 +211,7 @@ pub(crate) fn validate_vm_loop_result(
     mismatch(
         &mut mismatches,
         "sum",
-        expected_loop_sum(request.scenario, request.iterations.get()),
+        expected_loop_sum(scenario, request.iterations.get()),
         r.result_sum,
     );
     mismatch(&mut mismatches, "held-value", 7, r.held_value);
@@ -235,7 +236,7 @@ pub(crate) fn validate_vm_loop_result(
     mismatch(
         &mut mismatches,
         "warmup-sum",
-        expected_loop_sum(request.scenario, 100),
+        expected_loop_sum(scenario, 100),
         r.warmup_result[1],
     );
     mismatch(&mut mismatches, "warmup-held-value", 7, r.warmup_result[2]);
@@ -248,20 +249,10 @@ pub(crate) fn validate_vm_loop_result(
     mismatch(
         &mut mismatches,
         "dynamic-binding",
-        matches!(
-            request.scenario,
-            ScenarioId::DynamicBindingLoop
-                | ScenarioId::DynamicVariableReadLoop
-                | ScenarioId::DynamicRebindingLoop
-                | ScenarioId::DynamicAliasReadLoop
-                | ScenarioId::BufferLocalReadLoop
-        ),
+        scenario.uses_dynamic_binding(),
         r.dynamic_binding,
     );
-    let require_context = matches!(
-        request.scenario,
-        ScenarioId::DynamicAliasReadLoop | ScenarioId::BufferLocalReadLoop
-    );
+    let require_context = scenario.requires_context_fields();
     validate_context_field(
         &mut mismatches,
         "global-value-after",
@@ -279,7 +270,7 @@ pub(crate) fn validate_vm_loop_result(
     validate_context_field(
         &mut mismatches,
         "buffer-local",
-        request.scenario == ScenarioId::BufferLocalReadLoop,
+        scenario.is_buffer_local(),
         r.buffer_local,
         require_context,
     );

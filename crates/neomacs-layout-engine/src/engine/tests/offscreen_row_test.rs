@@ -17,7 +17,7 @@ fn engine_with_pinned_catalog(
     catalog: &crate::font::metrics::test_catalog::TestFontCatalog,
 ) -> LayoutEngine {
     let mut engine = LayoutEngine::new_without_font_metrics();
-    engine.font_metrics = Some(catalog.metrics_service());
+    engine.install_font_metrics(catalog.metrics_service());
     engine
 }
 
@@ -92,7 +92,7 @@ fn unseen_row_worker_glyphs_match_canonical_window_body() {
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
     )
     .unwrap();
-    let mut realizer = DisplayRowFaceRealizer::new(&mut engine.font_metrics);
+    let mut realizer = DisplayRowFaceRealizer::new(engine.test_frame_fonts());
     let mut faces = vec![realizer.realize_face(
         base_id,
         resolver.default_face(),

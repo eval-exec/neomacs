@@ -23,6 +23,7 @@ fn core_text_candidates_are_complete_scalable_native_answers() {
         scope: super::FontCandidateScope::Family(family.clone()),
         required: super::RequiredFontCoverage::Any,
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: Vec::new(),
         requested_weight: 400,
         requested_slant: neovm_core::face::FontSlant::Normal,
@@ -80,6 +81,7 @@ fn gdi_cell_height_excludes_external_leading() {
         ascent: 20,
         descent: 6,
         external_leading: 11,
+        internal_leading: 4,
         ave_char_width: 8,
         max_char_width: 14,
     };
@@ -343,6 +345,7 @@ fn catalog_coverage_requires_the_character_and_every_normalized_range() {
         scope: super::FontCandidateScope::All,
         required: super::RequiredFontCoverage::Character('λ'),
         charset_ranges: vec![(0x43, 0x41)],
+        any_of_chars: None,
         languages: Vec::new(),
         requested_weight: 400,
         requested_slant: neovm_core::face::FontSlant::Normal,
@@ -367,6 +370,7 @@ fn native_fallback_text_is_non_empty_and_requires_the_whole_cluster() {
         scope: super::FontCandidateScope::All,
         required,
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: Vec::new(),
         requested_weight: 400,
         requested_slant: neovm_core::face::FontSlant::Normal,
@@ -390,6 +394,7 @@ fn catalog_language_hints_are_alternatives() {
         scope: super::FontCandidateScope::All,
         required: super::RequiredFontCoverage::Any,
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: vec!["ja".into(), "zh-hans".into()],
         requested_weight: 400,
         requested_slant: neovm_core::face::FontSlant::Normal,
@@ -527,6 +532,7 @@ fn opened_font_has_char_matches_list_candidates_for_identity_across_ci_fonts() {
         scope: super::FontCandidateScope::All,
         required: super::RequiredFontCoverage::Any,
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: Vec::new(),
         requested_weight: 400,
         requested_slant: neovm_core::face::FontSlant::Normal,
@@ -630,6 +636,7 @@ fn opened_font_has_char_matches_list_candidates_for_identity_across_ci_fonts() {
                 scope: super::FontCandidateScope::All,
                 required: super::RequiredFontCoverage::Character(ch),
                 charset_ranges: Vec::new(),
+                any_of_chars: None,
                 languages: Vec::new(),
                 requested_weight: matched.weight().unwrap_or(400),
                 requested_slant: matched.slant(),
@@ -714,6 +721,7 @@ fn family_single_char_fast_path_preserves_candidate_order_and_uses_zero_extra_sc
             scope: super::FontCandidateScope::Family(family.clone()),
             required: super::RequiredFontCoverage::Character(sample_chars[0]),
             charset_ranges: Vec::new(),
+            any_of_chars: None,
             languages: Vec::new(),
             requested_weight: 400,
             requested_slant: neovm_core::face::FontSlant::Normal,
@@ -729,6 +737,7 @@ fn family_single_char_fast_path_preserves_candidate_order_and_uses_zero_extra_sc
                 scope: super::FontCandidateScope::Family(family.clone()),
                 required: super::RequiredFontCoverage::Character(ch),
                 charset_ranges: Vec::new(),
+                any_of_chars: None,
                 languages: Vec::new(),
                 requested_weight: 400,
                 requested_slant: neovm_core::face::FontSlant::Normal,
@@ -754,18 +763,18 @@ fn family_single_char_fast_path_preserves_candidate_order_and_uses_zero_extra_sc
                 Some(u32::from(ch)),
                 &[],
             );
-            let fast_keys: Vec<(Option<String>, u32)> = fast_list
+            let fast_keys: Vec<(Option<&str>, u32)> = fast_list
                 .iter()
                 .map(|c| {
                     (
-                        c.matched.identity.file_path.clone(),
+                        c.matched.identity.file_path.as_deref(),
                         c.matched.identity.freetype_selector().unwrap_or(0),
                     )
                 })
                 .collect();
-            let direct_keys: Vec<(Option<String>, u32)> = direct_list
+            let direct_keys: Vec<(Option<&str>, u32)> = direct_list
                 .iter()
-                .map(|c| (c.matched.file.clone(), c.matched.face_index))
+                .map(|c| (c.matched.file.as_deref(), c.matched.face_index))
                 .collect();
             assert_eq!(
                 fast_keys,
@@ -792,6 +801,7 @@ fn catalog_coverage_short_circuit_avoids_repeated_scans_for_uncovered_chars() {
         scope: super::FontCandidateScope::All,
         required: super::RequiredFontCoverage::Character(ch),
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: Vec::new(),
         requested_weight: 400,
         requested_slant: neovm_core::face::FontSlant::Normal,
@@ -841,6 +851,7 @@ fn coretext_opened_font_has_char_matches_list_candidates_for_identity() {
         scope: super::FontCandidateScope::Family(family),
         required: super::RequiredFontCoverage::Character('A'),
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: Vec::new(),
         requested_weight: 400,
         requested_slant: neovm_core::face::FontSlant::Normal,
@@ -860,6 +871,7 @@ fn coretext_opened_font_has_char_matches_list_candidates_for_identity() {
                     scope: super::FontCandidateScope::All,
                     required: super::RequiredFontCoverage::Character(ch),
                     charset_ranges: Vec::new(),
+                    any_of_chars: None,
                     languages: Vec::new(),
                     requested_weight: matched.weight().unwrap_or(400),
                     requested_slant: matched.slant(),
@@ -905,6 +917,7 @@ fn coretext_variable_family_single_char_and_opened_has_char_match_unfiltered() {
             scope: super::FontCandidateScope::Family(family.clone()),
             required: super::RequiredFontCoverage::Any,
             charset_ranges: Vec::new(),
+            any_of_chars: None,
             languages: Vec::new(),
             requested_weight: 400,
             requested_slant: neovm_core::face::FontSlant::Normal,
@@ -938,6 +951,7 @@ fn coretext_variable_family_single_char_and_opened_has_char_match_unfiltered() {
             scope: super::FontCandidateScope::Family(family.clone()),
             required: super::RequiredFontCoverage::Character(ch),
             charset_ranges: Vec::new(),
+            any_of_chars: None,
             languages: Vec::new(),
             requested_weight: 400,
             requested_slant: neovm_core::face::FontSlant::Normal,
@@ -980,6 +994,7 @@ fn coretext_variable_family_single_char_and_opened_has_char_match_unfiltered() {
                     scope: super::FontCandidateScope::Family(family.clone()),
                     required: super::RequiredFontCoverage::Character(ch),
                     charset_ranges: Vec::new(),
+                    any_of_chars: None,
                     languages: Vec::new(),
                     requested_weight: finalized_vf.weight().unwrap_or(400),
                     requested_slant: finalized_vf.slant(),
@@ -1012,6 +1027,7 @@ fn directwrite_opened_font_has_char_matches_list_candidates_for_identity() {
         scope: super::FontCandidateScope::Family(family),
         required: super::RequiredFontCoverage::Character('A'),
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: Vec::new(),
         requested_weight: 400,
         requested_slant: neovm_core::face::FontSlant::Normal,
@@ -1031,6 +1047,7 @@ fn directwrite_opened_font_has_char_matches_list_candidates_for_identity() {
                     scope: super::FontCandidateScope::All,
                     required: super::RequiredFontCoverage::Character(ch),
                     charset_ranges: Vec::new(),
+                    any_of_chars: None,
                     languages: Vec::new(),
                     requested_weight: matched.weight().unwrap_or(400),
                     requested_slant: matched.slant(),
@@ -1052,4 +1069,153 @@ fn directwrite_opened_font_has_char_matches_list_candidates_for_identity() {
 
     backend.advance_catalog_generation();
     assert!(backend.opened_font_has_char(&matched, 'A'));
+}
+
+#[test]
+fn generic_retry_opens_the_first_usable_size_inside_gnu_window() {
+    use super::{DriverChosenOpen, NonPositivePixelSize};
+    use neovm_core::emacs_core::display_host::DriverPixelSize;
+    use std::num::NonZeroU32;
+    let size = |pixels| NonPositivePixelSize::new(pixels).expect("non-positive size");
+    // GNU `font_open_entity` tries the request through the request plus 16,
+    // so 1px stays reachable down to -15 and not below.
+    for requested in [0, -1, -15] {
+        let opened = DriverChosenOpen::retry_to_first_usable(size(requested));
+        assert_eq!(opened, DriverChosenOpen::FirstUsable(NonZeroU32::MIN));
+        assert_eq!(opened.render_px(), Some(NonZeroU32::MIN));
+        assert_eq!(
+            opened.reported(),
+            Some(DriverPixelSize::Opened(NonZeroU32::MIN))
+        );
+    }
+    let unopenable = DriverChosenOpen::retry_to_first_usable(size(-16));
+    assert_eq!(unopenable, DriverChosenOpen::Unopenable);
+    assert_eq!(unopenable.render_px(), None);
+    assert_eq!(unopenable.reported(), None);
+}
+
+#[test]
+fn a_driver_that_reports_the_request_renders_its_own_size() {
+    use super::{DriverChosenOpen, NonPositivePixelSize};
+    use neovm_core::emacs_core::display_host::DriverPixelSize;
+    use std::num::NonZeroU32;
+    let requested = NonPositivePixelSize::ZERO;
+    let render = NonZeroU32::new(16).unwrap();
+    let opened = DriverChosenOpen::ReportsRequest { render, requested };
+    assert_eq!(opened.render_px(), Some(render));
+    assert_eq!(
+        opened.reported(),
+        Some(DriverPixelSize::AsRequested(requested))
+    );
+    assert_eq!(DriverPixelSize::AsRequested(requested).lisp_value(), 0);
+    assert_eq!(DriverPixelSize::AsRequested(requested).xlfd_pixels(), None);
+}
+
+#[test]
+fn non_positive_pixel_size_admits_only_sizes_up_to_zero() {
+    use super::NonPositivePixelSize;
+    assert_eq!(NonPositivePixelSize::new(1), None);
+    assert_eq!(
+        NonPositivePixelSize::new(0),
+        Some(NonPositivePixelSize::ZERO)
+    );
+    assert_eq!(
+        NonPositivePixelSize::new(-5).map(NonPositivePixelSize::get),
+        Some(-5)
+    );
+    // GNU narrows the operand to C `int`.
+    assert_eq!(
+        NonPositivePixelSize::new(i64::MIN).map(NonPositivePixelSize::get),
+        Some(i32::MIN)
+    );
+}
+
+/// GNU `macfont_open` hands a size of zero or less to CoreText, which opens
+/// its default size; the attested macos-ns oracle shows Menlo at 12 for 0,
+/// -1, -5, -15 and -16 (GH #981).
+#[cfg(target_os = "macos")]
+#[test]
+fn coretext_opens_its_own_default_for_sizes_up_to_zero() {
+    use super::{
+        DriverChosenOpen, FontCandidateQuery, FontCandidateScope, FontFamilyName,
+        NonPositivePixelSize, RequiredFontCoverage, TextDirection,
+    };
+    let backend = super::default_font_backend();
+    let query = FontCandidateQuery {
+        scope: FontCandidateScope::Family(FontFamilyName::new("Menlo").unwrap()),
+        required: RequiredFontCoverage::Any,
+        charset_ranges: Vec::new(),
+        any_of_chars: None,
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: neovm_core::face::FontSlant::Normal,
+        requested_width: neovm_core::face::FontWidth::Normal,
+        direction: TextDirection::LeftToRight,
+    };
+    let candidate = backend
+        .list_candidates(&query)
+        .into_iter()
+        .next()
+        .expect("every macOS install ships Menlo");
+    let matched = backend
+        .finalize_match(candidate.matched)
+        .expect("finalize Menlo");
+    for requested in [0, -1, -16] {
+        let opened =
+            backend.open_driver_chosen(&matched, NonPositivePixelSize::new(requested).unwrap());
+        assert_eq!(
+            opened,
+            DriverChosenOpen::NativeSize(std::num::NonZeroU32::new(12).unwrap()),
+            "CoreText at requested size {requested}"
+        );
+    }
+}
+
+#[test]
+fn gdi_height_follows_w32font_sign_of_the_requested_size() {
+    use super::{GdiLfHeight, GdiPixelSize, GdiTextMetric, NonPositivePixelSize};
+    // `logfont.lfHeight = -size` (`src/w32font.c:1075`).
+    assert_eq!(
+        GdiLfHeight::CharacterEm(GdiPixelSize::from_pixel_size(16.0)).lf_height(),
+        -16
+    );
+    assert_eq!(
+        GdiLfHeight::for_driver_chosen(NonPositivePixelSize::ZERO),
+        GdiLfHeight::MapperDefault
+    );
+    assert_eq!(GdiLfHeight::MapperDefault.lf_height(), 0);
+    let cell = GdiLfHeight::for_driver_chosen(NonPositivePixelSize::new(-19).unwrap());
+    assert_eq!(cell.lf_height(), 19);
+    let widest = GdiLfHeight::for_driver_chosen(NonPositivePixelSize::new(i64::MIN).unwrap());
+    assert_eq!(widest.lf_height(), i32::MAX);
+    // Consolas at 16px: tmHeight 19 = ascent 15 + descent 4, internal 3.
+    let metric = GdiTextMetric {
+        ascent: 15,
+        descent: 4,
+        external_leading: 0,
+        internal_leading: 3,
+        ave_char_width: 9,
+        max_char_width: 9,
+    };
+    assert_eq!(metric.character_em(), std::num::NonZeroU32::new(16));
+}
+
+#[test]
+fn a_measured_strike_replaces_an_opened_report_but_not_a_repeated_request() {
+    use super::{DriverChosenOpen, NonPositivePixelSize, QueryOpening};
+    use neovm_core::emacs_core::display_host::DriverPixelSize;
+    use std::num::NonZeroU32;
+    // GNU font_open_entity can grow a 1px request to the first usable
+    // strike, and ftcrfont reports that strike (`src/ftcrfont.c:207`).
+    let grown = QueryOpening::exact(NonZeroU32::MIN).reported_for_strike(3);
+    assert_eq!(grown, DriverPixelSize::Opened(NonZeroU32::new(3).unwrap()));
+    // w32font repeats the request whatever GDI rendered.
+    let requested = NonPositivePixelSize::ZERO;
+    let repeated = QueryOpening::driver_chosen(DriverChosenOpen::ReportsRequest {
+        render: NonZeroU32::new(16).unwrap(),
+        requested,
+    })
+    .expect("opens")
+    .reported_for_strike(16);
+    assert_eq!(repeated, DriverPixelSize::AsRequested(requested));
 }

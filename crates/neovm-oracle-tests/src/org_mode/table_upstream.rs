@@ -1,13 +1,11 @@
 //! Ported upstream ERT tests from org-mode's test-org-table.el (9.7.11).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ── Reference conversion: an format ──────────────────────────────────
 
 #[test]
 fn upstream_org_table_convert_refs_to_an_1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"A2\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -19,7 +17,6 @@ fn upstream_org_table_convert_refs_to_an_1() {
 
 #[test]
 fn upstream_org_table_convert_refs_to_an_2() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"A1 = $0\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -31,7 +28,6 @@ fn upstream_org_table_convert_refs_to_an_2() {
 
 #[test]
 fn upstream_org_table_convert_refs_to_an_3() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"C& = remote(FOO, @@#B&)\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -45,7 +41,6 @@ fn upstream_org_table_convert_refs_to_an_3() {
 
 #[test]
 fn upstream_org_table_convert_refs_to_rc_1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"@2$1\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -57,7 +52,6 @@ fn upstream_org_table_convert_refs_to_rc_1() {
 
 #[test]
 fn upstream_org_table_convert_refs_to_rc_2() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"@1$1 = $0\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -69,7 +63,6 @@ fn upstream_org_table_convert_refs_to_rc_2() {
 
 #[test]
 fn upstream_org_table_convert_refs_to_rc_3() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"$3 = remote(FOO, @@#$2)\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -83,7 +76,6 @@ fn upstream_org_table_convert_refs_to_rc_3() {
 
 #[test]
 fn upstream_org_table_simple_formula_no_grouping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not at a #+TBLFM line\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -107,7 +99,6 @@ fn upstream_org_table_simple_formula_no_grouping() {
 
 #[test]
 fn upstream_org_table_formula_with_title_row() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not at a #+TBLFM line\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -136,7 +127,6 @@ fn upstream_org_table_formula_with_title_row() {
 
 #[test]
 fn upstream_org_table_at_table_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -170,7 +160,6 @@ fn upstream_org_table_at_table_p() {
 
 #[test]
 fn upstream_org_table_align() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"| a | b |\\n| c | d |\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -190,7 +179,6 @@ fn upstream_org_table_align() {
 
 #[test]
 fn upstream_org_table_insert_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"|   | a | b |\\n|   | c | d |\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -210,7 +198,6 @@ fn upstream_org_table_insert_column() {
 
 #[test]
 fn upstream_org_table_delete_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"| b | c |\\n| e | f |\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -231,7 +218,6 @@ fn upstream_org_table_delete_column() {
 
 #[test]
 fn upstream_org_table_insert_row() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"|   |   |\\n| a | b |\\n| c | d |\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -251,7 +237,6 @@ fn upstream_org_table_insert_row() {
 
 #[test]
 fn upstream_org_table_kill_row() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"| a | b |\\n| e | f |\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -272,7 +257,6 @@ fn upstream_org_table_kill_row() {
 
 #[test]
 fn upstream_org_table_move_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"| b | a | c |\" \"| b | a | c |\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -303,7 +287,6 @@ fn upstream_org_table_move_column() {
 
 #[test]
 fn upstream_org_table_move_row() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"| b |\\n| a |\\n| c |\" \"| a |\\n| c |\\n| b |\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -334,7 +317,6 @@ fn upstream_org_table_move_row() {
 
 #[test]
 fn upstream_org_table_sort_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Format specifier doesn’t match argument type\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -355,7 +337,6 @@ fn upstream_org_table_sort_lines() {
 
 #[test]
 fn upstream_org_table_transpose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"| a | c | e |\\n| b | d | f |\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -375,7 +356,6 @@ fn upstream_org_table_transpose() {
 
 #[test]
 fn upstream_org_table_convert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"| a | b | c |\\n| d | e | f |\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -395,7 +375,6 @@ fn upstream_org_table_convert() {
 
 #[test]
 fn upstream_org_table_create() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"|   |   |   |\\n|---+---+---|\\n|   |   |   |\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -414,7 +393,6 @@ fn upstream_org_table_create() {
 
 #[test]
 fn upstream_org_table_get_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-table-get-rect)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -439,7 +417,6 @@ fn upstream_org_table_get_set() {
 
 #[test]
 fn upstream_org_table_eval_formula() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not at a #+TBLFM line\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -460,7 +437,6 @@ fn upstream_org_table_eval_formula() {
 
 #[test]
 fn upstream_org_table_recalculate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"| 1 | 2 | 3 |\\n| 3 | 4 |   |\\n#+TBLFM: $3=$1+$2\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -482,7 +458,6 @@ fn upstream_org_table_recalculate() {
 
 #[test]
 fn upstream_org_table_blank_field() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not in table data field\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -502,7 +477,6 @@ fn upstream_org_table_blank_field() {
 
 #[test]
 fn upstream_org_table_copy_down() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not in table data field\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -522,7 +496,6 @@ fn upstream_org_table_copy_down() {
 
 #[test]
 fn upstream_org_table_toggle_formula_debugger() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Formula debugging has been turned on\" \"Formula debugging has been turned off\")""#
     ]];
@@ -545,7 +518,6 @@ fn upstream_org_table_toggle_formula_debugger() {
 
 #[test]
 fn upstream_org_table_wrap_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 1) 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -565,7 +537,6 @@ fn upstream_org_table_wrap_region() {
 
 #[test]
 fn upstream_org_table_at_tblfm_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -592,7 +563,6 @@ fn upstream_org_table_at_tblfm_p() {
 
 #[test]
 fn upstream_org_table_tblfm_begin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 7""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -611,7 +581,6 @@ fn upstream_org_table_tblfm_begin() {
 
 #[test]
 fn upstream_org_table_get_remote_options() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-table-get-remote-options)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -630,7 +599,6 @@ fn upstream_org_table_get_remote_options() {
 
 #[test]
 fn upstream_org_table_field_formula() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"| 10 | 20 | 30 |\\n| 30 | 40 |    |\\n#+TBLFM: $3=$1+$2\"""#
     ]];

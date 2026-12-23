@@ -267,11 +267,14 @@ fn builder_can_preserve_exact_frame_pixel_size() {
 #[test]
 fn builder_preserves_negative_child_frame_origin_for_parent_clipping() {
     let mut builder = DisplayOutputBuilder::new();
+    let external_bars = neomacs_display_protocol::ExternalBarInsets::new(4.0, 34.0, 2.0, 6.0)
+        .expect("valid external bar insets");
     builder.set_output_frame_identity(
         2,
         1,
         -1.0,
         -2.0,
+        external_bars,
         1,
         true,
         0.0,
@@ -291,6 +294,11 @@ fn builder_preserves_negative_child_frame_origin_for_parent_clipping() {
     assert_eq!(placement.parent(), Some(DisplayFrameId::new(1)));
     assert_eq!(placement.outer_in_parent().x(), -1.0);
     assert_eq!(placement.outer_in_parent().y(), -2.0);
+    assert_eq!(placement.external_bar_insets(), external_bars);
+    assert_eq!(
+        placement.child_origin_in_frame(),
+        external_bars.child_origin()
+    );
 }
 
 #[test]

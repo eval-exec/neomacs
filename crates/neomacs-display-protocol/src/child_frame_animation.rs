@@ -20,18 +20,13 @@
 //!   few-pixels-behind target as a positioning bug. They are fully
 //!   configurable for users who prefer the drift.
 //!
-//! # Why a copy of the ten window-animation slots rather than a shared type
+//! # Why these slots are their own type
 //!
-//! [`crate::window_animation::WindowAnimation`] is deliberately flat: the
-//! effect registry reflects config structs through serde and can carry only
-//! scalar property values. Two slots here need one property the window ones
-//! do not have — `slide-pixels`, how far the frame displaces while it fades
-//! — and nesting a `WindowAnimation` inside this struct would serialize to
-//! an object and break `neomacs-effect-get` for the slot. So the ten scalars
-//! are restated here and the conversion to a [`MotionSpec`] mirrors
-//! [`crate::window_animation::WindowAnimation::motion`] instead of sharing
-//! code. The test beside the definition pins the two behaviours together;
-//! that is cheaper than a registry that cannot express the slot.
+//! The effect registry reflects config structs through serde and can carry
+//! only scalar property values. A child frame fades and may slide or scale,
+//! which a tiled layout must not do, so these ten scalars are not the layout
+//! spring. The conversion to a [`MotionSpec`] follows the same clamping rules
+//! as [`crate::window_animation::WindowAnimationsConfig::motion`].
 
 use crate::motion_spec::{
     AngularFrequency, DampingRatio, MotionDuration, MotionSpec, SpringSpec, TweenSpec, UnitBezier,
@@ -120,12 +115,12 @@ impl ChildFrameAnimation {
     /// animate.
     ///
     /// Clamped rather than rejected, for the same reason
-    /// [`crate::window_animation::WindowAnimation::motion`] is: a partial
+    /// [`crate::window_animation::WindowAnimationsConfig::motion`] is: a partial
     /// effect-profile push must not silently revert the user's whole child
     /// frame configuration because one number was out of range.
     #[must_use]
     pub fn motion(&self, globals: ChildFrameAnimationsConfig) -> MotionSpec {
-        if !self.enabled || globals.off {
+        if !self.enabled || !globals.enabled {
             return MotionSpec::Instant;
         }
         let slowdown = if globals.slowdown.is_finite() {
@@ -170,8 +165,8 @@ impl ChildFrameAnimation {
     /// This slot's undamped angular frequency, in radians per second.
     ///
     /// Same parameterisation as
-    /// [`crate::window_animation::WindowAnimation::omega`]; see that method
-    /// for the niri conversion.
+    /// [`crate::window_animation::WindowAnimationsConfig::omega`]: mass is 1,
+    /// so `omega = sqrt(stiffness)`.
     #[must_use]
     pub fn omega(&self) -> f32 {
         f64::from(self.stiffness.max(1)).sqrt() as f32
@@ -181,14 +176,15 @@ impl ChildFrameAnimation {
 /// Global controls over every child-frame slot, matching
 /// [`crate::window_animation::WindowAnimationsConfig`].
 ///
-/// Like the window-animation master, this ships **off**: popups appear and
-/// vanish instantly until the user opts in by clearing `off` (or
-/// `neomacs-child-frame-animations-off` from Lisp). The four child-frame slots
-/// then use their own defaults.
+/// Unlike the window-animation master, this ships **disabled**: popups appear
+/// and vanish instantly until the user sets `enabled` (or
+/// `neomacs-child-frame-animations-enabled` from Lisp). The four child-frame
+/// slots then use their own defaults.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ChildFrameAnimationsConfig {
-    /// Master off switch. Every slot resolves to `MotionSpec::Instant`.
-    pub off: bool,
+    /// Master switch. When false, every slot resolves to `MotionSpec::Instant`.
+    pub enabled: bool,
     /// Multiplies every slot's wall-clock length. `1.0` is normal speed.
     pub slowdown: f32,
 }
@@ -196,7 +192,7 @@ pub struct ChildFrameAnimationsConfig {
 impl Default for ChildFrameAnimationsConfig {
     fn default() -> Self {
         Self {
-            off: true,
+            enabled: false,
             slowdown: 1.0,
         }
     }
@@ -204,8 +200,8 @@ impl Default for ChildFrameAnimationsConfig {
 
 /// A child frame appearing: 150ms ease-out-expo with an 8px rise.
 ///
-/// The master switch ships off, so this slot's settings are dormant until the
-/// user clears `ChildFrameAnimationsConfig::off`.
+/// The master switch ships disabled, so this slot's settings are dormant
+/// until the user sets `ChildFrameAnimationsConfig::enabled`.
 #[must_use]
 pub fn default_child_frame_open() -> ChildFrameAnimation {
     ChildFrameAnimation::easing(150, TransitionEasing::EaseOutExpo, 8.0)
@@ -213,8 +209,8 @@ pub fn default_child_frame_open() -> ChildFrameAnimation {
 
 /// A child frame going away: 150ms ease-out quad, pure fade.
 ///
-/// The master switch ships off, so this slot's settings are dormant until the
-/// user clears `ChildFrameAnimationsConfig::off`.
+/// The master switch ships disabled, so this slot's settings are dormant
+/// until the user sets `ChildFrameAnimationsConfig::enabled`.
 #[must_use]
 pub fn default_child_frame_close() -> ChildFrameAnimation {
     ChildFrameAnimation::easing(150, TransitionEasing::EaseOutQuad, 0.0)
@@ -264,6 +260,6 @@ crate::effect_schema!(ChildFrameAnimation {
     scale_from: f32,
 });
 crate::effect_schema!(ChildFrameAnimationsConfig {
-    off: bool,
+    enabled: bool,
     slowdown: f32
 });

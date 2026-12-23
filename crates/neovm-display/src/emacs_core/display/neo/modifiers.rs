@@ -172,7 +172,7 @@ fn policy_error(function: &str, message: impl std::fmt::Display) -> Flow {
     )
 }
 
-fn set_modifier_policy(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn set_modifier_policy(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("neomacs-set-modifier-policy", &args, 0)?;
     let policy = modifier_policy_from_vars(eval)
         .map_err(|message| policy_error("neomacs-set-modifier-policy", message))?;

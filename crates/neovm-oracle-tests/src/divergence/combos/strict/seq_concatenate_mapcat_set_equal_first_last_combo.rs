@@ -3,11 +3,8 @@
 //! seq-contains, seq-set-equal-p, seq-first/last, and seq-into-sequence.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_seq_concatenate_mapcat_multiple_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'seq)
 (list (seq-concatenate 'list '(1 2) '(3 4) '(5))
@@ -26,7 +23,6 @@ fn div_v8_seq_concatenate_mapcat_multiple_types() {
 
 #[test]
 fn div_v8_seq_contains_set_equal_first_last() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'seq)
 (list (seq-contains '(1 2 3) 2)
@@ -45,7 +41,6 @@ fn div_v8_seq_contains_set_equal_first_last() {
 
 #[test]
 fn div_v8_seq_into_find_position_copy_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'seq)
 (list (seq-into '(1 2 3) 'vector)

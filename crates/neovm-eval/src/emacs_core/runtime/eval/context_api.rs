@@ -671,6 +671,43 @@ impl Context {
         )
     }
 
+    /// Install a reentrant (`Fn`) frontend layout-query handler.
+    #[doc(hidden)]
+    #[inline]
+    pub fn install_reentrant_window_layout_query_handler<F>(
+        &mut self,
+        query: F,
+    ) -> Result<(), LayoutQueryInstallError>
+    where
+        F: Fn(&mut Context, FrameId, WindowId, WindowLayoutQueryScope) -> WindowLayoutQueryOutcome
+            + 'static,
+    {
+        install_layout_query_adapter(
+            &mut self.window_layout_query_adapter,
+            WindowLayoutQueryAdapter::Reentrant {
+                callback: std::rc::Rc::new(query),
+                active_depth: 0,
+            },
+        )
+    }
+
+    /// Enter the layout-query adapter for one call (supporting bounded same-owner
+    /// reentrancy for `Reentrant` adapters and `Running` exclusivity for `Ready`).
+    #[doc(hidden)]
+    #[inline]
+    pub fn enter_window_layout_query(&mut self) -> LayoutQueryEntry {
+        let owner = self.context_instance_id();
+        enter_layout_query_adapter(&mut self.window_layout_query_adapter, owner)
+    }
+
+    /// Complete a call started by [`Self::enter_window_layout_query`].
+    #[doc(hidden)]
+    #[inline]
+    pub fn finish_window_layout_query(&mut self, exit: LayoutQueryExit) {
+        let owner = self.context_instance_id();
+        finish_layout_query_adapter(&mut self.window_layout_query_adapter, owner, exit)
+    }
+
     /// Enter the Running state and mint the take proof the caller must
     /// restore with [`Self::restore_window_layout_query`].
     ///
@@ -1917,8 +1954,8 @@ impl Context {
         if let Some(frame_id) = self.keyboard_input_frame(emacs_frame_id) {
             self.observe_keyboard_input_frame(frame_id);
         } else {
-            self.select_input_terminal_kboard(
-                crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID,
+            self.set_current_kboard(
+                self.terminal_kboard(crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID),
             );
         }
     }
@@ -1929,10 +1966,11 @@ impl Context {
     /// when it re-reads an event it left queued behind a switch-frame.
     pub(super) fn select_keyboard_input_kboard(&mut self, emacs_frame_id: u64) {
         if let Some(frame_id) = self.keyboard_input_frame(emacs_frame_id) {
+            let frame_id = self.resolve_redirected_input_frame(frame_id);
             self.select_input_frame_kboard(frame_id);
         } else {
-            self.select_input_terminal_kboard(
-                crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID,
+            self.set_current_kboard(
+                self.terminal_kboard(crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID),
             );
         }
     }
@@ -1964,6 +2002,7 @@ impl Context {
         target: crate::emacs_core::eval::keyboard::TtyInputTarget,
     ) {
         if let Some(frame_id) = self.tty_keyboard_input_frame(target) {
+            let frame_id = self.resolve_redirected_input_frame(frame_id);
             self.select_input_frame_kboard(frame_id);
         }
     }
@@ -1987,9 +2026,83 @@ impl Context {
         }
     }
 
+    /// The frame and keyboard typed input from SOURCE belongs to, resolved
+    /// as routing resolves them: the input frame after focus redirection, or
+    /// for a tty with no frame, only its terminal's keyboard.
+    pub(super) fn input_source_owner(
+        &self,
+        source: crate::emacs_core::eval::keyboard::KeyboardInputSource,
+    ) -> Option<(Option<neovm_value::display_vocab::FrameId>, super::Kboard)> {
+        use crate::emacs_core::eval::keyboard::{KeyboardInputSource, TtyInputTarget};
+
+        let frame = match source {
+            KeyboardInputSource::Tty(target) => self.tty_keyboard_input_frame(target),
+            KeyboardInputSource::Frame(emacs_frame_id) => self.keyboard_input_frame(emacs_frame_id),
+        };
+        match (frame, source) {
+            (Some(frame), _) => {
+                let frame = self.resolve_redirected_input_frame(frame);
+                Some((Some(frame), self.frame_kboard(frame)?))
+            }
+            (None, KeyboardInputSource::Tty(TtyInputTarget::Terminal(terminal))) => {
+                Some((None, self.terminal_kboard(terminal)))
+            }
+            (None, _) => None,
+        }
+    }
+
+    /// GNU `message3_frame` (`src/xdisp.c:12581-12687`): log MESSAGE and
+    /// show it in FRAME's echo area at once.  GNU selects FRAME for the
+    /// display only, without `select-frame`; the message stays global, so
+    /// the selected frame shows it too when it is next redisplayed.
+    pub(crate) fn message_on_frame(
+        &mut self,
+        frame: neovm_value::display_vocab::FrameId,
+        message: Value,
+    ) -> Result<(), Flow> {
+        use crate::emacs_core::eval::data::window_state::FrameFocusTracking;
+
+        let selected = self.frames.selected_frame().map(|frame| frame.id);
+        let message_symbol = Value::symbol("message");
+        if selected == Some(frame) || self.frames.get(frame).is_none() {
+            return self
+                .funcall_general(message_symbol, vec![message])
+                .map(drop);
+        }
+        self.frames
+            .select_frame_with_focus_tracking(frame, FrameFocusTracking::Preserve);
+        let result = self
+            .funcall_general(message_symbol, vec![message])
+            .and_then(|_| self.redisplay());
+        if let Some(selected) = selected {
+            self.frames
+                .select_frame_with_focus_tracking(selected, FrameFocusTracking::Preserve);
+        }
+        result
+    }
+
+    /// Follow GNU `FRAME_FOCUS_FRAME` (`redirect-frame-focus`,
+    /// `src/keyboard.c:4358-4363`) one hop when the target frame is live.
+    fn resolve_redirected_input_frame(
+        &self,
+        frame_id: neovm_value::display_vocab::FrameId,
+    ) -> neovm_value::display_vocab::FrameId {
+        if let Some(redirected) = self
+            .frames
+            .get(frame_id)
+            .and_then(|frame| frame.focus_frame.as_frame_id())
+            .map(neovm_value::display_vocab::FrameId)
+            && self.frames.get(redirected).is_some()
+        {
+            redirected
+        } else {
+            frame_id
+        }
+    }
+
     fn select_input_frame_kboard(&mut self, frame_id: neovm_value::display_vocab::FrameId) {
-        if let Some(terminal_id) = self.frames.get(frame_id).map(|frame| frame.terminal_id) {
-            self.select_input_terminal_kboard(terminal_id);
+        if let Some(kb) = self.frame_kboard(frame_id) {
+            self.set_current_kboard(kb);
         }
     }
 
@@ -2000,6 +2113,7 @@ impl Context {
     /// selected most recently.
     #[doc(hidden)]
     pub fn observe_keyboard_input_frame(&mut self, frame_id: neovm_value::display_vocab::FrameId) {
+        let frame_id = self.resolve_redirected_input_frame(frame_id);
         // A key event stores a bare id. The queue pins the object while the
         // event is unread. Once the object is gone, recording the id would
         // leave a (D) hold that the next `make_frame` would refuse.
@@ -2019,7 +2133,7 @@ impl Context {
             .get(frame_id)
             .zip(selected_frame.and_then(|selected_id| self.frames.get(selected_id)))
             .is_some_and(|(input_frame, selected_frame)| {
-                input_frame.terminal_id != selected_frame.terminal_id
+                input_frame.terminal_id() != selected_frame.terminal_id()
             });
         let switching = Some(frame_id) != selected_frame
             && (Some(frame_id) != last_event_frame || selected_terminal_differs);

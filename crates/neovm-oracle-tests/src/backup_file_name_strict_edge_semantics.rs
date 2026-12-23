@@ -7,12 +7,9 @@
 //! while doubling literal `!` characters.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_backup_file_name_default_and_directory_alist_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (require 'cl-lib)
 (let* ((root (make-temp-file "neomacs-oracle-backup-name-" t))

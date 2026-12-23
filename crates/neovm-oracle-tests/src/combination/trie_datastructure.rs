@@ -4,8 +4,6 @@
 //! prefix search, count words with prefix, delete, and autocomplete
 //! suggestions. Tests with various dictionaries.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_trie_insert_and_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Trie node: alist of (char . (is-end . children-alist))
     // Root is just a children alist.
     // Insert: walk chars, create nodes as needed, mark last as end.
@@ -128,8 +124,6 @@ fn oracle_prop_trie_insert_and_search() {
 
 #[test]
 fn oracle_prop_trie_count_with_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--trie-make (lambda () (list nil)))
 
@@ -220,8 +214,6 @@ fn oracle_prop_trie_count_with_prefix() {
 
 #[test]
 fn oracle_prop_trie_autocomplete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--trie-make (lambda () (list nil)))
 
@@ -313,8 +305,6 @@ fn oracle_prop_trie_autocomplete() {
 
 #[test]
 fn oracle_prop_trie_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--trie-make (lambda () (list nil)))
 
@@ -435,8 +425,6 @@ Returns t if word was found and deleted, nil otherwise."
 
 #[test]
 fn oracle_prop_trie_word_frequency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extended trie that stores word frequency instead of just boolean end marker.
     // Node: (count . children-alist) where count >= 1 means it's a word.
     let form = r#"(progn
@@ -545,8 +533,6 @@ fn oracle_prop_trie_word_frequency() {
 
 #[test]
 fn oracle_prop_trie_realistic_dictionary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--trie-make (lambda () (list nil)))
 

@@ -62,7 +62,8 @@ struct RawFloatObj {
 struct RawVecLikeHeader {
     header: RawGcHeader,
     type_tag: u8,
-    padding: [u8; 7],
+    flags: u8,
+    padding: [u8; 6],
 }
 
 #[repr(C)]
@@ -1234,6 +1235,7 @@ impl MappedHeapBuilder {
                             for (slot, object) in [
                                 (ByteCodeSlotObject::Code, &function.code_object),
                                 (ByteCodeSlotObject::Constants, &function.constants_object),
+                                (ByteCodeSlotObject::DocString, &function.doc_string_object),
                             ] {
                                 if let Some(object) = object {
                                     self.write_dump_value_word(
@@ -1378,6 +1380,26 @@ impl MappedHeapBuilder {
                 | DumpHeapObject::Free => {}
             }
         }
+        // Mark every mapped VectorObj referenced as a bytecode function's
+        // `constants_object` with `FLAG_BYTECODE_CONSTANTS` so post-load `aset`
+        // mutations into that mapped vector fire the live-constants invalidation
+        // path even for baked lazy stubs.
+        let flags_offset = std::mem::offset_of!(RawVecLikeHeader, flags);
+        for object in &heap.objects {
+            if let DumpHeapObject::ByteCode(function) = object
+                && let Some(DumpValue::Vector(vec_ref)) = function.constants_object
+                && let Some(span) = heap
+                    .mapped_veclikes
+                    .get(vec_ref.index as usize)
+                    .copied()
+                    .flatten()
+            {
+                let byte_pos = span.offset as usize + flags_offset;
+                if let Some(byte) = self.bytes.get_mut(byte_pos) {
+                    *byte |= VecLikeHeader::FLAG_BYTECODE_CONSTANTS;
+                }
+            }
+        }
         // The GNU trailing NUL after every mapped string-data span is
         // load-validated; catch any writer overrunning into a neighbor at
         // dump time, where the colliding object index is still known.
@@ -1459,7 +1481,8 @@ impl MappedHeapBuilder {
                 next: 0,
             },
             type_tag: u8::from(type_tag),
-            padding: [0; 7],
+            flags: 0,
+            padding: [0; 6],
         };
         self.write_bytes(offset, bytemuck::bytes_of(&raw));
     }

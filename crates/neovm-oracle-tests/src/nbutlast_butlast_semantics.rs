@@ -5,12 +5,9 @@
 //! destructively truncates only when N is smaller than the list length.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_butlast_negative_zero_and_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((lst (list 'a 'b 'c)))
   (list (butlast lst -2)
@@ -27,8 +24,6 @@ fn oracle_butlast_negative_zero_and_identity() {
 
 #[test]
 fn oracle_butlast_positive_copy_and_improper_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((lst (list 'a 'b 'c 'd))
        (copy (butlast lst 2)))
@@ -54,8 +49,6 @@ fn oracle_butlast_positive_copy_and_improper_errors() {
 
 #[test]
 fn oracle_nbutlast_negative_zero_and_large_n() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((a (list 'a 'b 'c))
        (ra (nbutlast a -1))
@@ -75,8 +68,6 @@ fn oracle_nbutlast_negative_zero_and_large_n() {
 
 #[test]
 fn oracle_nbutlast_destructive_identity_and_improper_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((lst (list 1 2 3 4 5))
        (first lst)

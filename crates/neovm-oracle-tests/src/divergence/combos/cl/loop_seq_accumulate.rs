@@ -1,12 +1,9 @@
 //! Divergence tests: cl-loop + seq + accumulation + hash table combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_cl_loop_multi_accumulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -30,8 +27,6 @@ fn divergence_cl_loop_multi_accumulation() {
 
 #[test]
 fn divergence_cl_loop_with_hash_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -57,8 +52,6 @@ fn divergence_cl_loop_with_hash_destructuring() {
 
 #[test]
 fn divergence_seq_into_different_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ([1 2 3 4 5] t (1 2 3 4 5) t \"\u{1}\u{2}\u{3}\u{4}\u{5}\" t 5 t (104 101 108 108 111) t)""#
     ]];
@@ -82,8 +75,6 @@ fn divergence_seq_into_different_types() {
 
 #[test]
 fn divergence_cl_loop_with_vectors_and_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -104,8 +95,6 @@ fn divergence_cl_loop_with_vectors_and_strings() {
 
 #[test]
 fn divergence_cl_loop_for_in_package() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -125,8 +114,6 @@ fn divergence_cl_loop_for_in_package() {
 
 #[test]
 fn divergence_seq_mapcat_concatenate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument characterp \"a\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -147,8 +134,6 @@ fn divergence_seq_mapcat_concatenate() {
 
 #[test]
 fn divergence_cl_loop_with_multiple_for_clauses() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -172,8 +157,6 @@ fn divergence_cl_loop_with_multiple_for_clauses() {
 
 #[test]
 fn divergence_seq_window_slide() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ([2 3 4] t [4 5] t [1 2 3] t [3 4 5] t [3 4 5] t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -195,8 +178,6 @@ fn divergence_seq_window_slide() {
 
 #[test]
 fn divergence_cl_loop_with_conditionals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -225,8 +206,6 @@ fn divergence_cl_loop_with_conditionals() {
 
 #[test]
 fn divergence_seq_intersection_difference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((4 5) t (1 2 3) t (6 7 8) t (1 2 3 4 5 6 7 8) t (40 50) t)""#
     ]];

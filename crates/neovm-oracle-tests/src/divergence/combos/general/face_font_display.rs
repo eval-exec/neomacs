@@ -1,12 +1,9 @@
 //! Divergence tests: face attributes, font specs, display tables, and rendering.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_face_attributes_complete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (nil nil nil nil nil nil nil t nil t [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] t)""#
     ]];
@@ -35,8 +32,6 @@ fn divergence_face_attributes_complete() {
 
 #[test]
 fn divergence_face_all_attributes_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ([face unspecified unspecified unspecified unspecified bold italic t unspecified \"red\" \"blue\" unspecified t t nil unspecified default unspecified unspecified unspecified] nil nil nil nil nil nil nil nil)""#
     ]];
@@ -69,8 +64,6 @@ fn divergence_face_all_attributes_custom() {
 
 #[test]
 fn divergence_face_documentation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] \"Test face for divergence tests\" t \"Basic default face.\" t)""#
     ]];
@@ -90,8 +83,6 @@ fn divergence_face_documentation() {
 
 #[test]
 fn divergence_face_inheritance_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -120,8 +111,6 @@ fn divergence_face_inheritance_chain() {
 
 #[test]
 fn divergence_display_table_setup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function display-table-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -145,8 +134,6 @@ fn divergence_display_table_setup() {
 
 #[test]
 fn divergence_face_list_and_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t t t t t [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] t)""#
     ]];
@@ -172,8 +159,6 @@ fn divergence_face_list_and_sort() {
 
 #[test]
 fn divergence_face_color_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -197,8 +182,6 @@ fn divergence_face_color_values() {
 
 #[test]
 fn divergence_font_spec_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function font-spec-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -220,8 +203,6 @@ fn divergence_font_spec_creation() {
 
 #[test]
 fn divergence_font_spec_style_symbol_casefolding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (bold extra-bold italic extra-expanded (error error \"invalid font property\"))""#
     ]];
@@ -240,8 +221,6 @@ fn divergence_font_spec_style_symbol_casefolding() {
 
 #[test]
 fn divergence_font_spec_spacing_gnu_codes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (0 90 100 110 0 90 100 110 1 109 ((0 0 \"-*-*-*-*-*-*-*-*-*-*-p-*-*-*\") (1 1 \"-*-*-*-*-*-*-*-*-*-*-d-*-*-*\") (89 89 \"-*-*-*-*-*-*-*-*-*-*-d-*-*-*\") (90 90 \"-*-*-*-*-*-*-*-*-*-*-d-*-*-*\") (91 91 \"-*-*-*-*-*-*-*-*-*-*-m-*-*-*\") (99 99 \"-*-*-*-*-*-*-*-*-*-*-m-*-*-*\") (100 100 \"-*-*-*-*-*-*-*-*-*-*-m-*-*-*\") (101 101 \"-*-*-*-*-*-*-*-*-*-*-c-*-*-*\") (109 109 \"-*-*-*-*-*-*-*-*-*-*-c-*-*-*\") (110 110 \"-*-*-*-*-*-*-*-*-*-*-c-*-*-*\")) ((error error) (error error) (error error) (error error) (error error)) (error error))""#
     ]];
@@ -276,8 +255,6 @@ fn divergence_font_spec_spacing_gnu_codes() {
 
 #[test]
 fn divergence_face_remapping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 1) 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -296,8 +273,6 @@ fn divergence_face_remapping() {
 
 #[test]
 fn divergence_glyphless_char_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (void-function make-glyphless-char-display-table)""#]];
     crate::common::assert_oracle_parity_expect(

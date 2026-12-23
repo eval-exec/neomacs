@@ -34,7 +34,7 @@ fn jump_table(test: HashTableTest, keys: &[(Value, usize)]) -> Value {
     let table = Value::hash_table(test);
     let _ = table.with_hash_table_mut(|ht| {
         for &(key, j) in keys {
-            ht.insert(key.to_hash_key(&ht.test), key, Value::fixnum(offset(j)));
+            ht.insert_value_unchecked(key, Value::fixnum(offset(j)));
         }
     });
     table
@@ -334,7 +334,7 @@ fn a_changed_table_is_answered_by_the_shim() {
         other => panic!("expected a native answer, got {other:?}"),
     };
     let put = |key: Value, target: Value| {
-        let _ = table.with_hash_table_mut(|ht| ht.insert(key.to_hash_key(&eq), key, target));
+        let _ = table.with_hash_table_mut(|ht| ht.insert_value_unchecked(key, target));
     };
     assert_eq!(
         (answer(a), answer(b), answer(c)),

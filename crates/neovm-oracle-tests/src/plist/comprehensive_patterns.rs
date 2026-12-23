@@ -3,8 +3,6 @@
 //! plist-member tail semantics, symbol-plist/setplist, get/put on symbols,
 //! nested plists, plist iteration patterns, plist merge/update patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_plist_get_various_key_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // plist-get uses eq by default for keyword/symbol keys,
     // but also test with integer keys, string keys (which won't match via eq),
     // and nested expressions as values.
@@ -55,8 +51,6 @@ fn oracle_prop_plist_get_various_key_types() {
 
 #[test]
 fn oracle_prop_plist_put_new_and_update() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that plist-put creates new entries and updates existing ones,
     // preserving order and handling edge cases.
     let form = r#"(let* ((pl nil)
@@ -108,8 +102,6 @@ fn oracle_prop_plist_put_new_and_update() {
 
 #[test]
 fn oracle_prop_plist_member_tail_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // plist-member returns the tail starting at the matching key.
     // Test all positions and edge cases.
     let form = r#"(let ((pl '(:w 10 :x 20 :y 30 :z 40)))
@@ -150,8 +142,6 @@ fn oracle_prop_plist_member_tail_comprehensive() {
 
 #[test]
 fn oracle_prop_symbol_plist_get_put_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full exercise of symbol property list operations: setplist, symbol-plist,
     // put, get, multiple symbols, property overwrite, clearing.
     let form = r#"(progn
@@ -220,8 +210,6 @@ fn oracle_prop_symbol_plist_get_put_comprehensive() {
 
 #[test]
 fn oracle_prop_plist_as_kv_store() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use plists as lightweight key-value stores with helper functions
     // for batch operations, filtering, and transformation.
     let form = r#"(let ((kv-set
@@ -299,8 +287,6 @@ fn oracle_prop_plist_as_kv_store() {
 
 #[test]
 fn oracle_prop_nested_plists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Plists containing plists as values, with deep access and update patterns.
     let form = r#"(let ((deep-get
                          (lambda (plist path)
@@ -356,8 +342,6 @@ fn oracle_prop_nested_plists() {
 
 #[test]
 fn oracle_prop_plist_iteration_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Various iteration patterns over plists: while/cddr, collecting,
     // reducing, and transforming.
     let form = r#"(let ((pl '(:name "Bob" :age 25 :city "NYC" :score 92 :rank 3)))
@@ -428,8 +412,6 @@ fn oracle_prop_plist_iteration_patterns() {
 
 #[test]
 fn oracle_prop_plist_merge_update_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Advanced merge patterns: merge-with (custom conflict resolution),
     // selective update, plist-remove simulation, plist-equal.
     let form = r#"(let ((plist-merge-with
@@ -524,8 +506,6 @@ fn oracle_prop_plist_merge_update_patterns() {
 
 #[test]
 fn oracle_prop_plist_get_with_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // plist-get with optional PREDICATE argument (Emacs 29+).
     // By default uses eq, but can use equal or string= for string keys.
     let form = r#"(list
@@ -564,8 +544,6 @@ fn oracle_prop_plist_get_with_comparison() {
 
 #[test]
 fn oracle_prop_plist_event_handler_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build an event dispatch system using plists for handler registration
     // and event data.
     let form = r#"(let ((make-dispatcher

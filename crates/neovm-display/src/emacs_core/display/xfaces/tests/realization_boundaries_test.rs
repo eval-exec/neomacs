@@ -345,7 +345,7 @@ fn creation_color_replay_defers_the_other_color_and_initial_error_restores_param
     );
     super::super::super::frame::builtin_modify_frame_parameters(
         &mut context,
-        vec![
+        &[
             Value::make_frame(frame.0),
             Value::list(vec![background_pair]),
         ],
@@ -374,7 +374,7 @@ fn creation_color_replay_defers_the_other_color_and_initial_error_restores_param
     );
     super::super::super::frame::builtin_modify_frame_parameters(
         &mut context,
-        vec![
+        &[
             Value::make_frame(frame.0),
             Value::list(vec![foreground_pair]),
         ],
@@ -512,7 +512,7 @@ fn face_frame_class_uses_live_terminal_output_kind() {
     assert!(context.frame_is_tty_face_target(initial));
     assert!(context.frame_is_tty_face_target(bare));
     pure::set_terminal_host(Box::new(Host));
-    pure::builtin_suspend_tty(&mut context, vec![Value::make_frame(bare.0)])
+    pure::builtin_suspend_tty(&mut context, &[Value::make_frame(bare.0)])
         .expect("suspend configured primary tty");
     assert!(context.frame_is_tty_face_target(bare));
 
@@ -548,7 +548,7 @@ fn same_value_face_set_marks_no_definitions_dirty() {
     let frame = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut context);
     super::builtin_internal_set_lisp_face_attribute(
         &mut context,
-        vec![
+        &[
             Value::symbol("incremental-same-face"),
             Value::keyword("foreground"),
             Value::string("red"),
@@ -558,7 +558,7 @@ fn same_value_face_set_marks_no_definitions_dirty() {
     prepare_runtime_faces_result(&mut context, frame).expect("first refresh publishes");
     super::builtin_internal_set_lisp_face_attribute(
         &mut context,
-        vec![
+        &[
             Value::symbol("incremental-same-face"),
             Value::keyword("foreground"),
             Value::string("red"),
@@ -596,7 +596,7 @@ fn changed_face_marks_only_its_name_and_refresh_matches_a_full_rebuild() {
     ] {
         super::builtin_internal_set_lisp_face_attribute(
             &mut context,
-            vec![
+            &[
                 Value::symbol(face),
                 Value::keyword("foreground"),
                 Value::string(color),
@@ -607,7 +607,7 @@ fn changed_face_marks_only_its_name_and_refresh_matches_a_full_rebuild() {
     prepare_runtime_faces_result(&mut context, frame).expect("first refresh publishes");
     super::builtin_internal_set_lisp_face_attribute(
         &mut context,
-        vec![
+        &[
             Value::symbol("incremental-face-b"),
             Value::keyword("foreground"),
             Value::string("green"),
@@ -665,7 +665,7 @@ fn unnamed_face_change_retires_every_reusable_definition() {
     let frame = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut context);
     super::builtin_internal_set_lisp_face_attribute(
         &mut context,
-        vec![
+        &[
             Value::symbol("incremental-unnamed-face"),
             Value::keyword("foreground"),
             Value::string("red"),

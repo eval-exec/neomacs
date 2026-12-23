@@ -15,13 +15,14 @@ use crate::emacs_core::intern::intern;
 use crate::emacs_core::tls::format_x509_certificate_pem;
 use crate::emacs_core::value::{Value, ValueKind, VecLikeType, list_to_vec};
 use crate::tagged::value::SymbolMode;
-use aes::Aes256;
 use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::NoPadding};
+use aes::{Aes128, Aes192, Aes256};
 use hmac::{KeyInit, Mac, SimpleHmac};
+use ring::aead;
 use sha1::Sha1;
 use sha2::{Digest, Sha224, Sha256, Sha384, Sha512};
 
-pub(crate) fn builtin_gnutls_available_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_gnutls_available_p(args: &[Value]) -> EvalResult {
     expect_args("gnutls-available-p", &args, 0)?;
     Ok(Value::list(
         crate::emacs_core::tls::gnutls_available_capabilities()
@@ -31,7 +32,7 @@ pub(crate) fn builtin_gnutls_available_p(args: Vec<Value>) -> EvalResult {
     ))
 }
 
-pub(crate) fn builtin_gnutls_ciphers(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_gnutls_ciphers(args: &[Value]) -> EvalResult {
     expect_args("gnutls-ciphers", &args, 0)?;
     Ok(Value::list(
         CIPHER_ALGORITHMS
@@ -41,7 +42,7 @@ pub(crate) fn builtin_gnutls_ciphers(args: Vec<Value>) -> EvalResult {
     ))
 }
 
-pub(crate) fn builtin_gnutls_digests(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_gnutls_digests(args: &[Value]) -> EvalResult {
     expect_args("gnutls-digests", &args, 0)?;
     Ok(Value::list(
         DIGEST_ALGORITHMS
@@ -51,7 +52,7 @@ pub(crate) fn builtin_gnutls_digests(args: Vec<Value>) -> EvalResult {
     ))
 }
 
-pub(crate) fn builtin_gnutls_macs(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_gnutls_macs(args: &[Value]) -> EvalResult {
     expect_args("gnutls-macs", &args, 0)?;
     Ok(Value::list(
         MAC_ALGORITHMS
@@ -61,7 +62,7 @@ pub(crate) fn builtin_gnutls_macs(args: Vec<Value>) -> EvalResult {
     ))
 }
 
-pub(crate) fn builtin_gnutls_errorp(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+pub(crate) fn builtin_gnutls_errorp(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("gnutls-errorp", &args, 1)?;
     if mode.unwrap(args[0]) == Value::T || args[0].is_symbol_named("gnutls-e-again", mode) {
         Ok(Value::NIL)
@@ -71,14 +72,14 @@ pub(crate) fn builtin_gnutls_errorp(args: Vec<Value>, mode: SymbolMode) -> EvalR
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_gnutls_error_string(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+pub(crate) fn builtin_gnutls_error_string(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("gnutls-error-string", &args, 1)?;
     gnutls_error_string_impl(None, args[0], mode)
 }
 
 pub(crate) fn builtin_gnutls_error_string_with_ctx(
     eval: &mut Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("gnutls-error-string", &args, 1)?;
     gnutls_error_string_impl(Some(eval), args[0], eval.symbol_mode())
@@ -95,14 +96,14 @@ fn gnutls_error_string_impl(eval: Option<&Context>, error: Value, mode: SymbolMo
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_gnutls_error_fatalp(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+pub(crate) fn builtin_gnutls_error_fatalp(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("gnutls-error-fatalp", &args, 1)?;
     gnutls_error_fatalp_impl(None, args[0], mode)
 }
 
 pub(crate) fn builtin_gnutls_error_fatalp_with_ctx(
     eval: &mut Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("gnutls-error-fatalp", &args, 1)?;
     gnutls_error_fatalp_impl(Some(eval), args[0], eval.symbol_mode())
@@ -189,7 +190,7 @@ fn gnutls_error_code_string(code: i64) -> &'static str {
 }
 
 pub(crate) fn builtin_gnutls_peer_status_warning_describe(
-    args: Vec<Value>,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("gnutls-peer-status-warning-describe", &args, 1)?;
@@ -238,7 +239,7 @@ fn gnutls_peer_status_warning_description(symbol: &str) -> Option<&'static str> 
     }
 }
 
-pub(crate) fn builtin_gnutls_format_certificate(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_gnutls_format_certificate(args: &[Value]) -> EvalResult {
     expect_args("gnutls-format-certificate", &args, 1)?;
     let cert = expect_lisp_string(&args[0])?;
     let formatted = format_x509_certificate_pem(cert.as_bytes()).map_err(|err| {
@@ -252,14 +253,14 @@ pub(crate) fn builtin_gnutls_format_certificate(args: Vec<Value>) -> EvalResult 
     Ok(Value::string(formatted))
 }
 
-pub(crate) fn builtin_gnutls_hash_digest(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+pub(crate) fn builtin_gnutls_hash_digest(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("gnutls-hash-digest", &args, 2)?;
     let algorithm = gnutls_digest_algorithm(&args[0], mode)?;
     let input = gnutls_crypto_input_bytes(&args[1], "digest input")?;
     Ok(unibyte_value(&algorithm.digest(&input)))
 }
 
-pub(crate) fn builtin_gnutls_hash_mac(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+pub(crate) fn builtin_gnutls_hash_mac(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("gnutls-hash-mac", &args, 3)?;
     let algorithm = gnutls_mac_algorithm(&args[0], mode)?;
     let key = gnutls_crypto_input_bytes(&args[1], "MAC key")?;
@@ -267,12 +268,12 @@ pub(crate) fn builtin_gnutls_hash_mac(args: Vec<Value>, mode: SymbolMode) -> Eva
     Ok(unibyte_value(&algorithm.hmac(&key, &input)?))
 }
 
-pub(crate) fn builtin_gnutls_symmetric_decrypt(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+pub(crate) fn builtin_gnutls_symmetric_decrypt(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args_range("gnutls-symmetric-decrypt", &args, 4, 5)?;
     gnutls_symmetric_cipher(args, GnutlsCipherOperation::Decrypt, mode)
 }
 
-pub(crate) fn builtin_gnutls_symmetric_encrypt(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+pub(crate) fn builtin_gnutls_symmetric_encrypt(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args_range("gnutls-symmetric-encrypt", &args, 4, 5)?;
     gnutls_symmetric_cipher(args, GnutlsCipherOperation::Encrypt, mode)
 }
@@ -314,22 +315,112 @@ const DIGEST_ALGORITHMS: &[GnutlsDigestAlgorithm] = &[
 
 const MAC_ALGORITHMS: &[GnutlsDigestAlgorithm] = DIGEST_ALGORITHMS;
 
-#[derive(Clone, Copy)]
+/// Strongly-typed CBC cipher backend (all AES-CBC variants via `aes`+`cbc`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AesCbcCipher {
+    Aes128,
+    Aes192,
+    Aes256,
+}
+
+/// Strongly-typed AEAD cipher backend (via `ring::aead`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RingAeadCipher {
+    Aes128Gcm,
+    Aes256Gcm,
+    ChaCha20Poly1305,
+}
+
+impl RingAeadCipher {
+    fn algorithm(self) -> &'static aead::Algorithm {
+        match self {
+            Self::Aes128Gcm => &aead::AES_128_GCM,
+            Self::Aes256Gcm => &aead::AES_256_GCM,
+            Self::ChaCha20Poly1305 => &aead::CHACHA20_POLY1305,
+        }
+    }
+}
+
+/// Single-source-of-truth cipher mode + implementation dispatch so invalid
+/// mode/algorithm combinations are unrepresentable at compile time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GnutlsCipherSpec {
+    Cbc(AesCbcCipher),
+    Aead {
+        cipher: RingAeadCipher,
+        tag_size: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
 struct GnutlsCipherAlgorithm {
     name: &'static str,
     id: i64,
+    spec: GnutlsCipherSpec,
     block_size: usize,
     key_size: usize,
     iv_size: usize,
 }
 
-const CIPHER_ALGORITHMS: &[GnutlsCipherAlgorithm] = &[GnutlsCipherAlgorithm {
-    name: "AES-256-CBC",
-    id: 5,
-    block_size: 16,
-    key_size: 32,
-    iv_size: 16,
-}];
+const CIPHER_ALGORITHMS: &[GnutlsCipherAlgorithm] = &[
+    GnutlsCipherAlgorithm {
+        name: "AES-128-CBC",
+        id: 4,
+        spec: GnutlsCipherSpec::Cbc(AesCbcCipher::Aes128),
+        block_size: 16,
+        key_size: 16,
+        iv_size: 16,
+    },
+    GnutlsCipherAlgorithm {
+        name: "AES-192-CBC",
+        id: 9,
+        spec: GnutlsCipherSpec::Cbc(AesCbcCipher::Aes192),
+        block_size: 16,
+        key_size: 24,
+        iv_size: 16,
+    },
+    GnutlsCipherAlgorithm {
+        name: "AES-256-CBC",
+        id: 5,
+        spec: GnutlsCipherSpec::Cbc(AesCbcCipher::Aes256),
+        block_size: 16,
+        key_size: 32,
+        iv_size: 16,
+    },
+    GnutlsCipherAlgorithm {
+        name: "AES-128-GCM",
+        id: 10,
+        spec: GnutlsCipherSpec::Aead {
+            cipher: RingAeadCipher::Aes128Gcm,
+            tag_size: 16,
+        },
+        block_size: 16,
+        key_size: 16,
+        iv_size: 12,
+    },
+    GnutlsCipherAlgorithm {
+        name: "AES-256-GCM",
+        id: 11,
+        spec: GnutlsCipherSpec::Aead {
+            cipher: RingAeadCipher::Aes256Gcm,
+            tag_size: 16,
+        },
+        block_size: 16,
+        key_size: 32,
+        iv_size: 12,
+    },
+    GnutlsCipherAlgorithm {
+        name: "CHACHA20-POLY1305",
+        id: 23,
+        spec: GnutlsCipherSpec::Aead {
+            cipher: RingAeadCipher::ChaCha20Poly1305,
+            tag_size: 16,
+        },
+        block_size: 64,
+        key_size: 32,
+        iv_size: 12,
+    },
+];
 
 impl GnutlsDigestAlgorithm {
     fn digest_plist(self) -> Value {
@@ -384,6 +475,17 @@ impl GnutlsDigestAlgorithm {
 }
 
 impl GnutlsCipherAlgorithm {
+    fn tag_size(self) -> usize {
+        match self.spec {
+            GnutlsCipherSpec::Cbc(_) => 0,
+            GnutlsCipherSpec::Aead { tag_size, .. } => tag_size,
+        }
+    }
+
+    fn is_aead(self) -> bool {
+        matches!(self.spec, GnutlsCipherSpec::Aead { .. })
+    }
+
     fn cipher_plist(self) -> Value {
         Value::list(vec![
             Value::symbol(self.name),
@@ -392,9 +494,9 @@ impl GnutlsCipherAlgorithm {
             Value::keyword(":type"),
             Value::symbol("gnutls-symmetric-cipher"),
             Value::keyword(":cipher-aead-capable"),
-            Value::NIL,
+            Value::bool_val(self.is_aead()),
             Value::keyword(":cipher-tagsize"),
-            Value::fixnum(0),
+            Value::fixnum(self.tag_size() as i64),
             Value::keyword(":cipher-blocksize"),
             Value::fixnum(self.block_size as i64),
             Value::keyword(":cipher-keysize"),
@@ -410,18 +512,26 @@ enum GnutlsCipherOperation {
     Decrypt,
 }
 
+/// Wipe the key Lisp string in-place after cipher execution, matching GNU
+/// `src/gnutls.c:2592-2593, 2626-2627` (`if (STRINGP (XCAR (key))) Fclear_string (XCAR (key))`).
+fn clear_gnutls_key_string(key_arg: Value) {
+    if key_arg.is_string() {
+        let _ = key_arg.clear_string_contents();
+    } else if key_arg.is_cons() {
+        let car = key_arg.cons_car();
+        if car.is_string() {
+            let _ = car.clear_string_contents();
+        }
+    }
+}
+
 fn gnutls_symmetric_cipher(
-    args: Vec<Value>,
+    args: &[Value],
     operation: GnutlsCipherOperation,
     mode: SymbolMode,
 ) -> Result<Value, crate::emacs_core::error::Flow> {
     let algorithm = gnutls_cipher_algorithm(&args[0], mode)?;
-    if args.len() == 5 && !args[4].is_nil() {
-        return Err(signal(
-            "error",
-            vec![Value::string("GnuTLS cipher does not support AEAD data")],
-        ));
-    }
+    let aead_auth_arg = args.get(4).filter(|v| !v.is_nil());
 
     let key = gnutls_crypto_input_bytes(&args[1], "cipher key")?;
     if key.len() != algorithm.key_size {
@@ -436,42 +546,88 @@ fn gnutls_symmetric_cipher(
 
     let iv = gnutls_cipher_iv_bytes(&args[2], algorithm.iv_size, mode)?;
     let input = gnutls_crypto_input_bytes(&args[3], "cipher input")?;
-    if input.len() % algorithm.block_size != 0 {
-        return Err(signal(
-            "error",
-            vec![Value::string(format!(
-                "GnuTLS cipher input length must be a multiple of {} bytes",
-                algorithm.block_size
-            ))],
-        ));
-    }
 
-    let output = match operation {
-        GnutlsCipherOperation::Encrypt => encrypt_aes_256_cbc(&key, &iv, &input)?,
-        GnutlsCipherOperation::Decrypt => decrypt_aes_256_cbc(&key, &iv, &input)?,
+    let result = match algorithm.spec {
+        GnutlsCipherSpec::Cbc(cbc_cipher) => {
+            // GNU `src/gnutls.c:2584-2643` ignores `aead_auth` for non-AEAD ciphers.
+            if input.len() % algorithm.block_size != 0 {
+                return Err(signal(
+                    "error",
+                    vec![Value::string(format!(
+                        "GnuTLS cipher input length must be a multiple of {} bytes",
+                        algorithm.block_size
+                    ))],
+                ));
+            }
+            let out = match (cbc_cipher, operation) {
+                (AesCbcCipher::Aes128, GnutlsCipherOperation::Encrypt) => {
+                    encrypt_aes_cbc::<Aes128>(&key, &iv, &input)
+                }
+                (AesCbcCipher::Aes128, GnutlsCipherOperation::Decrypt) => {
+                    decrypt_aes_cbc::<Aes128>(&key, &iv, &input)
+                }
+                (AesCbcCipher::Aes192, GnutlsCipherOperation::Encrypt) => {
+                    encrypt_aes_cbc::<Aes192>(&key, &iv, &input)
+                }
+                (AesCbcCipher::Aes192, GnutlsCipherOperation::Decrypt) => {
+                    decrypt_aes_cbc::<Aes192>(&key, &iv, &input)
+                }
+                (AesCbcCipher::Aes256, GnutlsCipherOperation::Encrypt) => {
+                    encrypt_aes_cbc::<Aes256>(&key, &iv, &input)
+                }
+                (AesCbcCipher::Aes256, GnutlsCipherOperation::Decrypt) => {
+                    decrypt_aes_cbc::<Aes256>(&key, &iv, &input)
+                }
+            };
+            clear_gnutls_key_string(args[1]);
+            out?
+        }
+        GnutlsCipherSpec::Aead { cipher, .. } => {
+            let aad_bytes = match aead_auth_arg {
+                Some(auth) => gnutls_crypto_input_bytes(auth, "AEAD cipher auth")?,
+                None => Vec::new(),
+            };
+            let out = run_ring_aead(
+                algorithm.name,
+                cipher.algorithm(),
+                &key,
+                &iv,
+                &aad_bytes,
+                &input,
+                operation,
+            );
+            clear_gnutls_key_string(args[1]);
+            out?
+        }
     };
     Ok(Value::list(vec![
-        unibyte_value(&output),
+        unibyte_value(&result),
         unibyte_value(&iv),
     ]))
 }
 
-fn encrypt_aes_256_cbc(
+fn encrypt_aes_cbc<C>(
     key: &[u8],
     iv: &[u8],
     input: &[u8],
-) -> Result<Vec<u8>, crate::emacs_core::error::Flow> {
-    Ok(cbc::Encryptor::<Aes256>::new_from_slices(key, iv)
+) -> Result<Vec<u8>, crate::emacs_core::error::Flow>
+where
+    C: aes::cipher::BlockCipherEncrypt + aes::cipher::KeyInit,
+{
+    Ok(cbc::Encryptor::<C>::new_from_slices(key, iv)
         .map_err(|_| gnutls_cipher_extraction_error("cipher parameters"))?
         .encrypt_padded_vec::<NoPadding>(input))
 }
 
-fn decrypt_aes_256_cbc(
+fn decrypt_aes_cbc<C>(
     key: &[u8],
     iv: &[u8],
     input: &[u8],
-) -> Result<Vec<u8>, crate::emacs_core::error::Flow> {
-    cbc::Decryptor::<Aes256>::new_from_slices(key, iv)
+) -> Result<Vec<u8>, crate::emacs_core::error::Flow>
+where
+    C: aes::cipher::BlockCipherDecrypt + aes::cipher::KeyInit,
+{
+    cbc::Decryptor::<C>::new_from_slices(key, iv)
         .map_err(|_| gnutls_cipher_extraction_error("cipher parameters"))?
         .decrypt_padded_vec::<NoPadding>(input)
         .map_err(|_| {
@@ -480,6 +636,58 @@ fn decrypt_aes_256_cbc(
                 vec![Value::string("GnuTLS cipher decryption failed")],
             )
         })
+}
+
+fn run_ring_aead(
+    name: &'static str,
+    algorithm: &'static aead::Algorithm,
+    key: &[u8],
+    iv: &[u8],
+    aad: &[u8],
+    input: &[u8],
+    operation: GnutlsCipherOperation,
+) -> Result<Vec<u8>, crate::emacs_core::error::Flow> {
+    let unbound = aead::UnboundKey::new(algorithm, key).map_err(|_| {
+        signal(
+            "error",
+            vec![Value::string(format!(
+                "GnuTLS AEAD cipher {name} initialization failed"
+            ))],
+        )
+    })?;
+    let less_safe = aead::LessSafeKey::new(unbound);
+    let nonce = aead::Nonce::try_assume_unique_for_key(iv)
+        .map_err(|_| gnutls_cipher_extraction_error("cipher IV"))?;
+    let aad = aead::Aad::from(aad);
+    let mut in_out = input.to_vec();
+    match operation {
+        GnutlsCipherOperation::Encrypt => {
+            less_safe
+                .seal_in_place_append_tag(nonce, aad, &mut in_out)
+                .map_err(|_| {
+                    signal(
+                        "error",
+                        vec![Value::string(format!(
+                            "GnuTLS AEAD cipher {name} encryption failed"
+                        ))],
+                    )
+                })?;
+            Ok(in_out)
+        }
+        GnutlsCipherOperation::Decrypt => {
+            let plaintext = less_safe
+                .open_in_place(nonce, aad, &mut in_out)
+                .map_err(|_| {
+                    signal(
+                        "error",
+                        vec![Value::string(format!(
+                            "GnuTLS AEAD cipher {name} decryption failed"
+                        ))],
+                    )
+                })?;
+            Ok(plaintext.to_vec())
+        }
+    }
 }
 
 fn digest_with<D>(input: &[u8]) -> Vec<u8>

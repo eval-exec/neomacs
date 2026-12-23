@@ -28,14 +28,12 @@ fn test_ob() -> neovm_value::symbol::Obarray {
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::data::minibuffer_entry::MinibufferManagerExt;
 use crate::emacs_core::fontset::{
-    DEFAULT_FONTSET_NAME, FontSpecEntry, declared_entries_for_fontset,
+    DEFAULT_FONTSET_NAME, FontSpecEntry, matching_entries_for_fontset,
 };
 use crate::emacs_core::format_eval_result;
 use crate::test_utils::load_minimal_gnu_help_runtime;
 use neovm_value::intern::{intern, resolve_sym};
-use neovm_value::value::{
-    HashKey, HashTableTest, Value, ValueKind, VecLikeType, equal_value, list_to_vec,
-};
+use neovm_value::value::{HashTableTest, Value, ValueKind, VecLikeType, equal_value, list_to_vec};
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -489,7 +487,7 @@ fn preloaded_face_doc_ref_normalization_preserves_the_gnu_offset() {
     let prop = Value::symbol("face-documentation");
     crate::emacs_core::builtins::builtin_put(
         &mut eval,
-        vec![
+        &[
             face,
             prop,
             Value::cons(
@@ -501,7 +499,7 @@ fn preloaded_face_doc_ref_normalization_preserves_the_gnu_offset() {
     .expect("put absolute doc ref");
 
     restore_gnu_stale_preloaded_face_doc_refs(&mut eval);
-    let restored = crate::emacs_core::builtins::builtin_get(&mut eval, vec![face, prop])
+    let restored = crate::emacs_core::builtins::builtin_get(&mut eval, &[face, prop])
         .expect("get restored doc ref");
     assert_eq!(
         restored
@@ -518,7 +516,7 @@ fn preloaded_face_doc_ref_normalization_preserves_the_gnu_offset() {
     );
 
     restore_gnu_stale_preloaded_face_doc_refs(&mut eval);
-    let restored_again = crate::emacs_core::builtins::builtin_get(&mut eval, vec![face, prop])
+    let restored_again = crate::emacs_core::builtins::builtin_get(&mut eval, &[face, prop])
         .expect("get restored doc ref again");
     assert_eq!(
         restored_again
@@ -543,7 +541,7 @@ fn preloaded_face_doc_ref_relative_gnu_ref_is_untouched() {
     let prop = Value::symbol("face-documentation");
     crate::emacs_core::builtins::builtin_put(
         &mut eval,
-        vec![
+        &[
             face,
             prop,
             Value::cons(Value::string("simple.elc"), Value::fixnum(323099)),
@@ -552,7 +550,7 @@ fn preloaded_face_doc_ref_relative_gnu_ref_is_untouched() {
     .expect("put dumped doc ref");
 
     restore_gnu_stale_preloaded_face_doc_refs(&mut eval);
-    let restored = crate::emacs_core::builtins::builtin_get(&mut eval, vec![face, prop])
+    let restored = crate::emacs_core::builtins::builtin_get(&mut eval, &[face, prop])
         .expect("get restored doc ref");
     assert_eq!(
         restored
@@ -740,7 +738,7 @@ fn dump_emacs_portable_writes_reloadable_snapshot() {
     let dump_path = dir.path().join("portable-test.pdump");
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect("dump-emacs-portable should succeed");
     drop(eval);
@@ -765,14 +763,14 @@ fn dump_emacs_portable_overwrites_existing_target() {
     eval.set_variable("dump-portable-test-var", Value::fixnum(1));
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect("first dump-emacs-portable should succeed");
 
     eval.set_variable("dump-portable-test-var", Value::fixnum(2));
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect("second dump-emacs-portable should overwrite");
     drop(eval);
@@ -802,7 +800,7 @@ fn dump_emacs_portable_expands_relative_target_against_default_directory() {
 
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string("relative-portable-test.pdump")],
+        &[Value::string("relative-portable-test.pdump")],
     )
     .expect("relative dump-emacs-portable should succeed");
 
@@ -831,7 +829,7 @@ fn dump_emacs_portable_requires_batch_mode() {
 
     let err = crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string("/tmp/portable-batch-mode-test.pdump")],
+        &[Value::string("/tmp/portable-batch-mode-test.pdump")],
     )
     .expect_err("interactive dump-emacs-portable should fail");
 
@@ -864,7 +862,7 @@ fn dump_emacs_portable_rejects_other_live_lisp_threads() {
 
     let err = crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string("/tmp/portable-thread-test.pdump")],
+        &[Value::string("/tmp/portable-thread-test.pdump")],
     )
     .expect_err("dump-emacs-portable should reject other live threads");
 
@@ -897,7 +895,7 @@ fn dump_emacs_portable_signals_error_for_live_finalizer() {
 
     let err = crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect_err("dump-emacs-portable must refuse a live finalizer with an error, not a panic");
 
@@ -944,7 +942,7 @@ fn dump_emacs_portable_succeeds_after_finalizer_is_collected() {
 
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect("dump-emacs-portable should succeed once the finalizer is collected");
     drop(eval);
@@ -972,7 +970,7 @@ fn dump_emacs_portable_runs_pending_finalizers_before_dumping() {
 
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect("dump-emacs-portable should collect pending finalizers and succeed");
 
@@ -3804,9 +3802,13 @@ fn bootstrap_minibuffer_complete_and_exit_accepts_exact_must_match_input() {
         crate::emacs_core::minibuffer::default_minibuffer_prompt_properties(),
     );
     eval.edit.buffers.set_current(minibuf_id);
+    let pooled_minibuffer = eval.edit.buffers.install_minibuffer_for_test(
+        neovm_edit::buffer::MinibufferDepth::new(eval.minibuffers().depth() + 1),
+        minibuf_id,
+    );
     eval.minibuffers_mut()
         .read_from_minibuffer(
-            minibuf_id,
+            pooled_minibuffer,
             "Insert buffer: ",
             Some("insert-buffer-source"),
             None,
@@ -5351,9 +5353,8 @@ fn bootstrap_builtin_read_key_sequence_follows_unread_help_map_prefix() {
         Value::list(vec![Value::fixnum(8), Value::fixnum('i' as i64)]),
     );
 
-    let result =
-        crate::emacs_core::keyboard::builtin_read_key_sequence(&mut eval, vec![Value::NIL])
-            .expect("read C-h i key sequence");
+    let result = crate::emacs_core::keyboard::builtin_read_key_sequence(&mut eval, &[Value::NIL])
+        .expect("read C-h i key sequence");
 
     assert_eq!(result, Value::string("\u{8}i"));
     assert_eq!(
@@ -7490,7 +7491,7 @@ fn bootstrap_runtime_setup_default_fontset_preserves_gnu_han_order() {
     eval.eval_str("(setup-default-fontset)")
         .expect("setup-default-fontset should evaluate");
 
-    let entries = declared_entries_for_fontset(DEFAULT_FONTSET_NAME, '好');
+    let entries = matching_entries_for_fontset(DEFAULT_FONTSET_NAME, '好');
     let registries: Vec<Option<String>> = entries
         .iter()
         .take(23)
@@ -7563,7 +7564,7 @@ fn bootstrap_runtime_setup_default_fontset_splits_han_and_kana_on_the_line() {
     );
 
     let first_registry = |ch| {
-        declared_entries_for_fontset(DEFAULT_FONTSET_NAME, ch)
+        matching_entries_for_fontset(DEFAULT_FONTSET_NAME, ch)
             .into_iter()
             .find_map(|entry| match entry {
                 FontSpecEntry::Font(spec) => spec.registry.map(|sym| resolve_sym(sym).to_string()),
@@ -9385,37 +9386,39 @@ fn load_file_honors_file_local_lexical_binding_cookie_shapes() {
     let scratch = neomacs_test_env::TestScratchDir::new("load_file_cookie_shapes")
         .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let dir = scratch.path().join("neovm-load-cookie-shapes");
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock before epoch")
+        .as_nanos();
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-cookie-shapes-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
-    for name in [
-        "no-semicolon",
-        "non-t-truthy",
-        "after-mode-no-semi",
-        "standard-semi",
-    ] {
-        let (file, header, lexical) = match name {
-            "no-semicolon" => (
-                dir.join("no-semicolon.el"),
-                ";;; a.el --- test -*- lexical-binding: t no-byte-compile: t -*-\n",
-                true,
-            ),
-            "non-t-truthy" => (
-                dir.join("non-t-truthy.el"),
-                ";;; b.el --- test -*- lexical-binding: 1; -*-\n",
-                true,
-            ),
-            "after-mode-no-semi" => (
-                dir.join("after-mode-no-semi.el"),
-                ";;; c.el --- test -*- no-byte-compile: t lexical-binding: t -*-\n",
-                false,
-            ),
-            "standard-semi" => (
-                dir.join("standard-semi.el"),
-                ";;; d.el --- test -*- lexical-binding: t; no-byte-compile: t -*-\n",
-                true,
-            ),
-            _ => unreachable!(),
-        };
+    let cases = [
+        (
+            "no-semicolon",
+            ";;; a.el --- test -*- lexical-binding: t no-byte-compile: t -*-\n",
+            true,
+        ),
+        (
+            "non-t-truthy",
+            ";;; b.el --- test -*- lexical-binding: 1; -*-\n",
+            true,
+        ),
+        (
+            "after-mode-no-semi",
+            ";;; c.el --- test -*- no-byte-compile: t lexical-binding: t -*-\n",
+            false,
+        ),
+        (
+            "standard-semi",
+            ";;; d.el --- test -*- lexical-binding: t; no-byte-compile: t -*-\n",
+            true,
+        ),
+    ];
+    for (name, header, lexical) in cases {
+        let file = dir.join("cookie.el");
         fs::write(
             &file,
             format!(
@@ -9446,7 +9449,6 @@ fn load_file_honors_file_local_lexical_binding_cookie_shapes() {
             );
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -9678,7 +9680,7 @@ fn builtin_load_accepts_raw_unibyte_absolute_filename_values() {
         let value = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
             path_bytes.clone(),
         ));
-        let flow = crate::emacs_core::builtins::builtin_load(&mut eval, vec![value])
+        let flow = crate::emacs_core::builtins::builtin_load(&mut eval, &[value])
             .expect_err("a filesystem that rejects raw-byte names cannot open this file");
         assert_load_cannot_open(flow, &path_bytes);
         return;
@@ -9690,7 +9692,7 @@ fn builtin_load_accepts_raw_unibyte_absolute_filename_values() {
     let value = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
         path_bytes,
     ));
-    let loaded = crate::emacs_core::builtins::builtin_load(&mut eval, vec![value])
+    let loaded = crate::emacs_core::builtins::builtin_load(&mut eval, &[value])
         .expect("load should accept raw unibyte absolute filename values");
     assert_eq!(loaded, Value::T);
     assert_eq!(
@@ -9734,9 +9736,8 @@ fn builtin_load_resolves_raw_unibyte_load_path_entries() {
             "load-path",
             Value::list(vec![Value::heap_string(raw_path_entry(dir_bytes.clone()))]),
         );
-        let flow =
-            crate::emacs_core::builtins::builtin_load(&mut eval, vec![Value::string("probe")])
-                .expect_err("a filesystem that rejects raw-byte names cannot open this entry");
+        let flow = crate::emacs_core::builtins::builtin_load(&mut eval, &[Value::string("probe")])
+            .expect_err("a filesystem that rejects raw-byte names cannot open this entry");
         assert_load_cannot_open(flow, b"probe");
         return;
     }
@@ -9752,7 +9753,7 @@ fn builtin_load_resolves_raw_unibyte_load_path_entries() {
         Value::list(vec![Value::heap_string(raw_path_entry(dir_bytes))]),
     );
 
-    let loaded = crate::emacs_core::builtins::builtin_load(&mut eval, vec![Value::string("probe")])
+    let loaded = crate::emacs_core::builtins::builtin_load(&mut eval, &[Value::string("probe")])
         .expect("load should resolve raw unibyte load-path entries");
     assert_eq!(loaded, Value::T);
     assert_eq!(
@@ -9800,7 +9801,7 @@ fn builtin_load_substitutes_environment_variables_before_search() {
         let mut eval = crate::test_utils::new_context();
         let flow = crate::emacs_core::builtins::builtin_load(
             &mut eval,
-            vec![Value::string(format!("${env_name}/probe"))],
+            &[Value::string(format!("${env_name}/probe"))],
         )
         .expect_err("a filesystem that rejects raw-byte names cannot open this file");
         assert_load_cannot_open(flow, &expected);
@@ -9815,7 +9816,7 @@ fn builtin_load_substitutes_environment_variables_before_search() {
     let mut eval = crate::test_utils::new_context();
     let loaded = crate::emacs_core::builtins::builtin_load(
         &mut eval,
-        vec![Value::string(format!("${env_name}/probe"))],
+        &[Value::string(format!("${env_name}/probe"))],
     )
     .expect("load should substitute environment variables before search");
     assert_eq!(loaded, Value::T);
@@ -9943,7 +9944,7 @@ fn builtin_load_honors_bare_live_representation_suffix() {
 
     let loaded = crate::emacs_core::builtins::builtin_load(
         &mut eval,
-        vec![Value::string("representation-probe")],
+        &[Value::string("representation-probe")],
     )
     .expect("GNU load searches representation suffixes after required suffixes");
 
@@ -9979,7 +9980,7 @@ fn builtin_load_rejects_non_string_live_suffix_entries() {
 
     let result = crate::emacs_core::builtins::builtin_load(
         &mut eval,
-        vec![Value::string("invalid-suffix-probe")],
+        &[Value::string("invalid-suffix-probe")],
     );
 
     assert!(if matches!(
@@ -10019,7 +10020,7 @@ fn builtin_load_does_not_try_bare_name_when_representation_suffixes_are_nil() {
 
     let loaded = crate::emacs_core::builtins::builtin_load(
         &mut eval,
-        vec![Value::string("bare-representation-probe"), Value::T],
+        &[Value::string("bare-representation-probe"), Value::T],
     )
     .expect("noerror load should return nil when no permitted suffix exists");
 
@@ -10055,7 +10056,7 @@ fn builtin_load_finds_representation_of_already_suffixed_name() {
 
     let loaded = crate::emacs_core::builtins::builtin_load(
         &mut eval,
-        vec![
+        &[
             Value::string("represented-name.el"),
             Value::NIL,
             Value::NIL,
@@ -10084,7 +10085,7 @@ fn builtin_load_must_suffix_accepts_exact_name_with_directory() {
     let mut eval = crate::test_utils::new_context();
     let loaded = crate::emacs_core::builtins::builtin_load(
         &mut eval,
-        vec![
+        &[
             Value::heap_string(runtime_path_entry(source.to_string_lossy().as_ref())),
             Value::NIL,
             Value::NIL,
@@ -10114,7 +10115,7 @@ fn builtin_load_nosuffix_does_not_read_live_suffix_variables() {
     eval.set_variable("load-file-rep-suffixes", Value::symbol("not-a-list"));
     let loaded = crate::emacs_core::builtins::builtin_load(
         &mut eval,
-        vec![
+        &[
             Value::heap_string(runtime_path_entry(source.to_string_lossy().as_ref())),
             Value::NIL,
             Value::NIL,
@@ -10550,7 +10551,7 @@ fn builtin_load_uses_hist_file_name_when_purify_flag_is_set() {
     );
     eval.set_variable("purify-flag", Value::T);
 
-    let loaded = crate::emacs_core::builtins::builtin_load(&mut eval, vec![Value::string("probe")])
+    let loaded = crate::emacs_core::builtins::builtin_load(&mut eval, &[Value::string("probe")])
         .expect("load under purify-flag");
     assert_eq!(loaded, Value::T);
 
@@ -10620,7 +10621,7 @@ fn builtin_load_records_preloaded_files_only_while_purifying() {
     let mut purifying = crate::test_utils::new_context();
     purifying.set_variable("load-path", load_path);
     purifying.set_variable("purify-flag", Value::T);
-    crate::emacs_core::builtins::builtin_load(&mut purifying, vec![Value::string("probe")])
+    crate::emacs_core::builtins::builtin_load(&mut purifying, &[Value::string("probe")])
         .expect("load under purify-flag");
     let recorded = purifying
         .obarray()
@@ -10637,7 +10638,7 @@ fn builtin_load_records_preloaded_files_only_while_purifying() {
     let mut plain = crate::test_utils::new_context();
     plain.set_variable("load-path", load_path);
     plain.set_variable("purify-flag", Value::NIL);
-    crate::emacs_core::builtins::builtin_load(&mut plain, vec![Value::string("probe")])
+    crate::emacs_core::builtins::builtin_load(&mut plain, &[Value::string("probe")])
         .expect("load without purify-flag");
     assert_eq!(
         plain
@@ -10701,7 +10702,7 @@ fn require_records_the_requested_feature_name_not_the_found_path() {
     eval.set_variable("purify-flag", Value::T);
     crate::emacs_core::builtins::misc_eval::builtin_require(
         &mut eval,
-        vec![Value::symbol("neovm-require-probe")],
+        &[Value::symbol("neovm-require-probe")],
     )
     .expect("require under purify-flag");
 
@@ -10937,8 +10938,12 @@ fn ensure_startup_compat_variables_backfills_xfaces_bootstrap_state() {
         .as_hash_table()
         .expect("face--new-frame-defaults must be a hash table");
     assert_eq!(ht.test, HashTableTest::Eq);
-    let has_seeded_faces = ht.data.contains_key(&HashKey::Symbol(intern("default")))
-        && ht.data.contains_key(&HashKey::Symbol(intern("mode-line")));
+    let has_seeded_faces = ht
+        .get_value(Value::from_sym_id(intern("default")))
+        .is_some()
+        && ht
+            .get_value(Value::from_sym_id(intern("mode-line")))
+            .is_some();
     assert!(
         has_seeded_faces,
         "face--new-frame-defaults should be preseeded with GNU face entries"
@@ -11411,7 +11416,7 @@ fn load_file_semantics_accept_raw_unibyte_filename_values() {
         let value = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
             path_bytes.clone(),
         ));
-        let flow = crate::emacs_core::builtins::builtin_load(&mut eval, load_file_args(value))
+        let flow = crate::emacs_core::builtins::builtin_load(&mut eval, &load_file_args(value))
             .expect_err("a filesystem that rejects raw-byte names cannot open this file");
         assert_load_cannot_open(flow, &path_bytes);
         return;
@@ -11423,7 +11428,7 @@ fn load_file_semantics_accept_raw_unibyte_filename_values() {
     let value = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
         path_bytes,
     ));
-    let loaded = crate::emacs_core::builtins::builtin_load(&mut eval, load_file_args(value))
+    let loaded = crate::emacs_core::builtins::builtin_load(&mut eval, &load_file_args(value))
         .expect("load-file semantics should accept raw unibyte filename values");
     assert_eq!(loaded, Value::T);
     assert_eq!(
@@ -15756,7 +15761,7 @@ fn generated_loaddefs_replays_metadata_forms_on_bootstrap_runtime_surface() {
         "autoload form should be installed"
     );
 
-    let prefixes = crate::emacs_core::builtins::builtin_gethash(vec![
+    let prefixes = crate::emacs_core::builtins::builtin_gethash(&[
         Value::string("vm-generated-"),
         eval.obarray()
             .symbol_value_copied("definition-prefixes")
@@ -15769,7 +15774,7 @@ fn generated_loaddefs_replays_metadata_forms_on_bootstrap_runtime_surface() {
 
     let custom_autoload = crate::emacs_core::builtins::builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-generated-option"),
             Value::symbol("custom-autoload"),
         ],
@@ -15779,7 +15784,7 @@ fn generated_loaddefs_replays_metadata_forms_on_bootstrap_runtime_surface() {
 
     let custom_loads = crate::emacs_core::builtins::builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-generated-option"),
             Value::symbol("custom-loads"),
         ],
@@ -15791,7 +15796,7 @@ fn generated_loaddefs_replays_metadata_forms_on_bootstrap_runtime_surface() {
 
     let safe_local = crate::emacs_core::builtins::builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-generated-option"),
             Value::symbol("safe-local-variable"),
         ],
@@ -15801,7 +15806,7 @@ fn generated_loaddefs_replays_metadata_forms_on_bootstrap_runtime_surface() {
 
     let interactive_only = crate::emacs_core::builtins::builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-generated-fn"),
             Value::symbol("interactive-only"),
         ],
@@ -15817,7 +15822,7 @@ fn generated_loaddefs_replays_metadata_forms_on_bootstrap_runtime_surface() {
 
     let obsolete_info = crate::emacs_core::builtins::builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-generated-old"),
             Value::symbol("byte-obsolete-info"),
         ],
@@ -15836,7 +15841,7 @@ fn generated_loaddefs_replays_metadata_forms_on_bootstrap_runtime_surface() {
 
     let old_doc = crate::emacs_core::builtins::builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-generated-old"),
             Value::symbol("function-documentation"),
         ],
@@ -17102,7 +17107,7 @@ fn dump_emacs_portable_under_umask_077_writes_owner_only() {
     let previous = unsafe { libc::umask(0o077) };
     let dumped = crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     );
     unsafe { libc::umask(previous) };
     dumped.expect("dump-emacs-portable should succeed");
@@ -17133,7 +17138,7 @@ fn dump_emacs_portable_under_umask_022_writes_world_readable() {
     let previous = unsafe { libc::umask(0o022) };
     let dumped = crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     );
     unsafe { libc::umask(previous) };
     dumped.expect("dump-emacs-portable should succeed");
@@ -17171,7 +17176,7 @@ fn dump_emacs_portable_keeps_an_existing_targets_mode() {
 
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect("dump-emacs-portable should succeed");
 
@@ -17203,7 +17208,7 @@ fn dump_emacs_portable_writes_through_a_symlink() {
 
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(link.to_string_lossy().into_owned())],
+        &[Value::string(link.to_string_lossy().into_owned())],
     )
     .expect("dump-emacs-portable should follow the symlink");
 
@@ -17235,7 +17240,7 @@ fn dump_emacs_portable_creates_through_a_dangling_symlink() {
 
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(link.to_string_lossy().into_owned())],
+        &[Value::string(link.to_string_lossy().into_owned())],
     )
     .expect("dump-emacs-portable should create the link target");
 
@@ -17280,7 +17285,7 @@ fn dump_emacs_portable_refuses_a_read_only_target_like_gnu() {
 
     let err = crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect_err("a 0444 target must fail GNU's O_RDWR open");
 
@@ -17328,7 +17333,7 @@ fn dump_emacs_portable_drops_setuid_like_gnu() {
 
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect("dump-emacs-portable should succeed");
 
@@ -17371,7 +17376,7 @@ fn dump_emacs_portable_write_failure_worker() {
 
     let err = crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect_err("a write past RLIMIT_FSIZE must fail the dump");
 
@@ -17580,7 +17585,7 @@ fn dump_emacs_portable_enospc_worker() {
 
     let err = crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect_err("a full tmpfs must fail the dump write");
 

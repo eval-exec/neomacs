@@ -1,10 +1,8 @@
 //! GNU compare-strings fetches multibyte characters and uses buffer-local
 //! character upcase rules. Refresh every expectation from GNU, never by hand.
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_compare_case_table_with_case_table_and_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (let ((table (copy-case-table (standard-case-table))))
@@ -24,7 +22,6 @@ fn oracle_compare_case_table_with_case_table_and_restore() {
 
 #[test]
 fn oracle_compare_case_table_turkish_dotless_and_dotted_i() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (let ((table (copy-case-table (standard-case-table))))
@@ -47,7 +44,6 @@ fn oracle_compare_case_table_turkish_dotless_and_dotted_i() {
 
 #[test]
 fn oracle_compare_case_table_unibyte_buffer_standard_and_custom_mapping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (answers)
   (dolist (multibyte '(t nil))
@@ -73,7 +69,6 @@ fn oracle_compare_case_table_unibyte_buffer_standard_and_custom_mapping() {
 
 #[test]
 fn oracle_compare_case_table_mixed_unibyte_multibyte_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((u (unibyte-string ?a #xe9 ?q))
       (raw (string-make-multibyte (unibyte-string ?A #xe9 ?Q)))
@@ -99,7 +94,6 @@ fn oracle_compare_case_table_mixed_unibyte_multibyte_strings() {
 
 #[test]
 fn oracle_compare_case_table_far_start_end_ranges_and_position_sign() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (let ((table (copy-case-table (standard-case-table)))
@@ -127,7 +121,6 @@ fn oracle_compare_case_table_far_start_end_ranges_and_position_sign() {
 
 #[test]
 fn oracle_compare_case_table_string_wrappers_share_current_buffer_rules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (answers)
   (dolist (multibyte '(t nil))
@@ -159,7 +152,6 @@ fn oracle_compare_case_table_string_wrappers_share_current_buffer_rules() {
 
 #[test]
 fn oracle_compare_case_table_assoc_string_shares_current_buffer_rules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (answers)
   (dolist (multibyte '(t nil))
@@ -188,7 +180,6 @@ fn oracle_compare_case_table_assoc_string_shares_current_buffer_rules() {
 
 #[test]
 fn oracle_compare_case_table_completion_callers_turkish_and_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (answers)
   (dolist (multibyte '(t nil))
@@ -221,7 +212,6 @@ fn oracle_compare_case_table_completion_callers_turkish_and_unibyte() {
 
 #[test]
 fn oracle_compare_case_table_completion_predicate_changes_active_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (answers)
   (dolist (operation '(try-completion all-completions test-completion))
@@ -248,7 +238,6 @@ fn oracle_compare_case_table_completion_predicate_changes_active_table() {
 
 #[test]
 fn oracle_compare_case_table_file_name_completion_and_ignored_suffix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((dir (make-temp-file
             (expand-file-name "gp-case-table-" (getenv "NEOVM_ORACLE_TEST_TMPDIR")) t)))
@@ -293,7 +282,6 @@ fn oracle_compare_case_table_file_name_completion_and_ignored_suffix() {
 
 #[test]
 fn oracle_compare_case_table_file_name_completion_encoded_width_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((dir (make-temp-file
             (expand-file-name "gp-case-width-" (getenv "NEOVM_ORACLE_TEST_TMPDIR")) t)))

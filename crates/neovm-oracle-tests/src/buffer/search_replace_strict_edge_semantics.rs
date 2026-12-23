@@ -4,12 +4,10 @@
 //!
 //! GNU src/search.c, src/editfns.c: buffer text manipulation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_err_kind, assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_buffer_substring_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hell\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -24,7 +22,6 @@ fn oracle_buffer_substring_basic() {
 
 #[test]
 fn oracle_buffer_substring_no_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"test\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -39,7 +36,6 @@ fn oracle_buffer_substring_no_properties() {
 
 #[test]
 fn oracle_search_forward_finds_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -55,7 +51,6 @@ fn oracle_search_forward_finds_text() {
 
 #[test]
 fn oracle_search_backward_finds_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -71,7 +66,6 @@ fn oracle_search_backward_finds_text() {
 
 #[test]
 fn oracle_re_search_forward_regex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -87,7 +81,6 @@ fn oracle_re_search_forward_regex() {
 
 #[test]
 fn oracle_re_search_backward_regex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -103,7 +96,6 @@ fn oracle_re_search_backward_regex() {
 
 #[test]
 fn oracle_point_after_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 9""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -120,7 +112,6 @@ fn oracle_point_after_search() {
 
 #[test]
 fn oracle_replace_match_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hello earth\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn

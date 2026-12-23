@@ -3,8 +3,6 @@
 //! operations, monadic pipelines with error propagation, list monad
 //! (flatmap/cartesian), and State monad pattern using closures.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_monad_maybe_bind_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement Maybe monad with return/bind, then build multi-step
     // pipelines that short-circuit on nil.
     let form = r#"(progn
@@ -94,8 +90,6 @@ fn oracle_prop_monad_maybe_bind_chain() {
 
 #[test]
 fn oracle_prop_monad_result_bind_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Result monad where values are tagged cons cells: (ok . val) or (err . msg).
     // Bind propagates errors without calling the function.
     let form = r#"(progn
@@ -176,8 +170,6 @@ fn oracle_prop_monad_result_bind_chain() {
 
 #[test]
 fn oracle_prop_monad_validation_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Validate a "user record" through multiple checks, accumulating
     // all errors instead of short-circuiting on the first one.
     let form = r#"(progn
@@ -243,8 +235,6 @@ fn oracle_prop_monad_validation_pipeline() {
 
 #[test]
 fn oracle_prop_monad_list_flatmap_cartesian() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // List monad where return wraps in a singleton list and bind is flatmap.
     // Use it to compute cartesian products, Pythagorean triples, etc.
     let form = r#"(progn
@@ -319,8 +309,6 @@ fn oracle_prop_monad_list_flatmap_cartesian() {
 
 #[test]
 fn oracle_prop_monad_state_closures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // State monad: a stateful computation is a function (state -> (value . new-state)).
     // Implement return, bind, get, put, modify, and run.
     let form = r#"(progn
@@ -459,8 +447,6 @@ fn oracle_prop_monad_state_closures() {
 
 #[test]
 fn oracle_prop_monad_writer_logging() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Writer monad where each computation produces (value . log-entries).
     // Bind concatenates logs. Useful for tracing computations.
     let form = r#"(progn
@@ -544,8 +530,6 @@ fn oracle_prop_monad_writer_logging() {
 
 #[test]
 fn oracle_prop_monad_combined_maybe_writer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // MaybeWriter: (ok value . log) or (nothing . log).
     // Short-circuits on nothing but still preserves the log up to that point.
     let form = r#"(progn
@@ -624,8 +608,6 @@ fn oracle_prop_monad_combined_maybe_writer() {
 
 #[test]
 fn oracle_prop_monad_reader_environment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Reader monad: computation is (env -> value). Bind threads the same
     // environment. ask returns the environment itself. local modifies it
     // for a sub-computation.

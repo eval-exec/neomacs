@@ -380,11 +380,7 @@ fn minor_eager_box_promotion_precedes_sweep_window_stores() {
     );
     let child = heap.alloc_string(LispString::from_utf8("sweep-born"));
     crate::tagged::mutate::with_hash_table_mut(owner, |table| {
-        table.insert(
-            TaggedValue::T.to_hash_key(&HashTableTest::Eq),
-            TaggedValue::T,
-            child,
-        );
+        table.insert_value_unchecked(TaggedValue::T, child);
     });
     assert_eq!(heap.current_mutator_gc().remset, [owner]);
     heap.finish_incremental_sweep_now_for_test();
@@ -450,17 +446,11 @@ fn minor_weak_table_drops_young_keys_and_retains_old_keys() {
         HashTableTest::Eq,
         4,
         Some(HashTableWeakness::Key),
-        1.5,
-        0.8,
     ));
     roots.keep(table);
     let key = heap.alloc_cons(TaggedValue::T, TaggedValue::NIL);
     crate::tagged::mutate::with_hash_table_mut(table, |table| {
-        table.insert(
-            key.to_hash_key(&HashTableTest::Eq),
-            key,
-            TaggedValue::fixnum(7),
-        );
+        table.insert_value_unchecked(key, TaggedValue::fixnum(7));
     });
     minor(&mut heap, &[table]);
     let count = |table: TaggedValue| table.as_hash_table().unwrap().data.len();
@@ -469,11 +459,7 @@ fn minor_weak_table_drops_young_keys_and_retains_old_keys() {
     roots.keep(old_key);
     minor(&mut heap, &[old_key]);
     crate::tagged::mutate::with_hash_table_mut(table, |table| {
-        table.insert(
-            old_key.to_hash_key(&HashTableTest::Eq),
-            old_key,
-            TaggedValue::T,
-        );
+        table.insert_value_unchecked(old_key, TaggedValue::T);
     });
     assert_eq!(heap.current_mutator_gc().remset, [table]);
     minor(&mut heap, &[]);
@@ -556,21 +542,15 @@ fn minor_uninterned_symbol_weak_key_survives_without_old_owner_retrace() {
         HashTableTest::Eq,
         4,
         Some(HashTableWeakness::Key),
-        1.5,
-        0.8,
     ));
     roots.keep(table);
     let payload = heap.alloc_cons(TaggedValue::fixnum(101), TaggedValue::NIL);
     crate::tagged::mutate::with_hash_table_mut(table, |table| {
-        table.insert(symbol.to_hash_key(&HashTableTest::Eq), symbol, payload);
+        table.insert_value_unchecked(symbol, payload);
     });
     let dead_key = heap.alloc_cons(TaggedValue::fixnum(103), TaggedValue::NIL);
     crate::tagged::mutate::with_hash_table_mut(table, |table| {
-        table.insert(
-            dead_key.to_hash_key(&HashTableTest::Eq),
-            dead_key,
-            TaggedValue::fixnum(107),
-        );
+        table.insert_value_unchecked(dead_key, TaggedValue::fixnum(107));
     });
 
     minor(&mut heap, &[owner, table]);
@@ -644,16 +624,10 @@ fn minor_then_major_old_owner_keeps_new_uninterned_weak_symbol_key() {
                 HashTableTest::Eq,
                 4,
                 Some(HashTableWeakness::Key),
-                1.5,
-                0.8,
             ));
             roots.keep(table);
             crate::tagged::mutate::with_hash_table_mut(table, |table| {
-                table.insert(
-                    symbol.to_hash_key(&HashTableTest::Eq),
-                    symbol,
-                    TaggedValue::fixnum(43),
-                );
+                table.insert_value_unchecked(symbol, TaggedValue::fixnum(43));
             });
             minor(&mut heap, &[owner, table]);
             assert_eq!(table.as_hash_table().unwrap().data.len(), 1);
@@ -668,18 +642,16 @@ fn minor_then_major_old_owner_keeps_new_uninterned_weak_symbol_key() {
 
 #[test]
 fn minor_lazy_hydration_keys_survive_from_old_and_permanent_owners() {
-    use crate::value::{HashKey, HashTableTest, LispHashTable};
+    use crate::value::{HashTableTest, LispHashTable};
 
     for permanent in [false, true] {
         let mut heap = heap_with_generations(true);
         set_tagged_heap(&mut heap);
         let roots = ScratchRoots::new();
+        let parked_key = heap.alloc_cons(TaggedValue::fixnum(7), TaggedValue::NIL);
+        let parked_address = parked_key.xcons_ptr() as usize;
         let mut table = LispHashTable::new(HashTableTest::Equal);
-        table.set_pending_dump_entries(vec![(
-            HashKey::EqualCons(Box::new(HashKey::Int(7)), Box::new(HashKey::Nil)),
-            TaggedValue::fixnum(11),
-            None,
-        )]);
+        table.set_pending_dump_entries(vec![(parked_key, TaggedValue::fixnum(11))]);
         let owner = heap.alloc_hash_table(table);
         roots.keep(owner);
         if permanent {
@@ -695,21 +667,17 @@ fn minor_lazy_hydration_keys_survive_from_old_and_permanent_owners() {
         let owner_ptr = owner.as_veclike_ptr().unwrap() as *const HashTableObj;
         assert!(unsafe { (*owner_ptr).table.needs_hydration() });
 
-        // This real access reconstructs the structural key as a fresh heap
-        // cons. Keep only its address for comparison, and end the table borrow
-        // before collecting. The key has no scratch or explicit root.
+        // Hydration indexes the existing live key Value without allocating a
+        // fresh cons cell.
         let key_address = {
             let hydrated = owner.as_hash_table().unwrap();
             assert!(!hydrated.needs_hydration());
             let key = *hydrated.key_snapshots().next().unwrap();
             assert!(key.is_cons());
             assert_eq!(key.cons_car(), TaggedValue::fixnum(7));
-            assert!(!heap.value_is_old_for_test(key));
+            assert_eq!(key.xcons_ptr() as usize, parked_address);
             key.xcons_ptr() as usize
         };
-        assert_eq!(heap.current_mutator_gc().remset, [owner]);
-        // A minor must find this edge through R, including for a permanent.
-        heap.mapped_remembered.clear();
         minor(&mut heap, &[owner]);
         let key = *owner
             .as_hash_table()
@@ -741,11 +709,7 @@ fn generational_partition_verifier_checks_old_box_children() {
     // Deliberately bypass the store barrier to check that the verifier sees
     // the collector's old Box list, rather than only permanent/arena owners.
     unsafe {
-        (*ptr).table.insert(
-            TaggedValue::T.to_hash_key(&HashTableTest::Eq),
-            TaggedValue::T,
-            child,
-        );
+        (*ptr).table.insert_value_unchecked(TaggedValue::T, child);
     }
     heap.begin_minor_collection_for_test().unwrap();
     heap.seed_root(owner);

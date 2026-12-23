@@ -458,16 +458,16 @@ fn cancellation_deferral_follows_request_and_reason_classification() {
         ),
         (
             OwnedNativeData::FrameHostRequest(FrameHostRequest::Focus {
-                frame: 7,
-                no_activate: false,
+                target: crate::host_effect::contracts::FrameFocusTarget::TopLevel { frame: 7 },
+                activation: crate::host_effect::contracts::FrameFocusActivation::Activate,
             }),
             CancelReason::TargetQuit,
             false,
         ),
         (
             OwnedNativeData::FrameHostRequest(FrameHostRequest::Focus {
-                frame: 7,
-                no_activate: false,
+                target: crate::host_effect::contracts::FrameFocusTarget::TopLevel { frame: 7 },
+                activation: crate::host_effect::contracts::FrameFocusActivation::Activate,
             }),
             CancelReason::TargetSignal,
             false,

@@ -4,12 +4,9 @@
 //! complex editing, narrowing, and undo interactions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_ov_before_after_string_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -92,8 +89,6 @@ fn combo_eieio_ov_before_after_string_basic() {
 
 #[test]
 fn combo_eieio_ov_before_after_with_face_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -173,8 +168,6 @@ fn combo_eieio_ov_before_after_with_face_props() {
 
 #[test]
 fn combo_eieio_ov_before_after_narrow_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -247,8 +240,6 @@ fn combo_eieio_ov_before_after_narrow_interaction() {
 
 #[test]
 fn combo_eieio_ov_before_after_evaporate_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function overlay-live-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -320,8 +311,6 @@ fn combo_eieio_ov_before_after_evaporate_undo() {
 
 #[test]
 fn combo_eieio_ov_before_after_multiple_overlays_stacked() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

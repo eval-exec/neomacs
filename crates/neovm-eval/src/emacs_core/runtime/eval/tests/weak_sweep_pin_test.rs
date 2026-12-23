@@ -41,14 +41,12 @@ fn weak_table(context: &mut Context, weakness: HashTableWeakness) -> Value {
         HashTableTest::Eq,
         8,
         Some(weakness),
-        1.5,
-        0.8,
     ))
 }
 
 fn insert(table: Value, key: Value, value: Value) {
     neovm_value::tagged::mutate::with_hash_table_mut(table, |table| {
-        table.insert(key.to_hash_key(&HashTableTest::Eq), key, value);
+        table.insert_value_unchecked(key, value);
     })
     .expect("insert into a weak table");
 }

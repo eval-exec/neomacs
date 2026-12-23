@@ -3,8 +3,6 @@
 //! Covers printable characters, control characters, meta combinations,
 //! the NO-ANGLES parameter, and a complex keymap legend builder.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_skd_printable_characters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   (single-key-description ?a)
@@ -51,8 +47,6 @@ fn oracle_prop_skd_printable_characters() {
 
 #[test]
 fn oracle_prop_skd_control_characters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   (single-key-description ?\C-a)
@@ -88,8 +82,6 @@ fn oracle_prop_skd_control_characters() {
 
 #[test]
 fn oracle_prop_skd_meta_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   (single-key-description ?\M-a)
@@ -122,8 +114,6 @@ fn oracle_prop_skd_meta_combinations() {
 
 #[test]
 fn oracle_prop_skd_no_angles_parameter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When NO-ANGLES is non-nil, function key symbols should appear
     // without angle brackets.
     let form = r#"
@@ -163,8 +153,6 @@ fn oracle_prop_skd_no_angles_parameter() {
 
 #[test]
 fn oracle_prop_skd_super_hyper_modifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Super modifier
@@ -199,8 +187,6 @@ fn oracle_prop_skd_super_hyper_modifiers() {
 
 #[test]
 fn oracle_prop_skd_keymap_legend_builder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a keymap, enumerate its bindings, and produce a formatted
     // legend string using single-key-description for each key.
     let form = r#"
@@ -293,8 +279,6 @@ fn oracle_prop_skd_keymap_legend_builder() {
 
 #[test]
 fn oracle_prop_skd_batch_categorize_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Categorize a set of keys into control, meta, plain, and compound,
     // then produce a summary using single-key-description.
     let form = r#"

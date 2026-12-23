@@ -1,10 +1,8 @@
 /// Batch 466: stress tests - many buffers, many overlays, large structures.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx466_many_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 20""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let (bufs)
@@ -17,7 +15,6 @@ fn div_cx466_many_buffers() {
 
 #[test]
 fn div_cx466_many_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (100 100 100 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -34,7 +31,6 @@ fn div_cx466_many_overlays() {
 
 #[test]
 fn div_cx466_many_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 50""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -48,7 +44,6 @@ fn div_cx466_many_markers() {
 
 #[test]
 fn div_cx466_large_hash_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 100""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ht (make-hash-table :test 'equal :size 500)))
@@ -60,7 +55,6 @@ fn div_cx466_large_hash_table() {
 
 #[test]
 fn div_cx466_large_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1998""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((v (make-vector 1000 0)))
@@ -72,7 +66,6 @@ fn div_cx466_large_vector() {
 
 #[test]
 fn div_cx466_deeply_nested_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 3""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((l '(1 2 3 4 5 6 7 8 9 10)))
@@ -84,7 +77,6 @@ fn div_cx466_deeply_nested_lists() {
 
 #[test]
 fn div_cx466_large_string_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (10000 10000 120)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s (make-string 10000 ?x)))
@@ -95,7 +87,6 @@ fn div_cx466_large_string_ops() {
 
 #[test]
 fn div_cx466_many_processes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 5""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((procs ()))
@@ -111,7 +102,6 @@ fn div_cx466_many_processes() {
 
 #[test]
 fn div_cx466_long_regex_backtracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-match "a*b*c*" "aaaaabbbbbccccc")
@@ -123,7 +113,6 @@ fn div_cx466_long_regex_backtracking() {
 
 #[test]
 fn div_cx466_many_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -136,7 +125,6 @@ fn div_cx466_many_text_properties() {
 
 #[test]
 fn div_cx466_many_font_lock_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'font-lock)
@@ -151,7 +139,6 @@ fn div_cx466_many_font_lock_faces() {
 
 #[test]
 fn div_cx466_deep_recursion_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK excessive-lisp-nesting""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -165,7 +152,6 @@ fn div_cx466_deep_recursion_limit() {
 
 #[test]
 fn div_cx466_large_process_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((buf (get-buffer-create " *cx466-large*")))
@@ -186,7 +172,6 @@ fn div_cx466_large_process_output() {
 
 #[test]
 fn div_cx466_many_windows_created() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 3""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((w (selected-window)))
@@ -199,7 +184,6 @@ fn div_cx466_many_windows_created() {
 
 #[test]
 fn div_cx466_list_all_tags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil (\"alpha\" \"beta\") t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((oa (obarray-make 7))

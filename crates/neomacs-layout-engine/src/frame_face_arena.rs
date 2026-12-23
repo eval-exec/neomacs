@@ -94,6 +94,7 @@ fn same_face_realization(left: &Face, right: &Face) -> bool {
         font_fontset,
         font_slant,
         font_width,
+        preferred_charset,
     } = left;
     let left_slant = font_slant
         .and_then(neovm_core::face::FontSlant::from_gnu_numeric)
@@ -139,6 +140,7 @@ fn same_face_realization(left: &Face, right: &Face) -> bool {
         && font_family == &right.font_family
         && font_foundry == &right.font_foundry
         && font_fontset == &right.font_fontset
+        && preferred_charset == &right.preferred_charset
         && left_slant == right_slant
         && left_width == right_width
         && font_size == &right.font_size
@@ -175,6 +177,9 @@ fn face_identity_hash(identity: &Face) -> u64 {
     hasher.write(identity.font_family.as_bytes());
     if let Some(fontset) = &identity.font_fontset {
         hasher.write(fontset.as_bytes());
+    }
+    if let Some(charset) = &identity.preferred_charset {
+        hasher.write(charset.as_bytes());
     }
     hasher.write_u16(identity.font_weight);
     hasher.write_u32(identity.font_size.to_bits());
@@ -214,6 +219,9 @@ fn resolved_face_route_hash(face: &crate::neovm_bridge::ResolvedFace) -> u64 {
     hasher.write_u8(face.underline_style);
     if let Some(name) = &face.lisp_name {
         hasher.write(name.as_bytes());
+    }
+    if let Some(charset) = face.preferred_charset {
+        std::hash::Hash::hash(&charset, &mut hasher);
     }
     hasher.finish()
 }
@@ -449,6 +457,20 @@ pub(crate) struct PreparedFaceSnapshot {
     faces: Arc<FrameFaceMap>,
 }
 
+/// Publication status of a [`RealizedFrameFace`] handle within its owning
+/// [`FrameFaceAttempt`]'s append-only face map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FacePublicationState {
+    /// Needs validation/merge through `publish_ref`.
+    Pending,
+    /// Metric-free face already present in the append-only attempt table;
+    /// publishing it is permanently a no-op regardless of later metric merges.
+    SubsumedInvariant,
+    /// Published (or subsumed) at this attempt's `metric_revision`; valid as
+    /// long as no compatible metric replacement has bumped `metric_revision`.
+    PublishedAtRevision(u64),
+}
+
 /// An immutable realization owned by exactly one speculative attempt.
 /// Only the arena can construct this value. Raw IDs are extracted after
 /// checking the destination attempt, never paired with replacement styling.
@@ -456,6 +478,7 @@ pub(crate) struct PreparedFaceSnapshot {
 pub(crate) struct RealizedFrameFace {
     face: Face,
     attempt: Weak<RefCell<FrameFaceAttemptState>>,
+    publication: FacePublicationState,
 }
 
 impl RealizedFrameFace {
@@ -490,6 +513,7 @@ impl ResolvedFrameFace {
         if let Some(metrics) = metrics {
             face.face.font_ascent = metrics.ascent as i32;
             face.face.font_descent = metrics.descent.max(0.0).ceil() as i32;
+            face.publication = FacePublicationState::Pending;
         }
         face
     }
@@ -513,6 +537,10 @@ struct FrameFaceAttemptState {
     generation: FrameFaceGeneration,
     next_face_id: u32,
     faces: FrameFaceMap,
+    /// Monotonic counter bumped whenever a compatible merge mutates an already
+    /// published face's metrics/font-file fields, invalidating cached
+    /// `FacePublicationState::PublishedAtRevision` shortcuts.
+    metric_revision: u64,
     /// Read-only view of the arena's persistent identity map.
     realized: Arc<RealizedIdentityMap>,
     /// Identities first realized in this attempt; folded into the arena at
@@ -544,10 +572,27 @@ struct FrameFaceOwner;
 struct FrameFaceSnapshot;
 
 impl FrameFaceAttemptState {
-    fn validate_face(&self, face: &Face) -> Result<(), FrameFaceConflict> {
+    fn validate_face_with_publication(
+        &self,
+        face: &Face,
+    ) -> Result<FacePublicationState, FrameFaceConflict> {
         let face_id = face.id;
-        if self.faces.get(&face_id) == Some(face) {
-            return Ok(());
+        if let Some(existing) = self.faces.get(&face_id) {
+            if existing_subsumes_face(existing, face) {
+                return Ok(if face_carries_enrichment(face) {
+                    FacePublicationState::PublishedAtRevision(self.metric_revision)
+                } else {
+                    FacePublicationState::SubsumedInvariant
+                });
+            }
+            if compatible_realization(existing, face) {
+                return Ok(FacePublicationState::Pending);
+            }
+            return Err(FrameFaceConflict {
+                face_id,
+                existing: Box::new(existing.clone()),
+                replacement: Box::new(face.clone()),
+            });
         }
         // Dynamic IDs are content-bound even before first publication.
         // Use the content index on the hot path. Only a mismatched/imported ID
@@ -573,16 +618,11 @@ impl FrameFaceAttemptState {
                 });
             }
         }
-        if let Some(existing) = self.faces.get(&face_id) {
-            if !compatible_realization(existing, face) {
-                return Err(FrameFaceConflict {
-                    face_id,
-                    existing: Box::new(existing.clone()),
-                    replacement: Box::new(face.clone()),
-                });
-            }
-        }
-        Ok(())
+        Ok(FacePublicationState::Pending)
+    }
+
+    fn validate_face(&self, face: &Face) -> Result<(), FrameFaceConflict> {
+        self.validate_face_with_publication(face).map(|_| ())
     }
 
     fn reserve_dynamic_face(&mut self) -> FaceId {
@@ -728,6 +768,10 @@ impl FrameFaceArena {
         self.generation
     }
 
+    pub(crate) fn committed_face(&self, face_id: FaceId) -> Option<&Face> {
+        self.faces.get(&face_id)
+    }
+
     /// GNU `face_change_count` the committed table was realized under. The
     /// layout engine replaces the arena when this differs from the evaluator's
     /// current count, which is exactly GNU's `face_change` retirement
@@ -765,6 +809,7 @@ impl FrameFaceArena {
             generation: self.generation,
             next_face_id: self.next_face_id.max(BasicFaceId::SENTINEL),
             faces: HashMap::default(),
+            metric_revision: 0,
             realized: Arc::clone(&self.realized),
             fresh_realized: HashMap::default(),
             resolved_memo: Arc::clone(&self.resolved_memo),
@@ -828,16 +873,18 @@ impl FrameFaceAttempt {
     ) -> Result<(), FrameFaceConflict> {
         let face = crate::display_row::face_state::resolved_display_row_face(id, &resolved, None)
             .render_face();
-        {
+        let publication = {
             let mut state = self.state.borrow_mut();
-            state.validate_face(&face)?;
+            let publication = state.validate_face_with_publication(&face)?;
             state.record_gui_distant_face(&resolved);
-        }
+            publication
+        };
         *output = Some(ResolvedFrameFace {
             resolved,
             realized: RealizedFrameFace {
                 face,
                 attempt: Rc::downgrade(&self.state),
+                publication,
             },
         });
         Ok(())
@@ -846,10 +893,11 @@ impl FrameFaceAttempt {
     /// Validate a row's realization without publishing speculative metrics.
     /// Dropping this handle leaves the published face table unchanged.
     pub(crate) fn prepare_face(&self, face: Face) -> Result<RealizedFrameFace, FrameFaceConflict> {
-        self.state.borrow().validate_face(&face)?;
+        let publication = self.state.borrow().validate_face_with_publication(&face)?;
         Ok(RealizedFrameFace {
             face,
             attempt: Rc::downgrade(&self.state),
+            publication,
         })
     }
 
@@ -863,10 +911,11 @@ impl FrameFaceAttempt {
         face: Face,
         output: &mut Vec<RealizedFrameFace>,
     ) -> Result<(), FrameFaceConflict> {
-        self.state.borrow().validate_face(&face)?;
+        let publication = self.state.borrow().validate_face_with_publication(&face)?;
         output.push(RealizedFrameFace {
             face,
             attempt: Rc::downgrade(&self.state),
+            publication,
         });
         Ok(())
     }
@@ -875,8 +924,18 @@ impl FrameFaceAttempt {
         &mut self,
         face: &RealizedFrameFace,
     ) -> Result<FaceId, FrameFacePublicationError> {
-        self.use_face(face)
+        let face_id = self
+            .use_face(face)
             .map_err(|_| FrameFacePublicationError::ForeignAttempt)?;
+        match face.publication {
+            FacePublicationState::SubsumedInvariant => return Ok(face_id),
+            FacePublicationState::PublishedAtRevision(revision)
+                if self.state.borrow().metric_revision == revision =>
+            {
+                return Ok(face_id);
+            }
+            FacePublicationState::Pending | FacePublicationState::PublishedAtRevision(_) => {}
+        }
         self.publish_ref(&face.face)
             .map_err(FrameFacePublicationError::Conflict)
     }
@@ -901,14 +960,20 @@ impl FrameFaceAttempt {
         // Validate through the value that is about to be retained: an
         // identity hit in the frame face table must not copy the face at all.
         self.publish_ref(&face)?;
+        let publication = if face_carries_enrichment(&face) {
+            FacePublicationState::PublishedAtRevision(self.state.borrow().metric_revision)
+        } else {
+            FacePublicationState::SubsumedInvariant
+        };
         Ok(RealizedFrameFace {
             face,
             attempt: Rc::downgrade(&self.state),
+            publication,
         })
     }
 
     pub(crate) fn use_face(&self, face: &RealizedFrameFace) -> Result<FaceId, FrameFaceUseError> {
-        if !Weak::ptr_eq(&face.attempt, &Rc::downgrade(&self.state)) {
+        if !std::ptr::eq(face.attempt.as_ptr(), Rc::as_ptr(&self.state)) {
             return Err(FrameFaceUseError::ForeignAttempt);
         }
         Ok(face.face.id)
@@ -923,6 +988,7 @@ impl FrameFaceAttempt {
                 generation: FrameFaceGeneration(1),
                 next_face_id: next_face_id.max(BasicFaceId::SENTINEL),
                 faces: HashMap::default(),
+                metric_revision: 0,
                 realized: Arc::new(HashMap::default()),
                 fresh_realized: HashMap::default(),
                 resolved_memo: Arc::new(HashMap::default()),
@@ -1133,12 +1199,16 @@ impl FrameFaceAttempt {
                 slot.insert(face.clone());
             }
             std::collections::hash_map::Entry::Occupied(mut slot) if slot.get() != face => {
+                let subsumed = existing_subsumes_face(slot.get(), face);
                 if !merge_compatible_realization(slot.get_mut(), face) {
                     return Err(FrameFaceConflict {
                         face_id,
                         existing: Box::new(slot.get().clone()),
                         replacement: Box::new(face.clone()),
                     });
+                }
+                if !subsumed {
+                    state.metric_revision = state.metric_revision.wrapping_add(1);
                 }
             }
             std::collections::hash_map::Entry::Occupied(_) => {}
@@ -1226,6 +1296,34 @@ impl FrameFaceAttempt {
         }
         Arc::new(folded)
     }
+}
+
+/// True when `face` carries any non-zero font metrics or resolved font handle
+/// that a compatible merge could overwrite onto an already-published slot.
+#[inline]
+fn face_carries_enrichment(face: &Face) -> bool {
+    face.font_ascent != 0
+        || face.font_descent != 0
+        || face.font_file_path.is_some()
+        || face.default_resolved_font_id.is_some()
+}
+
+/// True when `existing` already carries every attribute and font-metric field
+/// present on `replacement`, so merging `replacement` into `existing` would be
+/// a no-op.
+fn existing_subsumes_face(existing: &Face, replacement: &Face) -> bool {
+    if existing == replacement {
+        return true;
+    }
+    if !compatible_realization(existing, replacement) {
+        return false;
+    }
+    (replacement.font_ascent == 0 || existing.font_ascent == replacement.font_ascent)
+        && (replacement.font_descent == 0 || existing.font_descent == replacement.font_descent)
+        && (replacement.font_file_path.is_none()
+            || existing.font_file_path == replacement.font_file_path)
+        && (replacement.default_resolved_font_id.is_none()
+            || existing.default_resolved_font_id == replacement.default_resolved_font_id)
 }
 
 fn compatible_realization(existing: &Face, replacement: &Face) -> bool {

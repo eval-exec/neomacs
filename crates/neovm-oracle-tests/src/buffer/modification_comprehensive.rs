@@ -5,8 +5,6 @@
 //! through modifications, marker behavior, narrowing interactions, and
 //! undo-list tracking.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_buffer_mod_insert_multi_strings_and_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // insert with no args, single string, multiple strings, chars, mixed
     let form = r#"(with-temp-buffer
   (insert)
@@ -41,8 +37,6 @@ fn oracle_prop_buffer_mod_insert_multi_strings_and_chars() {
 
 #[test]
 fn oracle_prop_buffer_mod_insert_before_markers_vs_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Demonstrate that insert-before-markers moves markers at insertion point
     // while insert does not
     let form = r#"(with-temp-buffer
@@ -81,8 +75,6 @@ fn oracle_prop_buffer_mod_insert_before_markers_vs_insert() {
 
 #[test]
 fn oracle_prop_buffer_mod_insert_char_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   ;; Basic: insert char N times
   (insert-char ?A 5)
@@ -115,8 +107,6 @@ fn oracle_prop_buffer_mod_insert_char_comprehensive() {
 
 #[test]
 fn oracle_prop_buffer_mod_delete_region_ranges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "0123456789ABCDEF")
   ;; Delete from beginning
@@ -148,8 +138,6 @@ fn oracle_prop_buffer_mod_delete_region_ranges() {
 
 #[test]
 fn oracle_prop_buffer_mod_delete_char_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "abcdefghij")
   (goto-char 1)
@@ -185,8 +173,6 @@ fn oracle_prop_buffer_mod_delete_char_comprehensive() {
 
 #[test]
 fn oracle_prop_buffer_mod_delete_and_extract_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "The quick brown fox jumps over the lazy dog")
   ;; Extract "quick"
@@ -218,8 +204,6 @@ fn oracle_prop_buffer_mod_delete_and_extract_region() {
 
 #[test]
 fn oracle_prop_buffer_mod_erase_buffer_states() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   ;; Erase empty buffer
   (erase-buffer)
@@ -250,8 +234,6 @@ fn oracle_prop_buffer_mod_erase_buffer_states() {
 
 #[test]
 fn oracle_prop_buffer_mod_subst_char_in_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "hello world hello")
   ;; Replace all 'l' with 'L' in entire buffer
@@ -277,8 +259,6 @@ fn oracle_prop_buffer_mod_subst_char_in_region() {
 
 #[test]
 fn oracle_prop_buffer_mod_transpose_regions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "AAAbbbCCC")
   ;; Swap "AAA" (1-4) with "CCC" (7-10)
@@ -304,8 +284,6 @@ fn oracle_prop_buffer_mod_transpose_regions() {
 
 #[test]
 fn oracle_prop_buffer_mod_insert_delete_sequence_point_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (let ((trace nil))
     (insert "ABCDEFGHIJ")
@@ -341,8 +319,6 @@ fn oracle_prop_buffer_mod_insert_delete_sequence_point_tracking() {
 
 #[test]
 fn oracle_prop_buffer_mod_marker_behavior_during_modifications() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "0123456789")
   ;; Place markers at various positions
@@ -376,8 +352,6 @@ fn oracle_prop_buffer_mod_marker_behavior_during_modifications() {
 
 #[test]
 fn oracle_prop_buffer_mod_narrowing_interactions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "0123456789ABCDEF")
   ;; Narrow to region 5-12
@@ -409,8 +383,6 @@ fn oracle_prop_buffer_mod_narrowing_interactions() {
 
 #[test]
 fn oracle_prop_buffer_mod_change_functions_side_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (let ((change-log nil))
     ;; Set up change tracking hooks via let-binding
@@ -437,8 +409,6 @@ fn oracle_prop_buffer_mod_change_functions_side_effects() {
 
 #[test]
 fn oracle_prop_buffer_mod_structured_document_building() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"(with-temp-buffer
   ;; Build a simple key-value config file
   (let ((entries '(("host" . "localhost")
@@ -481,8 +451,6 @@ fn oracle_prop_buffer_mod_structured_document_building() {
 
 #[test]
 fn oracle_prop_buffer_mod_extract_multiple_regions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "one:two:three:four:five")
   ;; Extract tokens separated by colons
@@ -509,8 +477,6 @@ fn oracle_prop_buffer_mod_extract_multiple_regions() {
 
 #[test]
 fn oracle_prop_buffer_mod_point_max_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (let ((trace nil))
     (push (list :empty (point-min) (point-max) (point)) trace)
@@ -539,8 +505,6 @@ fn oracle_prop_buffer_mod_point_max_tracking() {
 
 #[test]
 fn oracle_prop_buffer_mod_save_excursion_with_mods() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "ABCDEFGHIJ")
   (goto-char 5)
@@ -566,8 +530,6 @@ fn oracle_prop_buffer_mod_save_excursion_with_mods() {
 
 #[test]
 fn oracle_prop_buffer_mod_search_replace_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "the cat sat on the mat by the hat")
   ;; Replace all occurrences of "the" with "THE"
@@ -596,8 +558,6 @@ fn oracle_prop_buffer_mod_search_replace_complex() {
 
 #[test]
 fn oracle_prop_buffer_mod_multibyte_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   ;; Insert multibyte text
   (insert "Hello" " " "World")
@@ -625,8 +585,6 @@ fn oracle_prop_buffer_mod_multibyte_operations() {
 
 #[test]
 fn oracle_prop_buffer_mod_undo_list_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   ;; Enable undo
   (setq buffer-undo-list nil)

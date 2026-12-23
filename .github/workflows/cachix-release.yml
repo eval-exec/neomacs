@@ -65,7 +65,7 @@ jobs:
       # setup independent of repository-local actions also permits backfills
       # for releases made before the shared setup-nix action existed.
       - name: Install Nix
-        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v31
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v31
         with:
           extra_nix_config: |
             accept-flake-config = true
@@ -119,7 +119,7 @@ jobs:
       # This action installs the Cachix CLI. Every implicit upload mechanism is
       # disabled; publishing is performed from explicit release roots below.
       - name: Install Cachix without automatic pushing
-        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: eval-exec
           skipPush: true

@@ -3,8 +3,6 @@
 //! while with complex conditions, do-while simulation, for-each simulation,
 //! infinite loop with catch-based exit, and while-let equivalent patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_while_loop_multi_accumulator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Process a list of transactions, maintaining running balance, max, min,
     // count of deposits vs withdrawals, and a filtered list
     let form = r#"(let ((transactions '((deposit . 500) (withdraw . 200) (deposit . 300)
@@ -62,8 +58,6 @@ fn oracle_prop_while_loop_multi_accumulator() {
 
 #[test]
 fn oracle_prop_while_loop_catch_throw_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Search a 2D grid (list of lists) for a target value,
     // throw immediately on finding it with coordinates
     let form = r#"(let ((grid '((1 2 3 4 5)
@@ -119,8 +113,6 @@ fn oracle_prop_while_loop_catch_throw_exit() {
 
 #[test]
 fn oracle_prop_while_loop_nested_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate all 3-element combinations from a list
     // using triple-nested while loops
     let form = r#"(let ((items '(a b c d e))
@@ -152,8 +144,6 @@ fn oracle_prop_while_loop_nested_combinations() {
 
 #[test]
 fn oracle_prop_while_loop_complex_conditions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Complex while conditions using and/or with side effects in the condition
     // to demonstrate short-circuit evaluation behavior
     let form = r#"(let ((data '(2 4 6 8 10 3 12 14))
@@ -198,8 +188,6 @@ fn oracle_prop_while_loop_complex_conditions() {
 
 #[test]
 fn oracle_prop_while_loop_do_while_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate do-while using (let ((continue t)) (while continue ...))
     // and also using the (prog1 body (while cond body)) pattern
     let form = r#"(list
@@ -256,8 +244,6 @@ fn oracle_prop_while_loop_do_while_simulation() {
 
 #[test]
 fn oracle_prop_while_loop_foreach_with_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate enumerate/zip patterns using while loops with index counters
     let form = r#"(list
   ;; Enumerate: produce (index . element) pairs
@@ -312,8 +298,6 @@ fn oracle_prop_while_loop_foreach_with_index() {
 
 #[test]
 fn oracle_prop_while_loop_infinite_with_catch_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate an event loop that processes a queue of events
     // until it receives a 'quit event, using catch/throw for clean exit
     let form = r#"(progn
@@ -380,8 +364,6 @@ fn oracle_prop_while_loop_infinite_with_catch_exit() {
 
 #[test]
 fn oracle_prop_while_loop_pagerank_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple PageRank-like iterative computation using while loop
     // until convergence or max iterations
     let form = r#"(let* ((damping 0.85)

@@ -197,7 +197,7 @@ fn read_from_string_start_uses_original_source_cached_boundary() {
     );
     let pair = crate::emacs_core::reader::builtin_read_from_string(
         &mut context,
-        vec![input, Value::fixnum(1), Value::fixnum(2)],
+        &[input, Value::fixnum(1), Value::fixnum(2)],
     )
     .expect("cached logical source range");
     assert!(pair.cons_car().is_symbol_named("a", context.symbol_mode()));

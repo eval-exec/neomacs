@@ -5,8 +5,6 @@
 //! `set` on lexical vs dynamic, nested `let` shadowing, lambda in let
 //! capturing lexical scope, `mapc` with closure accumulator.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_lexdyn_closure_capture_lexical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Under lexical binding, a closure captures the binding at definition
     // time. A later rebinding of the same name in a different scope does
     // not affect the closure.
@@ -41,8 +37,6 @@ fn oracle_prop_lexdyn_closure_capture_lexical() {
 
 #[test]
 fn oracle_prop_lexdyn_closure_capture_dynamic_via_defvar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A defvar'd variable is dynamically scoped. A lambda that references it
     // sees the CURRENT dynamic binding at call time, not definition time.
     let form = r#"(progn
@@ -68,8 +62,6 @@ fn oracle_prop_lexdyn_closure_capture_dynamic_via_defvar() {
 
 #[test]
 fn oracle_prop_lexdyn_let_parallel_swap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Classic parallel let swap: (let ((a b) (b a)) ...) swaps values.
     let form = r#"(let ((a 1) (b 2) (c 3))
   ;; Parallel let: each binding sees the OUTER scope
@@ -83,8 +75,6 @@ fn oracle_prop_lexdyn_let_parallel_swap() {
 
 #[test]
 fn oracle_prop_lexdyn_let_star_sequential_dependency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // let* bindings see previous bindings in the same form.
     let form = r#"(let* ((a 5)
         (b (* a 2))
@@ -99,8 +89,6 @@ fn oracle_prop_lexdyn_let_star_sequential_dependency() {
 
 #[test]
 fn oracle_prop_lexdyn_let_star_closure_captures_intermediate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Closures defined in let* capture intermediate values.
     let form = r#"(let* ((x 10)
         (f1 (lambda () x))
@@ -124,8 +112,6 @@ fn oracle_prop_lexdyn_let_star_closure_captures_intermediate() {
 
 #[test]
 fn oracle_prop_lexdyn_defvar_makes_dynamic_in_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Once a variable is declared special via defvar, all let-bindings of
     // that variable become dynamic, even in lexical-binding mode.
     let form = r#"(progn
@@ -158,8 +144,6 @@ fn oracle_prop_lexdyn_defvar_makes_dynamic_in_let() {
 
 #[test]
 fn oracle_prop_lexdyn_special_variable_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // special-variable-p returns t for defvar'd vars, nil for regular vars.
     let form = r#"(progn
   (defvar neovm--lvd-svp-test 'val)
@@ -185,8 +169,6 @@ fn oracle_prop_lexdyn_special_variable_p() {
 
 #[test]
 fn oracle_prop_lexdyn_funcall_closure_in_different_scope() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pass closures through function calls and verify they retain their
     // captured environment regardless of the calling context.
     let form = r#"(let ((make-adder (lambda (n) (lambda (x) (+ x n)))))
@@ -209,8 +191,6 @@ fn oracle_prop_lexdyn_funcall_closure_in_different_scope() {
 
 #[test]
 fn oracle_prop_lexdyn_closure_passed_to_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A closure used as a comparison function for sort, capturing a
     // lexical variable that determines sort direction.
     let form = r#"(let ((data '(3 1 4 1 5 9 2 6 5 3 5)))
@@ -233,8 +213,6 @@ fn oracle_prop_lexdyn_closure_passed_to_sort() {
 
 #[test]
 fn oracle_prop_lexdyn_dynamic_wind_let_unwind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare dynamic variable restoration via let (automatic) vs
     // unwind-protect (manual).
     let form = r#"(progn
@@ -274,8 +252,6 @@ fn oracle_prop_lexdyn_dynamic_wind_let_unwind() {
 
 #[test]
 fn oracle_prop_lexdyn_symbol_value_lexical_vs_dynamic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // symbol-value reads the dynamic binding of a symbol.
     // For a purely lexical variable, symbol-value does NOT see it.
     let form = r#"(progn
@@ -306,8 +282,6 @@ fn oracle_prop_lexdyn_symbol_value_lexical_vs_dynamic() {
 
 #[test]
 fn oracle_prop_lexdyn_set_on_dynamic_vs_lexical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `set` always operates on the symbol's dynamic binding.
     // It does NOT affect lexical bindings.
     let form = r#"(progn
@@ -336,8 +310,6 @@ fn oracle_prop_lexdyn_set_on_dynamic_vs_lexical() {
 
 #[test]
 fn oracle_prop_lexdyn_nested_let_shadowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple nested let bindings of the same variable name.
     // Each closure captures its specific level's binding.
     let form = r#"(let ((x 'level0))
@@ -362,8 +334,6 @@ fn oracle_prop_lexdyn_nested_let_shadowing() {
 
 #[test]
 fn oracle_prop_lexdyn_shadowing_with_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Mutation (setq) of a shadowed lexical variable only affects the
     // specific binding, not any outer one.
     let form = r#"(let ((x 'outer))
@@ -384,8 +354,6 @@ fn oracle_prop_lexdyn_shadowing_with_mutation() {
 
 #[test]
 fn oracle_prop_lexdyn_lambda_factory_with_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A factory function that returns multiple closures sharing mutable state.
     // Tests that setq inside one closure is visible to the other.
     let form = r#"(let ((make-pair
@@ -418,8 +386,6 @@ fn oracle_prop_lexdyn_lambda_factory_with_state() {
 
 #[test]
 fn oracle_prop_lexdyn_mapc_closure_accumulator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use mapc with a closure that accumulates results into a lexical variable.
     let form = r#"(let ((sum 0)
       (product 1)
@@ -437,8 +403,6 @@ fn oracle_prop_lexdyn_mapc_closure_accumulator() {
 
 #[test]
 fn oracle_prop_lexdyn_mapc_multiple_closures_shared_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple closures sharing state, used with mapc and mapcar.
     let form = r#"(let ((even-count 0)
       (odd-count 0)
@@ -464,8 +428,6 @@ fn oracle_prop_lexdyn_mapc_multiple_closures_shared_state() {
 
 #[test]
 fn oracle_prop_lexdyn_mixed_complex_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A function that uses both lexical closure and dynamic variable.
     // The closure captures a lexical var; the function also reads a dynamic var.
     let form = r#"(progn
@@ -494,8 +456,6 @@ fn oracle_prop_lexdyn_mixed_complex_interaction() {
 
 #[test]
 fn oracle_prop_lexdyn_dynamic_controls_lexical_closure_behavior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A set of closures whose behavior is controlled by a dynamic variable.
     // The closures themselves are lexical, but they read a dynamic "config".
     let form = r#"(progn
@@ -526,8 +486,6 @@ fn oracle_prop_lexdyn_dynamic_controls_lexical_closure_behavior() {
 
 #[test]
 fn oracle_prop_lexdyn_dolist_closures_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each iteration of dolist creates a closure. Under lexical binding,
     // each should capture the loop variable's value at that iteration.
     // Uses `push` and `dolist` which are macros from subr.el, so we need

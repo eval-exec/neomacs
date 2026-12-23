@@ -3,11 +3,9 @@
 //! reordering via `bury-buffer` / `unbury-buffer`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx187_generate_new_buffer_name_unique() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"neo-cx187-buf<3>\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx187_generate_new_buffer_name_unique() {
 
 #[test]
 fn div_cx187_rename_buffer_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"neo-cx187-renamed\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -41,7 +38,6 @@ fn div_cx187_rename_buffer_round_trip() {
 
 #[test]
 fn div_cx187_indirect_buffer_shares_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"shared text\" \"shared text\" t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -63,7 +59,6 @@ fn div_cx187_indirect_buffer_shares_text() {
 
 #[test]
 fn div_cx187_bury_buffer_reorders_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-position)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -85,7 +80,6 @@ fn div_cx187_bury_buffer_reorders_list() {
 
 #[test]
 fn div_cx187_buffer_list_predicate_and_other_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -105,7 +99,6 @@ fn div_cx187_buffer_list_predicate_and_other_buffer() {
 
 #[test]
 fn div_cx187_buffer_modified_p_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -126,7 +119,6 @@ fn div_cx187_buffer_modified_p_round_trip() {
 
 #[test]
 fn div_cx187_buffer_file_name_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -141,7 +133,6 @@ fn div_cx187_buffer_file_name_query() {
 
 #[test]
 fn div_cx187_kill_buffer_removes_from_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((#<killed buffer>) t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -157,7 +148,6 @@ fn div_cx187_kill_buffer_removes_from_list() {
 
 #[test]
 fn div_cx187_get_buffer_create_unique() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \" *neo-cx187-gc*\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -173,7 +163,6 @@ fn div_cx187_get_buffer_create_unique() {
 
 #[test]
 fn div_cx187_buffer_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

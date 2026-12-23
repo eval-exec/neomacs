@@ -3,8 +3,6 @@
 //! memoized wrapper, retry wrapper, throttle/debounce simulation,
 //! and function juxtaposition.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_fcomp_compose_right_to_left() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-compose2
     (lambda (f g)
@@ -71,8 +67,6 @@ fn oracle_prop_fcomp_compose_right_to_left() {
 
 #[test]
 fn oracle_prop_fcomp_pipe_left_to_right() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-pipe
     (lambda (&rest fns)
@@ -127,8 +121,6 @@ fn oracle_prop_fcomp_pipe_left_to_right() {
 
 #[test]
 fn oracle_prop_fcomp_partial_application() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-partial
     (lambda (f &rest bound-args)
@@ -193,8 +185,6 @@ fn oracle_prop_fcomp_partial_application() {
 
 #[test]
 fn oracle_prop_fcomp_memoize_wrapper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-memoize
     (lambda (f)
@@ -264,8 +254,6 @@ fn oracle_prop_fcomp_memoize_wrapper() {
 
 #[test]
 fn oracle_prop_fcomp_retry_wrapper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-with-retry
     (lambda (f max-attempts on-failure)
@@ -338,8 +326,6 @@ fn oracle_prop_fcomp_retry_wrapper() {
 
 #[test]
 fn oracle_prop_fcomp_throttle_debounce_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Since we can't use real time, simulate with a logical clock (counter)
     let form = r#"(progn
   (fset 'neovm--test-make-throttle
@@ -435,8 +421,6 @@ fn oracle_prop_fcomp_throttle_debounce_simulation() {
 
 #[test]
 fn oracle_prop_fcomp_juxtaposition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-juxt
     (lambda (&rest fns)
@@ -497,8 +481,6 @@ fn oracle_prop_fcomp_juxtaposition() {
 
 #[test]
 fn oracle_prop_fcomp_middleware_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-wrap-logging
     (lambda (handler)

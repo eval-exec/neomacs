@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use neomacs_display_runtime::tty_input::Publication;
 #[cfg(unix)]
 use neomacs_display_runtime::tty_input::{PrimaryTtyInput, PrimaryTtyPublisher};
-use neovm_core::emacs_core::eval::QuitRequest;
+use neovm_core::emacs_core::eval::{QuitDisposition, QuitInputSource, QuitRequest};
 use neovm_core::host_input::HostInputPublisher;
 use neovm_core::window::FrameId;
 
@@ -88,6 +88,12 @@ pub(crate) trait PublicationQuit: Send + fmt::Debug {
     fn quit_char(&self) -> i64 {
         7
     }
+
+    /// What a quit character typed at SOURCE does: GNU's store-time check
+    /// against the keyboard input lock (`src/keyboard.c:3790-3812`).
+    fn quit_disposition(&self, _source: QuitInputSource) -> QuitDisposition {
+        QuitDisposition::Interrupt
+    }
 }
 
 impl PublicationQuit for QuitRequest {
@@ -101,6 +107,10 @@ impl PublicationQuit for QuitRequest {
 
     fn quit_char(&self) -> i64 {
         QuitRequest::quit_char(self)
+    }
+
+    fn quit_disposition(&self, source: QuitInputSource) -> QuitDisposition {
+        QuitRequest::quit_disposition(self, source)
     }
 }
 
@@ -213,9 +223,24 @@ impl<Q: PublicationQuit> InputPublisher<Q> {
     /// intercept occurrences of the active `quit_char`, raise `QuitRequest`
     /// before any enqueue, and return only the remaining non-quit input event
     /// (if any) so a physical `quit_char` is never duplicated onto `input_rx`.
+    ///
+    /// While input is locked to another keyboard, a quit character typed
+    /// here is stored as ordinary input instead; the evaluator queues it on
+    /// its own keyboard (`src/keyboard.c:3794-3812`).
     fn prepare_enqueue(&self, input: KbInputEvent) -> (u32, Option<KbInputEvent>) {
         let quit_char = self.quit_requested.quit_char();
-        let (quit_count, remainder) = input.intercept_quit_char(quit_char);
+        // Ask only for input that carries the quit character: the check
+        // reads the published lock.
+        let disposition = match input.quit_input_source() {
+            Some(source) if input.is_quit_input(quit_char) => {
+                self.quit_requested.quit_disposition(source)
+            }
+            Some(_) | None => QuitDisposition::Interrupt,
+        };
+        let (quit_count, remainder) = match disposition {
+            QuitDisposition::Interrupt => input.intercept_quit_char(quit_char),
+            QuitDisposition::QueueForKeyboard => (0, Some(input)),
+        };
         if quit_count != 0 {
             self.quit_requested.request_n(quit_count);
         }

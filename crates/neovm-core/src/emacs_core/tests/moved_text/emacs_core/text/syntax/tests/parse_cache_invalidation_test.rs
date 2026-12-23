@@ -14,14 +14,16 @@ fn buffer_changes_reach_the_cache() {
     let _ = drain(&eval);
     assert_eq!(drain(&eval), Invalidation::Nothing);
 
-    // An insertion at char 17 is at byte 18 (é is two bytes); `insert` also
-    // sets the inserted text's properties, from the same character.
+    // An insertion at char 17 is at byte 18 (é is two bytes). The buffer has
+    // no intervals and the text no properties, so like GNU
+    // `graft_intervals_into_buffer' (intervals.c:1578-1591) the insert writes
+    // no property and notes no character (`usize::MAX`).
     eval.eval_str("(goto-char 18) (insert \"x\")")
         .expect("insert");
     let Invalidation::From { byte, char } = drain(&eval) else {
         panic!("an edit has an extent")
     };
-    assert_eq!((byte, char), (18, 17));
+    assert_eq!((byte, char), (18, usize::MAX));
 
     // A deletion and a replace-match: the lower of the two (the replacement
     // text's properties are set too).

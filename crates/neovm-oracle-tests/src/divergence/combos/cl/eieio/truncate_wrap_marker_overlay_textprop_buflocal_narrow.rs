@@ -2,12 +2,9 @@
 //! Tests line display settings with EIEIO objects, markers, and editing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_truncate_lines_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -73,8 +70,6 @@ fn combo_eieio_truncate_lines_basic() {
 
 #[test]
 fn combo_eieio_word_wrap_with_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -144,8 +139,6 @@ fn combo_eieio_word_wrap_with_props() {
 
 #[test]
 fn combo_eieio_truncate_narrow_line_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -207,8 +200,6 @@ fn combo_eieio_truncate_narrow_line_count() {
 
 #[test]
 fn combo_eieio_wrap_overlay_invisible() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function overlay-live-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -271,8 +262,6 @@ fn combo_eieio_wrap_overlay_invisible() {
 
 #[test]
 fn combo_eieio_wrap_undo_marker_integrity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -79,11 +79,9 @@ fn overline_margin_row_metrics_match_gnu_on_x11() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("session"))
         .unwrap();

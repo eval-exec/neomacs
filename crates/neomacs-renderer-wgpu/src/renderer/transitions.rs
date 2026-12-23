@@ -100,6 +100,66 @@ fn transition_background_vertices(
     vertices
 }
 
+/// Fan a page-local polygon into straight-alpha triangles.
+///
+/// The image shader multiplies a vertex color into the texture, which ghosts
+/// the glyphs. The flap, the shadow, and the rim are ink, so they go through
+/// the rect pipeline.
+fn push_ink_polygon(
+    out: &mut Vec<RectVertex>,
+    poly: &[super::deform::Pt],
+    origin: [f32; 2],
+    color: Color,
+) {
+    if poly.len() < 3 {
+        return;
+    }
+    let ink = [color.r, color.g, color.b, color.a];
+    let at = |point: super::deform::Pt| [origin[0] + point.x, origin[1] + point.y];
+    for index in 1..poly.len() - 1 {
+        for position in [at(poly[0]), at(poly[index]), at(poly[index + 1])] {
+            out.push(RectVertex {
+                position,
+                color: ink,
+            });
+        }
+    }
+}
+
+fn push_rim(
+    out: &mut Vec<RectVertex>,
+    rim: &[(super::deform::Pt, super::deform::Pt)],
+    origin: [f32; 2],
+    width: f32,
+    color: Color,
+) {
+    let ink = [color.r, color.g, color.b, color.a];
+    for &(start, end) in rim {
+        let dx = end.x - start.x;
+        let dy = end.y - start.y;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 0.5 {
+            continue;
+        }
+        let nx = -dy / len * width * 0.5;
+        let ny = dx / len * width * 0.5;
+        let at = |x: f32, y: f32| [origin[0] + x, origin[1] + y];
+        for position in [
+            at(start.x + nx, start.y + ny),
+            at(end.x + nx, end.y + ny),
+            at(end.x - nx, end.y - ny),
+            at(start.x + nx, start.y + ny),
+            at(end.x - nx, end.y - ny),
+            at(start.x - nx, start.y - ny),
+        ] {
+            out.push(RectVertex {
+                position,
+                color: ink,
+            });
+        }
+    }
+}
+
 impl WgpuRenderer {
     #[allow(clippy::too_many_arguments)]
     fn fill_transition_quad_gaps(
@@ -833,6 +893,19 @@ impl WgpuRenderer {
         Some((sx, sy, sw, sh, w, h, uv_left, uv_top, uv_right, uv_bottom))
     }
 
+    /// Upload straight-alpha ink. An empty slice draws nothing.
+    fn upload_transition_ink(
+        &mut self,
+        vertices: &[RectVertex],
+    ) -> Option<(super::dynamic_buffer::VertexUpload, u32)> {
+        let count = u32::try_from(vertices.len()).ok()?;
+        let upload = self
+            .arenas
+            .rect
+            .upload(&self.device, &self.queue, vertices)?;
+        Some((upload, count))
+    }
+
     /// Helper: upload a GlyphVertex slice into the per-frame image arena.
     fn create_transition_vb(
         &mut self,
@@ -865,6 +938,48 @@ impl WgpuRenderer {
         sh: u32,
         surface_width: u32,
         surface_height: u32,
+    ) {
+        self.submit_transition_two_quad_pass_inked(
+            surface_view,
+            old_bind_group,
+            new_bind_group,
+            old_vertices,
+            new_vertices,
+            composition,
+            sx,
+            sy,
+            sw,
+            sh,
+            surface_width,
+            surface_height,
+            &[],
+            &[],
+        );
+    }
+
+    /// Two pictures, then optional ink between and after them.
+    ///
+    /// `shadow` is drawn after the first picture and before the second.
+    /// `border` is drawn after the second. Empty slices skip the pipeline
+    /// switch. Page curl passes the new page first, so the shadow falls on
+    /// that page and the border traces the old sheet on top.
+    #[allow(clippy::too_many_arguments)]
+    fn submit_transition_two_quad_pass_inked(
+        &mut self,
+        surface_view: &wgpu::TextureView,
+        old_bind_group: &wgpu::BindGroup,
+        new_bind_group: &wgpu::BindGroup,
+        old_vertices: &[GlyphVertex],
+        new_vertices: &[GlyphVertex],
+        composition: TransitionComposition,
+        sx: u32,
+        sy: u32,
+        sw: u32,
+        sh: u32,
+        surface_width: u32,
+        surface_height: u32,
+        shadow: &[RectVertex],
+        border: &[RectVertex],
     ) {
         // Replace the transitioned region, rather than compositing a third copy
         // of the already-rendered scene underneath these two snapshots.
@@ -906,6 +1021,8 @@ impl WgpuRenderer {
                 self.parameters([w, h], 0.0).ok()?,
             ))
         });
+        let shadow_fill = self.upload_transition_ink(shadow);
+        let border_fill = self.upload_transition_ink(border);
         // The coverage stencil must match the color target, which may be a
         // composition picture rather than the installed surface.
         let previous_stencil = (
@@ -917,6 +1034,14 @@ impl WgpuRenderer {
         if resize_stencil {
             self.install_stencil_targets(surface_width, surface_height);
         }
+        // The rect pipeline has no stencil, so it cannot be bound in the pass
+        // that page curl uses. `stencil_rect` reads the coverage the pictures
+        // already wrote and does not mark new pixels.
+        let ink_pipeline = if background_fill.is_some() {
+            &self.pipelines.stencil_rect
+        } else {
+            &self.pipelines.rect
+        };
 
         let mut encoder = self
             .device
@@ -971,10 +1096,36 @@ impl WgpuRenderer {
                 rp.draw(0..old_vertices.len() as u32, 0..1);
             }
 
+            if let Some((upload, count)) = &shadow_fill {
+                rp.set_pipeline(ink_pipeline);
+                rp.set_stencil_reference(1);
+                rp.set_bind_group(0, frame_params.binding(), &[]);
+                rp.set_vertex_buffer(0, upload.buffer_slice());
+                rp.draw(0..*count, 0..1);
+                if background_fill.is_some() {
+                    rp.set_pipeline(&self.pipelines.transition_composition_marked);
+                    rp.set_stencil_reference(1);
+                } else {
+                    rp.set_pipeline(match composition {
+                        TransitionComposition::SourceOver(_) => &self.pipelines.composition,
+                        TransitionComposition::WeightedPictures => &self.pipelines.crossfade_add,
+                    });
+                }
+                rp.set_bind_group(0, frame_params.binding(), &[]);
+            }
+
             if let Some(ref upload) = new_upload {
                 rp.set_bind_group(1, new_bind_group, &[]);
                 rp.set_vertex_buffer(0, upload.buffer_slice());
                 rp.draw(0..new_vertices.len() as u32, 0..1);
+            }
+
+            if let Some((upload, count)) = &border_fill {
+                rp.set_pipeline(ink_pipeline);
+                rp.set_stencil_reference(1);
+                rp.set_bind_group(0, frame_params.binding(), &[]);
+                rp.set_vertex_buffer(0, upload.buffer_slice());
+                rp.draw(0..*count, 0..1);
             }
 
             if let Some((upload, count, draw)) = &background_fill {
@@ -1515,7 +1666,12 @@ impl WgpuRenderer {
         );
     }
 
-    /// PageCurl: page curls away revealing new content underneath.
+    /// PageCurl: the outgoing page peels from a corner, like a book.
+    ///
+    /// The crease is the perpendicular bisector of the grabbed corner's
+    /// travel. The incoming page shows in the hole. The flap is the back of
+    /// the sheet, a shade of the frame background, and the crease casts a
+    /// shadow onto the page underneath.
     fn render_transition_page_curl(
         &mut self,
         surface_view: &wgpu::TextureView,
@@ -1528,14 +1684,22 @@ impl WgpuRenderer {
         surface_height: u32,
         background: TransitionBackground,
     ) {
-        use super::deform::page_curl_transform;
+        use super::deform::{PageFlipEdge, Pt, page_curl_cue_colors, page_flip_frame};
         let (sx, sy, sw, sh, _w, _h, uv_l, uv_t, uv_r, uv_b) =
             match self.transition_scissor_and_uv(bounds, surface_width, surface_height) {
                 Some(v) => v,
                 None => return,
             };
 
-        let num_strips = 24;
+        let flip_edge = match edge {
+            TransitionEdge::Left => PageFlipEdge::Left,
+            TransitionEdge::Right => PageFlipEdge::Right,
+            TransitionEdge::Top => PageFlipEdge::Top,
+            TransitionEdge::Bottom => PageFlipEdge::Bottom,
+        };
+        let frame = page_flip_frame(bounds.width, bounds.height, flip_edge, t);
+        let colors = page_curl_cue_colors(background.color);
+        let origin = [bounds.x, bounds.y];
 
         // New content: flat, full opacity (drawn first, underneath)
         let new_verts: Vec<GlyphVertex> = {
@@ -1577,96 +1741,48 @@ impl WgpuRenderer {
             ]
         };
 
-        // Old content curls from the policy-selected edge. Horizontal edges
-        // tessellate columns; vertical edges tessellate rows, so content is
-        // deformed without rotating its texture.
+        // The flat part of the outgoing page. The hole is left undrawn so the
+        // incoming page shows through. UVs stay with the paper, not the flap.
         let old_verts: Vec<GlyphVertex> = {
-            let mut verts = Vec::with_capacity(num_strips * 6);
-            let mut append_quad = |x0: f32,
-                                   y0: f32,
-                                   x1: f32,
-                                   y1: f32,
-                                   u0: f32,
-                                   v0: f32,
-                                   u1: f32,
-                                   v1: f32,
-                                   alpha: f32| {
-                let c = [1.0, 1.0, 1.0, alpha];
-                verts.extend_from_slice(&[
+            let mut verts = Vec::new();
+            let poly = &frame.still;
+            if poly.len() >= 3 && bounds.width > 0.0 && bounds.height > 0.0 {
+                let sample = |point: Pt| -> GlyphVertex {
+                    let u = (point.x / bounds.width).clamp(0.0, 1.0);
+                    let v = (point.y / bounds.height).clamp(0.0, 1.0);
                     GlyphVertex {
-                        position: [x0, y0],
-                        tex_coords: [u0, v0],
-                        color: c,
-                    },
-                    GlyphVertex {
-                        position: [x1, y0],
-                        tex_coords: [u1, v0],
-                        color: c,
-                    },
-                    GlyphVertex {
-                        position: [x1, y1],
-                        tex_coords: [u1, v1],
-                        color: c,
-                    },
-                    GlyphVertex {
-                        position: [x0, y0],
-                        tex_coords: [u0, v0],
-                        color: c,
-                    },
-                    GlyphVertex {
-                        position: [x1, y1],
-                        tex_coords: [u1, v1],
-                        color: c,
-                    },
-                    GlyphVertex {
-                        position: [x0, y1],
-                        tex_coords: [u0, v1],
-                        color: c,
-                    },
-                ]);
-            };
-            for i in 0..num_strips {
-                let nt = i as f32 / num_strips as f32;
-                match edge {
-                    TransitionEdge::Left | TransitionEdge::Right => {
-                        let from_positive = edge == TransitionEdge::Right;
-                        let curl_pos = if from_positive { nt } else { 1.0 - nt };
-                        let (cross_off, axial_off, alpha) =
-                            page_curl_transform(curl_pos, t, bounds.width);
-                        let axial_sign = if from_positive { 1.0 } else { -1.0 };
-                        let strip_w = bounds.width / num_strips as f32;
-                        let uv_strip_w = (uv_r - uv_l) / num_strips as f32;
-                        let x0 = bounds.x + i as f32 * strip_w + axial_sign * axial_off;
-                        let x1 = bounds.x + (i + 1) as f32 * strip_w + axial_sign * axial_off;
-                        let y0 = bounds.y + cross_off;
-                        let y1 = bounds.y + bounds.height + cross_off;
-                        let u0 = uv_l + i as f32 * uv_strip_w;
-                        let u1 = uv_l + (i + 1) as f32 * uv_strip_w;
-                        append_quad(x0, y0, x1, y1, u0, uv_t, u1, uv_b, alpha);
+                        position: [bounds.x + point.x, bounds.y + point.y],
+                        tex_coords: [uv_l + u * (uv_r - uv_l), uv_t + v * (uv_b - uv_t)],
+                        color: [1.0; 4],
                     }
-                    TransitionEdge::Top | TransitionEdge::Bottom => {
-                        let from_positive = edge == TransitionEdge::Bottom;
-                        let curl_pos = if from_positive { nt } else { 1.0 - nt };
-                        let (cross_off, axial_off, alpha) =
-                            page_curl_transform(curl_pos, t, bounds.height);
-                        let axial_sign = if from_positive { 1.0 } else { -1.0 };
-                        let strip_h = bounds.height / num_strips as f32;
-                        let uv_strip_h = (uv_b - uv_t) / num_strips as f32;
-                        let x0 = bounds.x + cross_off;
-                        let x1 = bounds.x + bounds.width + cross_off;
-                        let y0 = bounds.y + i as f32 * strip_h + axial_sign * axial_off;
-                        let y1 = bounds.y + (i + 1) as f32 * strip_h + axial_sign * axial_off;
-                        let v0 = uv_t + i as f32 * uv_strip_h;
-                        let v1 = uv_t + (i + 1) as f32 * uv_strip_h;
-                        append_quad(x0, y0, x1, y1, uv_l, v0, uv_r, v1, alpha);
-                    }
+                };
+                for index in 1..poly.len() - 1 {
+                    verts.push(sample(poly[0]));
+                    verts.push(sample(poly[index]));
+                    verts.push(sample(poly[index + 1]));
                 }
             }
             verts
         };
+        let mut shadow = Vec::new();
+        for quad in &frame.shadow {
+            push_ink_polygon(&mut shadow, quad, origin, colors.shadow);
+        }
+        // The wide band is first in `frame.shadow`. Soften it without inventing
+        // a second theme color: it is the same ink, with less coverage.
+        if shadow.len() >= 6 {
+            let wide = shadow.len() / 2;
+            for vertex in shadow.iter_mut().take(wide) {
+                vertex.color[3] *= 0.45;
+            }
+        }
+        let mut border = Vec::new();
+        push_ink_polygon(&mut border, &frame.flap, origin, colors.verso);
+        push_rim(&mut border, &frame.rim, origin, 1.5, colors.border);
 
-        // Draw new first (underneath), then old (curling on top)
-        self.submit_transition_two_quad_pass(
+        // Incoming page, then the shadow in the hole, then the outgoing page,
+        // then the paper back and the crease.
+        self.submit_transition_two_quad_pass_inked(
             surface_view,
             new_bind_group,
             old_bind_group,
@@ -1679,6 +1795,8 @@ impl WgpuRenderer {
             sh,
             surface_width,
             surface_height,
+            &shadow,
+            &border,
         );
     }
 

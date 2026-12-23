@@ -4,7 +4,6 @@
 //! split-string with SEPARATORS/OMIT-NULLS/TRIM, string-join,
 //! string-trim variants with custom TRIM-CHARS, string-chop-newline.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_substring_comprehensive_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"abcdefgh\"""#]];
     // Basic: START only
     crate::common::assert_oracle_parity_expect(r#"(substring "abcdefgh" 0)"#, expect);
@@ -95,8 +92,6 @@ fn oracle_prop_substring_comprehensive_params() {
 
 #[test]
 fn oracle_prop_concat_comprehensive_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     // Zero args
     crate::common::assert_oracle_parity_expect(r#"(concat)"#, expect);
@@ -158,8 +153,6 @@ fn oracle_prop_concat_comprehensive_types() {
 
 #[test]
 fn oracle_prop_string_replace_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"bar baz bar\"""#]];
     // Basic replacement
     crate::common::assert_oracle_parity_expect(
@@ -225,8 +218,6 @@ fn oracle_prop_string_replace_comprehensive() {
 
 #[test]
 fn oracle_prop_replace_regexp_comprehensive_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"abcNUMdefNUM\"""#]];
     // Basic regex replacement
     crate::common::assert_oracle_parity_expect(
@@ -326,8 +317,6 @@ fn oracle_prop_replace_regexp_comprehensive_params() {
 
 #[test]
 fn oracle_prop_split_string_comprehensive_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hello\" \"world\")""#]];
     // Default separator (whitespace), default OMIT-NULLS (t)
     crate::common::assert_oracle_parity_expect(r#"(split-string "  hello   world  ")"#, expect);
@@ -403,8 +392,6 @@ fn oracle_prop_split_string_comprehensive_params() {
 
 #[test]
 fn oracle_prop_string_join_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"a, b, c\"""#]];
     // Normal separators
     crate::common::assert_oracle_parity_expect(r#"(string-join '("a" "b" "c") ", ")"#, expect);
@@ -465,8 +452,6 @@ fn oracle_prop_string_join_comprehensive() {
 
 #[test]
 fn oracle_prop_string_trim_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     // Default whitespace trimming
     crate::common::assert_oracle_parity_expect(r#"(string-trim "   hello   ")"#, expect);
@@ -537,8 +522,6 @@ fn oracle_prop_string_trim_comprehensive() {
 
 #[test]
 fn oracle_prop_string_chop_newline_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(string-chop-newline "hello\n")"#, expect);
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
@@ -565,8 +548,6 @@ fn oracle_prop_string_chop_newline_comprehensive() {
 
 #[test]
 fn oracle_prop_string_manipulation_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a slug generator: trim, downcase, replace spaces/special with hyphens
     let form = r#"(let ((title "  Hello, World! This is a TEST.  "))
                     (let* ((trimmed (string-trim title))
@@ -615,8 +596,6 @@ fn oracle_prop_string_manipulation_pipeline() {
 
 #[test]
 fn oracle_prop_string_replace_vs_regexp_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"a!b!c\"""#]];
     // string-replace is literal (not regex)
     crate::common::assert_oracle_parity_expect(r#"(string-replace "." "!" "a.b.c")"#, expect);

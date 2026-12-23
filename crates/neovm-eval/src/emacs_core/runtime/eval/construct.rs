@@ -829,7 +829,6 @@ impl Context {
             "treesit-auto-install-grammar",
             "treesit-enabled-modes",
             "treesit-load-name-override-list",
-            "treesit-languages-require-line-column-tracking",
             "treesit-major-mode-remap-alist",
             "treesit-thing-settings",
             // undo-outer-limit is registered (with its GNU src/undo.c init and
@@ -846,6 +845,13 @@ impl Context {
             obarray.make_symbol_localized(id, Value::NIL);
             obarray.set_blv_local_if_set(id, true);
         }
+        // GNU `src/treesit.c:5444-5453`: `treesit-languages-require-line-column-tracking`
+        // defaults to `(haskell)`.
+        obarray.seed_value(
+            "treesit-languages-require-line-column-tracking",
+            Value::list(vec![Value::symbol("haskell")]),
+        );
+        obarray.make_special("treesit-languages-require-line-column-tracking");
         // GNU `frame.c` initializes these global minor-mode variables in C:
         //   Vmenu_bar_mode = Qt
         //   Vtool_bar_mode = Qt   (when built with window-system support)
@@ -1265,11 +1271,11 @@ impl Context {
         // two `propertize`d strings (`completions-group-separator` and
         // `completions-group-title`), and a plain-string seed would win forever
         // over that `defcustom`, dropping the faces the grouping display needs.
+        // `completions-header-format` is deliberately NOT seeded: GNU's
+        // `lisp/minibuffer.el:2293-2294` defines it with `defcustom` as
+        // `(propertize "%s possible completions:\n" 'face 'shadow)`, and a
+        // plain-string seed would win over that `defcustom` and lose the face.
         obarray.seed_value("completions-group-sort", Value::NIL);
-        obarray.seed_value(
-            "completions-header-format",
-            Value::string("%s possible completions:\n"),
-        );
         obarray.seed_value(
             "completions-highlight-face",
             Value::symbol("completions-highlight"),
@@ -2058,9 +2064,8 @@ impl Context {
         // that depends on this one fix:
 
         // `frame.c:7555' DEFVAR_KBOARD, and the kboard slot starts nil
-        // (`keyboard.c:13129', `kset_default_minibuffer_frame (kb, Qnil)').
-        // This port models kboard variables as globals, as it does for
-        // `last-kbd-macro' and `defining-kbd-macro' in `keyboard::pure'.
+        // (`keyboard.c:13133', `kset_default_minibuffer_frame (kb, Qnil)').
+        // `defvar_object` adoption forwards it to per-keyboard slots.
         //
         // It was assigned only by `post_image_init' and by the frame setup in
         // `neomacs-bin', both of which run AFTER `loadup', so the name was
@@ -2088,10 +2093,14 @@ impl Context {
         obarray.make_special("where-is-preferred-modifier");
 
         // --- src/coding.c: syms_of_coding ---
-        // `coding-category-utf-8' holds the coding system for the UTF-8 detection
-        // category; its default is the `utf-8' coding system symbol.
-        obarray.seed_value("coding-category-utf-8", Value::symbol("utf-8"));
-        obarray.make_special("coding-category-utf-8");
+        // GNU binds every `coding-category-*` variable in `Vcoding_category_table`
+        // to `no-conversion` with `Fset` (`src/coding.c:12285-12286`), NOT as
+        // `DEFVAR`s (so `(special-variable-p 'coding-category-*)` is nil);
+        // `set-coding-system-priority` subsequently rebinds each fronted category
+        // (`src/coding.c:10911`).
+        for category in neovm_text::emacs_core::coding::CODING_CATEGORY_NAMES {
+            obarray.seed_value(category, Value::symbol("no-conversion"));
+        }
 
         // --- src/charset.c: syms_of_charset ---
         // `charset-list' is a DEFVAR_LISP (the list of defined charsets), NOT a
@@ -2229,15 +2238,9 @@ impl Context {
         );
         // --- src/doc.c: syms_of_doc ---
         // `doc.c:691' / `695' DEFVAR_LISP, both `Qnil' at declaration time.
-        // `Fsnarf_documentation' is what gives either one a value, and it does
-        // so only when there is a DOC file: `Vbuild_files' is filled from
-        // `buildobj.h' (`doc.c:542-553') and `Vdoc_file_name = filename' is
-        // assigned *after* `doc_open' succeeds (`doc.c:555-566'), so a failed
-        // open signals and leaves the name alone.  This port has no
-        // `make-docfile', no `buildobj.h' and no `etc/DOC' -- `doc.rs''s
-        // `Snarf-documentation' is a shim that opens nothing -- so nil is what
-        // is true here as well as what GNU's declaration ships.  Writing "DOC"
-        // would name a file that does not exist.
+        // `Fsnarf_documentation' populates `build-files' (when nil) and
+        // assigns `internal-doc-file-name' when `loadup.el' runs
+        // `(Snarf-documentation "DOC")'.
         obarray.define_special_variable("internal-doc-file-name", Value::NIL);
         obarray.define_special_variable("build-files", Value::NIL);
         // --- src/syntax.c: syms_of_syntax ---
@@ -2604,6 +2607,8 @@ impl Context {
             display_var_fingerprint_memo_active: std::sync::atomic::AtomicBool::new(false),
             quit_suspensions: None,
             reclaim_participant,
+            key_reader_scopes: Default::default(),
+            graphical_connection_establisher: Default::default(),
             redisplay_fn: None,
             mode_line_display_flow: None,
             redisplay_prepare_fn: None,
@@ -2675,10 +2680,7 @@ impl Context {
             jit_bind_stack: Vec::new(),
             owner: owner_bindings::OwnerSlot::DORMANT,
             apply_fast_path_epoch: std::cell::Cell::new(u64::MAX),
-            named_call_cache: FxHashMap::with_capacity_and_hasher(
-                NAMED_CALL_CACHE_CAPACITY,
-                Default::default(),
-            ),
+            named_call_cache: NamedCallCache::new(),
             form_head_cache: FormHeadCache::default(),
             lexenv_assq_cache: LexenvAssqCache::default(),
             lexenv_special_cache: LexenvSpecialCache::default(),
@@ -2704,7 +2706,7 @@ impl Context {
             frame_and_buffer_state: None,
             retained_frame_pins: Vec::new(),
             condition_snapshots: super::ConditionSnapshotAdmission::Dormant,
-            automatic_retired_processes: None,
+            automatic_ephemerons: None,
         }
     }
 
@@ -2831,7 +2833,6 @@ impl Context {
         // help.el's `defvar-keymap help-map ...` to skip installing their real
         // bindings.
         let special_event_map = make_sparse_list_keymap();
-        let mode_line_window_dedicated_keymap = make_sparse_list_keymap();
         let text_mode_map = make_sparse_list_keymap();
         let tool_bar_map = make_sparse_list_keymap();
         let key_translation_map = make_sparse_list_keymap();
@@ -2906,7 +2907,7 @@ impl Context {
         );
 
         let standard_syntax_table =
-            neovm_text::emacs_core::syntax::builtin_standard_syntax_table(Vec::new())
+            neovm_text::emacs_core::syntax::builtin_standard_syntax_table(&[])
                 .expect("startup seeding requires standard syntax table");
         let syntax_code_objects = neovm_text::emacs_core::syntax::snapshot_syntax_code_objects()
             .unwrap_or_else(neovm_text::emacs_core::syntax::ensure_syntax_code_objects);
@@ -2932,7 +2933,6 @@ impl Context {
         // boundary so no key symbol reaches Lisp uninterned (PEER 5786).
         for keymap in [
             special_event_map,
-            mode_line_window_dedicated_keymap,
             text_mode_map,
             tool_bar_map,
             key_translation_map,
@@ -2943,10 +2943,6 @@ impl Context {
             obarray.intern_member_symbols_in(keymap);
         }
         obarray.define_special_variable("special-event-map", special_event_map);
-        obarray.seed_value(
-            "mode-line-window-dedicated-keymap",
-            mode_line_window_dedicated_keymap,
-        );
         obarray.seed_value("text-mode-map", text_mode_map);
         // `indent-rigidly-map` and `image-slice-map` are deliberately NOT
         // seeded, completing the rule stated above this block: GNU defines both

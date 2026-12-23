@@ -1,12 +1,9 @@
 //! Divergence tests: subr + seq-let + map-let + cl-lib deep combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_cl_flet_labels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-labels)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -25,8 +22,6 @@ fn divergence_cl_flet_labels() {
 
 #[test]
 fn divergence_cl_flet_temporary_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-flet)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -46,8 +41,6 @@ fn divergence_cl_flet_temporary_override() {
 
 #[test]
 fn divergence_cl_macrolet_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-macrolet)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -62,8 +55,6 @@ fn divergence_cl_macrolet_expansion() {
 
 #[test]
 fn divergence_cl_symbol_macrolet() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-symbol-macrolet)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -80,8 +71,6 @@ fn divergence_cl_symbol_macrolet() {
 
 #[test]
 fn divergence_cl_the_and_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-the)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -99,8 +88,6 @@ fn divergence_cl_the_and_check() {
 
 #[test]
 fn divergence_cl_eval_when() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function eval-when)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -118,8 +105,6 @@ fn divergence_cl_eval_when() {
 
 #[test]
 fn divergence_cl_locally_declarations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-locally)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -138,8 +123,6 @@ fn divergence_cl_locally_declarations() {
 
 #[test]
 fn divergence_cl_assoc_rassoc_extended() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((\"a\" . 1) t (a . 4) t (\"b\" . 2) t (b . 5) t 5 t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -162,8 +145,6 @@ fn divergence_cl_assoc_rassoc_extended() {
 
 #[test]
 fn divergence_cl_subseq_substitute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-subseq)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -183,8 +164,6 @@ fn divergence_cl_subseq_substitute() {
 
 #[test]
 fn divergence_cl_merge_sort_stable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function copy-list)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

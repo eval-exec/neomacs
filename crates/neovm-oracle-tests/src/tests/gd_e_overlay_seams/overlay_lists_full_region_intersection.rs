@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_prop_gde_review_overlay_lists_full_region_intersection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list
 (with-temp-buffer
 (insert "ab")

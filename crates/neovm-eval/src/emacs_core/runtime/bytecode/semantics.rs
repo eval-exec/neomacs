@@ -9,7 +9,9 @@
 //! ordinary `equal`/sxhash paths free of the dispatch.
 
 use super::{ByteCodeFunction, ByteCodeStructuralPart, Op};
-use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
+use crate::emacs_core::bytecode::value_api::{
+    TaggedValueBytecodeExt, TaggedValueBytecodePolicyExt,
+};
 use neovm_value::error::Flow;
 use neovm_value::hashtab::{
     SXHASH_FALLBACK_NONNEG_MASK, SXHASH_MAX_LEN, emacs_hash_char_array,
@@ -271,6 +273,11 @@ fn bytecode_to_equal_key(
     let mut key_of = |slot: &Value| {
         slot.to_equal_key_depth_budgeted(depth + 1, seen, symbols_with_pos_enabled, budget)
     };
+    let live_const_val = value.bytecode_live_constants_vector();
+    let live_const = live_const_val.as_ref().and_then(|v| v.as_vector_data());
+    let live_doc = value.bytecode_slot_object_if_created(
+        neovm_value::tagged::header::ByteCodeSlotObject::DocString,
+    );
     let parts = bc.structural_parts();
     let mut keys = Vec::with_capacity(parts.len());
     for part in parts {
@@ -280,15 +287,25 @@ fn bytecode_to_equal_key(
             Part::Bytes(bytes) => ByteCodeKeyPart::Bytes(bytes.into()),
             Part::Ops(ops) => ByteCodeKeyPart::Ops(ops.iter().map(op_key_word).collect()),
             Part::Values(values) => {
-                ByteCodeKeyPart::Values(values.iter().map(&mut key_of).collect())
+                if let Some(ref live) = live_const {
+                    ByteCodeKeyPart::Values(live.iter().map(|v| key_of(&v)).collect())
+                } else {
+                    ByteCodeKeyPart::Values(values.iter().map(&mut key_of).collect())
+                }
             }
             // GNU string equality is characters + bytes + contents; the
             // representation flag is not part of it, and the character count
             // is (two raw bytes are not one multibyte character).
-            Part::Text(text) => ByteCodeKeyPart::Text {
-                char_count: text.schars(),
-                bytes: text.as_bytes().into(),
-            },
+            Part::Text(text) => {
+                let effective = live_doc
+                    .as_ref()
+                    .and_then(|v| v.as_lisp_string())
+                    .unwrap_or(text);
+                ByteCodeKeyPart::Text {
+                    char_count: effective.schars(),
+                    bytes: effective.as_bytes().into(),
+                }
+            }
             Part::Absent => ByteCodeKeyPart::Absent,
         });
     }
@@ -311,12 +328,24 @@ fn gnu_string_contents_equal(left: &LispString, right: &LispString) -> bool {
 /// pairwise, with `value_equal` deciding the Lisp values (constants at one
 /// extra level of depth, as elements of the vector they sit in).
 fn bytecode_slots_equal(
+    left_val: Value,
     left: &ByteCodeFunction,
+    right_val: Value,
     right: &ByteCodeFunction,
     depth: usize,
     value_equal: &mut dyn FnMut(&Value, &Value, usize) -> Result<bool, Flow>,
 ) -> Result<bool, Flow> {
     use ByteCodeStructuralPart as Part;
+    let left_live_val = left_val.bytecode_live_constants_vector();
+    let left_live = left_live_val.as_ref().and_then(|v| v.as_vector_data());
+    let right_live_val = right_val.bytecode_live_constants_vector();
+    let right_live = right_live_val.as_ref().and_then(|v| v.as_vector_data());
+    let left_doc = left_val.bytecode_slot_object_if_created(
+        neovm_value::tagged::header::ByteCodeSlotObject::DocString,
+    );
+    let right_doc = right_val.bytecode_slot_object_if_created(
+        neovm_value::tagged::header::ByteCodeSlotObject::DocString,
+    );
     let (left_parts, right_parts) = (left.structural_parts(), right.structural_parts());
     if left_parts.len() != right_parts.len() {
         return Ok(false);
@@ -328,17 +357,37 @@ fn bytecode_slots_equal(
             (Part::Bytes(a), Part::Bytes(b)) => a == b,
             (Part::Ops(a), Part::Ops(b)) => a == b,
             (Part::Values(a), Part::Values(b)) => {
-                if a.len() != b.len() {
+                let left_len = left_live.as_ref().map_or(a.len(), |v| v.len());
+                let right_len = right_live.as_ref().map_or(b.len(), |v| v.len());
+                if left_len != right_len {
                     return Ok(false);
                 }
-                for (a, b) in a.iter().zip(b) {
-                    if !value_equal(a, b, depth + 2)? {
+                for idx in 0..left_len {
+                    let av = match left_live.as_ref() {
+                        Some(v) => v.get(idx).unwrap_or(Value::NIL),
+                        None => a[idx],
+                    };
+                    let bv = match right_live.as_ref() {
+                        Some(v) => v.get(idx).unwrap_or(Value::NIL),
+                        None => b[idx],
+                    };
+                    if !value_equal(&av, &bv, depth + 2)? {
                         return Ok(false);
                     }
                 }
                 true
             }
-            (Part::Text(a), Part::Text(b)) => gnu_string_contents_equal(a, b),
+            (Part::Text(a), Part::Text(b)) => {
+                let la = left_doc
+                    .as_ref()
+                    .and_then(|v| v.as_lisp_string())
+                    .unwrap_or(a);
+                let rb = right_doc
+                    .as_ref()
+                    .and_then(|v| v.as_lisp_string())
+                    .unwrap_or(b);
+                gnu_string_contents_equal(la, rb)
+            }
             (Part::Absent, Part::Absent) => true,
             _ => false,
         };
@@ -376,7 +425,7 @@ fn bytecode_equal(
             return true;
         }
     }
-    bytecode_slots_equal(l, r, depth, &mut |a, b, depth| {
+    bytecode_slots_equal(*left, l, *right, r, depth, &mut |a, b, depth| {
         Ok(equal_value_inner(
             a,
             b,
@@ -407,7 +456,7 @@ fn try_bytecode_equal(
             return Ok(true);
         }
     }
-    bytecode_slots_equal(l, r, depth, &mut |a, b, depth| {
+    bytecode_slots_equal(*left, l, *right, r, depth, &mut |a, b, depth| {
         try_equal_value_inner(a, b, depth, seen, symbols_with_pos_enabled, kind)
     })
 }

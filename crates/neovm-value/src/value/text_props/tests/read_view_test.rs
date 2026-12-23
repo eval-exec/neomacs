@@ -508,6 +508,11 @@ fn native_point_run_and_walk_borrow_the_same_unexposed_plist() {
     assert!(table.plist_facts_are_current());
 
     assert!(eq_value(&point.expose_to_lisp(), &plist));
+    assert!(table.intervals.has_exposed_nodes());
+    // Read-only exposure without external mutation keeps table facts current.
+    assert!(table.plist_facts_are_current());
+    // An external Lisp `setcar` invalidates table facts immediately.
+    plist.set_car(Value::symbol("mutated-native-key"));
     assert!(!table.plist_facts_are_current());
 }
 
@@ -942,13 +947,13 @@ fn slice_reuses_current_syntax_flags_and_refreshes_live_copies_once() {
             copy.find_interval(CharPos0::ZERO)
                 .unwrap()
                 .1
-                .has_syntax_prop
+                .has_syntax_prop()
         );
         assert_eq!(
             copy.find_interval(CharPos0::new(1))
                 .unwrap()
                 .1
-                .has_syntax_prop,
+                .has_syntax_prop(),
             right_has_syntax
         );
         (copy, refreshes)
@@ -1095,15 +1100,45 @@ fn exposed_name_cache_observes_mutation_and_scopes_outer_dependency() {
         PropertyNamePresence::DefinitelyAbsent
     );
     assert_eq!(view.get_property_at_char_pos(pos, renamed), None);
-    let (presence, reads) =
+    // While exposed plists remain unmutated, an enclosing capture proves
+    // absence in O(1) via the exposed-plist mutation epoch without recording
+    // per-cell spine reads, and invalidates if an exposed plist is mutated.
+    let (presence, clean_reads) =
         crate::tagged::collection_reads::capture(|| table.property_name_presence(unrelated));
-    assert_eq!(presence, PropertyNamePresence::PossiblyPresent);
+    assert_eq!(presence, PropertyNamePresence::DefinitelyAbsent);
+    let clean_reads = clean_reads.expect("the outer capture succeeded");
+    assert!(clean_reads.reads_empty_for_test());
+    assert!(clean_reads.unchanged());
+
+    let (properties, clean_point_reads) = crate::tagged::collection_reads::capture(|| {
+        (
+            table.get_property_at_char_pos(pos, unrelated),
+            view.get_property_at_char_pos(pos, unrelated),
+        )
+    });
+    assert_eq!(properties, (None, None));
+    let clean_point_reads =
+        clean_point_reads.expect("clean exposed point reads succeed via mutation epoch");
+    assert!(clean_point_reads.unchanged());
+    assert!(clean_point_reads.reads_empty_for_test());
+
+    live.set_car(renamed);
+    assert!(!clean_reads.unchanged());
+    assert!(!clean_point_reads.unchanged());
+    // Once an exposed plist has been mutated externally, an enclosing capture
+    // stays conservative for global absence (recording zero spine cells) and
+    // scopes per-cell dependencies to only the interval actually read.
+    let (post_mutation_presence, post_mutation_reads) =
+        crate::tagged::collection_reads::capture(|| table.property_name_presence(unrelated));
+    assert_eq!(
+        post_mutation_presence,
+        PropertyNamePresence::PossiblyPresent
+    );
     assert!(
-        reads
-            .expect("the outer capture succeeded")
+        post_mutation_reads
+            .expect("the post-mutation capture succeeded")
             .reads_empty_for_test()
     );
-
     let (properties, reads) = crate::tagged::collection_reads::capture(|| {
         (
             table.get_property_at_char_pos(pos, unrelated),
@@ -1115,9 +1150,6 @@ fn exposed_name_cache_observes_mutation_and_scopes_outer_dependency() {
     assert!(reads.unchanged());
     assert!(reads.contains_owner_for_test(live.bits()));
     assert!(!reads.contains_owner_for_test(other.bits()));
-
-    live.set_car(renamed);
-    assert!(!reads.unchanged());
     assert_eq!(
         table.property_name_presence(renamed),
         PropertyNamePresence::PossiblyPresent
@@ -1126,6 +1158,7 @@ fn exposed_name_cache_observes_mutation_and_scopes_outer_dependency() {
 
     live.cons_cdr()
         .set_cdr(Value::list(vec![spliced, Value::T]));
+    assert!(!reads.unchanged());
     assert_eq!(table.get_property_at_char_pos(pos, spliced), Some(Value::T));
     assert_eq!(view.get_property_at_char_pos(pos, spliced), Some(Value::T));
     live.cons_cdr().set_cdr(Value::NIL);
@@ -1158,8 +1191,377 @@ fn point_absence_proof_requires_current_family_revisions() {
     let _ = sibling.plist_facts_are_current();
     assert!(!sibling.can_prove_name_absent_without_plist_read(third));
 
-    // An exposed spine stays outside the point-read proof.
-    let mut exposed = make_table(&[(0, 1, Value::list(vec![first, Value::T]))]);
-    exposed.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    // An unmutated exposed spine remains current outside captures, while an
+    // external mutation invalidates the point-read absence proof.
+    let exposed = make_table(&[(0, 1, Value::list(vec![first, Value::T]))]);
+    let live = exposed.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    assert!(exposed.can_prove_name_absent_without_plist_read(third));
+    live.set_car(second);
     assert!(!exposed.can_prove_name_absent_without_plist_read(third));
+}
+
+#[test]
+fn exposed_plist_stays_current_until_external_mutation_and_ignores_internal_typed_writes() {
+    let face = Value::symbol("face");
+    let bold = Value::symbol("bold");
+    let italic = Value::symbol("italic");
+    let added = Value::symbol("typed-added-key");
+    let appended = Value::symbol("typed-appended-key");
+    let mutated = Value::symbol("externally-mutated-key");
+    let range = CharRange::from_usize(0, 4);
+    let mut table = make_table(&[(0, 4, Value::list(vec![face, bold]))]);
+
+    // Exposing without mutating keeps facts current.
+    let live = table.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    assert!(table.intervals.has_exposed_nodes());
+    assert!(table.plist_facts_are_current());
+    assert!(table.plist_facts_are_current_in_range(range));
+
+    // Internal typed writes (`put-text-property` replacing, prepending,
+    // appending, and removing) must NOT falsely bump the external mutation epoch.
+    assert!(table.put_property_in_char_range(range, face, italic));
+    assert!(table.plist_facts_are_current());
+    assert!(table.put_property_in_char_range(range, added, Value::T));
+    assert!(table.plist_facts_are_current());
+    assert!(table.put_property_appending_new_in_char_range(range, appended, Value::fixnum(9)));
+    assert!(table.plist_facts_are_current());
+    let fresh_head = table.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    assert!(table.plist_facts_are_current());
+
+    // Mutating the newly prepended head cell externally DOES invalidate facts.
+    fresh_head.set_car(mutated);
+    assert!(!table.plist_facts_are_current());
+    assert!(!table.plist_facts_are_current_in_range(range));
+    assert_eq!(
+        table.get_property_at_char_pos(CharPos0::ZERO, mutated),
+        Some(Value::T)
+    );
+
+    // A separate table exposed AFTER that earlier mutation starts clean at the
+    // new epoch and remains current until its own exposed plist is mutated.
+    let other = make_table(&[(0, 4, Value::list(vec![face, bold]))]);
+    let other_live = other.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    assert!(other.plist_facts_are_current());
+    assert!(other.plist_facts_are_current_in_range(range));
+    // Mutating a value cell (`setcar (cdr plist)`) also invalidates facts.
+    other_live.cons_cdr().set_car(italic);
+    assert!(!other.plist_facts_are_current());
+    assert_eq!(
+        other.get_property_at_char_pos(CharPos0::ZERO, face),
+        Some(italic)
+    );
+    // And mutating the earlier table's newly appended tail cell also invalidates.
+    assert!(eq_value(&live.cons_car(), &face));
+}
+
+#[test]
+fn private_and_clean_exposed_spine_scans_record_zero_cons_reads_and_invalidate_on_mutation() {
+    let invisible = Value::symbol("invisible");
+    let display = Value::symbol("display");
+    let face = Value::symbol("face");
+    let bold = Value::symbol("bold");
+    let italic = Value::symbol("italic");
+
+    // Build a dense 600-interval table with 16 properties per interval (>19,000
+    // cons cells — well above collection_reads' per-cell capture budget).
+    const EXTRA_KEY_NAMES: [&str; 14] = [
+        "repro-key-0",
+        "repro-key-1",
+        "repro-key-2",
+        "repro-key-3",
+        "repro-key-4",
+        "repro-key-5",
+        "repro-key-6",
+        "repro-key-7",
+        "repro-key-8",
+        "repro-key-9",
+        "repro-key-10",
+        "repro-key-11",
+        "repro-key-12",
+        "repro-key-13",
+    ];
+    let extra_keys: Vec<Value> = EXTRA_KEY_NAMES.into_iter().map(Value::symbol).collect();
+    let mut table = TextPropertyTable::new();
+    for i in 0..600usize {
+        let range = CharRange::from_usize(i * 10, (i + 1) * 10);
+        let mut pairs = Vec::with_capacity(16);
+        pairs.push((face, bold));
+        if i % 10 != 0 {
+            pairs.push((invisible, Value::T));
+        }
+        for (k, &key) in extra_keys.iter().enumerate() {
+            pairs.push((key, Value::fixnum((i + k) as i64)));
+        }
+        table.set_properties_in_char_range(range, pairs);
+    }
+
+    // Scanning the entire dense table inside collection_reads::capture must
+    // succeed with ZERO per-cell cons reads (guarded by text_prop_watched_tick
+    // + exposed_plist_epoch).
+    let (end, reads) = crate::tagged::collection_reads::capture(|| {
+        let mut pos = CharPos0::ZERO;
+        let cap = CharPos0::new(6000);
+        let mut transitions = 0usize;
+        while pos < cap {
+            pos = table.next_watched_property_change(pos, cap, &[invisible, display]);
+            transitions += 1;
+        }
+        transitions
+    });
+    assert!(end > 100);
+    let reads = reads.expect("private spine scan must not overflow collection_reads");
+    assert!(
+        reads.reads_empty_for_test(),
+        "private spine scan must record zero per-cell cons reads"
+    );
+    assert!(reads.unchanged());
+
+    // Mutating an UNRELATED, unwatched table must NOT invalidate `reads`.
+    let mut unrelated = make_table(&[(0, 4, Value::list(vec![face, bold]))]);
+    unrelated.put_property_in_char_range(CharRange::from_usize(0, 4), face, italic);
+    assert!(
+        reads.unchanged(),
+        "mutating an unwatched table must not bump text_prop_watched_tick"
+    );
+
+    // Exposing a plist on `table` WITHOUT mutating it must keep `reads` valid.
+    let exposed = table.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    assert!(reads.unchanged());
+
+    // A second scan AFTER exposure (while still clean) also records zero cons reads.
+    let (val, clean_exposed_reads) = crate::tagged::collection_reads::capture(|| {
+        table.get_property_at_char_pos(CharPos0::new(15), invisible)
+    });
+    assert_eq!(val, Some(Value::T));
+    let clean_exposed_reads = clean_exposed_reads.expect("clean exposed spine read must succeed");
+    assert!(clean_exposed_reads.reads_empty_for_test());
+    assert!(clean_exposed_reads.unchanged());
+
+    // Typed mutation on the watched `table` invalidates both certificates.
+    table.put_property_in_char_range(CharRange::from_usize(0, 10), face, italic);
+    assert!(
+        !reads.unchanged(),
+        "typed mutation on watched table must invalidate private spine capture"
+    );
+    assert!(
+        !clean_exposed_reads.unchanged(),
+        "typed mutation on watched table must invalidate clean exposed capture"
+    );
+
+    // Capture again after the typed write, then mutate the exposed plist
+    // externally via `setcar`: must invalidate immediately via exposed_plist_epoch.
+    let (_, after_write_reads) = crate::tagged::collection_reads::capture(|| {
+        table.get_property_at_char_pos(CharPos0::ZERO, face)
+    });
+    let after_write_reads = after_write_reads.expect("capture after typed write");
+    assert!(after_write_reads.reads_empty_for_test());
+    assert!(after_write_reads.unchanged());
+    exposed.cons_cdr().set_car(bold);
+    assert!(
+        !after_write_reads.unchanged(),
+        "external setcar on exposed plist must invalidate unobserved spine capture"
+    );
+}
+
+#[test]
+fn shallow_clone_unobserved_spine_read_invalidates_when_source_mutates_after_clone_drop() {
+    let face = Value::symbol("face");
+    let bold = Value::symbol("bold");
+    let italic = Value::symbol("italic");
+
+    let mut source = make_table(&[(0, 10, Value::list(vec![face, bold]))]);
+    let snapshot = source.clone();
+
+    let (prop, reads) = crate::tagged::collection_reads::capture(|| {
+        snapshot.get_property_at_char_pos(CharPos0::ZERO, face)
+    });
+    assert_eq!(prop, Some(bold));
+    let reads = reads.expect("snapshot spine read must succeed");
+    assert!(reads.reads_empty_for_test());
+    assert!(reads.unchanged());
+
+    // Drop the shallow snapshot so `PlistRevisions::shared` strong_count drops to 1.
+    drop(snapshot);
+    assert!(reads.unchanged());
+
+    // Mutating the original table must still bump `text_prop_watched_tick`.
+    source.put_property_in_char_range(CharRange::from_usize(0, 10), face, italic);
+    assert!(
+        !reads.unchanged(),
+        "mutating source table after snapshot drop must invalidate snapshot capture"
+    );
+}
+
+#[test]
+fn text_prop_watched_tick_replays_transitively_and_rebases_in_capture_normalized() {
+    let face = Value::symbol("face");
+    let bold = Value::symbol("bold");
+    let italic = Value::symbol("italic");
+
+    let mut table = make_table(&[(0, 10, Value::list(vec![face, bold]))]);
+
+    // Inner capture reads `table`; outer capture replays via `unchanged_and_observe`.
+    let (_, inner) = crate::tagged::collection_reads::capture(|| {
+        table.get_property_at_char_pos(CharPos0::ZERO, face)
+    });
+    let inner = inner.expect("inner capture");
+    let (replayed, outer) =
+        crate::tagged::collection_reads::capture(|| inner.unchanged_and_observe());
+    assert!(replayed);
+    let outer = outer.expect("outer capture");
+    assert!(outer.unchanged());
+
+    // Mutating `table` invalidates BOTH `inner` and transitive `outer`.
+    table.put_property_in_char_range(CharRange::from_usize(0, 10), face, italic);
+    assert!(!inner.unchanged());
+    assert!(!outer.unchanged());
+
+    // `capture_normalized` rebases `text_prop_watched_tick` across normalization
+    // writes, while still invalidating on post-capture mutations.
+    let (val, normalized) = crate::tagged::collection_reads::capture_normalized(
+        &mut table,
+        |table| {
+            let _ = table.get_property_at_char_pos(CharPos0::ZERO, face);
+            table.put_property_in_char_range(CharRange::from_usize(0, 10), face, bold);
+        },
+        |table| table.get_property_at_char_pos(CharPos0::ZERO, face),
+    );
+    assert_eq!(val, Some(bold));
+    let normalized = normalized.expect("capture_normalized must rebase text_prop_watched_tick");
+    assert!(normalized.unchanged());
+
+    table.remove_property_in_char_range(CharRange::from_usize(0, 10), face);
+    assert!(
+        !normalized.unchanged(),
+        "post-capture remove must invalidate normalized capture"
+    );
+}
+
+#[test]
+fn watched_prop_flags_track_explicit_nil_and_fall_back_after_external_plist_mutation() {
+    let invisible = Value::symbol("invisible");
+    let display = Value::symbol("display");
+    let face = Value::symbol("face");
+    let bold = Value::symbol("bold");
+
+    let mut table = TextPropertyTable::new();
+    // [0, 5): face bold (no display, no invisible)
+    // [5, 10): face bold, display nil (EXPLICIT nil!)
+    // [10, 15): face bold, display "x", invisible t
+    table.set_properties_in_char_range(CharRange::from_usize(0, 5), vec![(face, bold)]);
+    table.set_properties_in_char_range(
+        CharRange::from_usize(5, 10),
+        vec![(face, bold), (display, Value::NIL)],
+    );
+    table.set_properties_in_char_range(
+        CharRange::from_usize(10, 15),
+        vec![
+            (face, bold),
+            (display, Value::string("x")),
+            (invisible, Value::T),
+        ],
+    );
+
+    // Value-change treats absent display and explicit-nil display as equal (both nil),
+    // stopping at 10 where display becomes "x".
+    assert_eq!(
+        table.next_watched_property_change(CharPos0::ZERO, CharPos0::new(15), &[display]),
+        CharPos0::new(10)
+    );
+    // State-change MUST distinguish absent display at [0, 5) from explicit nil at [5, 10).
+    assert_eq!(
+        table.next_watched_property_state_change(CharPos0::ZERO, CharPos0::new(15), &[display]),
+        CharPos0::new(5)
+    );
+    assert_eq!(
+        table.next_watched_property_state_change(CharPos0::new(5), CharPos0::new(15), &[display]),
+        CharPos0::new(10)
+    );
+    // Multi-key scan stops at 10 for [invisible, display].
+    assert_eq!(
+        table.next_watched_property_change(
+            CharPos0::ZERO,
+            CharPos0::new(15),
+            &[invisible, display]
+        ),
+        CharPos0::new(10)
+    );
+
+    // Expose interval [0, 5) (whose `watched_props` has neither DISPLAY nor INVISIBLE)
+    // and externally rename `face` -> `invisible` via `setcar`.
+    let live = table.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    live.set_car(invisible);
+    assert_eq!(
+        table.get_property_at_char_pos(CharPos0::ZERO, invisible),
+        Some(bold),
+        "external setcar renaming a key to `invisible` must bypass stale WatchedPropFlags"
+    );
+    assert_eq!(
+        table.next_watched_property_change(CharPos0::ZERO, CharPos0::new(15), &[invisible]),
+        CharPos0::new(5)
+    );
+}
+
+#[test]
+fn borrowed_interval_plist_entries_and_spine_cells_skip_per_cell_reads_on_private_tables() {
+    let face = Value::symbol("face");
+    let bold = Value::symbol("bold");
+    let display = Value::symbol("display");
+
+    let mut table = TextPropertyTable::new();
+    for i in 0..400usize {
+        let range = CharRange::from_usize(i * 4, (i + 1) * 4);
+        let mut pairs = vec![
+            (face, bold),
+            (Value::symbol("help-echo"), Value::fixnum(i as i64)),
+        ];
+        if i % 10 == 0 {
+            pairs.push((display, Value::string("» ")));
+        }
+        table.set_properties_in_char_range(range, pairs);
+    }
+
+    let ((entry_count, spine_count, display_hits), reads) =
+        crate::tagged::collection_reads::capture(|| {
+            let mut entries = 0usize;
+            let mut spine = 0usize;
+            let mut displays = 0usize;
+            table.for_each_interval_from_char_pos(CharPos0::ZERO, |_start, _end, plist| {
+                entries += plist.entries().count();
+                spine += plist.spine_cells().count();
+                if plist.get_eq(display).is_some() {
+                    displays += 1;
+                }
+                true
+            });
+            (entries, spine, displays)
+        });
+    assert_eq!(display_hits, 40);
+    assert_eq!(entry_count, 400 * 2 + 40);
+    assert_eq!(spine_count, entry_count * 2);
+    let reads = reads.expect("private entries/spine_cells walk must succeed");
+    assert!(
+        reads.reads_empty_for_test(),
+        "private BorrowedIntervalPlist::entries/spine_cells must record zero per-cell cons reads"
+    );
+    assert!(reads.unchanged());
+
+    // Typed write invalidates via text_prop_watched_tick.
+    table.put_property_in_char_range(CharRange::from_usize(0, 4), display, Value::string("!"));
+    assert!(!reads.unchanged());
+
+    // External setcar on an exposed plist invalidates via exposed_plist_epoch.
+    let live = table.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    let (_, clean_reads) = crate::tagged::collection_reads::capture(|| {
+        table
+            .interval_plist_at_char_pos(CharPos0::ZERO)
+            .unwrap()
+            .entries()
+            .count()
+    });
+    let clean_reads = clean_reads.expect("clean exposed entries walk");
+    assert!(clean_reads.reads_empty_for_test());
+    assert!(clean_reads.unchanged());
+    live.cons_cdr().set_car(Value::NIL);
+    assert!(!clean_reads.unchanged());
 }

@@ -1,12 +1,9 @@
 //! Divergence tests: print/read + serialization stress combinations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_nested_structure_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t (:name \"test\" :values (1 2 3) :nested (:a t :b nil) :extra \"special \\\"chars\\\"\") \"test\" t)""#
     ]];
@@ -27,8 +24,6 @@ fn divergence_nested_structure_roundtrip() {
 
 #[test]
 fn divergence_vector_with_mixed_types_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function equalp)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((v [1 \"two\" three (4 5) [6 7] (:key . val)])
@@ -46,8 +41,6 @@ fn divergence_vector_with_mixed_types_roundtrip() {
 
 #[test]
 fn divergence_circular_hash_table_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t 0)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((ht (make-hash-table :test 'equal))
@@ -64,8 +57,6 @@ fn divergence_circular_hash_table_print() {
 
 #[test]
 fn divergence_pp_formatted_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((data '((name . \"Alice\") (scores . (95 87 92)) (active . t)))
@@ -81,8 +72,6 @@ fn divergence_pp_formatted_output() {
 
 #[test]
 fn divergence_char_table_serialization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((ct (make-char-table 'syntax-table nil))
@@ -97,8 +86,6 @@ fn divergence_char_table_serialization() {
 
 #[test]
 fn divergence_bool_vector_serialization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function bool-vector-count-matches)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((bv (make-bool-vector 16 nil))
@@ -114,8 +101,6 @@ fn divergence_bool_vector_serialization() {
 
 #[test]
 fn divergence_string_escape_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-every)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((strings (list \"hello\\nworld\"
@@ -137,8 +122,6 @@ fn divergence_string_escape_roundtrip() {
 
 #[test]
 fn divergence_record_serialization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((r (record 'cl-tag 42 \"hello\" [1 2 3] '(a b)))
@@ -155,8 +138,6 @@ fn divergence_record_serialization() {
 
 #[test]
 fn divergence_print_read_with_print_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 11 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((long-list (number-sequence 1 100))
@@ -173,8 +154,6 @@ fn divergence_print_read_with_print_length() {
 
 #[test]
 fn divergence_nested_print_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 7 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((deep '((1 (2 (3 (4 (5 (6))))))))

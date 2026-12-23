@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_prop_gde_review_deletion_bulk_and_middle_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let (out)
 (dolist (direction '(forward reverse))
 (dolist (edit '(erase middle ends))

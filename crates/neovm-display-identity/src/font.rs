@@ -4,6 +4,7 @@
 //! `neomacs_display_protocol::font::*`; bodies are unchanged from the
 //! pre-move protocol module.
 
+use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 
 /// Which platform font catalog discovered an identity.
@@ -149,6 +150,339 @@ impl<'de> serde::Deserialize<'de> for FontVariationSet {
     }
 }
 
+/// Styles a native driver synthesizes for a face that lacks them.
+///
+/// GNU's CoreText driver lists synthetic italic, bold, and bold-italic
+/// entities for a family without those faces and opens them by shearing or
+/// stroking the real face (`src/macfont.m:107-112`, `:944-982`,
+/// `:2723-2739`). The synthesis is part of the identity: a synthetic face is
+/// a different face from its base for every cache and for the renderer.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum FontSynthesis {
+    #[default]
+    None,
+    Italic,
+    Bold,
+    BoldItalic,
+}
+
+impl FontSynthesis {
+    pub const fn from_parts(italic: bool, bold: bool) -> Self {
+        match (italic, bold) {
+            (false, false) => Self::None,
+            (true, false) => Self::Italic,
+            (false, true) => Self::Bold,
+            (true, true) => Self::BoldItalic,
+        }
+    }
+
+    pub const fn italic(self) -> bool {
+        matches!(self, Self::Italic | Self::BoldItalic)
+    }
+
+    pub const fn bold(self) -> bool {
+        matches!(self, Self::Bold | Self::BoldItalic)
+    }
+
+    /// The `stable_key` suffix that keeps a synthetic face distinct.
+    const fn key_suffix(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Italic => "+synth=italic",
+            Self::Bold => "+synth=bold",
+            Self::BoldItalic => "+synth=bold,italic",
+        }
+    }
+}
+
+/// How the host file system compares two spellings of one path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PathComparison {
+    /// Byte for byte. Linux file systems are case-sensitive, and an APFS
+    /// volume may be; macOS catalogs report the spelling the directory
+    /// walk reads.
+    Exact,
+    /// NTFS: ordinal comparison ignoring case, with `/` and `\` naming the
+    /// same separator and a verbatim `\\?\` prefix naming the path without
+    /// it (`\\?\UNC\server` is `\\server`). Each character folds to its
+    /// single-character uppercase mapping, as Windows' uppercase table does;
+    /// a character whose uppercase form is longer (`ß`) is kept.
+    OrdinalIgnoreCase,
+}
+
+impl PathComparison {
+    /// The comparison of the file system this process runs on.
+    pub const HOST: Self = if cfg!(windows) {
+        Self::OrdinalIgnoreCase
+    } else {
+        Self::Exact
+    };
+
+    fn fold(self, path: &str) -> impl Iterator<Item = char> + '_ {
+        let (prefix, rest) = match self {
+            Self::Exact => ("", path),
+            Self::OrdinalIgnoreCase => without_verbatim_prefix(path),
+        };
+        prefix
+            .chars()
+            .chain(rest.chars())
+            .map(move |ch| match self {
+                Self::Exact => ch,
+                Self::OrdinalIgnoreCase => fold_ordinal(ch),
+            })
+    }
+
+    /// PATH as the host's file APIs spell it without a namespace prefix:
+    /// under [`Self::OrdinalIgnoreCase`] the verbatim `\\?\` prefix is
+    /// dropped (`\\?\UNC\server` becomes `\\server`) and every separator
+    /// is `\`. The result names the same file ([`Self::same_path`]); case
+    /// is kept. Use it when handing a path to a catalog that compares
+    /// spellings more strictly than the file system does.
+    pub fn native_spelling(self, path: &str) -> Cow<'_, str> {
+        match self {
+            Self::Exact => Cow::Borrowed(path),
+            Self::OrdinalIgnoreCase => {
+                let (prefix, rest) = without_verbatim_prefix(path);
+                if prefix.is_empty() && rest.len() == path.len() && !rest.contains('/') {
+                    return Cow::Borrowed(path);
+                }
+                let mut spelled = String::with_capacity(prefix.len() + rest.len());
+                spelled.push_str(prefix);
+                spelled.extend(rest.chars().map(|ch| if ch == '/' { '\\' } else { ch }));
+                Cow::Owned(spelled)
+            }
+        }
+    }
+
+    /// Whether A and B name the same file under this comparison.
+    pub fn same_path(self, a: &str, b: &str) -> bool {
+        match self {
+            Self::Exact => a == b,
+            Self::OrdinalIgnoreCase => self.fold(a).eq(self.fold(b)),
+        }
+    }
+
+    /// Compare A and B under this comparison, consistent with [`Self::same_path`].
+    pub fn cmp_path(self, a: &str, b: &str) -> std::cmp::Ordering {
+        match self {
+            Self::Exact => a.cmp(b),
+            Self::OrdinalIgnoreCase => self.fold(a).cmp(self.fold(b)),
+        }
+    }
+
+    /// Hash PATH so that paths [`Self::same_path`] accepts hash alike.
+    pub fn hash_path<H: Hasher>(self, path: &str, state: &mut H) {
+        match self {
+            Self::Exact => path.hash(state),
+            Self::OrdinalIgnoreCase => {
+                for ch in self.fold(path) {
+                    ch.hash(state);
+                }
+                // Terminate like `str::hash`, so a path never hashes as a
+                // prefix of the value that follows it.
+                state.write_u8(0xff);
+            }
+        }
+    }
+}
+
+/// Split a Windows verbatim path into the plain prefix it stands for and
+/// the rest: `\\?\C:\x` is `C:\x`, `\\?\UNC\server\share` is
+/// `\\server\share`.
+fn without_verbatim_prefix(path: &str) -> (&'static str, &str) {
+    let is_separator = |byte: u8| byte == b'\\' || byte == b'/';
+    let bytes = path.as_bytes();
+    let verbatim = bytes.len() >= 4
+        && is_separator(bytes[0])
+        && is_separator(bytes[1])
+        && bytes[2] == b'?'
+        && is_separator(bytes[3]);
+    if !verbatim {
+        return ("", path);
+    }
+    let rest = &path[4..];
+    let unc = rest.len() >= 4
+        && rest.as_bytes()[..3].eq_ignore_ascii_case(b"UNC")
+        && is_separator(rest.as_bytes()[3]);
+    if unc {
+        ("\\\\", &rest[4..])
+    } else {
+        ("", rest)
+    }
+}
+
+fn fold_ordinal(ch: char) -> char {
+    if ch == '/' {
+        return '\\';
+    }
+    let mut upper = ch.to_uppercase();
+    match (upper.next(), upper.next()) {
+        (Some(upper), None) => upper,
+        _ => ch,
+    }
+}
+
+/// A font file path in the form the host file system compares.
+///
+/// Two catalogs can spell one file differently. On Windows, DirectWrite
+/// reports the registry's `C:\WINDOWS\FONTS\COUR.TTF` and fontdb's
+/// directory walk reads `C:\WINDOWS\Fonts\cour.ttf`. Both have one key, so
+/// identities, assets, and catalog lookups that compare keys agree on the
+/// file. A key is for comparison only; open files by the spelling a catalog
+/// reported.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FontFileKey(String);
+
+impl FontFileKey {
+    /// The key of PATH on this host's file system.
+    pub fn of(path: &str) -> Self {
+        Self::under(path, PathComparison::HOST)
+    }
+
+    /// The key of PATH under COMPARISON.
+    pub fn under(path: &str, comparison: PathComparison) -> Self {
+        Self(comparison.fold(path).collect())
+    }
+
+    /// The key of a file system path on this host. A path that is not
+    /// Unicode is keyed by its lossy spelling, as identities store paths.
+    pub fn of_path(path: &std::path::Path) -> Self {
+        Self::of(&path.to_string_lossy())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for FontFileKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Non-empty local font file path whose equality, hashing, and ordering follow
+/// [`PathComparison::HOST`] while retaining the catalog-reported spelling for
+/// opening files and diagnostics.
+///
+/// `#[repr(transparent)]` over `String` keeps the exact 24-byte representation
+/// (preserving [`ResolvedFontIdentity`]'s 104-byte ABI) while making raw-string
+/// equality bugs across catalogs unrepresentable at the type level.
+///
+/// `Borrow<str>` is intentionally not implemented because `str`'s bytewise
+/// `Eq`/`Hash`/`Ord` disagree with [`PathComparison::OrdinalIgnoreCase`] on
+/// Windows.
+#[derive(Clone, Debug)]
+#[repr(transparent)]
+pub struct FontFilePath(String);
+
+impl FontFilePath {
+    /// Construct a typed path from a non-empty catalog spelling.
+    pub fn new(spelling: impl Into<String>) -> Option<Self> {
+        let spelling = spelling.into();
+        (!spelling.is_empty()).then_some(Self(spelling))
+    }
+
+    /// Construct a typed path from a file-system [`std::path::Path`].
+    pub fn from_path(path: &std::path::Path) -> Option<Self> {
+        Self::new(path.to_string_lossy().into_owned())
+    }
+
+    /// Catalog-reported spelling for opening the font file or logging.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Host-normalized comparison key for this font file path.
+    pub fn key(&self) -> FontFileKey {
+        FontFileKey::of(&self.0)
+    }
+
+    /// Consume the wrapper and return the catalog-reported spelling.
+    pub fn into_string(self) -> String {
+        self.0
+    }
+
+    /// Reserved string byte capacity, used only by heap-accounting code.
+    pub fn capacity(&self) -> usize {
+        self.0.capacity()
+    }
+}
+
+impl std::ops::Deref for FontFilePath {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<str> for FontFilePath {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for FontFilePath {
+    fn as_ref(&self) -> &std::path::Path {
+        std::path::Path::new(&self.0)
+    }
+}
+
+impl AsRef<std::ffi::OsStr> for FontFilePath {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        std::ffi::OsStr::new(&self.0)
+    }
+}
+
+impl std::fmt::Display for FontFilePath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl PartialEq for FontFilePath {
+    fn eq(&self, other: &Self) -> bool {
+        PathComparison::HOST.same_path(&self.0, &other.0)
+    }
+}
+
+impl Eq for FontFilePath {}
+
+impl std::hash::Hash for FontFilePath {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        PathComparison::HOST.hash_path(&self.0, state);
+    }
+}
+
+impl PartialOrd for FontFilePath {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for FontFilePath {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        PathComparison::HOST.cmp_path(&self.0, &other.0)
+    }
+}
+
+impl serde::Serialize for FontFilePath {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FontFilePath {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let spelling = String::deserialize(deserializer)?;
+        Self::new(spelling)
+            .ok_or_else(|| serde::de::Error::custom("font file path must not be empty"))
+    }
+}
+
 /// Exact, platform-openable font identity.
 ///
 /// Not "file path only": macOS/Windows may need native descriptors, so
@@ -158,12 +492,14 @@ impl<'de> serde::Deserialize<'de> for FontVariationSet {
 pub struct ResolvedFontIdentity {
     pub backend: FontBackendKind,
     /// Durable backend-independent key:
-    /// `"{file_path}#{collection_face}@{axis}={value_bits},..."`.
+    /// `"{file_key}#{collection_face}@{axis}={value_bits},..."`, where
+    /// `file_key` is the [`FontFileKey`] of `file_path`, so two catalogs'
+    /// spellings of one file give one identity.
     ///
     /// Platform selector encodings and diagnostic names never enter this key.
     pub stable_key: String,
     /// Absolute font file path when the backend exposes one.
-    pub file_path: Option<String>,
+    pub file_path: Option<FontFilePath>,
     /// Backend-native face selector.
     ///
     /// For Fontconfig/FreeType, bits 0-15 are the face index within the font
@@ -174,6 +510,9 @@ pub struct ResolvedFontIdentity {
     pub postscript_name: Option<String>,
     /// Variable font instance coordinates, if any.
     pub variation_coords: FontVariationSet,
+    /// Styles the driver synthesizes over the real face.
+    #[serde(default)]
+    synthesis: FontSynthesis,
 }
 
 /// Opaque selector understood by the platform font backend.
@@ -214,16 +553,18 @@ impl ResolvedFontIdentity {
         let variation_coords = FontVariationSet::new(variation_coords);
 
         let collection_face = face_index & 0x0000_ffff;
-        let mut stable_key = format!("{file_path}#{collection_face}");
+        let file_key = FontFileKey::of(file_path);
+        let mut stable_key = format!("{file_key}#{collection_face}");
         append_variation_key(&mut stable_key, variation_coords.as_slice());
 
         Self {
             backend: FontBackendKind::Fontconfig,
             stable_key,
-            file_path: Some(file_path.to_string()),
+            file_path: FontFilePath::new(file_path),
             face_selector: BackendFontSelector::from_raw(face_index),
             postscript_name,
             variation_coords,
+            synthesis: FontSynthesis::None,
         }
     }
 
@@ -249,16 +590,18 @@ impl ResolvedFontIdentity {
             );
         }
         let variation_coords = FontVariationSet::new(variation_coords);
-        let mut stable_key = format!("{file_path}#{face_selector}");
+        let file_key = FontFileKey::of(file_path);
+        let mut stable_key = format!("{file_key}#{face_selector}");
         append_variation_key(&mut stable_key, variation_coords.as_slice());
 
         Self {
             backend,
             stable_key,
-            file_path: Some(file_path.to_string()),
+            file_path: FontFilePath::new(file_path),
             face_selector: BackendFontSelector::from_raw(face_selector),
             postscript_name,
             variation_coords,
+            synthesis: FontSynthesis::None,
         }
     }
 
@@ -297,7 +640,29 @@ impl ResolvedFontIdentity {
             face_selector: BackendFontSelector::from_raw(backend_selector),
             postscript_name,
             variation_coords,
+            synthesis: FontSynthesis::None,
         }
+    }
+
+    /// Styles the driver synthesizes over the real face.
+    pub const fn synthesis(&self) -> FontSynthesis {
+        self.synthesis
+    }
+
+    /// The same real face with `synthesis` applied by the driver. The
+    /// stable key gains a suffix, so the synthetic face never shares a cache
+    /// entry with its base face.
+    pub fn with_synthesis(mut self, synthesis: FontSynthesis) -> Self {
+        let base_len = self.stable_key.len() - self.synthesis.key_suffix().len();
+        self.stable_key.truncate(base_len);
+        self.stable_key.push_str(synthesis.key_suffix());
+        self.synthesis = synthesis;
+        self
+    }
+
+    /// The real face a synthetic identity is drawn from.
+    pub fn without_synthesis(self) -> Self {
+        self.with_synthesis(FontSynthesis::None)
     }
 
     /// The opaque selector value for diagnostics and platform-native APIs.
@@ -366,8 +731,171 @@ fn append_variation_key(stable_key: &mut String, variation_coords: &[FontVariati
     }
 }
 
+/// One GSUB/GPOS side of an OpenType capability report: per script
+/// (table order), langsyses (`None` = default langsys, first) with their
+/// feature tags. Tags keep trailing spaces ("MKD ").
+pub type OtfSideCapability = Vec<(String, Vec<(Option<String>, Vec<String>)>)>;
+
+/// Immutable GSUB/GPOS capability snapshot of a font file (GNU `hbfont_otf_capability`).
+///
+/// Stored as pure Rust data inside both `FontObjectData` and
+/// `FrameFontQueryCache` so Lisp capability cons trees are materialized fresh
+/// on demand (`font-info`, `query-font`, `font-get :otf`) and caller
+/// mutations (`setcar`/`setcdr`) cannot corrupt cached or opened font state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FontOtfCapability {
+    pub gsub: OtfSideCapability,
+    pub gpos: OtfSideCapability,
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{FontFileKey, FontSynthesis, PathComparison, ResolvedFontIdentity};
+
+    fn hash_under(comparison: PathComparison, path: &str) -> u64 {
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+        BuildHasherDefault::<DefaultHasher>::default().hash_one(PathHash(comparison, path))
+    }
+
+    struct PathHash<'a>(PathComparison, &'a str);
+
+    impl std::hash::Hash for PathHash<'_> {
+        fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+            self.0.hash_path(self.1, state);
+        }
+    }
+
+    #[test]
+    fn ntfs_spellings_of_one_file_compare_and_hash_alike() {
+        let ntfs = PathComparison::OrdinalIgnoreCase;
+        let same = [
+            (r"C:\WINDOWS\FONTS\COUR.TTF", r"C:\WINDOWS\Fonts\cour.ttf"),
+            (r"C:\Windows\Fonts\cour.ttf", "C:/Windows/Fonts/COUR.ttf"),
+            (
+                r"\\?\C:\Windows\Fonts\cour.ttf",
+                r"c:\windows\fonts\cour.ttf",
+            ),
+            (r"\\?\UNC\server\share\a.ttf", r"\\SERVER\share\A.TTF"),
+            (r"C:\Users\Jörg\Fonts\a.ttf", r"C:\USERS\JÖRG\FONTS\A.TTF"),
+        ];
+        for (left, right) in same {
+            assert!(ntfs.same_path(left, right), "{left} and {right}");
+            assert_eq!(
+                FontFileKey::under(left, ntfs),
+                FontFileKey::under(right, ntfs)
+            );
+            assert_eq!(hash_under(ntfs, left), hash_under(ntfs, right));
+        }
+        let different = [
+            (r"C:\Windows\Fonts\cour.ttf", r"C:\Windows\Fonts\courbd.ttf"),
+            (r"C:\Fonts\a.ttf", r"D:\Fonts\a.ttf"),
+            // `ß` uppercases to two characters; NTFS keeps it.
+            (r"C:\Fonts\straße.ttf", r"C:\Fonts\STRASSE.TTF"),
+            (r"\\?\UNC\server\a.ttf", r"\\?\server\a.ttf"),
+        ];
+        for (left, right) in different {
+            assert!(!ntfs.same_path(left, right), "{left} and {right}");
+            assert_ne!(
+                FontFileKey::under(left, ntfs),
+                FontFileKey::under(right, ntfs)
+            );
+        }
+    }
+
+    #[test]
+    fn native_spelling_drops_the_namespace_prefix_and_names_the_same_file() {
+        let ntfs = PathComparison::OrdinalIgnoreCase;
+        let spelled = [
+            (
+                r"\\?\C:\Windows\Fonts\cour.ttf",
+                r"C:\Windows\Fonts\cour.ttf",
+            ),
+            (r"\\?\UNC\server\share\a.ttf", r"\\server\share\a.ttf"),
+            ("C:/Windows/Fonts/COUR.TTF", r"C:\Windows\Fonts\COUR.TTF"),
+            (r"C:\WINDOWS\FONTS\COUR.TTF", r"C:\WINDOWS\FONTS\COUR.TTF"),
+        ];
+        for (path, native) in spelled {
+            assert_eq!(ntfs.native_spelling(path), native, "{path}");
+            assert!(ntfs.same_path(path, &ntfs.native_spelling(path)), "{path}");
+        }
+        assert!(matches!(
+            ntfs.native_spelling(r"C:\Fonts\a.ttf"),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let exact = PathComparison::Exact;
+        assert_eq!(exact.native_spelling(r"\\?\C:/a.ttf"), r"\\?\C:/a.ttf");
+    }
+
+    #[test]
+    fn exact_comparison_keeps_every_spelling_distinct() {
+        let exact = PathComparison::Exact;
+        assert!(exact.same_path("/fonts/a.ttf", "/fonts/a.ttf"));
+        assert!(!exact.same_path("/fonts/a.ttf", "/fonts/A.ttf"));
+        assert!(!exact.same_path("/fonts/a.ttf", "\\fonts\\a.ttf"));
+        assert_eq!(
+            FontFileKey::under("/Fonts/A.ttf", exact).as_str(),
+            "/Fonts/A.ttf"
+        );
+        assert_eq!(
+            hash_under(exact, "/fonts/a.ttf"),
+            hash_under(exact, "/fonts/a.ttf")
+        );
+    }
+
+    /// DirectWrite and fontdb's directory walk spell Courier New
+    /// differently on Windows 11; both name one face.
+    #[cfg(windows)]
+    #[test]
+    fn catalog_spellings_of_one_windows_file_are_one_identity() {
+        let directwrite = ResolvedFontIdentity::from_platform_file_with_variations(
+            FontBackendKind::DirectWrite,
+            r"C:\WINDOWS\FONTS\COUR.TTF",
+            0,
+            Some("CourierNewPSMT".to_owned()),
+            Vec::new(),
+        );
+        let fontdb = ResolvedFontIdentity::from_platform_file_with_variations(
+            FontBackendKind::DirectWrite,
+            r"C:\WINDOWS\Fonts\cour.ttf",
+            0,
+            Some("CourierNewPSMT".to_owned()),
+            Vec::new(),
+        );
+        assert_eq!(directwrite, fontdb);
+        // Each identity still opens the spelling its catalog reported.
+        assert_eq!(
+            directwrite.file_path.as_deref(),
+            Some(r"C:\WINDOWS\FONTS\COUR.TTF")
+        );
+        assert_eq!(
+            fontdb.file_path.as_deref(),
+            Some(r"C:\WINDOWS\Fonts\cour.ttf")
+        );
+    }
+
+    #[test]
+    fn synthesis_is_part_of_the_identity_and_round_trips() {
+        let base = ResolvedFontIdentity::from_native_with_variations(
+            FontBackendKind::CoreText,
+            "coretext:Monaco#0".to_owned(),
+            0,
+            Some("Monaco".to_owned()),
+            Vec::new(),
+        );
+        let bold_italic = base.clone().with_synthesis(FontSynthesis::BoldItalic);
+        assert_ne!(bold_italic, base);
+        assert_eq!(
+            bold_italic.stable_key,
+            "coretext:Monaco#0+synth=bold,italic"
+        );
+        assert_eq!(bold_italic.synthesis(), FontSynthesis::BoldItalic);
+        let italic = bold_italic.clone().with_synthesis(FontSynthesis::Italic);
+        assert_eq!(italic.stable_key, "coretext:Monaco#0+synth=italic");
+        assert_eq!(bold_italic.without_synthesis(), base);
+        assert!(FontSynthesis::BoldItalic.bold() && FontSynthesis::BoldItalic.italic());
+        assert_eq!(FontSynthesis::from_parts(false, true), FontSynthesis::Bold);
+    }
+
     use super::FontBackendKind;
 
     #[test]
@@ -378,5 +906,70 @@ mod tests {
             FontBackendKind::DirectWrite.gnu_font_driver_name(),
             "harfbuzz"
         );
+    }
+
+    #[test]
+    fn font_file_path_rejects_empty_preserves_spelling_and_matches_host_comparison() {
+        use super::FontFilePath;
+        use std::hash::{Hash, Hasher};
+
+        assert!(FontFilePath::new("").is_none());
+        assert!(FontFilePath::from_path(std::path::Path::new("")).is_none());
+        assert_eq!(
+            FontFilePath::from_path(std::path::Path::new("/usr/share/fonts/DejaVuSansMono.ttf"))
+                .as_deref(),
+            Some("/usr/share/fonts/DejaVuSansMono.ttf")
+        );
+        assert_eq!(
+            std::mem::size_of::<FontFilePath>(),
+            std::mem::size_of::<String>(),
+            "FontFilePath must remain #[repr(transparent)] over String"
+        );
+
+        let a = FontFilePath::new("/usr/share/fonts/DejaVuSansMono.ttf").expect("non-empty");
+        let b = FontFilePath::new("/usr/share/fonts/DejaVuSansMono.ttf").expect("non-empty");
+        let c = FontFilePath::new("/usr/share/fonts/Hack-Regular.ttf").expect("non-empty");
+        assert_eq!(a, b);
+        assert_eq!(a.cmp(&b), std::cmp::Ordering::Equal);
+        assert_eq!(a.partial_cmp(&b), Some(std::cmp::Ordering::Equal));
+        assert!(a < c);
+        assert!(c > a);
+        assert_eq!(a.as_str(), "/usr/share/fonts/DejaVuSansMono.ttf");
+        assert_eq!(a.key(), FontFileKey::of(a.as_str()));
+
+        let hash_of = |p: &FontFilePath| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            p.hash(&mut h);
+            h.finish()
+        };
+        assert_eq!(hash_of(&a), hash_of(&b));
+
+        // Cross-host check: OrdinalIgnoreCase ordering agrees with same_path on all hosts.
+        assert_eq!(
+            PathComparison::OrdinalIgnoreCase.cmp_path(
+                r"C:\WINDOWS\FONTS\COUR.TTF",
+                r"\\?\C:/Windows/Fonts/cour.ttf"
+            ),
+            std::cmp::Ordering::Equal
+        );
+        assert_eq!(
+            PathComparison::OrdinalIgnoreCase
+                .cmp_path(r"C:\WINDOWS\FONTS\ARIAL.TTF", r"C:\WINDOWS\Fonts\cour.ttf"),
+            std::cmp::Ordering::Less
+        );
+
+        let upper = FontFilePath::new(r"C:\WINDOWS\FONTS\COUR.TTF").expect("non-empty");
+        let lower = FontFilePath::new(r"\\?\C:/Windows/Fonts/cour.ttf").expect("non-empty");
+        assert_eq!(
+            upper == lower,
+            PathComparison::HOST == PathComparison::OrdinalIgnoreCase
+        );
+        assert_eq!(
+            upper.cmp(&lower) == std::cmp::Ordering::Equal,
+            upper == lower
+        );
+        if PathComparison::HOST == PathComparison::OrdinalIgnoreCase {
+            assert_eq!(hash_of(&upper), hash_of(&lower));
+        }
     }
 }

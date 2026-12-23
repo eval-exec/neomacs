@@ -40,8 +40,6 @@
 //! directions, because the flag is the mechanism under test and because a
 //! reading sweep is a WRITE while it is on (ledger 182 §4).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// The `(FILE . POS)` arm: a reference into a compiled file whose bytes have
 /// moved.
 ///
@@ -68,8 +66,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 ///    file's `put`.
 #[test]
 fn oracle_a_stale_reference_into_a_compiled_file_is_reread_and_retried() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"
 (let ((f (expand-file-name "l194-reread-cons.el" temporary-file-directory)))
   (unwind-protect
@@ -107,8 +103,6 @@ fn oracle_a_stale_reference_into_a_compiled_file_is_reread_and_retried() {
 /// false green" warns about, met here by asserting the middle value.
 #[test]
 fn oracle_a_reread_that_does_not_repair_the_reference_happens_exactly_once() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((f (expand-file-name "l194-reread-once.el" temporary-file-directory)))
   (unwind-protect
@@ -138,8 +132,6 @@ fn oracle_a_reread_that_does_not_repair_the_reference_happens_exactly_once() {
 /// also the row a port with no retry answers in both columns.
 #[test]
 fn oracle_a_doc_position_that_is_not_a_record_is_repaired_by_the_reread() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((orig (get 'case-fold-search 'variable-documentation)))
   (set 'documentation-dynamic-reload nil)
@@ -178,8 +170,6 @@ fn oracle_a_doc_position_that_is_not_a_record_is_repaired_by_the_reread() {
 /// docstring.  The plist column is what separates them.
 #[test]
 fn oracle_the_reserved_zero_is_not_a_stale_reference_and_is_never_reread() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (set 'documentation-dynamic-reload t)
@@ -207,8 +197,6 @@ fn oracle_the_reserved_zero_is_not_a_stale_reference_and_is_never_reread() {
 /// only that the reference is no longer the one the image held.
 #[test]
 fn oracle_a_recompiled_file_moves_its_docstrings_and_the_reread_follows_them() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((src (expand-file-name "l194-recompiled.el" temporary-file-directory))
        (elc (concat src "c"))

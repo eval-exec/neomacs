@@ -61,6 +61,7 @@ objc2-core-text.workspace = true
 dwrote.workspace = true
 sys-locale.workspace = true
 winapi = { workspace = true, features = ["dwrite", "dwrite_1", "dwrite_3", "winerror", "wingdi", "winuser"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 wio.workspace = true
 
 [dev-dependencies]

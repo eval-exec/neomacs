@@ -2,12 +2,9 @@
 //! Tests file I/O operations with EIEIO objects, temp files, overlays and markers.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_insert_file_contents_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -63,8 +60,6 @@ fn combo_eieio_insert_file_contents_basic() {
 
 #[test]
 fn combo_eieio_write_region_read_back() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -126,8 +121,6 @@ fn combo_eieio_write_region_read_back() {
 
 #[test]
 fn combo_eieio_insert_file_with_overlays_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -195,8 +188,6 @@ fn combo_eieio_insert_file_with_overlays_markers() {
 
 #[test]
 fn combo_eieio_file_io_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -259,8 +250,6 @@ fn combo_eieio_file_io_narrow() {
 
 #[test]
 fn combo_eieio_file_io_undo_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -1,7 +1,5 @@
 //! GNU SYMBOLP/EQ policy at the final public builtin boundaries.
-use crate::common::{
-    assert_ok_eq, eval_oracle_and_neovm, return_if_neovm_enable_oracle_proptest_not_set,
-};
+use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 fn check(form: &str, expected: &str) {
     let (gnu, neomacs) = eval_oracle_and_neovm(form);
@@ -10,7 +8,6 @@ fn check(form: &str, expected: &str) {
 
 #[test]
 fn issue554_sort_keywords_and_fast_designators_follow_eq_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // fns.c:2486-2496 EQ(option,key/lessp/in-place/reverse).
     check(
         r#"(let ((key (position-symbol :key 0))
@@ -30,7 +27,6 @@ fn issue554_sort_keywords_and_fast_designators_follow_eq_policy() {
 
 #[test]
 fn issue554_fringe_alignment_and_frame_symbol_checks_follow_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // fringe.c:1613-1617 EQ; dispnew.c:7069 CHECK_SYMBOL.
     check(
         r#"(let ((top (position-symbol 'top 0))
@@ -48,7 +44,6 @@ fn issue554_fringe_alignment_and_frame_symbol_checks_follow_mode() {
 
 #[test]
 fn issue554_image_library_type_follows_eq_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // image.c:12911,13006 EQ(type,builtin type).
     check(
         r#"(let ((type (position-symbol 'png 0)))
@@ -61,7 +56,6 @@ fn issue554_image_library_type_follows_eq_policy() {
 
 #[test]
 fn issue554_completion_flags_follow_eq_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // minibuf.c:2159-2185 EQ(flag,t/lambda/metadata).
     check(
         r#"(let ((buffer (get-buffer-create "issue554-complete-target")))
@@ -82,7 +76,6 @@ fn issue554_completion_flags_follow_eq_policy() {
 #[test]
 #[cfg(target_os = "linux")]
 fn issue554_inotify_aspect_symbols_follow_eq_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // inotify.c:117-159 EQ on each aspect,168-180 list/single dispatch.
     check(
         r#"(let ((file (make-temp-file "issue554-inotify-"))
@@ -101,7 +94,6 @@ fn issue554_inotify_aspect_symbols_follow_eq_policy() {
 
 #[test]
 fn issue554_interpreted_closure_formals_follow_live_symbol_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // eval.c:3553-3574 lambda_arity SYMBOLP/EQ;3399-3405 funcall_lambda.
     check(
         r#"(let* ((symbols-with-pos-enabled t)
@@ -120,7 +112,6 @@ fn issue554_interpreted_closure_formals_follow_live_symbol_policy() {
 
 #[test]
 fn issue554_dynamic_formals_update_symbol_policy_after_each_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // A dynamic specbind of the flag affects the next formal's projection.
     check(
         r#"(let* ((symbols-with-pos-enabled t)
@@ -135,7 +126,6 @@ fn issue554_dynamic_formals_update_symbol_policy_after_each_binding() {
 
 #[test]
 fn issue554_closure_equal_and_hash_keys_follow_symbol_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(let* ((arg (position-symbol 'n 0))
                    (a (make-interpreted-closure (list arg) '(n) nil))
@@ -153,7 +143,6 @@ fn issue554_closure_equal_and_hash_keys_follow_symbol_policy() {
 
 #[test]
 fn issue554_watcher_membership_follow_symbol_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(let* ((a (make-interpreted-closure (list (position-symbol 'n 0)) '(n) nil))
                    (b (make-interpreted-closure '(n) '(n) nil)))
@@ -171,7 +160,6 @@ fn issue554_watcher_membership_follow_symbol_policy() {
 
 #[test]
 fn issue554_formal_watchers_change_policy_before_the_next_formal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Both nil->t and t->nil changes happen in a previous binder's watcher.
     check(
         r#"(mapcar

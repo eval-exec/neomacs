@@ -1083,7 +1083,7 @@ fn autoload_sets_uninterned_symbol_function_cell_by_identity() {
 
     builtin_autoload(
         &mut ev,
-        vec![
+        &[
             sym,
             Value::string("nofile"),
             Value::string("doc"),
@@ -1110,21 +1110,15 @@ fn autoload_accepts_symbol_with_pos_only_when_enabled() {
     let positioned = unsafe { ev.tagged_heap_mut() }
         .alloc_symbol_with_pos(Value::symbol("test-auto-pos-fn"), Value::fixnum(17));
 
-    let disabled = builtin_autoload(
-        &mut ev,
-        vec![positioned, Value::string("test-auto-pos-file")],
-    );
+    let disabled = builtin_autoload(&mut ev, &[positioned, Value::string("test-auto-pos-file")]);
     assert!(
         disabled.is_err(),
         "autoload should reject symbol-with-pos while GNU transparency is disabled"
     );
 
     ev.set_variable("symbols-with-pos-enabled", Value::T);
-    let enabled = builtin_autoload(
-        &mut ev,
-        vec![positioned, Value::string("test-auto-pos-file")],
-    )
-    .expect("autoload should accept symbol-with-pos when GNU transparency is enabled");
+    let enabled = builtin_autoload(&mut ev, &[positioned, Value::string("test-auto-pos-file")])
+        .expect("autoload should accept symbol-with-pos when GNU transparency is enabled");
     assert_eq!(enabled, Value::symbol("test-auto-pos-fn"));
     assert!(ev.autoload_is_autoloaded_for_test("test-auto-pos-fn"));
 }
@@ -1137,7 +1131,7 @@ fn autoload_preserves_a_raw_unibyte_file_in_the_function_cell() {
 
     builtin_autoload(
         &mut ev,
-        vec![
+        &[
             Value::symbol("raw-autoload"),
             raw_file,
             Value::NIL,

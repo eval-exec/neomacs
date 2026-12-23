@@ -5,8 +5,6 @@
 //! re-search-forward and string-match, back-references (\1, \2) in
 //! replacement, case-preserving replacement, and template engine pattern.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_replace_match_fixedcase_nil_adapts_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // With FIXEDCASE=nil, replace-match adapts the case of the replacement
     // to match the original text's case pattern.
     let form = r#"(let ((results nil))
@@ -41,8 +37,6 @@ fn oracle_prop_replace_match_fixedcase_nil_adapts_case() {
 
 #[test]
 fn oracle_prop_replace_match_fixedcase_t_exact_replacement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // With FIXEDCASE=t, replacement text is inserted exactly as given,
     // regardless of the case pattern in the matched text.
     let form = r#"(let ((results nil))
@@ -68,8 +62,6 @@ fn oracle_prop_replace_match_fixedcase_t_exact_replacement() {
 
 #[test]
 fn oracle_prop_replace_match_literal_nil_expands_backslashes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // LITERAL=nil: \& expands to whole match, \1 \2 expand to groups
     let form = r#"(let ((s "key=value pair=data"))
       (string-match "\\([a-z]+\\)=\\([a-z]+\\)" s)
@@ -88,8 +80,6 @@ fn oracle_prop_replace_match_literal_nil_expands_backslashes() {
 
 #[test]
 fn oracle_prop_replace_match_literal_t_no_backslash_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // LITERAL=t: backslashes in replacement are NOT special,
     // \& and \1 are kept literally
     let form = r#"(let ((s "key=value pair=data"))
@@ -113,8 +103,6 @@ fn oracle_prop_replace_match_literal_t_no_backslash_expansion() {
 
 #[test]
 fn oracle_prop_replace_match_subexp_replace_specific_group() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // SUBEXP parameter: replace only the specified capture group
     let form = r#"(let ((s "name:Alice age:30 city:Paris"))
       ;; Match a key:value pair with two groups
@@ -142,8 +130,6 @@ fn oracle_prop_replace_match_subexp_replace_specific_group() {
 
 #[test]
 fn oracle_prop_replace_match_after_re_search_forward_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use replace-match in a buffer after re-search-forward
     let form = r#"(with-temp-buffer
       (insert "The price is $42.99 and the tax is $5.00.")
@@ -174,8 +160,6 @@ fn oracle_prop_replace_match_after_re_search_forward_in_buffer() {
 
 #[test]
 fn oracle_prop_replace_match_after_string_match_multiple_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // replace-match with string-match: multiple capture groups,
     // replacing them selectively and with back-references
     let form = r#"(let ((s "2026-03-02T14:30:00"))
@@ -208,8 +192,6 @@ fn oracle_prop_replace_match_after_string_match_multiple_groups() {
 
 #[test]
 fn oracle_prop_replace_match_backreferences_swap_and_transform() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use back-references to swap, duplicate, and rearrange groups
     let form = r#"(let ((results nil))
       ;; Swap first and last name
@@ -241,8 +223,6 @@ fn oracle_prop_replace_match_backreferences_swap_and_transform() {
 
 #[test]
 fn oracle_prop_replace_match_template_engine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a simple template engine: scan a template string for {{key}}
     // placeholders, look up the key in an alist, and replace with the value.
     // Uses unwind-protect with fmakunbound for cleanup.
@@ -295,8 +275,6 @@ fn oracle_prop_replace_match_template_engine() {
 
 #[test]
 fn oracle_prop_replace_match_case_preserving_replacement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a case-preserving search-and-replace: detect the case
     // pattern of the match, apply the same pattern to the replacement.
     // Uses unwind-protect with fmakunbound for cleanup.
@@ -366,8 +344,6 @@ fn oracle_prop_replace_match_case_preserving_replacement() {
 
 #[test]
 fn oracle_prop_replace_match_buffer_multipass_with_counting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Perform multiple rounds of replace-match in a buffer, counting
     // replacements per round, and tracking how buffer positions shift.
     let form = r#"(with-temp-buffer
@@ -402,8 +378,6 @@ fn oracle_prop_replace_match_buffer_multipass_with_counting() {
 
 #[test]
 fn oracle_prop_replace_match_save_match_data_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that replace-match uses current match data, and that
     // save-match-data properly isolates nested match operations.
     let form = r#"(let ((s "alpha:100 beta:200 gamma:300"))

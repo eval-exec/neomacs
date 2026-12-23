@@ -5,11 +5,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_o2_compose_region_find_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1 3 t) (1 3 t) nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_o2_compose_region_find_composition() {
 
 #[test]
 fn div_o2_compose_string_decompose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -46,7 +43,6 @@ fn div_o2_compose_string_decompose() {
 
 #[test]
 fn div_o2_print_to_standard_output_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"foo bar 42\\n\\nlist\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -65,7 +61,6 @@ fn div_o2_print_to_standard_output_buffer() {
 
 #[test]
 fn div_o2_compose_with_components() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument arrayp nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

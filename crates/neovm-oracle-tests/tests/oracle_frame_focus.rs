@@ -1,11 +1,9 @@
 //! Public switch-frame handler controls; batch cannot establish native focus.
 
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn switch_frame_handler_preserves_prefix_and_same_frame_context() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let* ((frame (selected-frame))
                   (window (selected-window))

@@ -3,12 +3,9 @@
 //! inheritance, where-is-internal, prefix keymaps) parity.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn cal_absolute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (730120 (1 1 2000) 6 61)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'calendar)
@@ -22,8 +19,6 @@ fn cal_absolute() {
 
 #[test]
 fn cal_dayname_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 (1 1 2024) 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'calendar)
@@ -36,8 +31,6 @@ fn cal_dayname_ops() {
 
 #[test]
 fn cal_iso_julian() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((17 3 2024) (4 11 2024))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cal-iso)
@@ -50,8 +43,6 @@ fn cal_iso_julian() {
 
 #[test]
 fn cal_leap_dst() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil 29 28 \"Saturday\" \"June\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'calendar)
@@ -64,8 +55,6 @@ fn cal_leap_dst() {
 
 #[test]
 fn solar_sunrise() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'solar)
@@ -79,8 +68,6 @@ fn solar_sunrise() {
 
 #[test]
 fn keymap_define_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (cmd-a cmd-b nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((m (make-sparse-keymap)))
@@ -94,8 +81,6 @@ fn keymap_define_lookup() {
 
 #[test]
 fn keymap_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (parent-a child-b t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((parent (make-sparse-keymap)) (child (make-sparse-keymap)))
@@ -110,8 +95,6 @@ fn keymap_inheritance() {
 
 #[test]
 fn keymap_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t cx)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((m (make-keymap)))
@@ -124,8 +107,6 @@ fn keymap_prefix() {
 
 #[test]
 fn keymap_where_is() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"x\" \"y\") [121])""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((m (make-sparse-keymap)))

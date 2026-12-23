@@ -481,11 +481,21 @@ impl Context {
                 lines.push("    ...".to_string());
                 break;
             }
-            let fn_str = crate::emacs_core::print_value_with_eval(self, &function);
-            let arg_strs: Vec<String> = args
+            let fn_str = crate::emacs_core::print::format_value_for_diagnostic(&function);
+            let max_args = crate::emacs_core::print::DiagnosticBudget::BACKTRACE_ARG.max_length;
+            let mut arg_strs: Vec<String> = args
                 .iter()
-                .map(|v| crate::emacs_core::print_value_with_eval(self, v))
+                .take(max_args)
+                .map(|v| {
+                    crate::emacs_core::print::format_value_for_diagnostic_with_budget(
+                        v,
+                        crate::emacs_core::print::DiagnosticBudget::BACKTRACE_ARG,
+                    )
+                })
                 .collect();
+            if args.len() > max_args {
+                arg_strs.push("...".to_string());
+            }
             lines.push(if arg_strs.is_empty() {
                 format!("    ({fn_str})")
             } else {
@@ -675,7 +685,7 @@ impl Context {
                 } else {
                     let rendered = crate::emacs_core::print::builtin_error_message_string(
                         self,
-                        vec![error_data],
+                        &[error_data],
                     )?;
                     error_message = Some(rendered);
                     rendered

@@ -22,16 +22,16 @@ fn issue554_ascii_memo_shares_entries_across_symbol_policies() {
     let parent = super::super::chartable::make_char_table_with_extra_slots(purpose, whitespace, 5);
     let child = super::super::chartable::make_char_table_with_extra_slots(purpose, Value::NIL, 5);
     super::super::chartable::builtin_set_char_table_range(
-        vec![parent, Value::fixnum(i64::from(b'a')), word],
+        &[parent, Value::fixnum(i64::from(b'a')), word],
         None,
     )
     .unwrap();
     super::super::chartable::builtin_set_char_table_range(
-        vec![child, Value::fixnum(i64::from(b'(')), open],
+        &[child, Value::fixnum(i64::from(b'(')), open],
         None,
     )
     .unwrap();
-    super::super::chartable::builtin_set_char_table_parent(vec![child, parent]).unwrap();
+    super::super::chartable::builtin_set_char_table_parent(&[child, parent]).unwrap();
     let table = syntax_table(child);
 
     // GNU lisp.h:2133-2146 / chartab.c:230-246: ASCII, default and

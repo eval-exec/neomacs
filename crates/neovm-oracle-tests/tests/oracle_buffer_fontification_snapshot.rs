@@ -1,10 +1,7 @@
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 // GNU editfns.c:make_buffer_string_both copies bytes before fontification,
 // then copies the properties produced by buffer-access-fontify-functions.
 #[test]
 fn divergence_buffer_string_copies_bytes_before_fontification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
       (insert "abc")
       (let ((calls nil)
@@ -29,7 +26,6 @@ fn divergence_buffer_string_copies_bytes_before_fontification() {
 // then copies the properties produced by buffer-access-fontify-functions.
 #[test]
 fn divergence_buffer_substring_copies_bytes_before_fontification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
       (insert "abc")
       (let ((calls nil)
@@ -52,7 +48,6 @@ fn divergence_buffer_substring_copies_bytes_before_fontification() {
 
 #[test]
 fn divergence_buffer_string_properties_follow_post_hook_current_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#" (let ((source (generate-new-buffer "oracleb-source"))
        (target (generate-new-buffer "oracleb-target")))
    (unwind-protect
@@ -83,7 +78,6 @@ fn divergence_buffer_string_properties_follow_post_hook_current_buffer() {
 
 #[test]
 fn divergence_buffer_string_validates_positions_after_hook_narrows() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#" (with-temp-buffer
    (insert "abc")
    (let ((buffer-access-fontified-property nil)
@@ -100,7 +94,6 @@ fn divergence_buffer_string_validates_positions_after_hook_narrows() {
 
 #[test]
 fn divergence_buffer_substring_reversed_bounds_fontification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
       (insert "abc")
       (let ((calls nil)

@@ -271,7 +271,7 @@ pub fn default_char_width_table() -> Value {
         );
         // This bootstrap-only constructor has no Lisp input. The fresh table,
         // fixed arity and compile-time range bounds prove validation succeeds.
-        builtin_set_char_table_range(vec![table, range, Value::fixnum(width)], None)
+        builtin_set_char_table_range(&[table, range, Value::fixnum(width)], None)
             .expect("fresh char table and static GNU width ranges are valid");
     };
     // Same assignment order as characters.el: zero-width first, wide second.
@@ -875,9 +875,64 @@ fn decode_eol_bytes(bytes: &[u8], eol: crate::emacs_core::coding::ResolvedEol) -
     }
 }
 
+/// Canonical coding-system family used by the name-driven codecs.
+///
+/// Aliases and EOL suffixes collapse here once, so dispatch code matches a
+/// closed enum instead of repeating string comparisons. `Other` keeps unknown
+/// user-defined families on the legacy UTF-8/raw fallback path.
 #[doc(hidden)]
-pub fn coding_system_family(coding_system: &str) -> &str {
-    match coding_system_base(coding_system) {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, strum::EnumString, strum::IntoStaticStr)]
+pub enum CodingFamily {
+    #[strum(serialize = "utf-8")]
+    Utf8,
+    #[strum(serialize = "utf-8-emacs")]
+    Utf8Emacs,
+    #[strum(serialize = "utf-16")]
+    Utf16,
+    #[strum(serialize = "utf-16be")]
+    Utf16Be,
+    #[strum(serialize = "utf-16le")]
+    Utf16Le,
+    #[strum(serialize = "iso-latin-1")]
+    IsoLatin1,
+    #[strum(serialize = "iso-latin-5")]
+    IsoLatin5,
+    #[strum(serialize = "iso-latin-9")]
+    IsoLatin9,
+    #[strum(serialize = "chinese-iso-8bit")]
+    ChineseIso8bit,
+    #[strum(serialize = "chinese-big5")]
+    ChineseBig5,
+    #[strum(serialize = "chinese-big5-hkscs")]
+    ChineseBig5Hkscs,
+    #[strum(serialize = "ascii")]
+    Ascii,
+    #[strum(serialize = "undecided")]
+    Undecided,
+    #[strum(serialize = "prefer-utf-8")]
+    PreferUtf8,
+    #[strum(serialize = "raw-text")]
+    RawText,
+    #[strum(serialize = "binary")]
+    Binary,
+    #[strum(serialize = "no-conversion")]
+    NoConversion,
+    #[strum(serialize = "emacs-mule")]
+    EmacsMule,
+    #[strum(serialize = "iso-2022")]
+    Iso2022,
+    #[strum(serialize = "shift-jis")]
+    ShiftJis,
+    #[strum(serialize = "ccl")]
+    Ccl,
+    /// Any other/unknown family keeps the legacy default behavior.
+    Other,
+}
+
+#[doc(hidden)]
+pub fn coding_system_family(coding_system: &str) -> CodingFamily {
+    let base = coding_system_base(coding_system);
+    let canonical = match base {
         "utf-8-with-signature" => "utf-8",
         "latin-1" | "iso-8859-1" | "iso-latin-1" => "iso-latin-1",
         "latin-5" | "iso-8859-9" | "iso-latin-5" => "iso-latin-5",
@@ -888,8 +943,18 @@ pub fn coding_system_family(coding_system: &str) -> &str {
         "big5" | "cn-big5" | "cp950" | "chinese-big5" => "chinese-big5",
         "big5-hkscs" | "cn-big5-hkscs" | "chinese-big5-hkscs" => "chinese-big5-hkscs",
         "emacs-internal" => "utf-8-emacs",
-        family => family,
+        "us-ascii" => "ascii",
+        other => other,
+    };
+    if canonical.starts_with("utf-16be") {
+        return CodingFamily::Utf16Be;
     }
+    if canonical.starts_with("utf-16") && canonical != "utf-16" {
+        return CodingFamily::Utf16Le;
+    }
+    canonical
+        .parse::<CodingFamily>()
+        .unwrap_or(CodingFamily::Other)
 }
 
 fn coding_system_base(coding_system: &str) -> &str {
@@ -1115,9 +1180,9 @@ impl SingleByteCharset {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn for_coding_system(coding_system: &str) -> Option<Self> {
         match coding_system_family(coding_system) {
-            "latin-1" | "iso-8859-1" | "iso-latin-1" => Some(Self::Iso8859_1),
-            "iso-latin-5" => Some(Self::Iso8859_9),
-            "iso-latin-9" => Some(Self::Iso8859_15),
+            CodingFamily::IsoLatin1 => Some(Self::Iso8859_1),
+            CodingFamily::IsoLatin5 => Some(Self::Iso8859_9),
+            CodingFamily::IsoLatin9 => Some(Self::Iso8859_15),
             _ => None,
         }
     }
@@ -1203,19 +1268,21 @@ fn decode_via_utf8(bytes: &[u8], eol: DosEolLookahead) -> DecodedSource {
             return Ok(());
         }
         // `(payload bits of the leading byte, how many continuation bytes,
-        //   the largest character the form may encode)`.
+        //   minimum non-overlong code point, maximum code point)`.
+        // Mirrors GNU `decode_coding_utf_8` (`src/coding.c:1357-1406`).
         let form = match b0 {
-            0xC2..=0xDF => Some((u32::from(b0 & 0x1F), 1, u32::MAX)),
-            0xE0..=0xEF => Some((u32::from(b0 & 0x0F), 2, u32::MAX)),
-            0xF0..=0xF7 => Some((u32::from(b0 & 0x07), 3, u32::MAX)),
+            0xC2..=0xDF => Some((u32::from(b0 & 0x1F), 1, 0x80, 0x7FF)),
+            0xE0..=0xEF => Some((u32::from(b0 & 0x0F), 2, 0x800, 0xFFFF)),
+            0xF0..=0xF7 => Some((u32::from(b0 & 0x07), 3, 0x1_0000, 0x1F_FFFF)),
             0xF8..=0xFB => Some((
                 u32::from(b0 & 0x03),
                 4,
+                0x20_0000,
                 neovm_value::emacs_char::MAX_5_BYTE_CHAR,
             )),
             _ => None,
         };
-        let Some((mut code, continuations, max)) = form else {
+        let Some((mut code, continuations, min, max)) = form else {
             sink.push_raw(b0);
             return Ok(());
         };
@@ -1228,7 +1295,8 @@ fn decode_via_utf8(bytes: &[u8], eol: DosEolLookahead) -> DecodedSource {
             }
             code = (code << 6) | u32::from(byte & 0x3F);
         }
-        if valid && code <= max {
+        let is_surrogate = (0xD800..=0xDFFF).contains(&code);
+        if valid && (min..=max).contains(&code) && !is_surrogate {
             sink.push(code, None);
             return Ok(());
         }
@@ -1401,7 +1469,7 @@ fn encode_lisp_string_eol_spent(
     // a `C0 80` pair as the two octets 192 128; GNU emits the single byte 128.
     // `encode_utf8_plain` is that consume-and-write.  A signature system still
     // prepends one BOM afterwards (`encode_coding_utf_8` at src/coding.c:1439).
-    if matches!(family, "utf-8" | "utf-8-emacs") {
+    if matches!(family, CodingFamily::Utf8 | CodingFamily::Utf8Emacs) {
         let mut out = encode_utf8_plain(s);
         if coding_system_prepends_utf8_signature(coding_system)
             && !out.starts_with(&[0xEF, 0xBB, 0xBF])
@@ -1414,7 +1482,7 @@ fn encode_lisp_string_eol_spent(
     }
     // `prefer-utf-8` and `undecided` select `encode_coding_raw_text`
     // (src/coding.c:5708-5712), which copies each unibyte octet unchanged.
-    if matches!(family, "undecided" | "prefer-utf-8")
+    if matches!(family, CodingFamily::Undecided | CodingFamily::PreferUtf8)
         || is_byte_preserving_coding_system(coding_system)
     {
         return lisp_string_coding_source_bytes(s).into_owned();
@@ -1422,11 +1490,19 @@ fn encode_lisp_string_eol_spent(
 
     if matches!(
         family,
-        "chinese-iso-8bit" | "chinese-big5" | "chinese-big5-hkscs"
+        CodingFamily::ChineseBig5 | CodingFamily::ChineseBig5Hkscs
+    ) && let Some(codec) = legacy_charset_codec(coding_system)
+    {
+        return codec.encode(s, default_char, true);
+    }
+
+    if matches!(
+        family,
+        CodingFamily::ChineseIso8bit | CodingFamily::ChineseBig5 | CodingFamily::ChineseBig5Hkscs
     ) {
-        // The Big5/GBK encoders operate on real Unicode text; chinese text is
-        // all real scalar values, so decode the LispString's Emacs bytes to a
-        // display string rather than the legacy in-Unicode storage form.
+        // The GBK encoder (and the pre-bootstrap Big5 test shape where the
+        // charset registry has no Big5 definition yet) operates on Unicode
+        // text; decode the LispString's Emacs bytes to a display string.
         let text = neovm_value::emacs_char::to_utf8_lossy(s.as_bytes());
         return encode_string(&text, coding_system, eol_conversion);
     }
@@ -1449,7 +1525,7 @@ fn encode_lisp_string_eol_spent(
             return;
         }
         match family {
-            "ascii" | "us-ascii" => {
+            CodingFamily::Ascii => {
                 if code <= 0x7F {
                     out.push(code as u8);
                 } else if neovm_value::emacs_char::char_byte8_p(code) {
@@ -1487,6 +1563,57 @@ fn encode_lisp_string_eol_spent(
     out
 }
 
+/// Resolve a Big5-family coding-system NAME to the same typed codec the
+/// context-driven path uses. Legacy byte/string helpers only have a name; the
+/// charset maps themselves still come from the charset registry.
+fn legacy_charset_codec(coding_system: &str) -> Option<CharsetCodec> {
+    match coding_system_family(coding_system) {
+        CodingFamily::ChineseBig5 => {
+            Big5CharsetList::new(&[intern("ascii"), intern("big5")]).map(CharsetCodec::Big5)
+        }
+        CodingFamily::ChineseBig5Hkscs => {
+            let charsets = vec![intern("ascii"), intern("big5-hkscs")];
+            if charsets
+                .iter()
+                .all(|&charset| crate::emacs_core::charset::charset_decoder(charset).is_some())
+            {
+                OrderedCharsetList::new(charsets).map(CharsetCodec::Ordered)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Decode through a Big5-family [`CharsetCodec`] for the legacy entry points
+/// that carry a coding-system name instead of a `ResolvedCodecs`.
+fn decode_legacy_charset_source(
+    bytes: &[u8],
+    coding_system: &str,
+    eol_conversion: crate::emacs_core::coding::EolConversion,
+) -> Option<DecodedSource> {
+    let codec = legacy_charset_codec(coding_system)?;
+    // These helpers spend the EOL leg on the raw source before the codec, as
+    // GNU `decode_eol` runs after decoding but only ASCII CR/LF bytes are
+    // affected; pass NotRequired so the codec does not look ahead twice.
+    let bytes = decode_eol_text(bytes, coding_system, eol_conversion);
+    let mut decoded = codec.decode(&bytes, DosEolLookahead::NotRequired);
+    flush_last_block_into(&mut decoded.bytes, &bytes[decoded.consumed.bytes()..]);
+    Some(decoded)
+}
+
+/// [`decode_legacy_charset_source`] for callers that already spent the EOL leg.
+fn decode_legacy_charset_source_eol_spent(
+    bytes: &[u8],
+    coding_system: &str,
+) -> Option<DecodedSource> {
+    let codec = legacy_charset_codec(coding_system)?;
+    let mut decoded = codec.decode(bytes, DosEolLookahead::NotRequired);
+    flush_last_block_into(&mut decoded.bytes, &bytes[decoded.consumed.bytes()..]);
+    Some(decoded)
+}
+
 // ---------------------------------------------------------------------------
 // Encoding conversion
 // ---------------------------------------------------------------------------
@@ -1515,19 +1642,22 @@ pub(crate) fn encode_string(
             .collect();
     }
 
+    if let Some(codec) = legacy_charset_codec(coding_system) {
+        let source = neovm_value::heap_types::LispString::from_emacs_bytes(eol_text.into_bytes());
+        return codec.encode(&source, None, true);
+    }
+
     match coding_system_family(coding_system) {
-        "utf-8" | "utf-8-unix" | "utf-8-dos" | "utf-8-mac" | "utf-8-emacs" => {
-            encode_utf8_emacs_text(&eol_text)
-        }
-        "chinese-big5" | "chinese-big5-hkscs" => {
+        CodingFamily::Utf8 | CodingFamily::Utf8Emacs => encode_utf8_emacs_text(&eol_text),
+        CodingFamily::ChineseBig5 | CodingFamily::ChineseBig5Hkscs => {
             let (encoded, _, _) = BIG5.encode(&eol_text);
             encoded.into_owned()
         }
-        "chinese-iso-8bit" => {
+        CodingFamily::ChineseIso8bit => {
             let (encoded, _, _) = GBK.encode(&eol_text);
             encoded.into_owned()
         }
-        "ascii" | "us-ascii" => eol_text
+        CodingFamily::Ascii => eol_text
             .chars()
             .map(|c| if c.is_ascii() { c as u8 } else { b'?' })
             .collect(),
@@ -1560,8 +1690,12 @@ pub fn decode_bytes(
             .collect();
     }
 
+    if let Some(decoded) = decode_legacy_charset_source_eol_spent(&bytes, coding_system) {
+        return neovm_value::emacs_char::to_utf8_lossy(&decoded.bytes);
+    }
+
     match coding_system_family(coding_system) {
-        "utf-8" | "utf-8-emacs" => {
+        CodingFamily::Utf8 | CodingFamily::Utf8Emacs => {
             // `decode_bytes` is the lossy `String` boundary; the faithful,
             // byte-exact path is `decode_bytes_to_lisp_string` /
             // `decode_bytes_emacs`, which never touch this arm (issue #131).
@@ -1570,15 +1704,15 @@ pub fn decode_bytes(
             // reader instead.
             neovm_value::emacs_char::to_utf8_lossy(&decode_utf8_to_emacs_bytes(&bytes))
         }
-        "chinese-big5" | "chinese-big5-hkscs" => {
+        CodingFamily::ChineseBig5 | CodingFamily::ChineseBig5Hkscs => {
             let (decoded, _, _) = BIG5.decode(&bytes);
             decoded.into_owned()
         }
-        "chinese-iso-8bit" => {
+        CodingFamily::ChineseIso8bit => {
             let (decoded, _, _) = GBK.decode(&bytes);
             decoded.into_owned()
         }
-        "ascii" | "us-ascii" => bytes
+        CodingFamily::Ascii => bytes
             .iter()
             .map(|&b| if b < 128 { b as char } else { '?' })
             .collect(),
@@ -1596,7 +1730,10 @@ pub(crate) fn decode_bytes_emacs(
     coding_system: &str,
     eol_conversion: crate::emacs_core::coding::EolConversion,
 ) -> Vec<u8> {
-    if matches!(coding_system_family(coding_system), "utf-8" | "utf-8-emacs") {
+    if matches!(
+        coding_system_family(coding_system),
+        CodingFamily::Utf8 | CodingFamily::Utf8Emacs
+    ) {
         return decode_utf8_coding_to_emacs_bytes(bytes, coding_system, eol_conversion);
     }
     if is_byte_preserving_coding_system(coding_system) {
@@ -1615,6 +1752,9 @@ pub(crate) fn decode_bytes_emacs(
             coding_system,
             eol_conversion,
         ));
+    }
+    if let Some(decoded) = decode_legacy_charset_source(&bytes, coding_system, eol_conversion) {
+        return decoded.bytes;
     }
     decode_bytes(bytes, coding_system, eol_conversion).into_bytes()
 }
@@ -1820,15 +1960,14 @@ fn coding_string_trivial_ascii_nocopy(bytes: &[u8], coding: &str, encode: bool) 
     is_byte_preserving_coding_system(coding)
         || matches!(
             coding_system_family(coding),
-            "utf-8"
-                | "utf-8-emacs"
-                | "iso-latin-1"
-                | "iso-latin-5"
-                | "iso-latin-9"
-                | "ascii"
-                | "us-ascii"
-                | "undecided"
-                | "prefer-utf-8"
+            CodingFamily::Utf8
+                | CodingFamily::Utf8Emacs
+                | CodingFamily::IsoLatin1
+                | CodingFamily::IsoLatin5
+                | CodingFamily::IsoLatin9
+                | CodingFamily::Ascii
+                | CodingFamily::Undecided
+                | CodingFamily::PreferUtf8
         )
 }
 
@@ -2127,7 +2266,7 @@ fn transformed_region_string_in_context<H: TextHost>(
     run.mule_destination = destination.map(MuleDestination::Requested);
     let result = builtin_coding_string_in_context(
         ctx,
-        vec![
+        &[
             Value::heap_string(source),
             Value::from_sym_id(coding.symbol()),
             Value::NIL,
@@ -2226,61 +2365,186 @@ fn coding_string_destination(
     })
 }
 
-/// If `coding` is a plain charset-type coding system that the family branches
-/// of `encode_lisp_string` / `decode_bytes` do not already handle, return its
-/// ordered `:charset-list` so the caller can encode/decode each character
-/// through the charset registry. Returns `None` for utf-8, the single-byte /
-/// Big5 / GBK families handled elsewhere, and for non-charset coding types
-/// (iso-2022/ccl/shift-jis) that need a state machine rather than a flat
-/// charset lookup.
-fn general_charset_coding_list<H: TextHost>(
-    ctx: &H,
-    coding: RuntimeCodingSystem,
-    for_encode: bool,
-) -> Option<Vec<SymId>> {
-    let view = ctx.coding_systems().registered_coding(coding)?;
-    let info = view.attrs();
-    if !matches!(resolve_sym(info.coding_type), "charset" | "big5") || info.charset_list.is_empty()
-    {
-        return None;
+/// One `:coding-type charset` coding system's ordered `:charset-list`.
+///
+/// GNU rejects an empty list at `define-coding-system` time
+/// (`src/coding.c:11122-11165`), so the wrapper carries that invariant and
+/// callers do not have to re-check emptiness.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OrderedCharsetList(Vec<SymId>);
+
+impl OrderedCharsetList {
+    fn new(charsets: Vec<SymId>) -> Option<Self> {
+        (!charsets.is_empty()).then_some(Self(charsets))
     }
-    if !for_encode
-        && (info.coding_type == intern("big5") || is_big5_charset_list(&info.charset_list))
-    {
-        return None;
+
+    fn as_slice(&self) -> &[SymId] {
+        &self.0
     }
-    if for_encode && info.charset_list.as_slice() == [intern("ascii")] {
-        return None;
-    }
-    if for_encode
-        && (info.coding_type == intern("big5") || is_big5_charset_list(&info.charset_list))
-    {
-        return Some(vec![intern("ascii"), intern("big5")]);
-    }
-    if matches!(native_fallback(view), NativeFallback::SingleByte(_)) {
-        return None;
-    }
-    Some(info.charset_list.clone())
 }
 
-/// Encode `s` through an explicit ordered charset list (a charset-type or
-/// big5-type coding system): each character is emitted as the bytes of the
-/// first charset that can represent it, and unencodable characters use
-/// `coding->default_char` (re-encoded through `charset_list` for `big5`,
-/// `src/coding.c:5039-5054`, or emitted as `EMIT_ONE_BYTE(default_char)` for
-/// `charset`, `src/coding.c:5648-5649`).
+/// The two charsets of a `:coding-type big5` coding system, in GNU order:
+/// a dimension-1 roman charset and the dimension-2 Big5 charset.
+///
+/// GNU `define-coding-system` validates exactly these dimensions
+/// (`src/coding.c:11376-11395`); keeping the roles in distinct fields means
+/// the decoder and encoder cannot accidentally swap them or fall back to a
+/// single flat charset list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Big5CharsetList {
+    charsets: [SymId; 2],
+}
+
+impl Big5CharsetList {
+    fn new(charsets: &[SymId]) -> Option<Self> {
+        let [roman, big5] = charsets else {
+            return None;
+        };
+        if crate::emacs_core::charset::charset_dimension_by_sym(*roman)? != 1
+            || crate::emacs_core::charset::charset_dimension_by_sym(*big5)? != 2
+        {
+            return None;
+        }
+        Some(Self {
+            charsets: [*roman, *big5],
+        })
+    }
+
+    fn roman(self) -> SymId {
+        self.charsets[0]
+    }
+
+    fn big5(self) -> SymId {
+        self.charsets[1]
+    }
+
+    fn as_slice(&self) -> &[SymId] {
+        &self.charsets
+    }
+}
+
+/// A validated Big5 leading byte, GNU `decode_coding_big5`'s
+/// `0xA1 <= c <= 0xFE` (`src/coding.c:4833-4836`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Big5Lead(u8);
+
+impl Big5Lead {
+    fn parse(byte: u8) -> Option<Self> {
+        (0xA1..=0xFE).contains(&byte).then_some(Self(byte))
+    }
+
+    fn byte(self) -> u8 {
+        self.0
+    }
+}
+
+/// A valid two-byte Big5 code: a [`Big5Lead`] followed by a trailing byte in
+/// `0x40..=0x7E` or `0xA1..=0xFE` (`src/coding.c:4837-4839`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Big5Code(u16);
+
+impl Big5Code {
+    fn parse(lead: Big5Lead, trail: u8) -> Option<Self> {
+        let valid_trail = (0x40..=0x7E).contains(&trail) || (0xA1..=0xFE).contains(&trail);
+        valid_trail.then(|| Self((u16::from(lead.byte()) << 8) | u16::from(trail)))
+    }
+
+    fn bytes(self) -> [u8; 2] {
+        self.0.to_be_bytes()
+    }
+}
+
+/// Which charset of a `big5` coding system encoded a character
+/// (`encode_coding_big5`, `src/coding.c:5039-5054`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Big5CharsetRole {
+    Roman,
+    Big5,
+}
+
+/// The byte-oriented codecs for `:coding-type charset` and `:coding-type big5`
+/// (`setup_coding_system`, `src/coding.c:5765-5855`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CharsetCodec {
+    /// `decode_coding_charset` / `encode_coding_charset` over an ordered list.
+    Ordered(OrderedCharsetList),
+    /// `decode_coding_big5` / `encode_coding_big5` with a fixed byte grammar.
+    Big5(Big5CharsetList),
+}
+
+impl CharsetCodec {
+    fn resolve<H: TextHost>(
+        ctx: &H,
+        coding: RuntimeCodingSystem,
+        for_encode: bool,
+    ) -> Option<Self> {
+        let view = ctx.coding_systems().registered_coding(coding)?;
+        let info = view.attrs();
+        match resolve_sym(info.coding_type) {
+            "charset" => {
+                if info.charset_list.is_empty() {
+                    return None;
+                }
+                // GNU's single-byte charset systems have their own fallback.
+                if matches!(native_fallback(view), NativeFallback::SingleByte(_)) {
+                    return None;
+                }
+                if for_encode && info.charset_list.as_slice() == [intern("ascii")] {
+                    return None;
+                }
+                OrderedCharsetList::new(info.charset_list.clone()).map(Self::Ordered)
+            }
+            "big5" => Big5CharsetList::new(&info.charset_list).map(Self::Big5),
+            _ => None,
+        }
+    }
+
+    fn charsets(&self) -> &[SymId] {
+        match self {
+            Self::Ordered(list) => list.as_slice(),
+            Self::Big5(big5) => big5.as_slice(),
+        }
+    }
+
+    fn decode(&self, bytes: &[u8], eol: DosEolLookahead) -> DecodedSource {
+        match self {
+            Self::Ordered(list) => decode_via_charset_list(bytes, list.as_slice(), eol),
+            Self::Big5(big5) => decode_via_big5(bytes, *big5, eol),
+        }
+    }
+
+    fn encode(
+        &self,
+        s: &neovm_value::heap_types::LispString,
+        default_char: Option<u32>,
+        ascii_compatible: bool,
+    ) -> Vec<u8> {
+        match self {
+            Self::Ordered(list) => {
+                encode_via_charset_list(s, list.as_slice(), default_char, ascii_compatible)
+            }
+            Self::Big5(big5) => encode_via_big5(s, *big5, default_char, ascii_compatible),
+        }
+    }
+}
+
+/// Encode `s` through GNU `encode_coding_charset` (src/coding.c:5594-5657):
+/// ASCII is emitted directly when the coding system is ASCII-compatible, raw
+/// eight-bit bytes go out as themselves, and every other character is emitted
+/// as the big-endian bytes of the first charset in the list that encodes it.
+/// Unencodable characters emit the low byte of `coding->default_char`.
 fn encode_via_charset_list(
     s: &neovm_value::heap_types::LispString,
     charset_list: &[SymId],
     default_char: Option<u32>,
-    reencode_default_char: bool,
+    ascii_compatible: bool,
 ) -> Vec<u8> {
     let dc = default_char.unwrap_or(0x20);
     let mut out = Vec::with_capacity(s.sbytes());
-    let emit_from_charsets = |code: u32, out: &mut Vec<u8>| -> bool {
+    let emit_from_charsets = |code: i64, out: &mut Vec<u8>| -> bool {
         for &charset in charset_list {
             if let Some(bytes) =
-                crate::emacs_core::charset::charset_encode_char_bytes(charset, i64::from(code))
+                crate::emacs_core::charset::charset_encode_char_bytes(charset, code)
             {
                 out.extend(bytes);
                 return true;
@@ -2288,28 +2552,68 @@ fn encode_via_charset_list(
         }
         false
     };
-    let emit = |code: u32, out: &mut Vec<u8>| {
+    for code in coding_source_codepoints(s) {
+        if ascii_compatible && code < 0x80 {
+            out.push(code as u8);
+            continue;
+        }
         // GNU `encode_coding_charset': a raw 8-bit byte goes out as itself.
         if neovm_value::emacs_char::char_byte8_p(code) {
             out.push(neovm_value::emacs_char::char_to_byte8(code));
-            return;
+            continue;
         }
-        if emit_from_charsets(code, out) {
-            return;
+        if !emit_from_charsets(i64::from(code), &mut out) {
+            out.push((dc & 0xFF) as u8);
         }
-        if reencode_default_char && emit_from_charsets(dc, out) {
-            return;
+    }
+    out
+}
+
+/// Encode `s` through GNU `encode_coding_big5` (src/coding.c:4992-5059).
+///
+/// Unlike the generic charset encoder, the coding type fixes the two charset
+/// roles: the dimension-1 roman charset emits `(code & 0x7F)` as one byte, the
+/// dimension-2 Big5 charset emits `(code >> 8, code & 0xFF)`, and an
+/// unencodable character first re-encodes `coding->default_char` through the
+/// same two charsets.
+fn encode_via_big5(
+    s: &neovm_value::heap_types::LispString,
+    charsets: Big5CharsetList,
+    default_char: Option<u32>,
+    ascii_compatible: bool,
+) -> Vec<u8> {
+    let dc = default_char.unwrap_or(0x20);
+    let mut out = Vec::with_capacity(s.sbytes());
+    let select_charset = |code: i64| -> Option<(Big5CharsetRole, i64)> {
+        if let Some(encoded) =
+            crate::emacs_core::charset::charset_encode_char(charsets.roman(), code)
+        {
+            return Some((Big5CharsetRole::Roman, encoded));
         }
-        // For `charset`-type codings (`reencode_default_char == false`), GNU
-        // emits `(dc & 0xFF)` (`src/coding.c:5648-5649`). For `big5`-type
-        // codings (`reencode_default_char == true`), if a non-ASCII
-        // `default_char` itself fails re-encoding, GNU dereferences a NULL
-        // charset pointer (`src/coding.c:5039-5054`); falling back to
-        // `(dc & 0xFF)` here is a deliberate safety divergence from GNU's crash.
-        out.push((dc & 0xFF) as u8);
+        crate::emacs_core::charset::charset_encode_char(charsets.big5(), code)
+            .map(|encoded| (Big5CharsetRole::Big5, encoded))
     };
     for code in coding_source_codepoints(s) {
-        emit(code, &mut out);
+        if ascii_compatible && code < 0x80 {
+            out.push(code as u8);
+            continue;
+        }
+        if neovm_value::emacs_char::char_byte8_p(code) {
+            out.push(neovm_value::emacs_char::char_to_byte8(code));
+            continue;
+        }
+        let selected = select_charset(i64::from(code)).or_else(|| select_charset(i64::from(dc)));
+        match selected {
+            Some((Big5CharsetRole::Big5, encoded)) => {
+                out.push((encoded >> 8) as u8);
+                out.push((encoded & 0xFF) as u8);
+            }
+            Some((Big5CharsetRole::Roman, encoded)) => out.push((encoded & 0x7F) as u8),
+            // GNU dereferences a null charset when a non-ASCII default_char
+            // cannot be re-encoded either; emitting its low byte is this
+            // port's deliberate safety divergence.
+            None => out.push((dc & 0xFF) as u8),
+        }
     }
     out
 }
@@ -2754,6 +3058,10 @@ struct UnitReader<'a> {
     start: usize,
     /// GNU `src - coding->source`.
     pos: usize,
+    /// Decoder-specific override for the driver's `eol_dos` lookahead trigger.
+    /// `None` keeps the default "produced a CR character" rule; decoders whose
+    /// GNU loop tests the SOURCE byte before decoding set `Some(...)`.
+    dos_lookahead: Option<bool>,
 }
 
 impl<'a> UnitReader<'a> {
@@ -2779,6 +3087,12 @@ impl<'a> UnitReader<'a> {
     /// (:1256-1272), and every `invalid_code:` label (:1334-1335).
     fn rewind(&mut self) {
         self.pos = self.start;
+    }
+
+    /// Make the driver attempt `eol_dos` lookahead after this unit only when
+    /// `needed` is true, instead of inspecting the emitted character.
+    fn override_dos_lookahead(&mut self, needed: bool) {
+        self.dos_lookahead = Some(needed);
     }
 }
 
@@ -2997,6 +3311,7 @@ where
             bytes,
             start: consumed,
             pos: consumed,
+            dos_lookahead: None,
         };
         if body(&mut unit, &mut sink).is_err() {
             sink.rollback(mark);
@@ -3021,9 +3336,12 @@ where
         // exhausted source unwinds the CR into carryover, otherwise the next
         // byte is buffered and the following iteration consumes it without
         // triggering another lookahead.
+        let lookahead_after_cr = unit
+            .dos_lookahead
+            .unwrap_or_else(|| sink.last_char == Some(u32::from(b'\r')));
         if buffered_after_cr {
             buffered_after_cr = false;
-        } else if eol == DosEolLookahead::Required && sink.last_char == Some(u32::from(b'\r')) {
+        } else if eol == DosEolLookahead::Required && lookahead_after_cr {
             if unit.pos == bytes.len() {
                 sink.rollback(mark);
                 break;
@@ -3155,39 +3473,6 @@ fn decode_via_utf16(
     decoded
 }
 
-/// GNU `decode_coding_big5` (src/coding.c:4700-4790).
-///
-/// The characters come from `encoding_rs`, which is what every other door in
-/// this port has always used for Big5; the read boundary comes from GNU's own
-/// loop, which is one `ONE_MORE_BYTE` for the leading byte and a second one
-/// for the trailing byte of anything at or above 0x80 (:4762-4766).  They are
-/// the same rule, and keeping them in one function is what stops them from
-/// drifting apart.
-fn decode_via_big5(bytes: &[u8], eol: DosEolLookahead) -> DecodedSource {
-    // The boundary first: `decode_units` is only being asked where the last
-    // complete character ends, so its sink is discarded and the text is
-    // decoded from the prefix.
-    let measured = decode_units(bytes, eol, |unit, sink| {
-        let b = unit.byte()?;
-        if b >= 0x80 {
-            unit.byte()?;
-        }
-        sink.push(u32::from(b), None);
-        Ok(())
-    });
-    let consumed = measured.consumed;
-    // `chinese-big5-hkscs` shares the table here, as it always has at this
-    // port's other doors: `encoding_rs` has no separate HKSCS decoder.
-    let (decoded, _, _) = BIG5.decode(&bytes[..consumed.bytes()]);
-    let text = decoded.into_owned();
-    let runs = charset_property_runs(&text, "big5", false);
-    DecodedSource {
-        bytes: text.into_bytes(),
-        runs,
-        consumed,
-    }
-}
-
 /// The two multi-byte decoders that this port reaches through
 /// [`decode_bytes`] rather than through a `decode_via_*` arm of its own, given
 /// a `coding->consumed` of their own.
@@ -3277,6 +3562,7 @@ fn decode_via_charset_list(
         let Some(&leading) = rest.first() else {
             return Err(NoMoreSource);
         };
+        unit.override_dos_lookahead(leading == b'\r');
         let mut short = false;
         let decoded = leads
             .iter()
@@ -3322,6 +3608,59 @@ fn decode_via_charset_list(
                 sink.push_raw(byte);
                 Ok(())
             }
+        }
+    })
+}
+
+/// Decode `bytes` through GNU `decode_coding_big5` (src/coding.c:4796-4886).
+///
+/// The coding type, not the charset map, owns the byte grammar: a leading
+/// byte below `0x80` is decoded through the roman charset, a leading byte in
+/// `0xA1..=0xFE` followed by a trailing byte in `0x40..=0x7E` or
+/// `0xA1..=0xFE` is decoded through the Big5 charset, and every other byte or
+/// pair falls through `invalid_code:`, which rewinds and emits ONE eight-bit
+/// raw character. In particular `0xA1 0x7F`, `0xA1 0x80` and `0xFE 0x80` are
+/// invalid Big5 pairs even though their codes lie inside the Big5 charset's
+/// raw code-space; the Unix charset model would map them through the offset
+/// fallback instead.
+fn decode_via_big5(bytes: &[u8], charsets: Big5CharsetList, eol: DosEolLookahead) -> DecodedSource {
+    let roman_decoder = crate::emacs_core::charset::charset_decoder(charsets.roman());
+    let big5_decoder = crate::emacs_core::charset::charset_decoder(charsets.big5());
+    decode_units(bytes, eol, |unit, sink| {
+        let lead = unit.byte()?;
+        // GNU checks `eol_dos && c == '\r'` on the SOURCE byte before the
+        // charset lookup (`src/coding.c:4844-4869`), so a mapped character
+        // cannot turn a non-CR source byte into a lookahead trigger or hide a
+        // source CR.
+        unit.override_dos_lookahead(lead == b'\r');
+        if lead < 0x80 {
+            // GNU decodes ASCII through `charset_roman` and annotates it with
+            // that charset; the run builder suppresses `charset_ascii` runs.
+            let ch = roman_decoder
+                .as_ref()
+                .and_then(|decoder| decoder.decode_from_bytes(&[lead]))
+                .map(|(ch, _)| ch)
+                .unwrap_or_else(|| i64::from(lead));
+            sink.push(ch as u32, Some(charsets.roman()));
+            return Ok(());
+        }
+        let Some(lead) = Big5Lead::parse(lead) else {
+            return invalid_code(unit, sink);
+        };
+        let trail = unit.byte()?;
+        let Some(code) = Big5Code::parse(lead, trail) else {
+            return invalid_code(unit, sink);
+        };
+        let decoded = big5_decoder
+            .as_ref()
+            .and_then(|decoder| decoder.decode_from_bytes(&code.bytes()))
+            .map(|(ch, _)| ch);
+        match decoded {
+            Some(ch) => {
+                sink.push(ch as u32, Some(charsets.big5()));
+                Ok(())
+            }
+            None => invalid_code(unit, sink),
         }
     })
 }
@@ -5479,8 +5818,9 @@ fn fallback_charset_property_runs(decoded: &str, coding: &str) -> Vec<StringText
     let charset = match SingleByteCharset::for_coding_system(coding) {
         Some(single_byte) => Some((single_byte.source_charset_name(), true)),
         None => match coding_system_family(coding) {
-            "chinese-iso-8bit" => Some(("chinese-gb2312", false)),
-            "chinese-big5" | "chinese-big5-hkscs" => Some(("big5", false)),
+            CodingFamily::ChineseIso8bit => Some(("chinese-gb2312", false)),
+            CodingFamily::ChineseBig5 => Some(("big5", false)),
+            CodingFamily::ChineseBig5Hkscs => Some(("big5-hkscs", false)),
             _ => None,
         },
     };
@@ -5548,12 +5888,6 @@ enum NativeFallback {
     EncodingRs(&'static encoding_rs::Encoding, Option<SymId>),
 }
 
-fn is_big5_charset_list(charsets: &[SymId]) -> bool {
-    charsets.len() == 2
-        && charsets[0] == intern("ascii")
-        && matches!(resolve_sym(charsets[1]), "big5" | "big5-hkscs")
-}
-
 fn native_fallback(view: RegisteredCodingView<'_>) -> NativeFallback {
     let attrs = view.attrs();
     match view.bootstrap_recipe() {
@@ -5573,9 +5907,6 @@ fn native_fallback(view: RegisteredCodingView<'_>) -> NativeFallback {
     }
     if matches!(resolve_sym(attrs.coding_type), "raw-text" | "undecided") {
         return NativeFallback::RawText;
-    }
-    if attrs.coding_type == intern("big5") || is_big5_charset_list(&attrs.charset_list) {
-        return NativeFallback::EncodingRs(BIG5, Some(intern("big5")));
     }
     if attrs.coding_type == intern("charset") && attrs.charset_list.len() == 1 {
         return match resolve_sym(attrs.charset_list[0]) {
@@ -5671,8 +6002,7 @@ struct ResolvedCodecs {
     ccl: Option<crate::emacs_core::coding::CclCodingSpec>,
     euc: Option<(crate::emacs_core::coding::Iso2022Spec, Vec<SymId>)>,
     sjis: Option<Vec<SymId>>,
-    charset: Option<Vec<SymId>>,
-    is_big5: bool,
+    charset: Option<CharsetCodec>,
     fallback: NativeFallback,
     ascii_compatible: bool,
     for_unibyte: bool,
@@ -5757,9 +6087,7 @@ impl ResolvedCodecs {
                 .flatten(),
             euc: euc_iso2022_spec(ctx, coding),
             sjis: sjis_charsets(ctx, coding),
-            charset: general_charset_coding_list(ctx, coding, encode),
-            is_big5: attrs.coding_type == intern("big5")
-                || is_big5_charset_list(&attrs.charset_list),
+            charset: CharsetCodec::resolve(ctx, coding, encode),
             fallback: native_fallback(view),
             ascii_compatible: view.ascii_compatible_p(),
             for_unibyte: view.for_unibyte(),
@@ -5782,13 +6110,13 @@ impl ResolvedCodecs {
                 ctx.push_specpdl_root(value);
             }
         }
-        for charset in self
-            .hz
-            .iter()
-            .chain(self.sjis.iter().flatten())
-            .chain(self.charset.iter().flatten())
-        {
+        for charset in self.hz.iter().chain(self.sjis.iter().flatten()) {
             ctx.push_specpdl_root(Value::from_sym_id(*charset));
+        }
+        if let Some(codec) = &self.charset {
+            for &charset in codec.charsets() {
+                ctx.push_specpdl_root(Value::from_sym_id(charset));
+            }
         }
         for (spec, charsets) in self.full_iso.iter().chain(self.euc.iter()) {
             for &charset in charsets {
@@ -6022,9 +6350,6 @@ fn decode_registered_fallthrough_source(
     match codecs.fallback {
         NativeFallback::RawText => Some(decode_raw_text_source(bytes, eol)),
         NativeFallback::Utf8 => Some(decode_via_utf8(bytes, eol)),
-        NativeFallback::EncodingRs(encoding, _) if std::ptr::eq(encoding, BIG5) => {
-            Some(decode_via_big5(bytes, eol))
-        }
         _ => None,
     }
 }
@@ -6082,8 +6407,8 @@ fn decode_raw_bytes_segment<H: TextHost>(
         Some(decode_via_euc(bytes, spec, dos_eol))
     } else if let Some(charsets) = &codecs.sjis {
         Some(decode_via_sjis(bytes, charsets, dos_eol))
-    } else if let Some(charset_list) = &codecs.charset {
-        Some(decode_via_charset_list(bytes, charset_list, dos_eol))
+    } else if let Some(codec) = &codecs.charset {
+        Some(codec.decode(bytes, dos_eol))
     } else {
         decode_registered_fallthrough_source(bytes, codecs, dos_eol)
     };
@@ -6923,8 +7248,8 @@ fn decode_non_hook_bytes_core<H: TextHost>(
         Some(decode_via_euc(bytes, spec, dos_eol))
     } else if let Some(charsets) = &codecs.sjis {
         Some(decode_via_sjis(bytes, charsets, dos_eol))
-    } else if let Some(charset_list) = &codecs.charset {
-        Some(decode_via_charset_list(bytes, charset_list, dos_eol))
+    } else if let Some(codec) = &codecs.charset {
+        Some(codec.decode(bytes, dos_eol))
     } else {
         decode_registered_fallthrough_source(bytes, codecs, dos_eol)
     };
@@ -7107,14 +7432,14 @@ fn decode_non_hook_bytes_core<H: TextHost>(
 /// `(decode-coding-string "abc" 'undecided)` still reports plain `undecided'.
 fn builtin_coding_string_in_context<H: TextHost>(
     ctx: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
     direction: CodingDirection,
     encoding_boundary: EncodingBoundary,
     entry: CodingEntry,
     run: &mut CodingRun<'_>,
 ) -> EvalResult {
     let roots = ctx.save_specpdl_roots();
-    for &value in &args {
+    for &value in args {
         ctx.push_specpdl_root(value);
     }
     let result =
@@ -7125,7 +7450,7 @@ fn builtin_coding_string_in_context<H: TextHost>(
 
 fn builtin_coding_string_in_context_body<H: TextHost>(
     ctx: &mut H,
-    mut args: Vec<Value>,
+    args: &[Value],
     direction: CodingDirection,
     encoding_boundary: EncodingBoundary,
     entry: CodingEntry,
@@ -7133,13 +7458,17 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
 ) -> EvalResult {
     let name = direction.string_function_name();
     let encode = direction.is_encode();
-    expect_min_args(name, &args, 2)?;
+    expect_min_args(name, args, 2)?;
     if args.len() > 4 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
             vec![Value::symbol(name), Value::fixnum(args.len() as i64)],
         ));
     }
+    let mut args_buf = [Value::NIL; 4];
+    let argc = args.len();
+    args_buf[..argc].copy_from_slice(args);
+    let args = &mut args_buf[..argc];
     let _ = args[0].as_lisp_string().ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
@@ -7507,13 +7836,8 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
                 Ok(Value::heap_string(
                     neovm_value::heap_types::LispString::from_unibyte(bytes),
                 ))
-            } else if let Some(charset_list) = &codecs.charset {
-                let bytes = encode_via_charset_list(
-                    source_string(),
-                    charset_list,
-                    default_char,
-                    codecs.is_big5,
-                );
+            } else if let Some(codec) = &codecs.charset {
+                let bytes = codec.encode(source_string(), default_char, codecs.ascii_compatible);
                 Ok(Value::heap_string(
                     neovm_value::heap_types::LispString::from_unibyte(bytes),
                 ))
@@ -7755,7 +8079,7 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
 #[doc(hidden)]
 pub fn builtin_encode_coding_string_in_context<H: TextHost>(
     ctx: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_coding_string_in_context(
         ctx,
@@ -7788,7 +8112,7 @@ pub fn decode_system_message_in_context<H: TextHost>(ctx: &mut H, bytes: &[u8]) 
     };
     builtin_coding_string_in_context(
         ctx,
-        vec![source, coding],
+        &[source, coding],
         CodingDirection::Decode,
         EncodingBoundary::CompleteText,
         CodingEntry::CodeConvertStringNoRecord,
@@ -7833,7 +8157,7 @@ pub fn encode_file_name_in_context<H: TextHost>(ctx: &mut H, filename: Value) ->
         } else {
             builtin_coding_string_in_context(
                 ctx,
-                vec![filename, coding, Value::T],
+                &[filename, coding, Value::T],
                 CodingDirection::Encode,
                 EncodingBoundary::CompleteText,
                 CodingEntry::CodeConvertStringNoRecord,
@@ -7859,7 +8183,7 @@ pub fn encode_file_name_in_context<H: TextHost>(ctx: &mut H, filename: Value) ->
 #[doc(hidden)]
 pub fn builtin_decode_coding_string_in_context<H: TextHost>(
     ctx: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_coding_string_in_context(
         ctx,
@@ -8028,10 +8352,9 @@ fn encode_external_text_with_boundary<H: TextHost>(
 ) -> Result<EncodedTextBytes, neovm_value::error::Flow> {
     let encoded = builtin_coding_string_in_context(
         ctx,
-        vec![Value::heap_string(text), Value::symbol(coding.0)],
+        &[Value::heap_string(text), Value::symbol(coding.0)],
         CodingDirection::Encode,
-        boundary.encoding_boundary(),
-        // Both external writes reach encode_coding_object without the
+        boundary.encoding_boundary(), // Both external writes reach encode_coding_object without the
         // code_convert_string identity shortcut.
         CodingEntry::FileGap,
         &mut CodingRun::complete_source(),
@@ -8072,7 +8395,7 @@ pub fn encode_process_text_in_context<H: TextHost>(
 ) -> Result<Vec<u8>, neovm_value::error::Flow> {
     let encoded = builtin_coding_string_in_context(
         ctx,
-        vec![Value::heap_string(text), Value::symbol(coding.0)],
+        &[Value::heap_string(text), Value::symbol(coding.0)],
         CodingDirection::Encode,
         EncodingBoundary::ProcessChunk { process },
         CodingEntry::ProcessSend(ProcessPreWriteStage::Pending),
@@ -8265,7 +8588,7 @@ fn decode_raw_bytes_in_context_body<H: TextHost>(
         ));
         let decoded = builtin_coding_string_in_context(
             ctx,
-            vec![source, Value::from_sym_id(coding.symbol())],
+            &[source, Value::from_sym_id(coding.symbol())],
             CodingDirection::Decode,
             EncodingBoundary::CompleteText,
             entry,
@@ -8508,9 +8831,83 @@ fn coding_result_for_buffer_multibyte(
     converted
 }
 
+/// Zero-copy in-place ASCII identity eligibility check for
+/// `decode-coding-region` (GNU `coding.c:7930-7935`).
+///
+/// Returns `Some(resolved_coding_symbol)` when the bytes in `byte_range` of
+/// `buffer_id` decode identically in place with no text-property annotations,
+/// no translation table, no `:post-read-conversion` hook, and no EOL byte
+/// rewriting. Otherwise returns `None` so the caller runs the general codec.
+fn try_in_place_ascii_decode_identity<H: TextHost>(
+    ctx: &H,
+    buffer_id: neovm_edit::buffer::BufferId,
+    byte_range: neovm_edit::buffer::EmacsByteRange,
+    coding: RuntimeCodingSystem,
+) -> Option<SymId> {
+    use crate::emacs_core::coding::{EolConversion, EolType, ResolvedTranslationTables};
+
+    let disable_ascii = ctx
+        .forwarded_variable_value(intern("disable-ascii-optimization"))
+        .unwrap_or_else(|| ctx.visible_variable_value_or_nil(intern("disable-ascii-optimization")));
+    if disable_ascii.is_truthy() {
+        return None;
+    }
+    let view = ctx.coding_systems().registered_coding(coding)?;
+    if !view.ascii_compatible_p() || view.post_read_conversion().is_some() {
+        return None;
+    }
+    let coding_type = view.coding_type();
+    if coding_type != intern("utf-8") && coding_type != intern("raw-text") {
+        return None;
+    }
+    if !ResolvedTranslationTables::registered_table_is_nil(ctx, coding, false) {
+        return None;
+    }
+
+    let eol_type = view.eol_type();
+    let eol_conversion = ctx.eol_conversion();
+    let (requires_no_cr, track_lf) = match eol_type {
+        EolType::Unix => (false, false),
+        EolType::Undecided => match eol_conversion {
+            EolConversion::Inhibited => (false, false),
+            EolConversion::Enabled => (true, true),
+        },
+        EolType::Dos | EolType::Mac => return None,
+    };
+
+    let buf = ctx.buffers().get(buffer_id)?;
+    let mut has_lf = false;
+    let scan = buf.try_for_each_emacs_byte_range_chunk::<()>(byte_range, |chunk| {
+        if !chunk.is_ascii() {
+            return Err(());
+        }
+        if requires_no_cr && memchr::memchr(b'\r', chunk).is_some() {
+            return Err(());
+        }
+        if track_lf && !has_lf && memchr::memchr(b'\n', chunk).is_some() {
+            has_lf = true;
+        }
+        Ok(())
+    });
+    if scan.is_err() {
+        return None;
+    }
+
+    let resolved = match eol_type {
+        EolType::Unix => coding,
+        EolType::Undecided => {
+            let sample: &[u8] = if has_lf { b"\n" } else { b"" };
+            let resolution = eol_type.resolve_for_decode(sample, eol_conversion);
+            adjusted_coding_name(ctx.coding_systems(), coding, resolution)
+        }
+        EolType::Dos | EolType::Mac => unreachable!("excluded above"),
+    };
+    Some(resolved.symbol())
+}
+
 fn builtin_coding_region<H: TextHost>(
     ctx: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
     direction: CodingDirection,
 ) -> EvalResult {
     let name = direction.region_function_name();
@@ -8545,12 +8942,10 @@ fn builtin_coding_region<H: TextHost>(
     let generic_in_place = matches!(destination, Some(None))
         && !(direction == CodingDirection::Decode && is_emacs_mule(ctx, coding));
     if generic_in_place {
-        let deferred = std::rc::Rc::new(std::cell::Cell::new(None));
-        let deferred_for_produce = std::rc::Rc::clone(&deferred);
+        let deferred_post_read = std::cell::Cell::new(None);
         // `code_convert_region` publishes this name only after the object
         // function's hooks (coding.c:9496). The produce closure records it.
-        let region_symbol = std::rc::Rc::new(std::cell::Cell::new(None));
-        let region_symbol_for_produce = std::rc::Rc::clone(&region_symbol);
+        let region_symbol = std::cell::Cell::new(None);
         // A same-buffer encode with a Lisp pre-write deletes through both
         // hooks before the hook runs (coding.c:8349-8353). The native utf-7
         // and HZ codecs subsume their built-in hook symbols and keep the
@@ -8569,15 +8964,48 @@ fn builtin_coding_region<H: TextHost>(
             direction.gap_role(),
             protocol,
             |ctx, source| {
-                let text = source
-                    .as_lisp_string()
-                    .ok_or_else(|| {
-                        signal(
-                            LispCondition::WrongTypeArgument,
-                            vec![Value::symbol("stringp"), source],
-                        )
-                    })?
-                    .clone();
+                let text = match source {
+                    neovm_edit::emacs_core::editfns::CodingRegionSource::PreparedRange {
+                        range: prepared,
+                        identity_token,
+                    } => {
+                        if direction == CodingDirection::Decode
+                            && let Some(resolved_sym) = try_in_place_ascii_decode_identity(
+                                ctx,
+                                current_id,
+                                prepared.byte_range(),
+                                coding,
+                            )
+                        {
+                            region_symbol.set(Some(resolved_sym));
+                            return Ok(
+                                neovm_edit::emacs_core::editfns::CodingReplacement::in_place_identity(
+                                    identity_token,
+                                    neovm_edit::emacs_core::editfns::ProducedChars::new(
+                                        prepared.char_len().get() as i64,
+                                    ),
+                                ),
+                            );
+                        }
+                        ctx.buffers()
+                            .get(current_id)
+                            .ok_or_else(|| {
+                                signal("error", vec![Value::string("Selecting deleted buffer")])
+                            })?
+                            .buffer_substring_lisp_string_range(prepared.byte_range())
+                    }
+                    neovm_edit::emacs_core::editfns::CodingRegionSource::RootedString(rooted) => {
+                        rooted
+                            .as_lisp_string()
+                            .ok_or_else(|| {
+                                signal(
+                                    LispCondition::WrongTypeArgument,
+                                    vec![Value::symbol("stringp"), rooted],
+                                )
+                            })?
+                            .clone()
+                    }
+                };
                 let target_multibyte = ctx
                     .buffers()
                     .get(current_id)
@@ -8594,8 +9022,8 @@ fn builtin_coding_region<H: TextHost>(
                         direction == CodingDirection::Decode,
                     )?;
                 let _written = written;
-                deferred_for_produce.set(hook);
-                region_symbol_for_produce.set(resolved);
+                deferred_post_read.set(hook);
+                region_symbol.set(resolved);
                 let decoded = result.as_lisp_string().ok_or_else(|| {
                     signal(
                         LispCondition::WrongTypeArgument,
@@ -8609,13 +9037,13 @@ fn builtin_coding_region<H: TextHost>(
                 // length for the character count.
                 let logical = produced.unwrap_or(decoded.schars() as i64);
                 let stored = coding_result_for_buffer_multibyte(decoded, target_multibyte);
-                Ok(neovm_edit::emacs_core::editfns::CodingReplacement {
-                    text: Value::heap_string(stored),
-                    produced: neovm_edit::emacs_core::editfns::ProducedChars::new(logical),
-                })
+                Ok(neovm_edit::emacs_core::editfns::CodingReplacement::text(
+                    Value::heap_string(stored),
+                    neovm_edit::emacs_core::editfns::ProducedChars::new(logical),
+                ))
             },
             |ctx, at, inserted| {
-                let Some(hook) = deferred.take() else {
+                let Some(hook) = deferred_post_read.take() else {
                     return Ok(inserted);
                 };
                 // coding.c:8190 sets the current buffer's point to `dst_pos`
@@ -8874,25 +9302,25 @@ fn builtin_coding_region<H: TextHost>(
 }
 
 #[doc(hidden)]
-pub fn builtin_encode_coding_region<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_encode_coding_region<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
     builtin_coding_region(ctx, args, CodingDirection::Encode)
 }
 
 #[doc(hidden)]
-pub fn builtin_decode_coding_region<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_decode_coding_region<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
     builtin_coding_region(ctx, args, CodingDirection::Decode)
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// `(char-width CHAR)` -> integer without a current display table.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_char_width(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_char_width(args: &[Value]) -> EvalResult {
     builtin_char_width_with_display_table(None, args)
 }
 
 /// `(char-width CHAR)` -> integer in the current buffer.
 #[doc(hidden)]
-pub fn builtin_char_width_in_context<H: TextHost>(ctx: &H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_char_width_in_context<H: TextHost>(ctx: &H, args: &[Value]) -> EvalResult {
     expect_args("char-width", &args, 1)?;
     let code = args[0]
         .as_fixnum()
@@ -8909,7 +9337,7 @@ pub fn builtin_char_width_in_context<H: TextHost>(ctx: &H, args: Vec<Value>) -> 
 
 fn builtin_char_width_with_display_table(
     display_table: Option<Value>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("char-width", &args, 1)?;
     let code = match args[0].kind() {
@@ -8955,7 +9383,7 @@ pub fn builtin_multibyte_string_p_1<H: TextHost>(_ctx: &mut H, arg: Value) -> Ev
 /// `(unibyte-string-p STRING)` -> t or nil
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_unibyte_string_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_unibyte_string_p(args: &[Value]) -> EvalResult {
     expect_args("unibyte-string-p", &args, 1)?;
     match args[0].kind() {
         ValueKind::String => Ok(Value::bool_val(!args[0].string_is_multibyte())),
@@ -8973,7 +9401,7 @@ pub(crate) fn builtin_unibyte_string_p(args: Vec<Value>) -> EvalResult {
 /// cannot be called without saying.
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_encode_coding_string(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_encode_coding_string(args: &[Value]) -> EvalResult {
     builtin_encode_coding_string_with_known(
         args,
         known_coding_system,
@@ -8985,7 +9413,7 @@ pub(crate) fn builtin_encode_coding_string(args: Vec<Value>) -> EvalResult {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_encode_coding_string_with_known(
-    args: Vec<Value>,
+    args: &[Value],
     known: impl FnOnce(&str) -> bool,
     eol_conversion: crate::emacs_core::coding::EolConversion,
     mode: neovm_value::tagged::SymbolMode,
@@ -8995,7 +9423,7 @@ pub(crate) fn builtin_encode_coding_string_with_known(
 
 #[cfg(any(test, feature = "test-support"))]
 fn builtin_encode_coding_string_with_known_and_default(
-    args: Vec<Value>,
+    args: &[Value],
     known: impl FnOnce(&str) -> bool,
     eol_conversion: crate::emacs_core::coding::EolConversion,
     mode: neovm_value::tagged::SymbolMode,
@@ -9050,7 +9478,7 @@ fn builtin_encode_coding_string_with_known_and_default(
 /// [`builtin_encode_coding_string`] for why it is `#[cfg(test)]`.
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_decode_coding_string(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_decode_coding_string(args: &[Value]) -> EvalResult {
     builtin_decode_coding_string_with_known(
         args,
         known_coding_system,
@@ -9062,7 +9490,7 @@ pub(crate) fn builtin_decode_coding_string(args: Vec<Value>) -> EvalResult {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_decode_coding_string_with_known(
-    args: Vec<Value>,
+    args: &[Value],
     known: impl FnOnce(&str) -> bool,
     eol_conversion: crate::emacs_core::coding::EolConversion,
     mode: neovm_value::tagged::SymbolMode,
@@ -9119,7 +9547,10 @@ pub(crate) fn builtin_decode_coding_string_with_known(
             neovm_value::heap_types::LispString::from_unibyte(bytes),
         ));
     }
-    if matches!(coding_system_family(&coding), "utf-8" | "utf-8-emacs") {
+    if matches!(
+        coding_system_family(&coding),
+        CodingFamily::Utf8 | CodingFamily::Utf8Emacs
+    ) {
         // Decode straight to Emacs storage bytes so eight-bit raw bytes use the
         // 0x3FFF00+ extended form and real Private-Use-Area glyphs keep their
         // code points — never the colliding in-Unicode sentinels (issue #131).
@@ -9128,6 +9559,15 @@ pub(crate) fn builtin_decode_coding_string_with_known(
                 decode_utf8_coding_to_emacs_bytes(&bytes, &coding, eol_conversion),
             ),
         ));
+    }
+    if let Some(decoded) = decode_legacy_charset_source(&bytes, &coding, eol_conversion) {
+        let value = Value::heap_string(neovm_value::heap_types::LispString::from_emacs_bytes(
+            decoded.bytes,
+        ));
+        if !decoded.runs.is_empty() {
+            neovm_value::value::set_string_text_properties_for_value(value, decoded.runs);
+        }
+        return Ok(value);
     }
     let decoded = decode_bytes(&bytes, &coding, eol_conversion);
     let runs = fallback_charset_property_runs(&decoded, &coding);
@@ -9154,7 +9594,7 @@ pub fn builtin_char_or_string_p_1<H: TextHost>(_ctx: &mut H, arg: Value) -> Eval
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// `(char-displayable-p CHAR)` -> t, nil, or `unicode`
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_char_displayable_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_char_displayable_p(args: &[Value]) -> EvalResult {
     expect_args("char-displayable-p", &args, 1)?;
     let code = match args[0].kind() {
         ValueKind::Fixnum(c) => c,
@@ -9182,7 +9622,7 @@ pub(crate) fn builtin_char_displayable_p(args: Vec<Value>) -> EvalResult {
 
 /// `(max-char)` -> integer
 #[doc(hidden)]
-pub fn builtin_max_char(args: Vec<Value>) -> EvalResult {
+pub fn builtin_max_char(args: &[Value]) -> EvalResult {
     if args.len() > 1 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,

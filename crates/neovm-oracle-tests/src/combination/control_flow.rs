@@ -2,8 +2,6 @@
 //! catch/throw, condition-case, unwind-protect, recursion, closures,
 //! and dynamic binding in non-trivial ways.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cf_nested_condition_case_different_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Inner handler catches arith-error, middle catches void-variable,
     // outer catches generic error. Each logs which handler ran.
     let form = r#"(let ((log nil))
@@ -51,8 +47,6 @@ fn oracle_prop_cf_nested_condition_case_different_errors() {
 
 #[test]
 fn oracle_prop_cf_catch_throw_deep_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Recursive tree search that throws on finding target value.
     // The tree is nested lists; throw exits immediately from any depth.
     let form = r#"(progn
@@ -92,8 +86,6 @@ fn oracle_prop_cf_catch_throw_deep_recursion() {
 
 #[test]
 fn oracle_prop_cf_unwind_protect_cleanup_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three nested unwind-protect forms. An error in the body should
     // trigger cleanup in reverse order (innermost first).
     let form = r#"(let ((cleanup-log nil))
@@ -124,8 +116,6 @@ fn oracle_prop_cf_unwind_protect_cleanup_ordering() {
 
 #[test]
 fn oracle_prop_cf_state_machine_transition_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A finite state machine with explicit transition table.
     // States: start, reading, escaped, done.
     // Input: a string with backslash escapes, extract content between quotes.
@@ -163,8 +153,6 @@ fn oracle_prop_cf_state_machine_transition_table() {
 
 #[test]
 fn oracle_prop_cf_cooperative_scheduling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate cooperative multitasking: two "tasks" yield control to each
     // other via catch/throw, accumulating results in a shared log.
     let form = r#"(let ((log nil)
@@ -202,8 +190,6 @@ fn oracle_prop_cf_cooperative_scheduling() {
 
 #[test]
 fn oracle_prop_cf_error_retry_with_counter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Retry an operation up to N times, succeeding on the Kth attempt.
     // Uses condition-case in a loop with a success flag.
     let form = r#"(progn
@@ -264,8 +250,6 @@ fn oracle_prop_cf_error_retry_with_counter() {
 
 #[test]
 fn oracle_prop_cf_prog1_preserving_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use prog1 to return a value while performing complex side effects:
     // pop from a stack, accumulate into another, transform in-flight.
     let form = r#"(let ((stack '(10 20 30 40 50))
@@ -309,8 +293,6 @@ fn oracle_prop_cf_prog1_preserving_value() {
 
 #[test]
 fn oracle_prop_cf_exception_safe_resource_management() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a transaction system: begin-transaction, do operations,
     // commit on success, rollback on error. Track all operations.
     let form = r#"(progn
@@ -377,8 +359,6 @@ fn oracle_prop_cf_exception_safe_resource_management() {
 
 #[test]
 fn oracle_prop_cf_coroutine_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate pipeline stages with catch/throw for early termination
     let form = r#"(let ((log nil))
                     (let ((pipeline
@@ -420,8 +400,6 @@ fn oracle_prop_cf_coroutine_pipeline() {
 
 #[test]
 fn oracle_prop_cf_trampoline_mutual_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Trampoline: bounce thunks until we get a non-function result.
     // Used for mutual recursion (even/odd) without stack overflow.
     let form = r#"(progn
@@ -461,8 +439,6 @@ fn oracle_prop_cf_trampoline_mutual_recursion() {
 
 #[test]
 fn oracle_prop_cf_cps_with_dynamic_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // CPS factorial that also tracks call depth via dynamic binding,
     // returning both the result and the max depth reached.
     let form = r#"(progn

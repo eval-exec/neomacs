@@ -73,7 +73,7 @@ fn real_gui_smoke_generates_surface_readback_png() {
     // Display oracle: assert what redisplay actually produced, not what the
     // fixture's Lisp said it intended.
     let snapshot_txt = std::fs::read_to_string(&result.artifacts.frame_snapshot_txt)
-        .expect("frame snapshot text artifact (rebuild target/release-fast/neomacs if stale)");
+        .expect("frame snapshot text artifact (rebuild target/release/neomacs if stale)");
     assert!(
         snapshot_txt.contains("=== frame "),
         "snapshot frame header:\n{snapshot_txt:.500}"
@@ -197,7 +197,7 @@ fn xwidget_skip_probe_matches_xwidget_internal_feature() {
 /// stack ("the wpe gate is verified locally where the WPE stack is
 /// installed").  A runtime without that feature has no backend to compose a
 /// page with, so the pixel proof is opt-in like NEOMACS_GUI_TEST_BACKEND:
-/// run `cargo xtask fresh-build --profile release-fast --features webview` and set
+/// run `cargo xtask fresh-build --release --features webview` and set
 /// NEOMACS_GUI_TEST_WEBVIEW=1 to exercise it.
 fn webview_runtime_expected() -> bool {
     std::env::var_os("NEOMACS_GUI_TEST_WEBVIEW").is_some()
@@ -272,7 +272,7 @@ fn assert_oversized_xwidget_page_visible(
             "skipping oversized xwidget composition regression: {binary:?} has no \
              xwidget backend ((featurep 'xwidget-internal) is nil). The default \
              Linux runtime is built without the `webview` feature. Run \
-             `cargo xtask fresh-build --profile release-fast --features webview` and set \
+             `cargo xtask fresh-build --release --features webview` and set \
              NEOMACS_GUI_TEST_WEBVIEW=1 to exercise the glyph layout and the WPE \
              pixel proof"
         );
@@ -468,7 +468,11 @@ fn imageless_gui_startup_runs_early_init_once_on_the_live_gui_terminal() {
         .as_ref()
         .expect("startup fixture should publish GUI state");
     assert_eq!(state["early_init_count"], 1);
-    assert_eq!(state["initial_window_system"], "neo");
+    let expected_window_system = match backend {
+        GuiBackend::LinuxX11 => "x",
+        GuiBackend::LinuxWayland | GuiBackend::Macos | GuiBackend::Windows => "neo",
+    };
+    assert_eq!(state["initial_window_system"], expected_window_system);
 
     let stdout = std::fs::read_to_string(&result.artifacts.stdout)
         .expect("imageless startup stdout artifact");
@@ -967,11 +971,7 @@ fn workspace_root() -> PathBuf {
 }
 
 fn neomacs_binary(workspace_root: &std::path::Path) -> PathBuf {
-    if let Some(path) = std::env::var_os("NEOMACS_GUI_TEST_BINARY") {
-        return PathBuf::from(path);
-    }
-
-    workspace_root.join("target/release-fast/neomacs")
+    neomacs_test_env::neomacs_binary_path(workspace_root)
 }
 
 fn gnu_emacs_binary() -> PathBuf {
@@ -1080,7 +1080,11 @@ fn real_gui_primary_selection_follows_deactivate_mark_after_prior_ownership() {
         .as_ref()
         .expect("PRIMARY fixture should publish GUI state");
     assert_eq!(state["error"], serde_json::Value::Null, "{state:#}");
-    assert_eq!(state["window_system"], "neo");
+    let expected_window_system = match backend {
+        GuiBackend::LinuxX11 => "x",
+        GuiBackend::LinuxWayland | GuiBackend::Macos | GuiBackend::Windows => "neo",
+    };
+    assert_eq!(state["window_system"], expected_window_system);
     assert_eq!(state["select_active_regions"], true);
     // macOS, Windows, and Wayland compositors without
     // `zwp_primary_selection_device_manager_v1` (such as headless Weston 16.0.0
@@ -1099,52 +1103,25 @@ fn real_gui_primary_selection_follows_deactivate_mark_after_prior_ownership() {
     // like GNU NS/w32, whereas GNU `pgtk` waits for an async `GDK_SELECTION_CLEAR`
     // that Weston never emits.)
     //
-    // X11 uses native `XA_PRIMARY` with unobservable ownership (`unknown`) and
-    // conservatively preserves a possibly foreign selection (`after_deactivate="old"`).
-    let process_local_primary = matches!(
-        backend,
-        GuiBackend::Macos | GuiBackend::Windows | GuiBackend::LinuxWayland
-    );
-    let expected_owner = if process_local_primary {
-        "this-process"
-    } else {
-        "unknown"
-    };
-    let expected_after_deactivate = if process_local_primary { "new" } else { "old" };
-
-    assert_eq!(state["owner_before"], expected_owner, "{state:#}");
-    assert_eq!(state["owned_before"], process_local_primary, "{state:#}");
+    // All four display backends now track native/process-local PRIMARY
+    // ownership (`this-process`), update `after_deactivate` to `"new"`, and
+    // clear disown synchronously to `"none"` (matching GNU Emacs `x-selection-owner-p`).
+    assert_eq!(state["owner_before"], "this-process", "{state:#}");
+    assert_eq!(state["owned_before"], true, "{state:#}");
+    assert_eq!(state["after_deactivate"], "new", "{state:#}");
+    assert_eq!(state["owner_after"], "this-process", "{state:#}");
+    assert_eq!(state["owner_p"], true, "{state:#}");
+    assert_eq!(state["exists_p"], true, "{state:#}");
+    assert_eq!(state["empty_owner"], "this-process", "{state:#}");
+    assert_eq!(state["empty_exists_p"], true, "{state:#}");
+    assert_eq!(state["disown_tested"], true, "{state:#}");
     assert_eq!(
-        state["after_deactivate"], expected_after_deactivate,
+        state["after_disown_value"],
+        serde_json::Value::Null,
         "{state:#}"
     );
-    assert_eq!(state["owner_after"], expected_owner, "{state:#}");
-    assert_eq!(state["owner_p"], process_local_primary, "{state:#}");
-    assert_eq!(state["exists_p"], true, "{state:#}");
-    assert_eq!(state["empty_owner"], expected_owner, "{state:#}");
-    assert_eq!(state["empty_exists_p"], true, "{state:#}");
-    assert_eq!(state["disown_tested"], process_local_primary, "{state:#}");
-    if process_local_primary {
-        assert_eq!(
-            state["after_disown_value"],
-            serde_json::Value::Null,
-            "{state:#}"
-        );
-        assert_eq!(state["after_disown_owner"], "none", "{state:#}");
-        assert_eq!(state["after_disown_owner_p"], false, "{state:#}");
-    } else {
-        assert_eq!(
-            state["after_disown_value"],
-            serde_json::Value::Null,
-            "{state:#}"
-        );
-        assert_eq!(
-            state["after_disown_owner"],
-            serde_json::Value::Null,
-            "{state:#}"
-        );
-        assert_eq!(state["after_disown_owner_p"], false, "{state:#}");
-    }
+    assert_eq!(state["after_disown_owner"], "none", "{state:#}");
+    assert_eq!(state["after_disown_owner_p"], false, "{state:#}");
 
     let stdout = std::fs::read_to_string(&result.artifacts.stdout).expect("stdout artifact");
     let stderr = std::fs::read_to_string(&result.artifacts.stderr).expect("stderr artifact");

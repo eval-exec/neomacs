@@ -87,7 +87,7 @@ impl BusKey {
     }
 }
 
-pub(super) fn init_bus(ctx: &mut Context, args: Vec<Value>) -> Result<Value, Flow> {
+pub(super) fn init_bus(ctx: &mut Context, args: &[Value]) -> Result<Value, Flow> {
     let _ = ctx;
     expect_args_range("dbus--init-bus", &args, 1, 2)?;
     let private = args.get(1).copied().is_some_and(Value::is_truthy);
@@ -102,7 +102,7 @@ pub(super) fn init_bus(ctx: &mut Context, args: Vec<Value>) -> Result<Value, Flo
     Ok(Value::fixnum(refs))
 }
 
-pub(super) fn get_unique_name(args: Vec<Value>) -> Result<Value, Flow> {
+pub(super) fn get_unique_name(args: &[Value]) -> Result<Value, Flow> {
     expect_args("dbus-get-unique-name", &args, 1)?;
     let key = BusKey::from_lisp(args[0], false)?;
     BUSES.with(|slot| {

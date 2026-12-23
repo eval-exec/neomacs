@@ -3,8 +3,6 @@
 //! recursive cofactor determinant (NxN), row echelon form via Gaussian
 //! elimination, matrix inverse via augmented matrix, and LU decomposition.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_matrix_decomp_vector_representation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Represent matrices as vectors of vectors for O(1) element access.
     // Test creation, element access, row/column extraction.
     let form = r#"(progn
@@ -102,8 +98,6 @@ fn oracle_prop_matrix_decomp_vector_representation() {
 
 #[test]
 fn oracle_prop_matrix_decomp_multiplication() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--md-from-list
     (lambda (lst)
@@ -196,8 +190,6 @@ fn oracle_prop_matrix_decomp_multiplication() {
 
 #[test]
 fn oracle_prop_matrix_decomp_transpose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--md-from-list
     (lambda (lst)
@@ -270,8 +262,6 @@ fn oracle_prop_matrix_decomp_transpose() {
 
 #[test]
 fn oracle_prop_matrix_decomp_recursive_determinant() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute determinant for arbitrary NxN matrices using cofactor expansion.
     let form = r#"(progn
   (fset 'neovm--md-from-list
@@ -354,8 +344,6 @@ fn oracle_prop_matrix_decomp_recursive_determinant() {
 
 #[test]
 fn oracle_prop_matrix_decomp_row_echelon() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Gaussian elimination producing row echelon form.
     // Use integer-scaled arithmetic to avoid floating point.
     let form = r#"(progn
@@ -461,8 +449,6 @@ fn oracle_prop_matrix_decomp_row_echelon() {
 
 #[test]
 fn oracle_prop_matrix_decomp_inverse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute A^-1 by augmenting A with identity and reducing to RREF.
     // We verify A * adj(A) = det(A) * I using integer arithmetic.
     let form = r#"(progn
@@ -636,8 +622,6 @@ fn oracle_prop_matrix_decomp_inverse() {
 
 #[test]
 fn oracle_prop_matrix_decomp_solve_systems() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Solve multiple linear systems Ax = b and verify A*x = b.
     let form = r#"(progn
   (fset 'neovm--md-from-list
@@ -756,8 +740,6 @@ fn oracle_prop_matrix_decomp_solve_systems() {
 
 #[test]
 fn oracle_prop_matrix_decomp_trace_and_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify various matrix properties including trace(A+B) = trace(A)+trace(B),
     // trace(AB) = trace(BA), and det(kA) = k^n * det(A).
     let form = r#"(progn

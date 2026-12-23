@@ -1038,9 +1038,6 @@ impl TaggedHeap {
                 for val in font.fields.iter_atomic() {
                     self.mark_or_push_child(val, "font-property");
                 }
-                // Unsupported worker kinds defer their mutable payloads;
-                // this owner-side drain excludes Lisp writers.
-                self.mark_or_push_child(font.capability, "font-capability");
             }
             VecLikeType::HashTable => {
                 let obj = ptr as *const HashTableObj;
@@ -1069,14 +1066,11 @@ impl TaggedHeap {
                             }
                         } else if let Some(pending) = ht.data.pending_entries() {
                             // Un-hydrated dump table: its entries live in the parked
-                            // vec; trace exactly the set the hydrated arms below
-                            // would (values + key snapshots - HashKeys are not
-                            // walked in either form).
-                            for (_, value, snapshot) in pending {
+                            // vec; trace exactly the keys and values the hydrated
+                            // slots will hold.
+                            for (key, value) in pending {
                                 self.mark_or_push_child(*value, "hash-table-pending-value");
-                                if let Some(snapshot) = snapshot {
-                                    self.mark_or_push_child(*snapshot, "hash-table-pending-key");
-                                }
+                                self.mark_or_push_child(*key, "hash-table-pending-key");
                             }
                         } else {
                             // Owner-side tracing reads current entries while
@@ -1098,10 +1092,10 @@ impl TaggedHeap {
                         // gethash/puthash calls a freed function (use-after-free). The
                         // fields are immutable after table creation, so a plain read is
                         // race-free during a concurrent mark.
-                        if let Some(f) = ht.user_cmp_function {
+                        if let Some(f) = ht.user_cmp_function() {
                             self.mark_or_push_child(f, "hash-table-user-cmp");
                         }
-                        if let Some(f) = ht.user_hash_function {
+                        if let Some(f) = ht.user_hash_function() {
                             self.mark_or_push_child(f, "hash-table-user-hash");
                         }
                     })

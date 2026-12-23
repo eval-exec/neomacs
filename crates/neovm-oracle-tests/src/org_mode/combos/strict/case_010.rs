@@ -6,11 +6,9 @@
 //! LaTeX package handling.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn strict_collect_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:title ((\"TITLE\" \"My Title\"))) (:author+date ((\"AUTHOR\" \"Alice\") (\"DATE\" \"2024\"))) (:filetags ((\"FILETAGS\" \":proj:\"))) (:bogus nil))""#
     ]];
@@ -35,7 +33,6 @@ fn strict_collect_keywords() {
 
 #[test]
 fn strict_tag_string_to_alist_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Invalid tag token: :startgroup\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -59,7 +56,6 @@ fn strict_tag_string_to_alist_roundtrip() {
 
 #[test]
 fn strict_priority_to_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:A 65) (:B 66) (:C 67) (:A-val t) (:default-priority 66 :highest 65 :lowest 67))""#
     ]];
@@ -86,7 +82,6 @@ fn strict_priority_to_value() {
 
 #[test]
 fn strict_set_regexps_and_options() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:todo-keywords ((sequence \"TODO\" \"DONE\")) :done-keywords (\"DONE\" \"CANCELED\") :todo-keyword-regexp (:string \"\\\\(CANCELED\\\\|DONE\\\\|TODO\\\\|WAIT\\\\)\") :not-done-keywords (\"TODO\" \"WAIT\") :num-flag nil)""#
     ]];
@@ -116,7 +111,6 @@ fn strict_set_regexps_and_options() {
 
 #[test]
 fn strict_insert_heading_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:after-respect-content (\"A\" \"Respect Content Heading\" \"B\")) (:after-end-insert (\"A\" \"Respect Content Heading\" \"B\" \"End Heading\")) (:after-subheading ((1 \"A\") (1 \"Respect Content Heading\") (1 \"B\") (1 \"End Heading\"))) (:total-headlines 4))""#
     ]];
@@ -163,7 +157,6 @@ fn strict_insert_heading_variants() {
 
 #[test]
 fn strict_emphasize_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:after-bold \"Some text ** to emphasize.\\n\") (:after-italic \"Some text ** to emphasize //.\\n\") (:bold-count 0) (:italic-count 0))""#
     ]];
@@ -205,7 +198,6 @@ fn strict_emphasize_region() {
 
 #[test]
 fn strict_today_current_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:today-numberp t) (:today-positive t) (:current-time-type cons) (:today-seconds-numberp t) (:org-2ft-numberp t :org-2ft-positive t))""#
     ]];
@@ -235,7 +227,6 @@ fn strict_today_current_time() {
 
 #[test]
 fn strict_file_contents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((4))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -255,7 +246,6 @@ fn strict_file_contents() {
 
 #[test]
 fn strict_log_state_settings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:error t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -279,7 +269,6 @@ fn strict_log_state_settings() {
 }
 #[test]
 fn strict_latex_packages() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:packages-defined t :default-count 0) (:has-packages t) :not-available)""#
     ]];

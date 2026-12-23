@@ -94,6 +94,33 @@ enum GenericFamilyPolicy<'a> {
     },
 }
 
+/// A canonical font path in the form a native catalog reports.
+///
+/// `std::fs::canonicalize` returns a verbatim path on Windows
+/// (`\\?\C:\...`, `\\?\UNC\server\...`). DirectWrite reports the
+/// ordinary form, and so do the fixture paths tests compare against, so map
+/// the verbatim prefixes back; other platforms keep the canonical path.
+pub(crate) fn canonical_catalog_path(file: &Path) -> std::io::Result<PathBuf> {
+    let canonical = file.canonicalize()?;
+    Ok(ordinary_windows_path(canonical))
+}
+
+fn ordinary_windows_path(path: PathBuf) -> PathBuf {
+    if !cfg!(windows) {
+        return path;
+    }
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{unc}"))
+    } else if let Some(drive) = text.strip_prefix(r"\\?\") {
+        PathBuf::from(drive)
+    } else {
+        path
+    }
+}
+
 impl TestFontCatalog {
     /// The first file is the primary family. Every fallback is another
     /// explicit file; none of the services consult the host's font catalog.
@@ -120,12 +147,10 @@ impl TestFontCatalog {
         let mut candidates = Vec::new();
         let mut font_files = Vec::with_capacity(files.len());
         for file in files {
-            let path = file
-                .canonicalize()
-                .map_err(|source| TestFontCatalogError::Io {
-                    path: file.to_path_buf(),
-                    source,
-                })?;
+            let path = canonical_catalog_path(file).map_err(|source| TestFontCatalogError::Io {
+                path: file.to_path_buf(),
+                source,
+            })?;
             font_files.push(path.clone());
             let name = path
                 .to_str()
@@ -334,11 +359,12 @@ impl FontBackend for TestFontCatalog {
     }
 
     fn list_families(&self) -> Vec<FontFamilyName> {
-        self.0
-            .candidates
-            .iter()
-            .filter_map(|(_, candidate)| FontFamilyName::new(&candidate.metadata.family))
-            .collect()
+        crate::font_backend::distinct_families(
+            self.0
+                .candidates
+                .iter()
+                .filter_map(|(_, candidate)| FontFamilyName::new(&candidate.metadata.family)),
+        )
     }
 
     fn resolve_family(&self, family: &str) -> String {
@@ -470,15 +496,15 @@ pub(crate) fn font_system() -> FontSystem {
 
 /// Preserve the production enable/clear transition without discovering host fonts.
 pub(crate) fn enable_metrics(engine: &mut crate::LayoutEngine) {
-    if engine.font_metrics.is_none() {
-        engine.font_metrics = Some(metrics_service());
+    if engine.font_metrics_service_mut().is_none() {
+        engine.install_font_metrics(metrics_service());
     }
     engine.enable_cosmic_metrics();
 }
 
 pub(crate) fn layout_engine() -> crate::LayoutEngine {
     let mut engine = crate::LayoutEngine::new_without_font_metrics();
-    engine.font_metrics = Some(metrics_service());
+    engine.install_font_metrics(metrics_service());
     engine
 }
 

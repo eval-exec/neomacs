@@ -6,7 +6,7 @@
 //! Pointer reads first check this mutator's existing private scope membership;
 //! an inactive mutator skips the shared gate. Active reads retain the process
 //! policy gate and cold recorder, while traversal selection keeps its own gate.
-use super::{mutate::LispCollectionRevision, value::TaggedValue};
+use super::{gc::ExposedPlistMutationEpoch, mutate::LispCollectionRevision, value::TaggedValue};
 use rustc_hash::FxHashSet;
 use std::cell::{Cell, RefCell};
 use std::sync::{
@@ -319,12 +319,31 @@ enum JournalPolicy {
 #[repr(C)]
 struct State {
     captures: Vec<Capture>,
+    // Enclosing capture stacks temporarily parked by
+    // `CollectionObservationPauseGuard` (e.g. around `fontification-functions`
+    // callbacks) so transient callback reads do not enter active captures or
+    // `ObservedEnvelope`, while write journaling and foreign-world rejection
+    // remain intact.
+    paused_captures: Vec<Vec<Capture>>,
     // Exact identities and conservative bounds live in the existing mutator
     // journal. Reclamation prunes dead identities without dereferencing them;
     // Context/dump changes reclassify the surviving owner ranges.
     observed: observed_envelope::ObservedEnvelope,
     capture_pool: capture_storage::CapturePool,
     certificate_pool: certificate_storage::CertificatePool,
+}
+
+impl State {
+    /// Whether any currently active capture in this World is still able to
+    /// record read dependencies. Once every active capture has overflowed,
+    /// `finish_capture` is guaranteed to return `None`, so publishing new heap
+    /// owners into `ObservedEnvelope` and `observation_radix` is wasted work.
+    #[inline]
+    fn has_recording_capture(&self) -> bool {
+        self.captures
+            .iter()
+            .any(|capture| !capture.overflow.is_overflow())
+    }
 }
 
 /// Fence body partner (LEAD 10:1xZ): the ambient journal State is private to
@@ -407,6 +426,7 @@ impl Default for State {
         initialize();
         Self {
             captures: Vec::with_capacity(MAX_DEPTH),
+            paused_captures: Vec::new(),
             observed: observed_envelope::ObservedEnvelope::new(),
             capture_pool: capture_storage::CapturePool::default(),
             certificate_pool: certificate_storage::CertificatePool::default(),
@@ -481,6 +501,8 @@ struct Capture {
     reads: capture_storage::CaptureReads,
     started: LispCollectionRevision,
     category_watched_tick: Option<u64>,
+    text_prop_watched_tick: Option<u64>,
+    exposed_plist_epoch: Option<ExposedPlistMutationEpoch>,
     overflow: CaptureOverflowReason,
     // Each entry has a completed Observed-mode projection or a validated
     // current-epoch local publication during transitive replay. Unknown replay,
@@ -647,8 +669,45 @@ impl CollectionReads {
     }
 
     pub fn unchanged(&self) -> bool {
-        self.reads
-            .validate(self.owner.store(), self.owner.category_watched_tick())
+        self.reads.validate(
+            self.owner.store(),
+            self.owner.category_watched_tick(),
+            self.owner.text_prop_watched_tick(),
+            super::gc::current_exposed_plist_mutation_epoch(),
+        )
+    }
+
+    /// Validate this certificate against the currently installed mutator world
+    /// without replaying its dependencies into an enclosing active capture.
+    ///
+    /// Use this for admission prechecks where transitive dependency observation
+    /// happens at the certificate-consumption boundary (`unchanged_and_observe`).
+    pub fn unchanged_in_current_world(&self) -> bool {
+        self.owner.is_current() && self.unchanged()
+    }
+
+    /// Merge another certificate captured in the same current mutator world
+    /// into `self`, verifying both through the current mutation sequence and
+    /// preserving the tighter `JOURNAL_SIZE` horizon.
+    ///
+    /// Returns `false` (leaving `self` invalidated) if the worlds differ, the
+    /// world is no longer current, or either certificate has already been
+    /// invalidated. `other` is consumed and its pooled storage is recycled.
+    pub fn try_merge_verified(&mut self, other: CollectionReads) -> bool {
+        if !self.owner.same_world(&other.owner) || !self.owner.is_current() {
+            self.reads.invalidate();
+            drop(other);
+            return false;
+        }
+        let merged = self.reads.try_merge_verified(
+            &other.reads,
+            self.owner.store(),
+            self.owner.category_watched_tick(),
+            self.owner.text_prop_watched_tick(),
+            super::gc::current_exposed_plist_mutation_epoch(),
+        );
+        drop(other);
+        merged
     }
 
     /// Actual full mutation-journal validations performed by this lease.
@@ -678,6 +737,12 @@ impl CollectionReads {
         if ACTIVE.with(Cell::get) != ActiveFlag::Inactive {
             if self.reads.has_category_watched_dependency() {
                 record_category_watched_dependency();
+            }
+            if self.reads.has_text_prop_watched_dependency() {
+                record_text_prop_watched_dependency();
+            }
+            if let Some(epoch) = self.reads.exposed_plist_epoch_dependency() {
+                record_exposed_plist_epoch_dependency(epoch);
             }
             for &bits in self.reads.iter() {
                 // The original observation already published its sticky mark
@@ -739,6 +804,8 @@ fn unchanged_in_range(
 #[must_use = "dropping the guard ends this mutator's collection-read capture"]
 struct CollectionReadScope {
     active: bool,
+    depth: usize,
+    paused_depth: usize,
     owner: ObservationWorld,
     _not_send: std::marker::PhantomData<*const ()>,
 }
@@ -763,31 +830,48 @@ impl CollectionReadScope {
                         capture.overflow = CaptureOverflowReason::DepthLimit;
                     }
                 }
-                return false;
+                return None;
             }
             clear_recent_reads();
+            let depth = state.captures.len();
+            let paused_depth = state.paused_captures.len();
             let reads = state.capture_pool.acquire();
             state.captures.push(Capture {
                 reads,
                 started: LispCollectionRevision::current(),
                 category_watched_tick: None,
+                text_prop_watched_tick: None,
+                exposed_plist_epoch: None,
                 overflow: CaptureOverflowReason::None,
                 publication_epoch: recent_publication_epoch(),
             });
-            true
+            Some((depth, paused_depth))
         });
         ACTIVE.with(|active| {
             if active.get() == ActiveFlag::Inactive {
                 active.set(ActiveFlag::Active);
             }
         });
-        if admitted {
+        if admitted.is_some() {
             CAPTURE_SCOPES.fetch_add(SCOPE_INCREMENT, Ordering::Relaxed);
         }
+        let (depth, paused_depth) = admitted.unwrap_or((0, 0));
         Self {
-            active: admitted,
+            active: admitted.is_some(),
+            depth,
+            paused_depth,
             owner,
             _not_send: std::marker::PhantomData,
+        }
+    }
+
+    fn retry_reset(&mut self) -> CaptureRetryReset<'_> {
+        CaptureRetryReset {
+            depth: self.depth,
+            paused_depth: self.paused_depth,
+            owner: self.owner.clone(),
+            active: self.active,
+            _scope: std::marker::PhantomData,
         }
     }
 
@@ -860,6 +944,12 @@ impl CollectionReadScope {
             || capture
                 .category_watched_tick
                 .is_some_and(|tick| tick != self.owner.category_watched_tick())
+            || capture
+                .text_prop_watched_tick
+                .is_some_and(|tick| tick != self.owner.text_prop_watched_tick())
+            || capture
+                .exposed_plist_epoch
+                .is_some_and(|epoch| epoch != super::gc::current_exposed_plist_mutation_epoch())
         {
             CAPTURE_COHERENCE_REJECTIONS.fetch_add(1, Ordering::Relaxed);
             tracing::trace!(target: "neovm_core::collection_reads", reads = capture.reads.len(), writes = count, "capture changed during observation");
@@ -870,6 +960,8 @@ impl CollectionReadScope {
                 &capture.reads,
                 now,
                 capture.category_watched_tick,
+                capture.text_prop_watched_tick,
+                capture.exposed_plist_epoch,
                 holder,
             )
         });
@@ -962,6 +1054,81 @@ fn record_category_watched_dependency_active() {
 #[inline]
 pub(crate) fn bump_category_watched_write_tick() {
     store_state::bump_current_category_watched_tick();
+}
+
+/// Record a per-World dependency on mutations to text-property tables whose
+/// private or unmutated exposed interval plist spines were read unobserved
+/// during this capture. Avoids recording per-cons-cell reads while preserving
+/// exact invalidation on any typed `TextPropertyTable` mutation.
+#[inline]
+pub(crate) fn record_text_prop_watched_dependency() {
+    if ACTIVE.with(Cell::get) == ActiveFlag::Inactive {
+        return;
+    }
+    record_text_prop_watched_dependency_active();
+}
+
+#[cold]
+#[inline(never)]
+fn record_text_prop_watched_dependency_active() {
+    let active = ACTIVE.with(Cell::get);
+    if active == ActiveFlag::Inactive {
+        return;
+    }
+    if active == ActiveFlag::ActiveWithSuspended {
+        store_state::reject_foreign_capture_reads();
+    }
+    let tick = store_state::current_text_prop_watched_tick();
+    store_state::with_state(|state| {
+        for capture in &mut state.borrow_mut().captures {
+            capture.text_prop_watched_tick.get_or_insert(tick);
+        }
+    });
+}
+
+/// Advance the current World's text-property watched tick after mutating a
+/// `TextPropertyTable` whose interval plist spines were read unobserved during
+/// an earlier capture.
+#[inline]
+pub(crate) fn bump_text_prop_watched_write_tick() {
+    store_state::bump_current_text_prop_watched_tick();
+}
+
+/// Combined O(1) dependency recorder for unobserved private / clean-exposed
+/// interval plist spine reads during an active capture: records both
+/// `text_prop_watched_tick` (for typed `TextPropertyTable` writes) and
+/// `exposed_plist_epoch` (for external Lisp `setcar`/`setcdr` on any exposed
+/// interval plist) in a single TLS borrow.
+#[inline]
+pub(crate) fn record_text_prop_and_exposed_plist_dependency(epoch: ExposedPlistMutationEpoch) {
+    let active = ACTIVE.with(Cell::get);
+    if active == ActiveFlag::Inactive {
+        return;
+    }
+    if active == ActiveFlag::ActiveWithSuspended {
+        store_state::reject_foreign_capture_reads();
+    }
+    store_state::record_text_prop_and_exposed_plist_in_current_world(epoch);
+}
+
+/// Record that the active capture(s) relied on exposed text-property interval
+/// plists remaining unmutated at `epoch`. Any subsequent external Lisp
+/// `setcar`/`setcdr` on an exposed plist advances the epoch and invalidates
+/// the resulting `CollectionReads` certificate in O(1) without per-cell reads.
+#[inline]
+pub(crate) fn record_exposed_plist_epoch_dependency(epoch: ExposedPlistMutationEpoch) {
+    let active = ACTIVE.with(Cell::get);
+    if active == ActiveFlag::Inactive {
+        return;
+    }
+    if active == ActiveFlag::ActiveWithSuspended {
+        store_state::reject_foreign_capture_reads();
+    }
+    store_state::with_state(|state| {
+        for capture in &mut state.borrow_mut().captures {
+            capture.exposed_plist_epoch.get_or_insert(epoch);
+        }
+    });
 }
 
 #[inline]
@@ -1092,6 +1259,9 @@ unsafe fn observe_new_owner(bits: usize) {
     let publication_epoch = recent_publication_epoch();
     store_state::with_current_state_and_miss(bits, |state, revision| {
         let mut state = state.borrow_mut();
+        if !state.has_recording_capture() {
+            return;
+        }
         if let Some(epoch) = publication_epoch {
             if state.observed.is_published_in_cache(epoch, bits) {
                 debug_assert!(
@@ -1158,6 +1328,9 @@ fn observe_uncached(bits: usize) {
     }
     with_state(|state| {
         let mut state = state.borrow_mut();
+        if !state.has_recording_capture() {
+            return;
+        }
         // A transitive cache hit must never dereference its old owner words.
         // Safe metadata filtering still refreshes its mutator's live bounds.
         refresh_observed_envelope(&mut state);
@@ -1353,13 +1526,14 @@ fn record_projected_write_observed(store: &StoreState, value: TaggedValue, proje
     }
     with_state(|state| {
         let mut state = state.borrow_mut();
-        if projected && !recent {
+        let record_read = projected && !recent && state.has_recording_capture();
+        if record_read {
             // SAFETY: `value` is a live projected `TaggedValue` owned by the mutator.
             unsafe { publish_observed_owner_in_state_at_epoch(&mut state, value.bits(), None) };
         }
         let revision = LispCollectionRevision::from_sequence(store.advance());
         store.record(value.bits(), revision.sequence());
-        if projected && !recent {
+        if record_read {
             record_observation(
                 &mut state,
                 value.bits(),
@@ -1664,6 +1838,118 @@ enum NativeWindowCollectionOwner {
     Slots,
 }
 
+/// Private RAII guard backing [`with_paused_capture_observations`].
+///
+/// Closure scoping makes escaping a `capture()`, out-of-order drops, and
+/// `std::mem::forget` leaks unrepresentable at compile time.
+///
+/// `CAPTURE_SCOPES` stays 1:1 owned by `CollectionReadScope::begin`/`take` and
+/// is NOT modified while paused: when paused in the current World with no
+/// suspended foreign Worlds, `ACTIVE` is `ActiveFlag::Inactive` so `observe()`,
+/// `is_active()`, and `reads_need_observation()` still take the fast inactive
+/// path; when a foreign World is installed (`ActiveFlag::ActiveWithSuspended`),
+/// `CAPTURE_SCOPES` remains non-zero so foreign reads deterministically invoke
+/// `reject_foreign_capture_reads()` on the paused captures.
+struct CollectionObservationPauseGuard {
+    state: PauseGuardState,
+    _not_send: std::marker::PhantomData<*const ()>,
+}
+
+enum PauseGuardState {
+    NoOp,
+    Paused { owner: ObservationWorld },
+}
+
+static_assertions::assert_not_impl_any!(
+    CollectionObservationPauseGuard: Send,
+    Sync,
+    Clone,
+    Copy
+);
+
+/// Execute `body` with collection-read observation temporarily suspended for
+/// the current World's active capture scopes, while preserving write
+/// journaling.
+///
+/// Used around arbitrary Lisp callbacks whose side effects are tracked
+/// out-of-band (such as `fontification-functions`, whose buffer text-property
+/// mutations trigger layout retries and whose declining runs are gated by
+/// `snapshot_fontification_status_for_span`).
+///
+/// While `body` executes:
+/// - Active captures in this World are parked in `State::paused_captures`, so
+///   callback reads neither enter active captures nor publish transient heap
+///   owners into `ObservedEnvelope` / `observation_radix`.
+/// - Write journaling (`JournalPolicy::JournalOnly`), watched ticks, and
+///   exposed-plist epochs stay active, so any mutation to a previously
+///   observed collection or text-property table still invalidates enclosing
+///   captures and retained certificates.
+/// - Re-entrant nested captures opened inside `body` push onto a fresh capture
+///   stack without leaking reads into the paused outer captures.
+/// - Switching to a foreign World and performing reads still rejects the
+///   paused captures with `CaptureOverflowReason::ForeignRead`.
+/// - Returning or unwinding restores the paused captures and clears
+///   `RECENT_READS`.
+#[inline]
+pub fn with_paused_capture_observations<R>(body: impl FnOnce() -> R) -> R {
+    if ACTIVE.with(Cell::get) == ActiveFlag::Inactive {
+        return body();
+    }
+    let _guard = pause_capture_observations_active();
+    body()
+}
+
+#[cold]
+#[inline(never)]
+fn pause_capture_observations_active() -> CollectionObservationPauseGuard {
+    let owner = ObservationWorld::current();
+    let did_pause = owner.with_state(|state| {
+        let mut state = state.borrow_mut();
+        if state.captures.is_empty() {
+            return false;
+        }
+        let paused = std::mem::take(&mut state.captures);
+        state.paused_captures.push(paused);
+        true
+    });
+    if !did_pause {
+        return CollectionObservationPauseGuard {
+            state: PauseGuardState::NoOp,
+            _not_send: std::marker::PhantomData,
+        };
+    }
+    clear_recent_reads();
+    store_state::refresh_membership();
+    CollectionObservationPauseGuard {
+        state: PauseGuardState::Paused { owner },
+        _not_send: std::marker::PhantomData,
+    }
+}
+
+impl Drop for CollectionObservationPauseGuard {
+    fn drop(&mut self) {
+        let PauseGuardState::Paused { owner } = &self.state else {
+            return;
+        };
+        owner.with_state(|state| {
+            let mut state = state.borrow_mut();
+            let paused = state
+                .paused_captures
+                .pop()
+                .expect("balanced collection observation pause guard");
+            debug_assert!(
+                state.captures.is_empty(),
+                "nested captures opened inside with_paused_capture_observations must exit before pause ends"
+            );
+            state.captures = paused;
+        });
+        if owner.is_current() {
+            clear_recent_reads();
+        }
+        store_state::refresh_membership();
+    }
+}
+
 /// Execute `body` while asserting (in debug and `test-support` builds) that
 /// no observed Lisp collection read occurs. Compiles to a direct call with
 /// zero overhead in release production builds.
@@ -1769,7 +2055,11 @@ impl LivePlistJournal {
 pub(crate) fn capture_live_plist<T>(read: impl FnOnce() -> T) -> (T, Option<LivePlistJournal>) {
     let (value, certificate) = capture(read);
     let stamp = certificate.and_then(|certificate| {
-        if !certificate.owner.is_current() || certificate.reads.has_category_watched_dependency() {
+        if !certificate.owner.is_current()
+            || certificate.reads.has_category_watched_dependency()
+            || certificate.reads.has_text_prop_watched_dependency()
+            || certificate.reads.exposed_plist_epoch_dependency().is_some()
+        {
             return None;
         }
         let sequence = certificate.owner.store().sequence();
@@ -1798,6 +2088,56 @@ pub fn capture_normalized<S, T>(
     capture_normalized_with_holder(CertificateHolder::Pinned, state, normalize, read)
 }
 
+/// Scoped capability to restart the owning `CollectionReadScope`'s capture
+/// when a speculative read-and-retry loop discards its previous attempt and
+/// starts a fresh pass from the current state (for example, after
+/// `fontification-functions` mutated buffer text properties and layout retried
+/// from scratch).
+///
+/// Bound to the exact capture slot pushed by its owning `CollectionReadScope`:
+/// resetting clears only this capture (never any enclosing parent capture),
+/// clears `RECENT_READS` so the fresh pass re-observes every collection it
+/// reads, and rebases `started`, watched ticks, and overflow state to now.
+pub struct CaptureRetryReset<'scope> {
+    depth: usize,
+    paused_depth: usize,
+    owner: ObservationWorld,
+    active: bool,
+    _scope: std::marker::PhantomData<&'scope mut CollectionReadScope>,
+}
+
+static_assertions::assert_not_impl_any!(CaptureRetryReset<'static>: Send, Sync);
+
+impl CaptureRetryReset<'_> {
+    /// Discard reads recorded by a speculative attempt that is being retried
+    /// from scratch, and start recording the fresh attempt from the current
+    /// revision.
+    pub fn reset_for_retry(&mut self) {
+        if !self.active || !self.owner.is_current() {
+            return;
+        }
+        self.owner.with_state(|state| {
+            let mut state = state.borrow_mut();
+            if state.paused_captures.len() != self.paused_depth
+                || state.captures.len() != self.depth + 1
+            {
+                return;
+            }
+            let Some(capture) = state.captures.get_mut(self.depth) else {
+                return;
+            };
+            clear_recent_reads();
+            capture.reads.clear();
+            capture.started = LispCollectionRevision::from_sequence(self.owner.store().sequence());
+            capture.category_watched_tick = None;
+            capture.text_prop_watched_tick = None;
+            capture.exposed_plist_epoch = None;
+            capture.overflow = CaptureOverflowReason::None;
+            capture.publication_epoch = recent_publication_epoch();
+        });
+    }
+}
+
 /// Like [`capture_normalized`], classifying the leased certificate as owned by
 /// an audited releasable memo cache (`ReleasableMemoKind`).
 pub fn capture_normalized_for_memo<S, T>(
@@ -1806,7 +2146,25 @@ pub fn capture_normalized_for_memo<S, T>(
     normalize: impl FnOnce(&mut S),
     read: impl FnOnce(&mut S) -> T,
 ) -> (T, Option<CollectionReads>) {
-    capture_normalized_with_holder(
+    capture_normalized_with_holder_and_retry(
+        CertificateHolder::ReleasableMemo(memo),
+        state,
+        normalize,
+        |state, _| read(state),
+    )
+}
+
+/// Like [`capture_normalized_for_memo`], also supplying a scoped
+/// [`CaptureRetryReset`] capability to the `read` closure so a converging
+/// layout/query retry loop that discards an entire speculative attempt can
+/// restart this capture cleanly for the fresh pass.
+pub fn capture_normalized_with_retry_for_memo<S, T>(
+    memo: ReleasableMemoKind,
+    state: &mut S,
+    normalize: impl FnOnce(&mut S),
+    read: impl FnOnce(&mut S, &mut CaptureRetryReset<'_>) -> T,
+) -> (T, Option<CollectionReads>) {
+    capture_normalized_with_holder_and_retry(
         CertificateHolder::ReleasableMemo(memo),
         state,
         normalize,
@@ -1820,7 +2178,16 @@ fn capture_normalized_with_holder<S, T>(
     normalize: impl FnOnce(&mut S),
     read: impl FnOnce(&mut S) -> T,
 ) -> (T, Option<CollectionReads>) {
-    let scope = CollectionReadScope::begin();
+    capture_normalized_with_holder_and_retry(holder, state, normalize, |state, _| read(state))
+}
+
+fn capture_normalized_with_holder_and_retry<S, T>(
+    holder: CertificateHolder,
+    state: &mut S,
+    normalize: impl FnOnce(&mut S),
+    read: impl FnOnce(&mut S, &mut CaptureRetryReset<'_>) -> T,
+) -> (T, Option<CollectionReads>) {
+    let mut scope = CollectionReadScope::begin();
     normalize(state);
     if scope.active {
         scope.owner.with_state(|state| {
@@ -1832,9 +2199,19 @@ fn capture_normalized_with_holder<S, T>(
             if capture.category_watched_tick.is_some() {
                 capture.category_watched_tick = Some(scope.owner.category_watched_tick());
             }
+            if capture.text_prop_watched_tick.is_some() {
+                capture.text_prop_watched_tick = Some(scope.owner.text_prop_watched_tick());
+            }
+            if capture.exposed_plist_epoch.is_some() {
+                capture.exposed_plist_epoch =
+                    Some(super::gc::current_exposed_plist_mutation_epoch());
+            }
         });
     }
-    let value = read(state);
+    let value = {
+        let mut retry_reset = scope.retry_reset();
+        read(state, &mut retry_reset)
+    };
     (value, scope.finish_with_holder(holder))
 }
 

@@ -4,11 +4,8 @@
 //! buffer-name-history void divergence from batch 266).
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_buffer_file_query_replace_history_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'buffer-name-history)
       (boundp 'file-name-history)
@@ -29,7 +26,6 @@ fn div_v8_buffer_file_query_replace_history_var_sweep() {
 
 #[test]
 fn div_v8_misc_command_history_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'command-history)
       (boundp 'compile-history)
@@ -50,7 +46,6 @@ fn div_v8_misc_command_history_var_sweep() {
 
 #[test]
 fn div_v8_history_length_delete_duplicates_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'history-length)
       (boundp 'history-delete-duplicates)

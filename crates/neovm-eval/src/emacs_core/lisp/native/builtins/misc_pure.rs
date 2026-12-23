@@ -1,23 +1,22 @@
 use super::*;
-use crate::emacs_core::eval::Context;
-use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::subr::{FixedMin1, SubrSpec};
 use neovm_value::error::{expect_args, expect_max_args, expect_min_args};
 use neovm_value::intern::WellKnown;
 
-/// Canonical production/unit descriptor; retain the original Core closure and metadata.
+/// Canonical production/unit descriptor (zero-allocation fixed 1-arg).
 #[doc(hidden)]
-pub static REVERSE_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static REVERSE_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "reverse",
-    NativeFn::ContextVec(|_ctx, args| builtin_reverse(args)),
-    SubrArity::new(1, Some(1)),
+    |_ctx, seq| builtin_reverse_1(seq),
+    FixedMin1::One,
 ));
 
-/// Canonical production/unit descriptor; retain the original Core closure and metadata.
+/// Canonical production/unit descriptor (zero-allocation fixed 1-arg).
 #[doc(hidden)]
-pub static SUBRP_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static SUBRP_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "subrp",
-    NativeFn::ContextSlice(|_ctx, args| crate::emacs_core::builtins_extra::builtin_subrp(args)),
-    SubrArity::new(1, Some(1)),
+    |_ctx, value| Ok(Value::bool_val(value.is_subr())),
+    FixedMin1::One,
 ));
 
 // ===========================================================================
@@ -25,47 +24,39 @@ pub static SUBRP_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec:
 // ===========================================================================
 
 /// Canonical production/unit descriptor. GNU fns.c Fidentity is 1..1 and
-/// noninteractive; retain the existing ContextVec entry shape.
+/// noninteractive (zero-allocation fixed 1-arg).
 #[doc(hidden)]
-pub static IDENTITY_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static IDENTITY_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "identity",
-    NativeFn::ContextVec(identity_entry),
-    SubrArity::new(1, Some(1)),
+    |_ctx, value| Ok(value),
+    FixedMin1::One,
 ));
 
-fn identity_entry(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_identity(args)
-}
-
 /// The shared zero-argument, noninteractive standard syntax table descriptor.
-/// Keep the original ContextVec closure and cached lower constructor unchanged.
 #[doc(hidden)]
 pub static STANDARD_SYNTAX_TABLE_SUBR: SubrSpec =
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "standard-syntax-table",
-        NativeFn::ContextVec(|_ctx, args| {
-            neovm_text::emacs_core::syntax::builtin_standard_syntax_table(args)
-        }),
-        SubrArity::new(0, Some(0)),
-    ));
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("standard-syntax-table", |_ctx| {
+        neovm_text::emacs_core::syntax::builtin_standard_syntax_table_0()
+    }));
 
 /// The original purpose getter, shared by production and unit registration.
 /// GNU chartab.c Fchar_table_subtype validates the table and returns its purpose.
 #[doc(hidden)]
-pub static CHAR_TABLE_SUBTYPE_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
-    "char-table-subtype",
-    NativeFn::ContextVec(|_ctx, args| { neovm_value::chartab::builtin_char_table_subtype(args) }),
-    SubrArity::new(1, Some(1)),
-));
+pub static CHAR_TABLE_SUBTYPE_SUBR: SubrSpec =
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "char-table-subtype",
+        |_ctx, table| neovm_value::chartab::builtin_char_table_subtype(table),
+        FixedMin1::One,
+    ));
 
 #[doc(hidden)]
-pub fn builtin_identity(args: Vec<Value>) -> EvalResult {
+pub fn builtin_identity(args: &[Value]) -> EvalResult {
     expect_args("identity", &args, 1)?;
     Ok(args[0])
 }
 
 #[doc(hidden)]
-pub fn builtin_prefix_numeric_value(args: Vec<Value>) -> EvalResult {
+pub fn builtin_prefix_numeric_value(args: &[Value]) -> EvalResult {
     expect_args("prefix-numeric-value", &args, 1)?;
     let numeric = neovm_value::prefix::prefix_numeric_value(&args[0]);
     Ok(Value::fixnum(numeric))
@@ -612,7 +603,7 @@ fn clear_echo_area_and_report_to_stderr(ctx: &mut super::eval::Context) -> EvalR
 }
 
 #[doc(hidden)]
-pub fn builtin_message_box(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_message_box(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("message-box", &args, 1)?;
     if args[0].is_nil() {
         return Ok(Value::NIL);
@@ -626,7 +617,7 @@ pub fn builtin_message_box(ctx: &mut super::eval::Context, args: Vec<Value>) -> 
 }
 
 #[doc(hidden)]
-pub fn builtin_message_or_box(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_message_or_box(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("message-or-box", &args, 1)?;
     if args[0].is_nil() {
         return Ok(Value::NIL);
@@ -646,7 +637,7 @@ pub fn builtin_current_message(ctx: &mut super::eval::Context, args: &[Value]) -
 }
 
 #[doc(hidden)]
-pub fn builtin_daemonp(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_daemonp(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("daemonp", &args, 0)?;
     Ok(ctx.daemon.as_ref().map_or(Value::NIL, |daemon| {
         daemon
@@ -657,7 +648,7 @@ pub fn builtin_daemonp(ctx: &mut super::eval::Context, args: Vec<Value>) -> Eval
 }
 
 #[doc(hidden)]
-pub fn builtin_daemon_initialized(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_daemon_initialized(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("daemon-initialized", &args, 0)?;
     let error = |message: &str| signal("error", vec![Value::string(message)]);
     let after_init = ctx
@@ -683,7 +674,7 @@ pub fn builtin_daemon_initialized(ctx: &mut super::eval::Context, args: Vec<Valu
 }
 
 #[doc(hidden)]
-pub fn builtin_documentation_stringp(args: Vec<Value>) -> EvalResult {
+pub fn builtin_documentation_stringp(args: &[Value]) -> EvalResult {
     expect_args("documentation-stringp", &args, 1)?;
     let is_compiled_ref = match args[0].kind() {
         ValueKind::Cons => {
@@ -699,7 +690,7 @@ pub fn builtin_documentation_stringp(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_flush_standard_output(args: Vec<Value>) -> EvalResult {
+pub fn builtin_flush_standard_output(args: &[Value]) -> EvalResult {
     expect_args("flush-standard-output", &args, 0)?;
     Ok(Value::NIL)
 }
@@ -707,7 +698,7 @@ pub fn builtin_flush_standard_output(args: Vec<Value>) -> EvalResult {
 #[doc(hidden)]
 pub fn builtin_force_mode_line_update(
     ctx: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("force-mode-line-update", &args, 1)?;
     let target = if args.first().is_some_and(|value| value.is_truthy()) {
@@ -746,10 +737,7 @@ pub fn builtin_force_mode_line_update(
 }
 
 #[doc(hidden)]
-pub fn builtin_get_internal_run_time(
-    ctx: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_get_internal_run_time(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("get-internal-run-time", &args, 0)?;
 
     let output = super::misc_eval::lisp_time_output_from_context(ctx)?;
@@ -833,25 +821,25 @@ fn process_run_time() -> Result<Option<(i64, i64)>, neovm_value::error::Flow> {
 #[doc(hidden)]
 pub fn builtin_invocation_directory(
     ctx: &mut super::super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("invocation-directory", &args, 0)?;
     let value = ctx.eval_symbol_by_id(neovm_value::intern::intern("invocation-directory"))?;
-    builtin_copy_sequence(vec![value])
+    builtin_copy_sequence(&[value])
 }
 
 #[doc(hidden)]
 pub fn builtin_invocation_name(
     ctx: &mut super::super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("invocation-name", &args, 0)?;
     let value = ctx.eval_symbol_by_id(neovm_value::intern::intern("invocation-name"))?;
-    builtin_copy_sequence(vec![value])
+    builtin_copy_sequence(&[value])
 }
 
 #[doc(hidden)]
-pub fn builtin_secure_hash_algorithms(args: Vec<Value>) -> EvalResult {
+pub fn builtin_secure_hash_algorithms(args: &[Value]) -> EvalResult {
     expect_args("secure-hash-algorithms", &args, 0)?;
     Ok(Value::list(vec![
         Value::symbol("md5"),

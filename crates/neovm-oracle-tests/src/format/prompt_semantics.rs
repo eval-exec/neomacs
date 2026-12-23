@@ -4,12 +4,9 @@
 //! defaults, empty defaults, and `minibuffer-default-prompt-format`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_format_prompt_default_presence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((minibuffer-default-prompt-format " (default %s)"))
   (list
@@ -28,8 +25,6 @@ fn oracle_prop_format_prompt_default_presence() {
 
 #[test]
 fn oracle_prop_format_prompt_prompt_format_arguments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((minibuffer-default-prompt-format " [%s]"))
   (list
@@ -46,8 +41,6 @@ fn oracle_prop_format_prompt_prompt_format_arguments() {
 
 #[test]
 fn oracle_prop_format_prompt_custom_default_prompt_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (let ((minibuffer-default-prompt-format " {%s}"))
@@ -66,8 +59,6 @@ fn oracle_prop_format_prompt_custom_default_prompt_format() {
 
 #[test]
 fn oracle_prop_format_prompt_substitute_command_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((minibuffer-default-prompt-format " (default `%s')"))
   (list

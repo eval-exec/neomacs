@@ -6,7 +6,7 @@ use neovm_value::value::Value;
 fn ccl_execute_call_runs_the_registered_program_and_returns() {
     crate::test_utils::init_test_tracing();
     let callee = Value::vector([0, 3, 1793, 22].into_iter().map(Value::fixnum).collect());
-    let id = builtin_register_ccl_program_impl(vec![Value::symbol("ccl-call-callee"), callee])
+    let id = builtin_register_ccl_program_impl(&[Value::symbol("ccl-call-callee"), callee])
         .expect("callee should register")
         .as_int()
         .unwrap();
@@ -19,7 +19,7 @@ fn ccl_execute_call_runs_the_registered_program_and_returns() {
             .collect(),
     );
     let registers = Value::vector(vec![Value::NIL; 8]);
-    builtin_ccl_execute_impl(vec![caller, registers]).expect("call should return");
+    builtin_ccl_execute_impl(&[caller, registers]).expect("call should return");
     assert_eq!(registers.as_vector_data().unwrap().at(0), Value::fixnum(7));
     assert_eq!(registers.as_vector_data().unwrap().at(1), Value::fixnum(3));
 }
@@ -36,14 +36,13 @@ fn ccl_execute_iterate_multiple_map_calls_a_program_then_continues() {
             .map(Value::fixnum)
             .collect(),
     );
-    builtin_register_ccl_program_impl(vec![Value::symbol("ccl-iter-mapper"), callee])
+    builtin_register_ccl_program_impl(&[Value::symbol("ccl-iter-mapper"), callee])
         .expect("mapper should register");
     let map = Value::vector(vec![Value::fixnum(0), Value::symbol("ccl-iter-mapper")]);
-    let map_id =
-        builtin_register_code_conversion_map_impl(vec![Value::symbol("ccl-iter-map"), map])
-            .expect("map should register")
-            .as_int()
-            .unwrap();
+    let map_id = builtin_register_code_conversion_map_impl(&[Value::symbol("ccl-iter-map"), map])
+        .expect("map should register")
+        .as_int()
+        .unwrap();
     let program = Value::vector(
         [0, 6, 262_431, 1, map_id, 1345, 22]
             .into_iter()
@@ -51,7 +50,7 @@ fn ccl_execute_iterate_multiple_map_calls_a_program_then_continues() {
             .collect(),
     );
     let registers = Value::vector(vec![Value::NIL; 8]);
-    builtin_ccl_execute_impl(vec![program, registers]).expect("iterate should call and continue");
+    builtin_ccl_execute_impl(&[program, registers]).expect("iterate should call and continue");
     let slots = registers.as_vector_data().unwrap();
     assert_eq!(slots.at(0), Value::fixnum(9));
     assert_eq!(slots.at(1), Value::fixnum(4));
@@ -406,6 +405,6 @@ fn lookup_character_registers(id: i64, code: i64, r7: i64) -> Value {
         Value::NIL,
         Value::fixnum(r7),
     ]);
-    builtin_ccl_execute_impl(vec![program, registers]).expect("lookup-character should run");
+    builtin_ccl_execute_impl(&[program, registers]).expect("lookup-character should run");
     registers
 }

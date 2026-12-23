@@ -2,12 +2,9 @@
 
 use crate::common::assert_oracle_parity;
 use crate::common::assert_oracle_parity_frozen_time_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_timer_idle_create_cancel() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -25,8 +22,6 @@ fn divergence_timer_idle_create_cancel() {
 
 #[test]
 fn divergence_current_time_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The probe formats today's date, so the recorded answer must not cross a
     // midnight boundary: pin both engines to the same frozen instant.
     let expect = expect_test::expect![[r#""OK (t t t t \"2026-06-15\" t t t t)""#]];
@@ -48,8 +43,6 @@ fn divergence_current_time_format() {
 
 #[test]
 fn divergence_time_subtract_add() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t 60.0 t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -68,8 +61,6 @@ fn divergence_time_subtract_add() {
 
 #[test]
 fn divergence_process_connection_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t (real network serial) t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -87,8 +78,6 @@ fn divergence_process_connection_type() {
 
 #[test]
 fn divergence_encode_time_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (30 t 15 t 12 t 1 t 1 t 2024 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -113,8 +102,6 @@ fn divergence_encode_time_functions() {
 
 #[test]
 fn divergence_process_buffer_live() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t 0 t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -141,8 +128,6 @@ fn divergence_process_buffer_live() {
 
 #[test]
 fn divergence_format_time_string_zones() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -158,8 +143,6 @@ fn divergence_format_time_string_zones() {
 
 #[test]
 fn divergence_timer_duration_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((0 60 0 0) nil 30.0 t 3600.0 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -176,8 +159,6 @@ fn divergence_timer_duration_functions() {
 
 #[test]
 fn divergence_process_list_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -200,8 +181,6 @@ fn divergence_process_list_length() {
 
 #[test]
 fn divergence_decode_time_components() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

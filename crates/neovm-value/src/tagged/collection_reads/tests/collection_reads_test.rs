@@ -691,6 +691,343 @@ fn capture_normalized_rebases_category_watched_tick_for_inner_scope_only() {
     );
 }
 
+#[test]
+fn capture_retry_reset_clears_only_inner_attempt_and_preserves_enclosing_capture() {
+    let pass1_only = Value::cons(Value::fixnum(1), Value::NIL);
+    let pass2_read = Value::cons(Value::fixnum(2), Value::NIL);
+
+    // 1. Standalone retry reset: pass 1 reads `pass1_only` and records a
+    //    text-prop watched dependency, then mutates both before retrying.
+    //    `reset_for_retry` drops pass 1's stale reads and ticks so pass 2's
+    //    certificate is valid and still detects post-capture writes to `pass2_read`.
+    let mut state = (pass1_only, pass2_read);
+    let (_, cert) = capture_normalized_with_retry_for_memo(
+        ReleasableMemoKind::Query,
+        &mut state,
+        |_| {},
+        |(c1, c2), retry_reset| {
+            let _ = c1.cons_car();
+            record_text_prop_watched_dependency();
+            c1.set_car(Value::fixnum(10));
+            store_state::bump_current_text_prop_watched_tick();
+            retry_reset.reset_for_retry();
+            // Fresh pass 2 reads `c2` and records post-mutation text-prop tick.
+            let _ = c2.cons_car();
+            record_text_prop_watched_dependency();
+        },
+    );
+    let cert = cert.expect("retry reset must yield a valid certificate for pass 2");
+    assert!(cert.unchanged());
+    // Mutating `pass1_only` after capture does not invalidate pass 2.
+    pass1_only.set_car(Value::fixnum(11));
+    assert!(cert.unchanged());
+    // Mutating `pass2_read` after capture MUST invalidate pass 2.
+    pass2_read.set_car(Value::fixnum(20));
+    assert!(!cert.unchanged());
+
+    // 2. Inside an enclosing capture: resetting the inner capture must NOT
+    //    clear or rebase the outer capture's pre-mutation reads.
+    let (_, outer) = capture(|| {
+        let _ = pass1_only.cons_car();
+        let (_, inner) = capture_normalized_with_retry_for_memo(
+            ReleasableMemoKind::Query,
+            &mut state,
+            |_| {},
+            |(c1, c2), retry_reset| {
+                let _ = c1.cons_car();
+                c1.set_car(Value::fixnum(12));
+                retry_reset.reset_for_retry();
+                let _ = c2.cons_car();
+            },
+        );
+        assert!(
+            inner.as_ref().is_some_and(CollectionReads::unchanged),
+            "inner retry certificate must stay valid"
+        );
+    });
+    assert!(
+        outer.is_none(),
+        "enclosing capture must still detect mutations made before inner reset_for_retry"
+    );
+}
+
+#[test]
+fn overflowed_capture_stops_publishing_to_observed_envelope_1167() {
+    struct ObservedModeGuard;
+    impl Drop for ObservedModeGuard {
+        fn drop(&mut self) {
+            force_compiled_journal_for_test(None);
+        }
+    }
+    force_compiled_journal_for_test(Some(CompiledJournalMode::Observed));
+    let _mode = ObservedModeGuard;
+    let tracked = Value::cons(Value::fixnum(1), Value::NIL);
+    let (_, retained_cert) = capture(|| tracked.cons_car());
+    let retained_cert = retained_cert.expect("retained certificate");
+    assert!(retained_cert.unchanged());
+
+    let overflow_cells: Vec<Value> = (0..=MAX_READS)
+        .map(|i| Value::cons(Value::fixnum(i as i64), Value::NIL))
+        .collect();
+    let post_overflow_reads: Vec<Value> = (0..256)
+        .map(|i| Value::cons(Value::fixnum(i as i64), Value::NIL))
+        .collect();
+    let post_overflow_writes: Vec<Value> = (0..64)
+        .map(|i| Value::cons(Value::fixnum(i as i64), Value::NIL))
+        .collect();
+
+    let (_, overflowed) = capture(|| {
+        for cell in &overflow_cells {
+            let _ = cell.cons_car();
+        }
+        // Capture is now overflowed (`ReadLimit`). Subsequent reads and
+        // projected writes must NOT publish new owners into `ObservedEnvelope`
+        // or `observation_radix`, while writes must still journal mutations for
+        // previously retained certificates.
+        OBSERVED_OWNER_PUBLICATIONS.with(|count| count.set(0));
+        let owners_before = with_state(|state| state.borrow().observed.owner_count_for_test());
+
+        for cell in &post_overflow_reads {
+            let _ = cell.cons_car();
+        }
+        for cell in &post_overflow_writes {
+            cell.set_car(Value::T);
+        }
+        // Mutating an already-tracked cons cell must still advance the write
+        // journal and invalidate `retained_cert`.
+        tracked.set_car(Value::fixnum(99));
+
+        let publications_after = OBSERVED_OWNER_PUBLICATIONS.with(Cell::get);
+        let owners_after = with_state(|state| state.borrow().observed.owner_count_for_test());
+        assert_eq!(
+            publications_after, 0,
+            "overflowed capture must not publish new owners into observation_radix"
+        );
+        assert_eq!(
+            owners_after, owners_before,
+            "overflowed capture must not grow ObservedEnvelope::owners"
+        );
+    });
+    assert!(overflowed.is_none(), "overflowed capture must return None");
+    assert!(
+        !retained_cert.unchanged(),
+        "writes during an overflowed capture must still invalidate retained certificates"
+    );
+}
+
+#[test]
+fn pause_capture_observations_skips_reads_and_preserves_writes_1167() {
+    struct ObservedModeGuard;
+    impl Drop for ObservedModeGuard {
+        fn drop(&mut self) {
+            force_compiled_journal_for_test(None);
+        }
+    }
+    force_compiled_journal_for_test(Some(CompiledJournalMode::Observed));
+    let _mode = ObservedModeGuard;
+
+    let before_cell = Value::cons(Value::fixnum(1), Value::NIL);
+    let paused_only_cell = Value::cons(Value::fixnum(2), Value::NIL);
+    let after_cell = Value::cons(Value::fixnum(3), Value::NIL);
+    let nested_cell = Value::cons(Value::fixnum(4), Value::NIL);
+
+    // 1. Reads inside a paused region neither enter the outer capture nor
+    //    publish into ObservedEnvelope; nested captures inside the paused
+    //    region work independently; post-pause reads resume normally.
+    let (_, cert) = capture(|| {
+        let _ = before_cell.cons_car();
+        assert!(is_active());
+        OBSERVED_OWNER_PUBLICATIONS.with(|count| count.set(0));
+        let owners_before = with_state(|state| state.borrow().observed.owner_count_for_test());
+        with_paused_capture_observations(|| {
+            assert!(!is_active());
+            assert!(!capture_active_for_test());
+            assert_eq!(journal_policy_for_test(), JournalPolicyForTest::JournalOnly);
+            let _ = paused_only_cell.cons_car();
+            assert_eq!(
+                OBSERVED_OWNER_PUBLICATIONS.with(Cell::get),
+                0,
+                "paused reads must not publish into observation_radix"
+            );
+            assert_eq!(
+                with_state(|state| state.borrow().observed.owner_count_for_test()),
+                owners_before,
+                "paused reads must not grow ObservedEnvelope::owners"
+            );
+
+            // Re-entrant nested capture inside the paused region works on its own.
+            let (_, nested) = capture(|| {
+                assert!(is_active());
+                let _ = nested_cell.cons_car();
+            });
+            let nested = nested.expect("nested capture inside paused region must succeed");
+            assert!(nested.unchanged());
+            nested_cell.set_car(Value::fixnum(40));
+            assert!(!nested.unchanged());
+            assert!(!is_active());
+        });
+        assert!(is_active());
+        assert_eq!(
+            journal_policy_for_test(),
+            JournalPolicyForTest::JournalAndObserve
+        );
+        let _ = after_cell.cons_car();
+    });
+    let cert = cert.expect("outer capture must succeed across read-only pause");
+    assert!(cert.unchanged());
+    // Mutating `paused_only_cell` must NOT invalidate the outer certificate.
+    paused_only_cell.set_car(Value::fixnum(20));
+    assert!(cert.unchanged());
+    // Mutating `after_cell` MUST invalidate the outer certificate.
+    after_cell.set_car(Value::fixnum(30));
+    assert!(!cert.unchanged());
+
+    // 2. Mutating a previously observed cell WHILE paused MUST still invalidate
+    //    the enclosing capture because write journaling stays active.
+    let (_, invalidated) = capture(|| {
+        let _ = before_cell.cons_car();
+        with_paused_capture_observations(|| {
+            before_cell.set_car(Value::fixnum(10));
+        });
+    });
+    assert!(
+        invalidated.is_none(),
+        "mutation to a pre-pause read during pause must invalidate enclosing capture"
+    );
+
+    // 3. Unwinding (panic) inside a paused region restores the enclosing scope.
+    let (_, after_panic) = capture(|| {
+        let _ = before_cell.cons_car();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            with_paused_capture_observations(|| {
+                assert!(!is_active());
+                panic!("simulated unwind inside paused region");
+            });
+        }));
+        assert!(caught.is_err());
+        assert!(is_active());
+        let _ = after_cell.cons_car();
+    });
+    let after_panic = after_panic.expect("outer capture must recover after panic in paused region");
+    assert!(after_panic.unchanged());
+    after_cell.set_car(Value::fixnum(31));
+    assert!(!after_panic.unchanged());
+
+    // 4. Switching to a foreign World while paused and reading there must
+    //    still reject the paused capture via `ForeignRead`.
+    let foreign_cell = Value::cons(Value::fixnum(5), Value::NIL);
+    let original_world = ObservationWorld::current();
+    let foreign_world = ObservationWorld::default();
+    let before_foreign = capture_overflow_stats().foreign_rejections;
+    let (_, foreign_rejected) = capture(|| {
+        let _ = before_cell.cons_car();
+        with_paused_capture_observations(|| {
+            foreign_world.install(crate::tagged::gc::BarrierWindow::NONE);
+            let _ = foreign_cell.cons_car();
+            original_world.install(crate::tagged::gc::BarrierWindow::NONE);
+        });
+    });
+    assert!(
+        foreign_rejected.is_none(),
+        "foreign-World read during paused capture must reject with ForeignRead"
+    );
+    assert!(
+        capture_overflow_stats().foreign_rejections > before_foreign,
+        "foreign-World rejection counter must increment"
+    );
+
+    // 5. `CaptureRetryReset::reset_for_retry` called while paused must NOT
+    //    reset a nested capture opened inside the paused region.
+    let mut retry_state = (before_cell, after_cell);
+    let (_, outer_retry) = capture_normalized_with_retry_for_memo(
+        ReleasableMemoKind::Query,
+        &mut retry_state,
+        |_| {},
+        |(c1, c2), retry_reset| {
+            let _ = c1.cons_car();
+            with_paused_capture_observations(|| {
+                let (_, inner) = capture(|| {
+                    let _ = c2.cons_car();
+                    // Must be a no-op because `retry_reset` belongs to the
+                    // parked outer capture (`paused_depth == 0`), not this
+                    // nested capture (`paused_depth == 1`).
+                    retry_reset.reset_for_retry();
+                });
+                let inner = inner.expect("nested capture must stay intact");
+                c2.set_car(Value::fixnum(32));
+                assert!(
+                    !inner.unchanged(),
+                    "nested capture must retain its read of c2 after outer retry_reset.reset_for_retry()"
+                );
+            });
+        },
+    );
+    assert!(outer_retry.is_some());
+}
+
+#[test]
+fn overflow_then_retry_reset_and_mixed_nested_overflow_1167() {
+    struct ObservedModeGuard;
+    impl Drop for ObservedModeGuard {
+        fn drop(&mut self) {
+            force_compiled_journal_for_test(None);
+        }
+    }
+    force_compiled_journal_for_test(Some(CompiledJournalMode::Observed));
+    let _mode = ObservedModeGuard;
+
+    let overflow_cells: Vec<Value> = (0..=MAX_READS)
+        .map(|i| Value::cons(Value::fixnum(i as i64), Value::NIL))
+        .collect();
+    let fresh = Value::cons(Value::fixnum(777), Value::NIL);
+
+    // 1. After overflow, reading `fresh` populates RECENT_READS while skipping
+    //    ObservedEnvelope publication; `reset_for_retry()` clears RECENT_READS
+    //    so re-reading `fresh` publishes and tracks it accurately.
+    let mut state = fresh;
+    let (_, cert) = capture_normalized_with_retry_for_memo(
+        ReleasableMemoKind::Query,
+        &mut state,
+        |_| {},
+        |cell, retry_reset| {
+            for c in &overflow_cells {
+                let _ = c.cons_car();
+            }
+            // Overflowed: reading `cell` must NOT publish it yet.
+            let _ = cell.cons_car();
+            assert!(!observed_already_published_for_test(cell.bits()));
+
+            retry_reset.reset_for_retry();
+            // Fresh attempt: reading `cell` MUST publish and track it.
+            let _ = cell.cons_car();
+            assert!(observed_already_published_for_test(cell.bits()));
+        },
+    );
+    let cert = cert.expect("reset_for_retry after overflow must yield a valid certificate");
+    assert!(cert.unchanged());
+    fresh.set_car(Value::fixnum(888));
+    assert!(!cert.unchanged());
+
+    // 2. Mixed nested overflow: outer overflowed + inner non-overflowed must
+    //    still publish and record reads for the inner capture.
+    let inner_cell = Value::cons(Value::fixnum(999), Value::NIL);
+    let (_, outer) = capture(|| {
+        for c in &overflow_cells {
+            let _ = c.cons_car();
+        }
+        let (_, inner) = capture(|| {
+            let _ = inner_cell.cons_car();
+        });
+        let inner =
+            inner.expect("non-overflowed inner capture inside overflowed outer must succeed");
+        assert!(observed_already_published_for_test(inner_cell.bits()));
+        assert!(inner.unchanged());
+        inner_cell.set_car(Value::fixnum(1000));
+        assert!(!inner.unchanged());
+    });
+    assert!(outer.is_none());
+}
+
 #[cfg(test)]
 #[path = "fast_paths_test.rs"]
 mod fast_paths;

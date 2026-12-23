@@ -1,10 +1,8 @@
 /// Batch 503: overlay-lists characterization — various point and edit patterns.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx503_ol_before_point_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -19,7 +17,6 @@ fn div_cx503_ol_before_point_only() {
 
 #[test]
 fn div_cx503_ol_after_point_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -34,7 +31,6 @@ fn div_cx503_ol_after_point_only() {
 
 #[test]
 fn div_cx503_ol_both_sides() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -51,7 +47,6 @@ fn div_cx503_ol_both_sides() {
 
 #[test]
 fn div_cx503_ol_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -66,7 +61,6 @@ fn div_cx503_ol_at_point() {
 
 #[test]
 fn div_cx503_ol_delete_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable o)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -81,7 +75,6 @@ fn div_cx503_ol_delete_all() {
 
 #[test]
 fn div_cx503_ol_insert_mid() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -97,7 +90,6 @@ fn div_cx503_ol_insert_mid() {
 
 #[test]
 fn div_cx503_ol_delete_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -114,7 +106,6 @@ fn div_cx503_ol_delete_region() {
 
 #[test]
 fn div_cx503_ol_many_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (20 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -128,7 +119,6 @@ fn div_cx503_ol_many_overlays() {
 
 #[test]
 fn div_cx503_ol_undo_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -144,7 +134,6 @@ fn div_cx503_ol_undo_restore() {
 
 #[test]
 fn div_cx503_ol_move_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable o)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -159,7 +148,6 @@ fn div_cx503_ol_move_overlay() {
 
 #[test]
 fn div_cx503_ol_no_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -175,7 +163,6 @@ fn div_cx503_ol_no_priority() {
 
 #[test]
 fn div_cx503_ol_window_restricted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (wrong-type-argument bufferp #<window 1 on *scratch*>)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -191,7 +178,6 @@ fn div_cx503_ol_window_restricted() {
 
 #[test]
 fn div_cx503_ol_evaporate_on_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -207,7 +193,6 @@ fn div_cx503_ol_evaporate_on_delete() {
 
 #[test]
 fn div_cx503_ol_shared_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -224,7 +209,6 @@ fn div_cx503_ol_shared_properties() {
 
 #[test]
 fn div_cx503_ol_end_before_start() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK #<overlay from 1 to 1 in *scratch*>""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e

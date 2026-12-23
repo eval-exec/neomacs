@@ -2,11 +2,9 @@
 //! interactions, dynamic vs lexical binding scoping corner cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx128_setq_default_does_not_affect_buffer_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:local-a :local-b :new-default)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -31,7 +29,6 @@ fn div_cx128_setq_default_does_not_affect_buffer_local() {
 
 #[test]
 fn div_cx128_setq_local_creates_buffer_local_in_current_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:local-a :global :global)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -54,7 +51,6 @@ fn div_cx128_setq_local_creates_buffer_local_in_current_buffer() {
 
 #[test]
 fn div_cx128_let_shadowing_does_not_change_buffer_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :buffer-local""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -76,7 +72,6 @@ fn div_cx128_let_shadowing_does_not_change_buffer_local() {
 
 #[test]
 fn div_cx128_dynamic_binding_let_visible_in_called_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :let-bound""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -91,7 +86,6 @@ fn div_cx128_dynamic_binding_let_visible_in_called_function() {
 
 #[test]
 fn div_cx128_lexical_binding_let_invisible_in_called_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:let-bound :let-bound)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -108,7 +102,6 @@ fn div_cx128_lexical_binding_let_invisible_in_called_function() {
 
 #[test]
 fn div_cx128_let_with_buffer_local_does_not_affect_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:default :default)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -132,7 +125,6 @@ fn div_cx128_let_with_buffer_local_does_not_affect_default() {
 
 #[test]
 fn div_cx128_setq_default_in_let_does_not_persist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:outer :in-let :outer)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -149,7 +141,6 @@ fn div_cx128_setq_default_in_let_does_not_persist() {
 
 #[test]
 fn div_cx128_buffer_local_persistence_after_kill_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:in-buf :survivor :survivor)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -170,7 +161,6 @@ fn div_cx128_buffer_local_persistence_after_kill_buffer() {
 
 #[test]
 fn div_cx128_with_temp_buffer_default_value_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:inherited :inherited nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -186,7 +176,6 @@ fn div_cx128_with_temp_buffer_default_value_inheritance() {
 
 #[test]
 fn div_cx128_let_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

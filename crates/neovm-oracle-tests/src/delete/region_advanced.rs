@@ -4,8 +4,6 @@
 //! deletion, non-overlapping reverse-order deletions, and cut-and-paste
 //! simulation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_delete_region_boundary_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test deletion at beginning, middle, and end of buffer; verify point,
     // buffer-size, and remaining content after each operation.
     let form = r#"(let ((results nil))
@@ -80,8 +76,6 @@ fn oracle_prop_delete_region_boundary_positions() {
 
 #[test]
 fn oracle_prop_delete_region_narrowed_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Narrow buffer, delete within narrowed region, verify that the full
     // buffer reflects the deletion after widening.
     let form = r#"(with-temp-buffer
@@ -114,8 +108,6 @@ fn oracle_prop_delete_region_narrowed_buffer() {
 
 #[test]
 fn oracle_prop_delete_region_marker_adjustment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create markers at various positions, delete a region, verify that
     // markers before the deletion stay put, markers inside get moved to
     // the deletion start, and markers after get adjusted.
@@ -153,8 +145,6 @@ fn oracle_prop_delete_region_marker_adjustment() {
 
 #[test]
 fn oracle_prop_delete_and_extract_region_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract multiple regions sequentially, building a collection of
     // extracted fragments while the buffer shrinks.
     let form = r#"(with-temp-buffer
@@ -189,8 +179,6 @@ fn oracle_prop_delete_and_extract_region_complex() {
 
 #[test]
 fn oracle_prop_delete_region_progressive_shrink() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Delete 2 chars from the front repeatedly until the buffer is empty
     // or too small, collecting snapshots at each step.
     let form = r#"(with-temp-buffer
@@ -220,8 +208,6 @@ fn oracle_prop_delete_region_progressive_shrink() {
 
 #[test]
 fn oracle_prop_delete_region_selective_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insert structured text, delete all lines starting with "DEBUG:",
     // keep a tally of deleted lines and their content.
     let form = r#"(with-temp-buffer
@@ -264,8 +250,6 @@ fn oracle_prop_delete_region_selective_pattern() {
 
 #[test]
 fn oracle_prop_delete_region_reverse_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define multiple non-overlapping regions to delete, process them from
     // rightmost to leftmost so positions remain valid.
     let form = r#"(with-temp-buffer
@@ -302,8 +286,6 @@ fn oracle_prop_delete_region_reverse_order() {
 
 #[test]
 fn oracle_prop_delete_region_cut_paste_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a cut-and-paste: extract text from one location and insert
     // it at another, multiple times, building a reordered document.
     let form = r#"(with-temp-buffer

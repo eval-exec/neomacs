@@ -7,11 +7,9 @@
 //! :inverse-video defaults, and frame-font vs face :font.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_aface_inherit_list_resolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (unspecified unspecified (neo-fi-p1 neo-fi-p2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -29,7 +27,6 @@ fn div_aface_inherit_list_resolution() {
 
 #[test]
 fn div_aface_attribute_inherit_flag_unresolved() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (unspecified \"red\")""#]];
     // 3rd arg inherit-flag = 'unspecified -> don't resolve through inherit.
     crate::common::assert_oracle_parity_expect(
@@ -46,7 +43,6 @@ fn div_aface_attribute_inherit_flag_unresolved() {
 
 #[test]
 fn div_aface_defface_multiple_display_specs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"yellow\" unspecified)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -63,7 +59,6 @@ fn div_aface_defface_multiple_display_specs() {
 
 #[test]
 fn div_aface_face_spec_set_programmatic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"magenta\" bold)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -78,7 +73,6 @@ fn div_aface_face_spec_set_programmatic() {
 
 #[test]
 fn div_aface_face_remap_add_relative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t normal (:weight bold) normal)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -95,7 +89,6 @@ fn div_aface_face_remap_add_relative() {
 
 #[test]
 fn div_aface_face_remap_set_base() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"unspecified-fg\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -110,7 +103,6 @@ fn div_aface_face_remap_set_base() {
 
 #[test]
 fn div_aface_color_supported_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -125,7 +117,6 @@ fn div_aface_color_supported_p() {
 
 #[test]
 fn div_aface_tty_color_canonicalize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"red\" \"red\" \"nonexistent\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -139,7 +130,6 @@ fn div_aface_tty_color_canonicalize() {
 
 #[test]
 fn div_aface_inherit_unspecified_cell() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     // Direct face-attribute :inherit on a face with no inherit.
     crate::common::assert_oracle_parity_expect(
@@ -153,7 +143,6 @@ fn div_aface_inherit_unspecified_cell() {
 
 #[test]
 fn div_aface_attribute_unspecified_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -170,7 +159,6 @@ fn div_aface_attribute_unspecified_defaults() {
 
 #[test]
 fn div_aface_font_attribute_tty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (unspecified nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -185,7 +173,6 @@ fn div_aface_font_attribute_tty() {
 
 #[test]
 fn div_aface_merge_face_attribute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold bold \"red\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -199,7 +186,6 @@ fn div_aface_merge_face_attribute() {
 
 #[test]
 fn div_aface_face_all_attributes_inherited() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (unspecified unspecified)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -215,7 +201,6 @@ fn div_aface_face_all_attributes_inherited() {
 
 #[test]
 fn div_aface_frame_parameter_font_vs_face_font() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"tty\" unspecified \"default\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

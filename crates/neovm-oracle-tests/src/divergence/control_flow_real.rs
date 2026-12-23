@@ -1,12 +1,9 @@
 //! Divergence tests: real control flow behavioral differences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_catch_throw_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (99 1 (1 2 3))""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -24,8 +21,6 @@ fn divergence_catch_throw_nested() {
 
 #[test]
 fn divergence_catch_throw_across_funcall() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (thrown-value thrown-value)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -43,8 +38,6 @@ fn divergence_catch_throw_across_funcall() {
 
 #[test]
 fn divergence_dotimes_dolist_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((4 3 2 1 0) (d c b a) done finished)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -62,8 +55,6 @@ fn divergence_dotimes_dolist_real() {
 
 #[test]
 fn divergence_loop_macro_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -81,8 +72,6 @@ fn divergence_loop_macro_real() {
 
 #[test]
 fn divergence_cl_block_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-block)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -99,8 +88,6 @@ fn divergence_cl_block_return() {
 
 #[test]
 fn divergence_cl_flet_labels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-flet)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -114,8 +101,6 @@ fn divergence_cl_flet_labels() {
 
 #[test]
 fn divergence_cl_case_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-case)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -139,8 +124,6 @@ fn divergence_cl_case_match() {
 
 #[test]
 fn divergence_cl_typecase() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-typecase)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -165,8 +148,6 @@ fn divergence_cl_typecase() {
 
 #[test]
 fn divergence_while_with_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((4 3 2 1 0) 5)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((i 0) (acc nil))
@@ -180,8 +161,6 @@ fn divergence_while_with_mutation() {
 
 #[test]
 fn divergence_cl_letf_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-letf)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((x 10))

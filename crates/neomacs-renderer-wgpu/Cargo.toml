@@ -22,6 +22,7 @@ webview = []
 [dependencies]
 enum_dispatch.workspace = true
 rustc-hash.workspace = true
+strum.workspace = true
 cosmic-text.workspace = true
 swash.workspace = true
 fontdb.workspace = true
@@ -46,6 +47,8 @@ simplecss.workspace = true
 neomacs-display-protocol.workspace = true
 neomacs-font-materializer.workspace = true
 neomacs-layout-engine.workspace = true
+neomacs-atomic-publish.workspace = true
+sha2.workspace = true
 neomacs-video = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -58,7 +61,11 @@ objc2-core-text.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 dwrote.workspace = true
-winapi = { workspace = true, features = ["minwindef"] }
+winapi = { workspace = true, features = ["minwindef", "dwrite", "dwrite_3", "winerror"] }
+wio.workspace = true
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+winapi = { workspace = true, features = ["wingdi", "winuser"] }
 
 [dev-dependencies]
 neomacs-infra.workspace = true

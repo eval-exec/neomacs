@@ -173,6 +173,17 @@ impl<'a> PreparedBufferEdit<'a> {
         self.buffers
             .replace_buffer_measured_region_lisp_string_raw(self.buffer, self.range, text)
     }
+
+    /// Replace the leased range with its own existing bytes (zero-copy identity
+    /// conversion): preserves undo recording, marker collapse, overlay
+    /// adjustment, modiff ticks, and text-property clearing without rewriting
+    /// the gap buffer.
+    #[inline]
+    #[doc(hidden)]
+    pub fn replace_identity(self) -> Option<TextExtent> {
+        self.buffers
+            .replace_buffer_measured_region_identity_raw(self.buffer, self.range)
+    }
 }
 
 #[inline]
@@ -545,6 +556,33 @@ impl Buffer {
         replacement
     }
 
+    /// In-place identity replacement: the replacement bytes are identical to
+    /// the buffer's existing bytes in `old_range` and carry no text properties.
+    /// Runs the exact same undo recording, marker/overlay/tick side effects,
+    /// and text-property clearing as [`Self::execute_replace_text_plan`] while
+    /// avoiding copying or rewriting the gap buffer.
+    pub(in crate::buffer) fn execute_identity_replace_text_range(
+        &mut self,
+        old_range: TextEditRange,
+    ) -> TextReplacement {
+        let extent = old_range.extent();
+        let replacement = TextReplacement::new(old_range, extent);
+        if old_range.is_empty() {
+            return replacement;
+        }
+        self.record_replace_range_undo_span(old_range, old_range.char_len());
+        self.text.note_virtual_gap_identity_replace(replacement);
+        self.apply_replace_side_effects(
+            MeasuredReplaceEdit::new(replacement),
+            ReplaceSideEffectPolicy::current_buffer(),
+        );
+        if self.text.text_props_tree_present() {
+            self.text
+                .text_props_set_properties_in_emacs_byte_range(old_range.byte_range(), Vec::new());
+        }
+        replacement
+    }
+
     /// Record GNU `replace_range`'s undo pair for `plan`, whatever its shape.
     ///
     /// GNU records the insertion first and the deletion second
@@ -564,7 +602,13 @@ impl Buffer {
     /// (undo.c:100-112), so a record of the other shape between two adjacent
     /// runs is what keeps them from merging into one span.
     fn record_replace_range_undo(&mut self, plan: &ReplaceTextPlan) {
-        let old_range = plan.old_range();
+        self.record_replace_range_undo_span(plan.old_range(), plan.new_char_len());
+    }
+
+    fn record_replace_range_undo_span(&mut self, old_range: TextEditRange, new_char_len: CharLen) {
+        if undo::undo_list_is_disabled(&self.get_undo_list()) {
+            return;
+        }
         // GNU reads `deletion` and tests point before it touches the gap, so
         // both see the pre-edit buffer.
         let old_point = self.point_anchor();
@@ -576,18 +620,18 @@ impl Buffer {
         // The deletion runs its own prologue below: being off a boundary
         // suppresses a second point entry, but not a first-change sentinel
         // while the buffer is still clean (MODIFF increments after recording).
-        self.undo_prepare_change(plan.old_char_end());
+        self.undo_prepare_change(old_range.char_end());
         let mut ul = self.get_undo_list();
         if undo::undo_list_is_disabled(&ul) {
             return;
         }
-        undo::undo_list_record_insert(&mut ul, plan.old_char_end(), plan.new_char_len());
+        undo::undo_list_record_insert(&mut ul, old_range.char_end(), new_char_len);
         self.set_undo_list(ul);
-        self.undo_prepare_change(plan.old_char_start());
+        self.undo_prepare_change(old_range.char_start());
         let mut ul = self.get_undo_list();
         undo::undo_list_record_delete(
             &mut ul,
-            plan.old_char_start(),
+            old_range.char_start(),
             deleted_text,
             old_point.char_pos(),
         );
@@ -1691,6 +1735,32 @@ impl InsertTextPlan {
     ) -> Self {
         Self::for_extent(
             TextExtent::from_emacs_bytes(bytes, multibyte),
+            TextPropertyTable::new(),
+            anchor,
+            marker_placement,
+            marker_adjustment,
+        )
+    }
+
+    /// Build a plan for plain `bytes` whose character length `char_len` is
+    /// already known in the target buffer's multibyte mode, avoiding both a
+    /// temporary `LispString` allocation and a redundant character recount.
+    pub(in crate::buffer) fn for_measured_bytes(
+        bytes: &[u8],
+        char_len: CharLen,
+        multibyte: bool,
+        anchor: TextPositionAnchor,
+        marker_placement: InsertMarkerPlacement,
+        marker_adjustment: InsertMarkerAdjustment,
+    ) -> Self {
+        let extent = TextExtent::new(char_len, EmacsByteLen::new(bytes.len()));
+        debug_assert_eq!(
+            extent,
+            TextExtent::from_emacs_bytes(bytes, multibyte),
+            "caller-supplied char_len must describe bytes in target buffer mode"
+        );
+        Self::for_extent(
+            extent,
             TextPropertyTable::new(),
             anchor,
             marker_placement,

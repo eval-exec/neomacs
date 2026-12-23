@@ -197,6 +197,21 @@ assert_payload_layout() {
     return 1
   fi
 
+  for tcc_key in \
+    NSAppleEventsUsageDescription \
+    NSDesktopFolderUsageDescription \
+    NSDocumentsFolderUsageDescription \
+    NSDownloadsFolderUsageDescription \
+    NSRemovableVolumesUsageDescription \
+    NSNetworkVolumesUsageDescription; do
+    tcc_value="$(/usr/libexec/PlistBuddy -c "Print :$tcc_key" \
+      "$expected_app/Contents/Info.plist" 2>/dev/null || true)"
+    if [[ -z "$tcc_value" ]]; then
+      echo "$artifact Info.plist must declare non-empty $tcc_key" >&2
+      return 1
+    fi
+  done
+
   if [[ "$distribution_mode" == adhoc ]]; then
     instructions="$content_root/If macOS blocks NEO Emacs.txt"
     if [[ ! -f "$instructions" || -L "$instructions" ]]; then

@@ -3,11 +3,9 @@
 //! deferred execution.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx95_oclosure_basic_slots_and_accessors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_cx95_oclosure_basic_slots_and_accessors() {
 
 #[test]
 fn div_cx95_closure_p_lambda_p_and_function_p_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -48,7 +45,6 @@ fn div_cx95_closure_p_lambda_p_and_function_p_matrix() {
 
 #[test]
 fn div_cx95_generator_basic_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -75,7 +71,6 @@ fn div_cx95_generator_basic_iteration() {
 
 #[test]
 fn div_cx95_closure_capture_in_loop_does_not_share() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 1 2 3 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -91,7 +86,6 @@ fn div_cx95_closure_capture_in_loop_does_not_share() {
 
 #[test]
 fn div_cx95_closure_mutation_visible_across_callers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 1 2 3 3 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -112,7 +106,6 @@ fn div_cx95_closure_mutation_visible_across_callers() {
 
 #[test]
 fn div_cx95_make_interpreted_closure_vs_bytecompiled() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable x)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -131,7 +124,6 @@ fn div_cx95_make_interpreted_closure_vs_bytecompiled() {
 
 #[test]
 fn div_cx95_closure_environment_introspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -150,7 +142,6 @@ fn div_cx95_closure_environment_introspection() {
 
 #[test]
 fn div_cx95_apply_closure_via_funcall_with_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 0 60 106)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -167,7 +158,6 @@ fn div_cx95_apply_closure_via_funcall_with_args() {
 
 #[test]
 fn div_cx95_recursive_closure_with_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 1 5 55 6765)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -187,7 +177,6 @@ fn div_cx95_recursive_closure_with_state() {
 
 #[test]
 fn div_cx95_defun_inline_closures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 105 10 110)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -207,7 +196,6 @@ fn div_cx95_defun_inline_closures() {
 
 #[test]
 fn div_cx95_closure_with_opt_and_rest_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable base)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -225,7 +213,6 @@ fn div_cx95_closure_with_opt_and_rest_combined() {
 
 #[test]
 fn div_cx95_closures_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -819,7 +819,7 @@ fn ascii_font_match_drops_a_charset_rank_but_a_charsetless_spec_has_none() {
 }
 
 #[test]
-fn repertory_matching_the_char_charset_is_tried_first_and_stops_at_explicit_none() {
+fn repertory_matching_explicit_charset_property_is_tried_first_and_stops_at_explicit_none() {
     let mut data = FontsetData::default();
     let range = FontsetTarget::Range('A' as u32, 'A' as u32);
     data.update_target(
@@ -851,9 +851,24 @@ fn repertory_matching_the_char_charset_is_tried_first_and_stops_at_explicit_none
     });
     data.update_target(range, after_stop, FontsetAddMode::Append);
 
-    // Only entries before `ExplicitNone` may be promoted by repertory match.
+    // Without an explicit `charset` text property (GNU `charset_id == -1`,
+    // `src/fontset.c:573`, `:984-1003`), repertory does NOT reorder entries.
     assert_eq!(
         chain_names(data.specific_in_charset_order('A' as u32)),
+        vec![
+            Some("first".to_owned()),
+            Some("ascii-targeted".to_owned()),
+            None,
+            Some("after-stop".to_owned()),
+        ]
+    );
+    // With an explicit `charset` text property (`charset_id >= 0`), only
+    // entries before `ExplicitNone` may be promoted by repertory match.
+    assert_eq!(
+        chain_names(
+            data.specific_in_charset_order('A' as u32)
+                .with_preferred_charset(Some(intern("ascii")))
+        ),
         vec![
             Some("ascii-targeted".to_owned()),
             Some("first".to_owned()),
@@ -924,4 +939,362 @@ fn captured_chain_rendering_stage_groups_matching_promotes_like_canonical() {
             Some("gb".to_owned())
         ]
     );
+}
+
+/// GH #1036: GNU `fontset_find_font` (`src/fontset.c:573-592`, `:984-1003`)
+/// only promotes a repertory-matching entry when the buffer/string character
+/// explicitly carries a `charset` text property (`charset_id >= 0`). Ordinary
+/// buffer text has `charset_id == -1`, so `iso-8859-5`'s repertory must NOT
+/// yank `(nil . "ISO8859-5")` ahead of an ASCII-matched
+/// `(font-spec :registry "iso10646-1" :script 'cyrillic)` under Cyrillic-ISO.
+#[test]
+fn repertory_without_charset_text_property_does_not_override_ascii_matched_unicode_spec() {
+    let mut data = FontsetData::default();
+    let unicode_spec = FontSpecEntry::Font(StoredFontSpec {
+        family: None,
+        registry: Some(intern("iso10646-1")),
+        lang: None,
+        weight: None,
+        slant: None,
+        width: None,
+        otf: None,
+        size: None,
+        definition: Some(FontDefinitionMetadata {
+            encoding: intern("unicode-bmp"),
+            repertory: None,
+        }),
+        ascii_match: StoredFontMatchProps {
+            foundry: None,
+            adstyle: None,
+            script: Some(StoredFontScript {
+                name: intern("latin"),
+                representative: ScriptRepresentativeChars::All(vec![0x00E9]),
+            }),
+        },
+    });
+    let iso8859_1 = FontSpecEntry::Font(StoredFontSpec {
+        family: None,
+        registry: Some(intern("iso8859-1")),
+        lang: None,
+        weight: None,
+        slant: None,
+        width: None,
+        otf: None,
+        size: None,
+        definition: Some(FontDefinitionMetadata {
+            encoding: intern("iso-8859-1"),
+            repertory: Some(FontRepertory::Charset(intern("iso-8859-1"))),
+        }),
+        ascii_match: StoredFontMatchProps::default(),
+    });
+    for entry in [unicode_spec, iso8859_1] {
+        data.update_target(
+            FontsetTarget::Range('é' as u32, 'é' as u32),
+            entry,
+            FontsetAddMode::Append,
+        );
+    }
+    // `iso-8859-1` is built-in; setting it as preferred makes
+    // `char_charset_name('é')` return `"iso-8859-1"` (exact analog of
+    // `Cyrillic-ISO` / `Bulgarian` making `char_charset_name('Д')` return
+    // `"iso-8859-5"` / `"windows-1251"`).
+    neovm_text::emacs_core::charset::builtin_set_charset_priority(&[
+        neovm_value::tagged::value::TaggedValue::symbol("iso-8859-1"),
+    ])
+    .expect("set-charset-priority iso-8859-1");
+    assert_eq!(
+        neovm_text::emacs_core::charset::char_charset_name('é' as i64),
+        "iso-8859-1"
+    );
+    publish_charset_preference(vec![intern("iso-8859-1")]);
+
+    let probe = AsciiFontProbe {
+        family: "Test Face",
+        foundry: None,
+        weight_css: Some(400),
+        slant: FontSlant::Normal,
+        width: Some(FontWidth::Normal),
+        pixel_size: Some(16),
+        frame_dpi: Some(96.0),
+        covers: &|code| code == 0x00E9,
+    };
+    let (specific, _) = data.rendering_groups_for_char_matching('é' as u32, &|spec| {
+        stored_spec_matches_ascii_font(spec, &probe)
+    });
+    let registries: Vec<Option<String>> = specific
+        .iter()
+        .map(|entry| match entry {
+            FontSpecEntry::Font(spec) => spec.registry.map(|r| native_font_name(r).into_owned()),
+            FontSpecEntry::ExplicitNone => None,
+        })
+        .collect();
+    assert_eq!(
+        registries,
+        vec![Some("iso10646-1".to_owned()), Some("iso8859-1".to_owned())],
+        "without a `charset` text property, repertory must not yank ahead of ASCII-matched iso10646-1"
+    );
+
+    // With an explicit `charset` text property (`iso-8859-1`), GNU
+    // `fontset_find_font` (`src/fontset.c:573-592, 984-1003`) DOES promote the
+    // matching repertory entry ahead of the ASCII-matched iso10646-1 entry.
+    let (promoted_specific, _, _) = data.rendering_groups_for_char_matching_charset(
+        'é' as u32,
+        Some(intern("iso-8859-1")),
+        &|spec| stored_spec_matches_ascii_font(spec, &probe),
+    );
+    let promoted_registries: Vec<Option<String>> = promoted_specific
+        .iter()
+        .map(|entry| match entry {
+            FontSpecEntry::Font(spec) => spec.registry.map(|r| native_font_name(r).into_owned()),
+            FontSpecEntry::ExplicitNone => None,
+        })
+        .collect();
+    assert_eq!(
+        promoted_registries,
+        vec![Some("iso8859-1".to_owned()), Some("iso10646-1".to_owned())],
+        "explicit `charset` property must promote the matching repertory entry first"
+    );
+}
+
+#[test]
+fn preferred_charset_from_property_validates_charset_and_remaps_via_alist() {
+    use super::super::preferred_charset_from_property;
+    use neovm_eval::emacs_core::eval::Context;
+    use neovm_value::tagged::value::TaggedValue as Value;
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    // Bind `font-encoding-charset-alist` with a synthetic mapping from a
+    // known built-in charset (`ascii`) to `iso-8859-1`, mirroring GNU's
+    // `(cyrillic-iso8859-5 . iso-8859-5)` entry in `fontset.el`.
+    let alist = Value::list(vec![Value::cons(
+        Value::symbol("ascii"),
+        Value::symbol("iso-8859-1"),
+    )]);
+    eval.set_variable("font-encoding-charset-alist", alist);
+
+    assert_eq!(
+        preferred_charset_from_property(&eval, Value::symbol("iso-8859-1")),
+        Some(intern("iso-8859-1")),
+        "unmapped valid charset passes through unchanged"
+    );
+    assert_eq!(
+        preferred_charset_from_property(&eval, Value::symbol("ascii")),
+        Some(intern("iso-8859-1")),
+        "charset listed in font-encoding-charset-alist must remap to its target charset"
+    );
+    assert_eq!(
+        preferred_charset_from_property(&eval, Value::symbol("not-a-real-charset")),
+        None,
+        "non-charset symbol must be ignored"
+    );
+    assert_eq!(
+        preferred_charset_from_property(&eval, Value::NIL),
+        None,
+        "nil property must yield None"
+    );
+    assert_eq!(
+        preferred_charset_from_property(&eval, Value::fixnum(42)),
+        None,
+        "non-symbol property must yield None"
+    );
+
+    // GNU `assq_no_quit` stops at the first matching key: if that first
+    // entry's cdr is not a valid charset, the original charset is kept even
+    // when a later duplicate key maps to a valid charset.
+    let dup_alist = Value::list(vec![
+        Value::cons(Value::symbol("ascii"), Value::NIL),
+        Value::cons(Value::symbol("ascii"), Value::symbol("iso-8859-1")),
+    ]);
+    eval.set_variable("font-encoding-charset-alist", dup_alist);
+    assert_eq!(
+        preferred_charset_from_property(&eval, Value::symbol("ascii")),
+        Some(intern("ascii")),
+        "duplicate alist key after an invalid first match must not be used"
+    );
+
+    // Pre-parsed GC-free pairs must preserve the exact same `assq_no_quit`
+    // first-entry-wins semantics (including invalid first cdr).
+    let parsed_pairs = super::super::parse_font_encoding_charset_alist(alist);
+    assert_eq!(
+        super::super::preferred_charset_from_property_with_pairs(
+            Value::symbol("ascii"),
+            &parsed_pairs,
+        ),
+        Some(intern("iso-8859-1"))
+    );
+    let parsed_dup = super::super::parse_font_encoding_charset_alist(dup_alist);
+    assert_eq!(
+        super::super::preferred_charset_from_property_with_pairs(
+            Value::symbol("ascii"),
+            &parsed_dup,
+        ),
+        Some(intern("ascii")),
+        "pre-parsed pairs must stop at the first matching key even when its cdr is invalid"
+    );
+
+    // Circular outer `font-encoding-charset-alist` must terminate cleanly
+    // without freezing redisplay while still resolving entries before the cycle.
+    let cycle_head = Value::cons(
+        Value::cons(Value::symbol("ascii"), Value::symbol("iso-8859-1")),
+        Value::NIL,
+    );
+    cycle_head.set_cdr(cycle_head);
+    let parsed_cycle = super::super::parse_font_encoding_charset_alist(cycle_head);
+    assert_eq!(
+        super::super::preferred_charset_from_property_with_pairs(
+            Value::symbol("ascii"),
+            &parsed_cycle,
+        ),
+        Some(intern("iso-8859-1")),
+        "cyclic alist must terminate and preserve entries reachable before the cycle"
+    );
+    assert_eq!(
+        super::super::preferred_charset_from_property_with_alist(
+            Value::symbol("iso-8859-1"),
+            cycle_head,
+        ),
+        Some(intern("iso-8859-1")),
+        "cyclic alist miss must terminate and keep the original charset"
+    );
+}
+
+#[test]
+fn captured_chain_rendering_stage_groups_for_charset_matches_canonical() {
+    let mut data = FontsetData::default();
+    let unicode_entry = FontSpecEntry::Font(StoredFontSpec {
+        family: Some(intern("UnicodeMono")),
+        registry: Some(intern("iso10646-1")),
+        lang: None,
+        weight: None,
+        slant: None,
+        width: None,
+        otf: None,
+        size: None,
+        definition: Some(FontDefinitionMetadata {
+            encoding: intern("unicode-bmp"),
+            repertory: Some(FontRepertory::Charset(intern("unicode-bmp"))),
+        }),
+        ascii_match: StoredFontMatchProps::default(),
+    });
+    let iso_entry = FontSpecEntry::Font(StoredFontSpec {
+        family: Some(intern("IsoSans")),
+        registry: Some(intern("iso8859-1")),
+        lang: None,
+        weight: None,
+        slant: None,
+        width: None,
+        otf: None,
+        size: None,
+        definition: Some(FontDefinitionMetadata {
+            encoding: intern("iso-8859-1"),
+            repertory: Some(FontRepertory::Charset(intern("iso-8859-1"))),
+        }),
+        ascii_match: StoredFontMatchProps::default(),
+    });
+    for entry in [unicode_entry, iso_entry] {
+        data.update_target(
+            FontsetTarget::Range('é' as u32, 'é' as u32),
+            entry,
+            FontsetAddMode::Append,
+        );
+    }
+    publish_charset_preference(vec![]);
+    let chain = CapturedFontsetChain::from_data(revision(), &data, 'é');
+
+    let plain_families: Vec<_> = chain
+        .rendering_stage_groups_for_charset(None)
+        .base_specific
+        .iter()
+        .filter_map(|(_, entry)| family(entry).map(str::to_owned))
+        .collect();
+    assert_eq!(plain_families, vec!["UnicodeMono", "IsoSans"]);
+
+    let promoted_families: Vec<_> = chain
+        .rendering_stage_groups_for_charset(Some(intern("iso-8859-1")))
+        .base_specific
+        .iter()
+        .filter_map(|(_, entry)| family(entry).map(str::to_owned))
+        .collect();
+    assert_eq!(promoted_families, vec!["IsoSans", "UnicodeMono"]);
+
+    let promoted_matching_families: Vec<_> = chain
+        .rendering_stage_groups_matching_for_charset(Some(intern("iso-8859-1")), &|_| false)
+        .base_specific
+        .iter()
+        .filter_map(|(_, entry)| family(entry).map(str::to_owned))
+        .collect();
+    assert_eq!(promoted_matching_families, vec!["IsoSans", "UnicodeMono"]);
+}
+
+#[test]
+fn font_encoding_charset_alist_matches_pairs_matches_parser_semantics() {
+    use super::super::{
+        font_encoding_charset_alist_matches_pairs, parse_font_encoding_charset_alist,
+    };
+    use neovm_eval::emacs_core::eval::Context;
+    use neovm_value::tagged::value::TaggedValue as Value;
+
+    let _eval = Context::new(crate::test_utils::unit_runtime());
+    let entry = |k: &'static str, v: Value| Value::cons(Value::symbol(k), v);
+
+    // Empty / non-list values match empty pairs.
+    assert!(font_encoding_charset_alist_matches_pairs(Value::NIL, &[]));
+    assert!(!font_encoding_charset_alist_matches_pairs(
+        Value::NIL,
+        &[(intern("ascii"), Some(intern("iso-8859-1")))]
+    ));
+
+    // Standard alist with duplicate key (first entry wins) and invalid-target shadowing.
+    let alist = Value::list(vec![
+        entry("ascii", Value::symbol("iso-8859-1")),
+        entry("ascii", Value::symbol("unicode")), // shadowed by first entry
+        entry("iso-8859-1", Value::fixnum(42)),   // invalid target shadows later valid entry
+        entry("iso-8859-1", Value::symbol("ascii")),
+        entry("unicode", Value::symbol("iso-8859-1")),
+    ]);
+    let parsed = parse_font_encoding_charset_alist(alist);
+    assert_eq!(
+        parsed,
+        vec![
+            (intern("ascii"), Some(intern("iso-8859-1"))),
+            (intern("iso-8859-1"), None),
+            (intern("unicode"), Some(intern("iso-8859-1"))),
+        ]
+    );
+    assert!(font_encoding_charset_alist_matches_pairs(alist, &parsed));
+
+    // Mutated, truncated, extended, or reordered pairs must fail to match.
+    assert!(!font_encoding_charset_alist_matches_pairs(
+        alist,
+        &parsed[..2]
+    ));
+    let mut extended = parsed.clone();
+    extended.push((intern("extra"), Some(intern("ascii"))));
+    assert!(!font_encoding_charset_alist_matches_pairs(alist, &extended));
+    let mut reordered = parsed.clone();
+    reordered.swap(0, 2);
+    assert!(!font_encoding_charset_alist_matches_pairs(
+        alist, &reordered
+    ));
+    let mut changed_val = parsed.clone();
+    changed_val[0].1 = Some(intern("unicode"));
+    assert!(!font_encoding_charset_alist_matches_pairs(
+        alist,
+        &changed_val
+    ));
+    let mut unshadowed = parsed.clone();
+    unshadowed[1].1 = Some(intern("ascii"));
+    assert!(!font_encoding_charset_alist_matches_pairs(
+        alist,
+        &unshadowed
+    ));
+
+    // Circular list must terminate cleanly without hanging and agree with parser.
+    let head = Value::cons(entry("ascii", Value::symbol("iso-8859-1")), Value::NIL);
+    head.set_cdr(head);
+    let cyclic_parsed = parse_font_encoding_charset_alist(head);
+    assert!(font_encoding_charset_alist_matches_pairs(
+        head,
+        &cyclic_parsed
+    ));
 }

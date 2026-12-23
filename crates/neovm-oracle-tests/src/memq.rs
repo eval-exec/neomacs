@@ -1,15 +1,11 @@
 //! Oracle parity tests for `memq`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_err_kind, assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_memq_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (b c)""#]];
     let (oracle_found, neovm_found) =
         crate::common::eval_oracle_and_neovm_expect("(memq 'b '(a b c))", expect);
@@ -23,8 +19,6 @@ fn oracle_prop_memq_basics() {
 
 #[test]
 fn oracle_prop_memq_wrong_type_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp 1)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect("(memq 'a 1)", expect);
     assert_err_kind(&oracle, &neovm, "wrong-type-argument");
@@ -32,8 +26,6 @@ fn oracle_prop_memq_wrong_type_error() {
 
 #[test]
 fn oracle_prop_memq_float_uses_eq_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     // `memq` uses `eq`, so a separately read float literal is not identical.
     let (oracle, neovm) =
@@ -43,8 +35,6 @@ fn oracle_prop_memq_float_uses_eq_identity() {
 
 #[test]
 fn oracle_memq_reports_improper_tail_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (wrong-type-argument (listp (2 . 3)))""#]];
     // GNU src/fns.c:Fmemq walks with FOR_EACH_TAIL and then calls
     // CHECK_LIST_END, so a missed search through a dotted list reports the
@@ -64,8 +54,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(memq {} (list {} {}))", a, a, b);
         let expected = format!("({} {})", a, b);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);

@@ -50,7 +50,7 @@ fn insert_file_contents_missing_file_error_shape_matches_gnu() {
     let missing_str = missing.to_string_lossy().to_string();
 
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
-    let flow = builtin_insert_file_contents(&mut eval, vec![Value::string(&missing_str)])
+    let flow = builtin_insert_file_contents(&mut eval, &[Value::string(&missing_str)])
         .expect_err("missing file must signal");
     let (symbol, data) = signal_strings(flow);
     assert_eq!(symbol, "file-missing");
@@ -82,7 +82,7 @@ fn copy_file_missing_source_error_shape_matches_gnu() {
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     let flow = builtin_copy_file(
         &mut eval,
-        vec![
+        &[
             Value::string(&missing_str),
             Value::string(dest.to_string_lossy()),
         ],
@@ -114,7 +114,7 @@ fn write_region_open_failure_action_matches_gnu() {
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     let flow = builtin_write_region(
         &mut eval,
-        vec![Value::string("z"), Value::NIL, Value::string(&nope_str)],
+        &[Value::string("z"), Value::NIL, Value::string(&nope_str)],
     )
     .expect_err("write into missing dir must signal");
     let (symbol, data) = signal_strings(flow);
@@ -141,9 +141,9 @@ fn make_directory_eexist_omits_action_matches_gnu() {
     let ex_str = ex.to_string_lossy().to_string();
 
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
-    builtin_make_directory_internal(&mut eval, vec![Value::string(&ex_str)])
+    builtin_make_directory_internal(&mut eval, &[Value::string(&ex_str)])
         .expect("first make-directory should succeed");
-    let flow = builtin_make_directory_internal(&mut eval, vec![Value::string(&ex_str)])
+    let flow = builtin_make_directory_internal(&mut eval, &[Value::string(&ex_str)])
         .expect_err("second make-directory must signal EEXIST");
     let (symbol, data) = signal_strings(flow);
     assert_eq!(symbol, "file-already-exists");
@@ -173,7 +173,7 @@ fn copy_file_same_src_dest_signals_matches_gnu() {
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     let flow = builtin_copy_file(
         &mut eval,
-        vec![Value::string(&same_str), Value::string(&same_str), Value::T],
+        &[Value::string(&same_str), Value::string(&same_str), Value::T],
     )
     .expect_err("same src/dest must signal");
     let (symbol, data) = signal_strings(flow);
@@ -203,11 +203,11 @@ fn insert_file_contents_replace_reports_net_inserted_matches_gnu() {
 
     // Identical re-read: net inserted should be 0.
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
-    builtin_insert_file_contents(&mut eval, vec![Value::string(&rep_str)])
+    builtin_insert_file_contents(&mut eval, &[Value::string(&rep_str)])
         .expect("initial insert should succeed");
     let result = builtin_insert_file_contents(
         &mut eval,
-        vec![
+        &[
             Value::string(&rep_str),
             Value::NIL,
             Value::NIL,
@@ -235,7 +235,7 @@ fn insert_file_contents_replace_reports_net_inserted_matches_gnu() {
         .insert("hello WORLD!");
     let result = builtin_insert_file_contents(
         &mut eval,
-        vec![
+        &[
             Value::string(&rep_str),
             Value::NIL,
             Value::NIL,
@@ -276,7 +276,7 @@ fn insert_file_contents_replace_advances_after_insertion_markers_like_gnu() {
 
     builtin_insert_file_contents(
         &mut eval,
-        vec![
+        &[
             Value::string(&path_str),
             Value::NIL,
             Value::NIL,
@@ -320,7 +320,7 @@ fn make_temp_name_decodes_file_name_matches_gnu() {
         Value::symbol("utf-8-unix"),
     );
 
-    let result = builtin_make_temp_name(&eval, vec![Value::heap_string(prefix)])
+    let result = builtin_make_temp_name(&eval, &[Value::heap_string(prefix)])
         .expect("make-temp-name should succeed");
     let result_str = result.as_lisp_string().expect("string result");
     assert!(

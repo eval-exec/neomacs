@@ -672,6 +672,8 @@ fn extract_matching_skips_reallocation_when_no_events_match_and_preserves_fifo()
     let extracted = queue.extract_matching(|ev| matches!(ev, InputEvent::Resize { .. }));
     assert!(extracted.is_empty());
     assert_eq!(queue.len(), 6);
+    assert_eq!(queue.pending_resize_or_fullscreen, 0);
+    assert!(queue.extract_resize_or_fullscreen().is_empty());
     assert_eq!(
         queue.events.as_slices().0.as_ptr(),
         ptr_before,
@@ -679,7 +681,7 @@ fn extract_matching_skips_reallocation_when_no_events_match_and_preserves_fifo()
     );
     assert_eq!(queue.events.capacity(), cap_before);
 
-    // Interleave resize events and verify exact FIFO extraction + remaining FIFO order.
+    // Interleave resize events and verify exact FIFO extraction + counter tracking.
     queue.push_back(InputEvent::Resize {
         width: 800,
         height: 600,
@@ -693,7 +695,9 @@ fn extract_matching_skips_reallocation_when_no_events_match_and_preserves_fifo()
         scale_factor: 1.0,
         emacs_frame_id: 2,
     });
-    let extracted = queue.extract_matching(|ev| matches!(ev, InputEvent::Resize { .. }));
+    assert_eq!(queue.pending_resize_or_fullscreen, 2);
+    let extracted = queue.extract_resize_or_fullscreen();
+    assert_eq!(queue.pending_resize_or_fullscreen, 0);
     assert_eq!(extracted.len(), 2);
     assert!(matches!(
         extracted[0],
@@ -771,4 +775,173 @@ fn native_menu_bar_dispatch_table_roots_uninterned_sym_ids_for_gc() {
         found,
         "NativeMenuBarDispatchTable SymIds must be rooted by Context::trace_roots"
     );
+}
+
+#[test]
+fn frontend_event_queue_coalesces_consecutive_continuation_pinches_like_gnu() {
+    use crate::emacs_core::eval::keyboard::Modifiers;
+
+    let mut queue = FrontendEventQueue::default();
+    let frame_a = 10u64;
+    let frame_b = 20u64;
+
+    // 1. Gesture start (dx == 0, dy == 0, angle == 0) is never coalesced with
+    //    the following continuation.
+    queue.push_back(InputEvent::Pinch {
+        dx: 0.0,
+        dy: 0.0,
+        scale: 1.10,
+        angle: 0.0,
+        x: 10.0,
+        y: 20.0,
+        modifiers: Modifiers::none(),
+        target_frame_id: frame_a,
+    });
+
+    // 2. Two consecutive continuations on the same frame with identical
+    //    modifiers coalesce: dx/dy sum, angle wraps mod 360.0 (C fmod), and
+    //    latest scale/coordinates win.
+    queue.push_back(InputEvent::Pinch {
+        dx: 0.01,
+        dy: 2.0,
+        scale: 1.25,
+        angle: 350.0,
+        x: 12.0,
+        y: 22.0,
+        modifiers: Modifiers::none(),
+        target_frame_id: frame_a,
+    });
+    queue.push_back(InputEvent::Pinch {
+        dx: 0.01,
+        dy: 3.0,
+        scale: 1.40,
+        angle: 25.0,
+        x: 15.0,
+        y: 25.0,
+        modifiers: Modifiers::none(),
+        target_frame_id: frame_a,
+    });
+
+    // 3. Different modifiers act as a barrier and are not coalesced.
+    queue.push_back(InputEvent::Pinch {
+        dx: 0.01,
+        dy: 0.0,
+        scale: 1.45,
+        angle: 0.0,
+        x: 15.0,
+        y: 25.0,
+        modifiers: Modifiers::ctrl(),
+        target_frame_id: frame_a,
+    });
+
+    // 4. Different frame acts as a barrier and is not coalesced.
+    queue.push_back(InputEvent::Pinch {
+        dx: 0.01,
+        dy: 0.0,
+        scale: 1.50,
+        angle: 0.0,
+        x: 15.0,
+        y: 25.0,
+        modifiers: Modifiers::ctrl(),
+        target_frame_id: frame_b,
+    });
+
+    // 5. New gesture start after continuation is never coalesced into prior continuation.
+    queue.push_back(InputEvent::Pinch {
+        dx: 0.0,
+        dy: 0.0,
+        scale: 0.90,
+        angle: 0.0,
+        x: 15.0,
+        y: 25.0,
+        modifiers: Modifiers::ctrl(),
+        target_frame_id: frame_b,
+    });
+
+    let drained: Vec<InputEvent> = queue.iter().cloned().collect();
+    assert_eq!(drained.len(), 5);
+
+    match &drained[0] {
+        InputEvent::Pinch {
+            dx,
+            dy,
+            scale,
+            angle,
+            ..
+        } => {
+            assert_eq!((*dx, *dy, *scale, *angle), (0.0, 0.0, 1.10, 0.0));
+        }
+        other => panic!("expected start pinch, got {other:?}"),
+    }
+    match &drained[1] {
+        InputEvent::Pinch {
+            dx,
+            dy,
+            scale,
+            angle,
+            x,
+            y,
+            target_frame_id,
+            ..
+        } => {
+            assert!((*dx - 0.02).abs() < 1e-12);
+            assert!((*dy - 5.0).abs() < 1e-12);
+            assert!((*scale - 1.40).abs() < 1e-12);
+            assert!((*angle - 15.0).abs() < 1e-12);
+            assert_eq!((*x, *y, *target_frame_id), (15.0, 25.0, frame_a));
+        }
+        other => panic!("expected coalesced continuation pinch, got {other:?}"),
+    }
+    assert!(matches!(
+        &drained[2],
+        InputEvent::Pinch {
+            scale,
+            modifiers,
+            target_frame_id,
+            ..
+        } if (*scale - 1.45).abs() < 1e-12 && *modifiers == Modifiers::ctrl() && *target_frame_id == frame_a
+    ));
+    assert!(matches!(
+        &drained[3],
+        InputEvent::Pinch {
+            scale,
+            target_frame_id,
+            ..
+        } if (*scale - 1.50).abs() < 1e-12 && *target_frame_id == frame_b
+    ));
+    assert!(matches!(
+        &drained[4],
+        InputEvent::Pinch {
+            dx,
+            dy,
+            scale,
+            angle,
+            ..
+        } if *dx == 0.0 && *dy == 0.0 && (*scale - 0.90).abs() < 1e-12 && *angle == 0.0
+    ));
+
+    // 6. Continuations whose deltas cancel to (0.0, 0.0, 0.0) must NOT coalesce
+    //    into a fake gesture-start event.
+    let mut cancel_queue = FrontendEventQueue::default();
+    cancel_queue.push_back(InputEvent::Pinch {
+        dx: 0.0,
+        dy: 0.0,
+        scale: 1.10,
+        angle: 180.0,
+        x: 10.0,
+        y: 20.0,
+        modifiers: Modifiers::none(),
+        target_frame_id: frame_a,
+    });
+    cancel_queue.push_back(InputEvent::Pinch {
+        dx: 0.0,
+        dy: 0.0,
+        scale: 1.20,
+        angle: 180.0,
+        x: 10.0,
+        y: 20.0,
+        modifiers: Modifiers::none(),
+        target_frame_id: frame_a,
+    });
+    assert_eq!(cancel_queue.len(), 2);
 }

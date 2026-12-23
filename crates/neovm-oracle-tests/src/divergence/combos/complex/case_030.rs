@@ -2,11 +2,9 @@
 //! chars, key-binding interaction, nested hash-table print.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx30_reader_position_past_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((a) 3 (b) 7 args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -22,7 +20,6 @@ fn div_cx30_reader_position_past_end() {
 
 #[test]
 fn div_cx30_reader_multiple_shared_refs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -38,7 +35,6 @@ fn div_cx30_reader_multiple_shared_refs() {
 
 #[test]
 fn div_cx30_reader_char_to_string_modifier() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument characterp 134217825)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -54,7 +50,6 @@ fn div_cx30_reader_char_to_string_modifier() {
 
 #[test]
 fn div_cx30_reader_modifier_bit_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (262241 134217825 134479969 0 134217728)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -71,7 +66,6 @@ fn div_cx30_reader_modifier_bit_arithmetic() {
 
 #[test]
 fn div_cx30_reader_local_global_key_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (local-action local-action global-action)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -91,7 +85,6 @@ fn div_cx30_reader_local_global_key_interaction() {
 
 #[test]
 fn div_cx30_reader_prin1_nested_hash_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -109,7 +102,6 @@ fn div_cx30_reader_prin1_nested_hash_table() {
 
 #[test]
 fn div_cx30_reader_format_c_modifier_bits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument characterp 134217825)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -127,7 +119,6 @@ fn div_cx30_reader_format_c_modifier_bits() {
 
 #[test]
 fn div_cx30_reader_coding_system_for_read_let_effect_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function buffer-file-coding-system)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -146,7 +137,6 @@ fn div_cx30_reader_coding_system_for_read_let_effect_file() {
 
 #[test]
 fn div_cx30_reader_decode_encode_string_with_coding_system_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 15 15)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -161,7 +151,6 @@ fn div_cx30_reader_decode_encode_string_with_coding_system_arg() {
 
 #[test]
 fn div_cx30_reader_undo_after_insert_delete_text_prop_overlay_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#(\"0156789ABCDEF\" 0 2 (face bold)) 5 3 (face bold)) #(\"0123456789ABCDEF\" 0 2 (face bold) 2 3 (face bold) 3 4 (face bold)) 8 3 (face bold))""#
     ]];
@@ -190,7 +179,6 @@ fn div_cx30_reader_undo_after_insert_delete_text_prop_overlay_deep() {
 
 #[test]
 fn div_cx30_reader_process_send_string_newline_terminated() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"line1\\nline2\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -211,7 +199,6 @@ fn div_cx30_reader_process_send_string_newline_terminated() {
 
 #[test]
 fn div_cx30_reader_cl_mapcar_mapcan_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-mapcar)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -226,7 +213,6 @@ fn div_cx30_reader_cl_mapcar_mapcan_chain() {
 
 #[test]
 fn div_cx30_reader_window_scroll_step_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 36 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -245,7 +231,6 @@ fn div_cx30_reader_window_scroll_step_interaction() {
 
 #[test]
 fn div_cx30_reader_set_buffer_multibyte_text_prop_sticky_after_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (((face bold) (face italic)) (face bold) (face italic))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -265,7 +250,6 @@ fn div_cx30_reader_set_buffer_multibyte_text_prop_sticky_after_toggle() {
 
 #[test]
 fn div_cx30_reader_cl_setf_on_buffer_substring_accessor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"abcdef\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -280,7 +264,6 @@ fn div_cx30_reader_cl_setf_on_buffer_substring_accessor() {
 
 #[test]
 fn div_cx30_reader_overlay_priority_face_invisible_combo_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold italic t italic t underline)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -306,7 +289,6 @@ fn div_cx30_reader_overlay_priority_face_invisible_combo_display() {
 
 #[test]
 fn div_cx30_reader_string_bytes_vs_length_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument stringp (string 128))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -321,7 +303,6 @@ fn div_cx30_reader_string_bytes_vs_length_comprehensive() {
 
 #[test]
 fn div_cx30_reader_coding_system_get_bom_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (nil t (utf-16le-with-signature . utf-16be-with-signature) nil t)""#
     ]];
@@ -339,7 +320,6 @@ fn div_cx30_reader_coding_system_get_bom_variants() {
 
 #[test]
 fn div_cx30_reader_marker_point_after_set_buffer_multibyte_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 \"aXbcdef\" 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -357,7 +337,6 @@ fn div_cx30_reader_marker_point_after_set_buffer_multibyte_insert() {
 
 #[test]
 fn div_cx30_reader_buffer_hash_after_various_modifications() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

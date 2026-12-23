@@ -19,8 +19,8 @@ use neomacs_display_protocol::{
     ImageAnimationPolicy, ImageCacheUsage, ImageColorContext, ImageEmbeddedMetadata,
     ImageFrameIndex, ImageHeuristicMask, ImageId, ImageIntrinsicExtent, ImageLayoutExtent,
     ImageLoadAttempt, ImageLoadToken, ImageMaskKind, ImageMaskPolicy, ImageNativeExtent,
-    ImageRasterExtent, ImageRealization, ImageReportedExtent, ImageRotation, ImageSequenceId,
-    ImageSequenceRetirement, ImageSizeSpec, ResolvedImageGeometry, RetainedImageSet,
+    ImageRasterExtent, ImageRealization, ImageRotation, ImageSequenceId, ImageSequenceRetirement,
+    ImageSizeSpec, ResolvedImageGeometry, RetainedImageSet,
 };
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -35,6 +35,7 @@ use crate::image_bands::{
     BandFilling, BandSource, BandStep, BandedDecoder, DecodedBand, RasterBand, RowRange,
     TextureRows, classify_alpha, png_source_mask,
 };
+use crate::image_scale::RasterTarget;
 use crate::image_sequence::{ImageSequenceCache, ImageSequenceResolution};
 
 #[cfg(target_os = "linux")]
@@ -409,7 +410,21 @@ impl NativePixels {
         let (native_width, native_height) = self.extent.dimensions();
         let rgba = if geometry.raster() == ImageRasterExtent::new(native_width, native_height) {
             self.rgba
+        } else if let Some(mut target) = RasterTarget::new(self.extent, geometry.raster()) {
+            // Reductions whose filter runs the fixed-point target can hold go
+            // through the same streaming Lanczos3 target as banded decodes.
+            // That removes the float intermediate and per-channel `roundf`
+            // from the `image` crate path, and makes a banded preview and the
+            // finished upload agree byte for byte instead of within a level.
+            let stride = native_width as usize * 4;
+            for row in self.rgba.chunks_exact(stride) {
+                target.push_row(row);
+            }
+            target.into_pixels()?
         } else {
+            // Magnification, and reductions whose filter runs are too deep for
+            // the quantized weights to keep their shape (or too large for the
+            // weight table), keep the float Lanczos3 path.
             let source = image::RgbaImage::from_raw(native_width, native_height, self.rgba)?;
             image::imageops::resize(
                 &source,
@@ -715,7 +730,6 @@ impl ImageResidencyLifecycle {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageMetadata {
     pub layout: ImageLayoutExtent,
-    pub reported: ImageReportedExtent,
     /// GNU's four-corner background guess, encoded as 0x00RRGGBB.
     pub background: u32,
     /// Whether GNU's four-corner mask heuristic classifies the background as transparent.
@@ -932,8 +946,13 @@ impl ImageCache {
     }
 
     pub fn with_decoder(device: &wgpu::Device, decoder: ImageDecoder) -> Self {
-        // Create bind group layout for image textures
-        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        Self::with_layout_and_decoder(device, Self::create_bind_group_layout(device), decoder)
+    }
+
+    /// The layout image textures bind with: one filterable 2D texture and its
+    /// sampler. Pipelines compiled against it accept this cache's bind groups.
+    pub(crate) fn create_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Image Bind Group Layout"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
@@ -953,9 +972,16 @@ impl ImageCache {
                     count: None,
                 },
             ],
-        });
+        })
+    }
 
-        // Create sampler
+    /// A cache whose textures bind with BIND_GROUP_LAYOUT, made by
+    /// [`Self::create_bind_group_layout`] on DEVICE.
+    pub(crate) fn with_layout_and_decoder(
+        device: &wgpu::Device,
+        bind_group_layout: wgpu::BindGroupLayout,
+        decoder: ImageDecoder,
+    ) -> Self {
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Image Sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -1751,7 +1777,7 @@ impl ImageCache {
             size,
             rotation,
             fg_bg,
-            ImageRealization::with_device_scale(layout_scale, device_scale),
+            ImageRealization::new(layout_scale, device_scale),
         )
     }
 
@@ -1843,7 +1869,6 @@ impl ImageCache {
         let mask = most_frequent(corners, |pixel| u32::from(pixel[3] == 0));
         ImageMetadata {
             layout: geometry.layout(),
-            reported: geometry.reported(),
             background: (u32::from(background[0]) << 16)
                 | (u32::from(background[1]) << 8)
                 | u32::from(background[2]),
@@ -2099,7 +2124,7 @@ impl ImageCache {
             path,
             size,
             rotation,
-            ImageRealization::with_device_scale(1.0, raster_scale),
+            ImageRealization::new(1.0, raster_scale),
             colors,
             // This renderer-owned asset API has no Lisp display face (including
             // private chrome icons). GNU editor images use the catalog's
@@ -2323,7 +2348,7 @@ impl ImageCache {
         let load = self.begin_generated_load(image);
         self.image_domains
             .insert(image, ImageAccountingDomain::EmacsCache);
-        let realization = ImageRealization::with_device_scale(1.0, raster_scale);
+        let realization = ImageRealization::new(1.0, raster_scale);
 
         // Query dimensions for the pending-image placeholder.
         if let Some(dims) = Self::query_data_intrinsic_extent(data, &ImageFontContext::Standalone) {

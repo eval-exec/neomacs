@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_q0_complex_cl_loop_accumulators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -35,7 +33,6 @@ fn div_q0_complex_cl_loop_accumulators() {
 
 #[test]
 fn div_q0_pcase_combined_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function guard)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -55,7 +52,6 @@ fn div_q0_pcase_combined_patterns() {
 
 #[test]
 fn div_q0_regex_on_cjk_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK (\"#テスト English\" 0 \"<a><b><c><d>\")""##]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -69,7 +65,6 @@ fn div_q0_regex_on_cjk_multibyte() {
 
 #[test]
 fn div_q0_very_long_string_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (10000 \"xxxxx\" 10000 0 10000)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -86,7 +81,6 @@ fn div_q0_very_long_string_ops() {
 
 #[test]
 fn div_q0_deep_nesting_print_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((((((((((((((((((((((((((((((((((((((((((((((((((0))))))))))))))))))))))))))))))))))))))))))))))))))""#
     ]];

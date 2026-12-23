@@ -1,11 +1,9 @@
 //! Oracle parity tests for GNU `subr.el` `define-error` contracts.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_subr_define_error_parent_and_property_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el builds `error-conditions` from parent conditions with
     // `delete-dups`, only sets `error-message` when MESSAGE is non-nil, and
     // only rejects an unknown parent when PARENT is a list of signals.

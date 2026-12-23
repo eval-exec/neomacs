@@ -2697,7 +2697,8 @@ pub(super) fn find_network_operation_coding_system(
     for value in &args {
         eval.push_specpdl_root(*value);
     }
-    let result = neovm_eval::emacs_core::builtins::builtin_find_operation_coding_system(eval, args);
+    let result =
+        neovm_eval::emacs_core::builtins::builtin_find_operation_coding_system(eval, &args);
     eval.restore_specpdl_roots(roots);
     result
 }
@@ -2913,12 +2914,8 @@ pub(super) fn validate_process_coding_component(
     mode: SymbolMode,
 ) -> Result<(), Flow> {
     if let Some(coding_systems) = coding_systems {
-        neovm_text::emacs_core::coding::builtin_check_coding_system(
-            coding_systems,
-            vec![value],
-            mode,
-        )
-        .map(|_| ())
+        neovm_text::emacs_core::coding::builtin_check_coding_system(coding_systems, &[value], mode)
+            .map(|_| ())
     } else if value.is_nil() || value.as_symbol_name(mode).is_some() {
         Ok(())
     } else {
@@ -2930,7 +2927,7 @@ pub(super) fn validate_process_coding_component(
 }
 
 pub(super) fn copy_process_plist(plist: Value) -> EvalResult {
-    neovm_eval::emacs_core::builtins::builtin_copy_sequence(vec![plist])
+    neovm_eval::emacs_core::builtins::builtin_copy_sequence(&[plist])
 }
 
 pub(super) fn apply_connection_process_flags(proc: &mut Process, noquery: bool, stop: bool) {
@@ -3410,11 +3407,11 @@ pub(super) fn process_uses_contact_plist(proc: &Process) -> bool {
 }
 
 pub(super) fn process_contact_plist_get(contact: Value, key: Value) -> Value {
-    neovm_eval::emacs_core::builtins::builtin_plist_get(vec![contact, key]).unwrap_or(Value::NIL)
+    neovm_eval::emacs_core::builtins::builtin_plist_get(&[contact, key]).unwrap_or(Value::NIL)
 }
 
 pub(super) fn process_contact_plist_put(contact: Value, key: Value, value: Value) -> EvalResult {
-    neovm_eval::emacs_core::builtins::builtin_plist_put(vec![contact, key, value])
+    neovm_eval::emacs_core::builtins::builtin_plist_put(&[contact, key, value])
 }
 
 pub(super) fn process_contact_plist_member(contact: Value, key: Value) -> Value {
@@ -5170,9 +5167,9 @@ impl SystemProcessExt for ProcessManager {
     /// Spawn an OS child process for a tracked process record.
     ///
     /// When `use_pty` is true (and on Unix), the child is attached to a
-    /// pseudo-terminal (opened via `portable-pty`, spawned via
-    /// `ChildCommand::into_forking_command`). Otherwise the pipe-based
-    /// `ChildCommand` path is used.
+    /// pseudo-terminal (opened via `portable-pty`, spawned through the typed
+    /// `ChildCommand::spawn_pty` plan). Otherwise the pipe-based `ChildCommand`
+    /// path is used.
     fn spawn_child(&mut self, id: ProcessId, use_pty: bool) -> Result<(), String> {
         self.spawn_child_with_environment(id, use_pty, None)
             .map(|_| ())
@@ -5270,7 +5267,7 @@ impl SystemProcessExt for ProcessManager {
             cmd.stderr(child_writer);
             None
         } else {
-            let (reader, writer) = os_pipe::pipe()
+            let (reader, writer) = crate::emacs_core::cloexec_pipe::os_pipe()
                 .map_err(|error| format!("Failed to create child output pipe: {error}"))?;
             // GNU enlarges the child's stdout pipe before forking it.
             enlarge_child_output_pipe(&reader, readmax);
@@ -5376,8 +5373,8 @@ impl SystemProcessExt for ProcessManager {
     }
 
     /// PTY-based child spawn: allocates the master/slave pair via `portable-pty`
-    /// and spawns the child via `ChildCommand::into_forking_command` +
-    /// `sys::establish_pty_controlling_terminal`.
+    /// and spawns the child through `ChildCommand::spawn_pty`, whose explicit
+    /// fork driver runs `sys::establish_pty_controlling_terminal` in the child.
     ///
     /// The child is attached to a pseudo-terminal. The master side provides
     /// a single combined I/O stream (PTY merges stdout and stderr) — UNLESS a
@@ -5454,7 +5451,7 @@ impl SystemProcessExt for ProcessManager {
         // `ttywait()`, self-deadlocking the parent for ~600 ms until Darwin's
         // drain timeout discards the bytes.
         //
-        // Because the child opens `tty_path` by name inside `pre_exec`
+        // Because the child opens `tty_path` by name during child setup
         // (`sys::establish_pty_controlling_terminal`, which also applies GNU's
         // `child_setup_tty` termios and `TIOCSWINSZ` before `execve` completes,
         // matching `src/callproc.c:1649-1650`), dropping `pty_pair.slave` here
@@ -5467,30 +5464,18 @@ impl SystemProcessExt for ProcessManager {
         let program_os = argv_os[0].clone();
         let mut outcome = ChildSpawnOutcome::Spawned;
 
-        // Spawn every Unix PTY child (both plain PTY and separate `:stderr`
-        // pipe) via `ChildCommand::into_forking_command` +
-        // `sys::establish_pty_controlling_terminal`, rather than
-        // `portable_pty`'s `spawn_command`: `portable_pty` resets
-        // SIGHUP/SIGTERM/SIGALRM to SIG_DFL, leaves SIGPROF ignored, and
-        // allocates in `close_random_fds` inside `pre_exec`.  Routing both
-        // through `into_forking_command` gives every PTY child GNU's exact
-        // `emacs_spawn` signal dispositions and empty mask
-        // (`src/callproc.c:1624-1647`, `src/keyboard.c:13277`), and merges
-        // stderr onto the PTY slave when no separate `:stderr` pipe exists.
+        // Every Unix PTY child (plain PTY or separate `:stderr` pipe) goes
+        // through the typed `spawn_pty` plan.  It runs the explicit
+        // `ForkExec` driver with GNU's signal hygiene, session setup, and
+        // `establish_pty_controlling_terminal`, rather than `portable_pty`'s
+        // `spawn_command` (which resets SIGHUP/SIGTERM/SIGALRM, leaves
+        // SIGPROF ignored, and allocates during its child setup).
         let separate_stderr = stderr_transfer.pipe_id().is_some();
         let Some(tty_path) = tty_name_path.clone() else {
             return Err("PTY has no tty name for PTY spawn".to_string());
         };
         let mut cmd = crate::emacs_core::callproc::new_child_command(&argv_os[0]);
         cmd.args(&argv_os[1..]);
-        if separate_stderr {
-            let child_writer = stderr_transfer
-                .writer()
-                .expect("a transferred stderr pipe id always has its writer")
-                .try_clone()
-                .map_err(|error| format!("Failed to duplicate stderr pipe: {error}"))?;
-            cmd.stderr(child_writer);
-        }
         if let Some(dir) = &default_directory {
             cmd.current_dir(dir);
         }
@@ -5508,35 +5493,27 @@ impl SystemProcessExt for ProcessManager {
                 }
             }
         }
-        // A pty child needs post-fork setup `posix_spawn` cannot express, so
-        // take the forking `Command` (GNU likewise falls back to `vfork` for
-        // pty children).  It already carries `isolate_child_command`'s
-        // `pre_exec` (`setsid`, GNU child-default signal dispositions, empty
-        // signal mask).  Chain a second `pre_exec` that opens the PTY slave by
-        // path, makes it the controlling terminal, and dup2s it onto fds 0/1
-        // (plus fd 2 when `merge_stderr` is true; otherwise leaving fd 2 on
-        // the separate stderr pipe).
-        let mut cmd = cmd
-            .into_forking_command()
-            .map_err(|error| error.to_string())?;
-        let tty_cstr = match std::ffi::CString::new(tty_path.as_os_str().as_bytes()) {
-            Ok(path) => path,
-            Err(_) => return Err("PTY tty name contains an interior NUL".to_string()),
+        let stderr = if separate_stderr {
+            let child_writer = stderr_transfer
+                .writer()
+                .expect("a transferred stderr pipe id always has its writer")
+                .try_clone()
+                .map_err(|error| format!("Failed to duplicate stderr pipe: {error}"))?;
+            Some(std::fs::File::from(std::os::fd::OwnedFd::from(
+                child_writer,
+            )))
+        } else {
+            None
         };
-        let merge_stderr = !separate_stderr;
-        // SAFETY: `pre_exec` runs in the forked child before exec; the closure
-        // calls only `sys::establish_pty_controlling_terminal`, which is itself
-        // restricted to async-signal-safe syscalls for exactly this context.
-        unsafe {
-            use std::os::unix::process::CommandExt;
-            cmd.pre_exec(move || {
-                sys::establish_pty_controlling_terminal(&tty_cstr, merge_stderr, rows, cols)
-            });
-        }
+        let pty = crate::emacs_core::callproc::PtySpawnIo {
+            tty_path: tty_path.clone(),
+            rows,
+            cols,
+            stderr,
+        };
 
-        match cmd.spawn() {
+        match cmd.spawn_pty(pty) {
             Ok(child) => {
-                let child = SpawnedChild::from_std(child);
                 if separate_stderr {
                     stderr_transfer.commit();
                 }
@@ -7896,7 +7873,7 @@ impl SystemProcessInternalExt
             };
 
             let mut contact =
-                neovm_eval::emacs_core::builtins::builtin_copy_sequence(vec![server_contact])
+                neovm_eval::emacs_core::builtins::builtin_copy_sequence(&[server_contact])
                     .unwrap_or(server_contact);
             contact =
                 process_contact_plist_put(contact, ProcessKeyword::Server.value(), Value::NIL)
@@ -8269,6 +8246,12 @@ pub trait ProcessContextExt {
         &mut self,
         result: EvalResult,
         kind: AsyncCallbackKind,
+    ) -> Result<(), Flow>;
+    fn finish_callback_flow_with_policy(
+        &mut self,
+        result: EvalResult,
+        kind: AsyncCallbackKind,
+        policy: neovm_eval::emacs_core::eval::CommandErrorQuitPolicy<'_>,
     ) -> Result<(), Flow>;
     fn run_process_filter_callback(
         &mut self,
@@ -8849,51 +8832,78 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         args: Vec<Value>,
         kind: AsyncCallbackKind,
     ) -> Result<(), Flow> {
-        let saved_match_data = self.match_data.clone();
-        let saved_current_buffer = self.edit.buffers.current_buffer_id();
-        let saved_waiting_for_input = self.waiting_for_user_input();
-        let saved_deactivate_mark = self.eval_symbol("deactivate-mark").unwrap_or(Value::NIL);
-        let specpdl_count = self.specpdl().len();
+        self.run_main_lisp_in_read_char(|ctx| {
+            // Root `callback` and `args` (including freshly allocated process
+            // output strings) BEFORE `with_specbound_inhibit_quit`, whose
+            // `try_specbind_or_unwind_to` can run Lisp variable watchers and
+            // trigger GC.
+            let outer_gc_roots = ctx.save_specpdl_roots();
+            ctx.push_specpdl_root(callback);
+            for arg in &args {
+                ctx.push_specpdl_root(*arg);
+            }
+            // GNU `read_and_dispose_of_process_output` (`src/process.c:6537`)
+            // and `exec_sentinel` (`src/process.c:7826, 7860`) specbind
+            // `inhibit-quit` to `t` ONCE across both the callback and its
+            // `cmd_error_internal` error handler, then unwind it once on exit.
+            let outcome = ctx.with_specbound_inhibit_quit(|ctx, inhibit_quit_token| {
+                let saved_match_data = ctx.match_data.clone();
+                let saved_current_buffer = ctx.edit.buffers.current_buffer_id();
+                let saved_waiting_for_input = ctx.waiting_for_user_input();
+                let saved_deactivate_mark =
+                    ctx.eval_symbol("deactivate-mark").unwrap_or(Value::NIL);
+                let inner_specpdl_count = ctx.specpdl().len();
 
-        let gc_roots = self.save_specpdl_roots();
-        self.push_specpdl_root(callback);
-        for arg in &args {
-            self.push_specpdl_root(*arg);
-        }
-        // The saved state below lives only in Rust locals across the
-        // callback (arbitrary Lisp): the saved match-data's searched string
-        // and the saved deactivate-mark value are heap objects whose prior
-        // roots the callback can replace (a new string-match, a plain setq).
-        // Root them for the callback span; unbind_to pops these with the
-        // specbinds. GNU parks the same state on its specpdl
-        // (record_unwind_protect restore_match_data, keyboard.c/process.c).
-        if let Some(neovm_text::emacs_core::regex::SearchedString::Heap(searched)) =
-            saved_match_data
-                .as_ref()
-                .and_then(neovm_text::emacs_core::regex::MatchData::searched_string)
-        {
-            self.push_specpdl_root(*searched);
-        }
-        self.push_specpdl_root(saved_deactivate_mark);
+                let inner_gc_roots = ctx.save_specpdl_roots();
+                // The saved state below lives only in Rust locals across the
+                // callback (arbitrary Lisp): the saved match-data's searched
+                // string and the saved deactivate-mark value are heap objects
+                // whose prior roots the callback can replace (a new
+                // string-match, a plain setq). Root them for the callback span;
+                // unbind_to pops these with the specbinds. GNU parks the same
+                // state on its specpdl (record_unwind_protect
+                // restore_match_data, keyboard.c/process.c).
+                if let Some(neovm_text::emacs_core::regex::SearchedString::Heap(searched)) =
+                    saved_match_data
+                        .as_ref()
+                        .and_then(neovm_text::emacs_core::regex::MatchData::searched_string)
+                {
+                    ctx.push_specpdl_root(*searched);
+                }
+                ctx.push_specpdl_root(saved_deactivate_mark);
 
-        let result = self.run_main_lisp_in_read_char(|ctx| {
-            ctx.try_specbind_or_unwind_to(specpdl_count, sym_inhibit_quit(), Value::T)?;
-            ctx.try_specbind_or_unwind_to(specpdl_count, sym_last_nonmenu_event(), Value::T)?;
-            ctx.apply(callback, args)
-        });
-        self.match_data = saved_match_data;
-        if let Some(buffer_id) = saved_current_buffer {
-            self.restore_current_buffer_if_live(buffer_id);
-        }
-        self.set_waiting_for_user_input(saved_waiting_for_input);
-        // Restore deactivate-mark BEFORE unbinding: its saved value loses
-        // its root when unbind_to pops the GcRoot above, and GNU's specpdl
-        // ordering restores it under the still-bound inhibit-quit anyway.
-        self.assign("deactivate-mark", saved_deactivate_mark);
-        let result = self.unbind_to_with_result(specpdl_count, result);
-        self.restore_specpdl_roots(gc_roots);
+                let result = (|| {
+                    ctx.try_specbind_or_unwind_to(
+                        inner_specpdl_count,
+                        sym_last_nonmenu_event(),
+                        Value::T,
+                    )?;
+                    ctx.apply(callback, args)
+                })();
+                ctx.match_data = saved_match_data;
+                if let Some(buffer_id) = saved_current_buffer {
+                    ctx.restore_current_buffer_if_live(buffer_id);
+                }
+                ctx.set_waiting_for_user_input(saved_waiting_for_input);
+                // Restore deactivate-mark BEFORE unbinding: its saved value
+                // loses its root when unbind_to pops the GcRoot above, and
+                // GNU's specpdl ordering restores it under the still-bound
+                // inhibit-quit anyway.
+                ctx.assign("deactivate-mark", saved_deactivate_mark);
+                let result = ctx.unbind_to_with_result(inner_specpdl_count, result);
+                ctx.restore_specpdl_roots(inner_gc_roots);
 
-        self.finish_callback_flow(result, kind)
+                ctx.finish_callback_flow_with_policy(
+                    result,
+                    kind,
+                    neovm_eval::emacs_core::eval::CommandErrorQuitPolicy::WithinSpecbind(
+                        inhibit_quit_token,
+                    ),
+                )
+            });
+            ctx.restore_specpdl_roots(outer_gc_roots);
+            outcome
+        })
     }
 
     /// Resolve the control flow that escaped a timer/process callback after the
@@ -8921,6 +8931,19 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         result: EvalResult,
         kind: AsyncCallbackKind,
     ) -> Result<(), Flow> {
+        self.finish_callback_flow_with_policy(
+            result,
+            kind,
+            neovm_eval::emacs_core::eval::CommandErrorQuitPolicy::RestoreBinding,
+        )
+    }
+
+    fn finish_callback_flow_with_policy(
+        &mut self,
+        result: EvalResult,
+        kind: AsyncCallbackKind,
+        policy: neovm_eval::emacs_core::eval::CommandErrorQuitPolicy<'_>,
+    ) -> Result<(), Flow> {
         match result {
             Ok(_) => Ok(()),
             Err(err) if err.is_signal() => {
@@ -8936,7 +8959,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
                     // error escaped from is not resumed.
                     Some(context) => {
                         let data = self.signal_error_data_value(sig);
-                        self.report_command_error(data, context)
+                        self.report_command_error(data, context, policy)
                     }
                     // Reported by the callback's own Lisp handler in GNU; the
                     // trace above is all this boundary owes.

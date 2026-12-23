@@ -7,7 +7,7 @@
 use super::*;
 use crate::font::metrics::test_catalog::TestFontCatalog;
 use neovm_core::emacs_core::fontset::{StoredOtfFeatures, StoredOtfLangsys, StoredOtfSpec};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn fixture_files() -> (PathBuf, PathBuf, TestFontCatalog) {
     let dejavu = neomacs_test_fonts::desktop_fonts_cached()
@@ -47,7 +47,13 @@ fn listed_files(
     service
         .list_font_entities(query, &FontEntityListConstraints::default(), None, None)
         .into_iter()
-        .filter_map(|entity| entity.matched.identity.file_path)
+        .filter_map(|entity| {
+            entity
+                .matched
+                .identity
+                .file_path
+                .map(neomacs_display_protocol::font::FontFilePath::into_string)
+        })
         .collect()
 }
 
@@ -55,9 +61,13 @@ fn resolved_file(
     service: &crate::font::metrics::FontMetricsService,
     query: &FontEntityQuery,
 ) -> Option<String> {
-    service
-        .resolve_font_entity(query)
-        .and_then(|entity| entity.matched.identity.file_path)
+    service.resolve_font_entity(query).and_then(|entity| {
+        entity
+            .matched
+            .identity
+            .file_path
+            .map(neomacs_display_protocol::font::FontFilePath::into_string)
+    })
 }
 
 #[test]
@@ -143,9 +153,10 @@ fn otf_requirement_finds_the_satisfying_family() {
         resolved_file(&service, &capable).as_deref(),
         Some(noto.to_string_lossy().as_ref())
     );
+    // The fixture path is already in the catalog's canonical form.
     assert_eq!(
-        Path::new(noto.as_path()).canonicalize().unwrap(),
-        Path::new(noto.as_path())
+        crate::font::metrics::test_catalog::canonical_catalog_path(&noto).unwrap(),
+        noto
     );
 }
 

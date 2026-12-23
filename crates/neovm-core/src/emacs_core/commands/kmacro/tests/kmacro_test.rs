@@ -19,6 +19,13 @@ fn kmacro_string(text: &str) -> crate::heap_types::LispString {
 // Kmacro metadata / keyboard runtime tests
 // -----------------------------------------------------------------------
 
+/// The current keyboard's `last-kbd-macro` slot as events, when a vector.
+fn last_macro_events(eval: &Context) -> Option<Vec<Value>> {
+    eval.last_kbd_macro()
+        .as_vector_data()
+        .map(|events| events.to_vec())
+}
+
 #[test]
 fn kmacro_copied_properties_have_only_manager_roots() {
     use crate::buffer::{CharPos0, CharRange};
@@ -140,27 +147,24 @@ fn keyboard_runtime_finalize_and_cancel_match_gnu_macro_boundary_shape() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    builtin_start_kbd_macro(&mut eval, vec![]).expect("start");
-    assert!(eval.command_loop().keyboard.kboard.defining_kbd_macro);
+    builtin_start_kbd_macro(&mut eval, &[]).expect("start");
+    assert!(eval.defining_kbd_macro());
     assert_eq!(
         eval.eval_symbol("defining-kbd-macro")
             .expect("defining-kbd-macro"),
         Value::T
     );
 
-    builtin_store_kbd_macro_event(&mut eval, vec![Value::char('a')]).expect("store a");
+    builtin_store_kbd_macro_event(&mut eval, &[Value::char('a')]).expect("store a");
     eval.finalize_kbd_macro_runtime_chars();
-    builtin_store_kbd_macro_event(&mut eval, vec![Value::char('b')]).expect("store b");
-    crate::emacs_core::builtins::builtin_cancel_kbd_macro_events(&mut eval, vec![])
+    builtin_store_kbd_macro_event(&mut eval, &[Value::char('b')]).expect("store b");
+    crate::emacs_core::builtins::builtin_cancel_kbd_macro_events(&mut eval, &[])
         .expect("cancel current command events");
-    builtin_end_kbd_macro(&mut eval, vec![]).expect("end");
+    builtin_end_kbd_macro(&mut eval, &[]).expect("end");
 
+    assert_eq!(last_macro_events(&eval), Some(vec![Value::char('a')]));
     assert_eq!(
-        eval.command_loop().last_kbd_macro(),
-        Some([Value::char('a')].as_slice())
-    );
-    assert_eq!(
-        builtin_last_kbd_macro(&mut eval, vec![]).expect("last-kbd-macro"),
+        builtin_last_kbd_macro(&mut eval, &[]).expect("last-kbd-macro"),
         Value::vector(vec![Value::char('a')])
     );
     assert_eq!(
@@ -181,13 +185,13 @@ fn start_and_end_kbd_macro_publish_gnu_status_messages() {
     let mut eval = crate::test_utils::new_context();
     eval.assign("noninteractive", Value::NIL);
 
-    builtin_start_kbd_macro(&mut eval, vec![]).expect("start macro");
+    builtin_start_kbd_macro(&mut eval, &[]).expect("start macro");
     assert_eq!(
         eval.current_message_text().as_deref(),
         Some("Defining kbd macro...")
     );
 
-    builtin_end_kbd_macro(&mut eval, vec![]).expect("end macro");
+    builtin_end_kbd_macro(&mut eval, &[]).expect("end macro");
     assert_eq!(
         eval.current_message_text().as_deref(),
         Some("Keyboard macro defined")
@@ -199,22 +203,22 @@ fn macro_ring_pushes_previous_keyboard_runtime_macro() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    builtin_start_kbd_macro(&mut eval, vec![]).expect("start first");
-    builtin_store_kbd_macro_event(&mut eval, vec![Value::char('a')]).expect("store a");
+    builtin_start_kbd_macro(&mut eval, &[]).expect("start first");
+    builtin_store_kbd_macro_event(&mut eval, &[Value::char('a')]).expect("store a");
     eval.finalize_kbd_macro_runtime_chars();
-    builtin_end_kbd_macro(&mut eval, vec![]).expect("end first");
+    builtin_end_kbd_macro(&mut eval, &[]).expect("end first");
     assert!(eval.kmacro_mut().macro_ring.is_empty());
 
-    builtin_start_kbd_macro(&mut eval, vec![]).expect("start second");
-    builtin_store_kbd_macro_event(&mut eval, vec![Value::char('b')]).expect("store b");
+    builtin_start_kbd_macro(&mut eval, &[]).expect("start second");
+    builtin_store_kbd_macro_event(&mut eval, &[Value::char('b')]).expect("store b");
     eval.finalize_kbd_macro_runtime_chars();
-    builtin_end_kbd_macro(&mut eval, vec![]).expect("end second");
+    builtin_end_kbd_macro(&mut eval, &[]).expect("end second");
     assert_eq!(eval.kmacro_mut().macro_ring, vec![vec![Value::char('a')]]);
 
-    builtin_start_kbd_macro(&mut eval, vec![]).expect("start third");
-    builtin_store_kbd_macro_event(&mut eval, vec![Value::char('c')]).expect("store c");
+    builtin_start_kbd_macro(&mut eval, &[]).expect("start third");
+    builtin_store_kbd_macro_event(&mut eval, &[Value::char('c')]).expect("store c");
     eval.finalize_kbd_macro_runtime_chars();
-    builtin_end_kbd_macro(&mut eval, vec![]).expect("end third");
+    builtin_end_kbd_macro(&mut eval, &[]).expect("end third");
     assert_eq!(
         eval.kmacro_mut().macro_ring,
         vec![vec![Value::char('a')], vec![Value::char('b')]]
@@ -288,30 +292,30 @@ fn test_start_and_end_macro() {
     let mut eval = crate::test_utils::new_context();
 
     // Start recording
-    let result = builtin_start_kbd_macro(&mut eval, vec![]);
+    let result = builtin_start_kbd_macro(&mut eval, &[]);
     assert!(result.is_ok());
-    assert!(eval.command_loop().keyboard.kboard.defining_kbd_macro);
+    assert!(eval.defining_kbd_macro());
 
     // Double-start should error
-    let result = builtin_start_kbd_macro(&mut eval, vec![]);
+    let result = builtin_start_kbd_macro(&mut eval, &[]);
     assert!(result.is_err());
 
     // Store some events
-    let _ = builtin_store_kbd_macro_event(&mut eval, vec![Value::char('h')]);
-    let _ = builtin_store_kbd_macro_event(&mut eval, vec![Value::char('i')]);
+    let _ = builtin_store_kbd_macro_event(&mut eval, &[Value::char('h')]);
+    let _ = builtin_store_kbd_macro_event(&mut eval, &[Value::char('i')]);
     eval.finalize_kbd_macro_runtime_chars();
 
     // End recording
-    let result = builtin_end_kbd_macro(&mut eval, vec![]);
+    let result = builtin_end_kbd_macro(&mut eval, &[]);
     assert!(result.is_ok());
-    assert!(!eval.command_loop().keyboard.kboard.defining_kbd_macro);
+    assert!(!eval.defining_kbd_macro());
     assert_eq!(
-        eval.command_loop().last_kbd_macro(),
-        Some([Value::char('h'), Value::char('i')].as_slice())
+        last_macro_events(&eval),
+        Some(vec![Value::char('h'), Value::char('i')])
     );
 
     // Double-end should error
-    let result = builtin_end_kbd_macro(&mut eval, vec![]);
+    let result = builtin_end_kbd_macro(&mut eval, &[]);
     assert!(result.is_err());
 }
 
@@ -336,36 +340,33 @@ fn test_start_kbd_macro_builtin_contract() {
     // and the MIN is enforced by the dispatcher, so a direct call with no
     // arguments reaches the body and records with APPEND nil.  The registered
     // arity itself is asserted in `subr/info_tests.rs`.
-    assert!(builtin_start_kbd_macro(&mut eval, vec![Value::NIL, Value::NIL, Value::NIL]).is_err());
+    assert!(builtin_start_kbd_macro(&mut eval, &[Value::NIL, Value::NIL, Value::NIL]).is_err());
 
     // APPEND with no prior macro should signal wrong-type-argument.
-    let append_without_last = builtin_start_kbd_macro(&mut eval, vec![Value::T]);
+    let append_without_last = builtin_start_kbd_macro(&mut eval, &[Value::T]);
     assert!(append_without_last.is_err());
 
     // Fresh recording with APPEND=nil should succeed.
     assert_eq!(
-        builtin_start_kbd_macro(&mut eval, vec![Value::NIL]).unwrap(),
+        builtin_start_kbd_macro(&mut eval, &[Value::NIL]).unwrap(),
         Value::NIL
     );
-    assert!(eval.command_loop().keyboard.kboard.defining_kbd_macro);
+    assert!(eval.defining_kbd_macro());
 
     // Re-entry while recording should signal `error`.
-    let already = builtin_start_kbd_macro(&mut eval, vec![Value::NIL, Value::T]);
+    let already = builtin_start_kbd_macro(&mut eval, &[Value::NIL, Value::T]);
     assert!(already.is_err());
 
     // Finish recording and ensure append path works once a last macro exists.
-    let _ = builtin_store_kbd_macro_event(&mut eval, vec![Value::char('a')]);
+    let _ = builtin_store_kbd_macro_event(&mut eval, &[Value::char('a')]);
     eval.finalize_kbd_macro_runtime_chars();
-    let _ = builtin_end_kbd_macro(&mut eval, vec![]);
+    let _ = builtin_end_kbd_macro(&mut eval, &[]);
+    assert_eq!(last_macro_events(&eval), Some(vec![Value::char('a')]));
     assert_eq!(
-        eval.command_loop().last_kbd_macro(),
-        Some([Value::char('a')].as_slice())
-    );
-    assert_eq!(
-        builtin_start_kbd_macro(&mut eval, vec![Value::T, Value::T]).unwrap(),
+        builtin_start_kbd_macro(&mut eval, &[Value::T, Value::T]).unwrap(),
         Value::NIL
     );
-    let _ = builtin_end_kbd_macro(&mut eval, vec![]);
+    let _ = builtin_end_kbd_macro(&mut eval, &[]);
 }
 
 #[test]
@@ -375,24 +376,24 @@ fn test_start_with_append() {
     let mut eval = crate::test_utils::new_context();
 
     // Record a macro
-    let _ = builtin_start_kbd_macro(&mut eval, vec![]);
-    let _ = builtin_store_kbd_macro_event(&mut eval, vec![Value::char('a')]);
+    let _ = builtin_start_kbd_macro(&mut eval, &[]);
+    let _ = builtin_store_kbd_macro_event(&mut eval, &[Value::char('a')]);
     eval.finalize_kbd_macro_runtime_chars();
-    let _ = builtin_end_kbd_macro(&mut eval, vec![]);
+    let _ = builtin_end_kbd_macro(&mut eval, &[]);
 
     // Append to it
-    let _ = builtin_start_kbd_macro(&mut eval, vec![Value::T, Value::T]);
+    let _ = builtin_start_kbd_macro(&mut eval, &[Value::T, Value::T]);
     assert_eq!(
         eval.command_loop().keyboard.kboard.kbd_macro_events.len(),
         1
     );
-    let _ = builtin_store_kbd_macro_event(&mut eval, vec![Value::char('b')]);
+    let _ = builtin_store_kbd_macro_event(&mut eval, &[Value::char('b')]);
     eval.finalize_kbd_macro_runtime_chars();
-    let _ = builtin_end_kbd_macro(&mut eval, vec![]);
+    let _ = builtin_end_kbd_macro(&mut eval, &[]);
 
     assert_eq!(
-        eval.command_loop().last_kbd_macro(),
-        Some([Value::char('a'), Value::char('b')].as_slice())
+        last_macro_events(&eval),
+        Some(vec![Value::char('a'), Value::char('b')])
     );
 }
 
@@ -419,10 +420,10 @@ fn test_start_with_append_reexecutes_last_macro_when_no_exec_is_nil() {
                  (setq kmacro-append-count (1+ kmacro-append-count))))))",
     );
 
-    builtin_start_kbd_macro(&mut eval, vec![]).expect("start");
-    builtin_store_kbd_macro_event(&mut eval, vec![Value::symbol("ignore")]).expect("store");
+    builtin_start_kbd_macro(&mut eval, &[]).expect("start");
+    builtin_store_kbd_macro_event(&mut eval, &[Value::symbol("ignore")]).expect("store");
     eval.finalize_kbd_macro_runtime_chars();
-    builtin_end_kbd_macro(&mut eval, vec![]).expect("end");
+    builtin_end_kbd_macro(&mut eval, &[]).expect("end");
 
     assert_eq!(
         eval.eval_symbol("kmacro-append-count")
@@ -430,7 +431,7 @@ fn test_start_with_append_reexecutes_last_macro_when_no_exec_is_nil() {
         Value::fixnum(0)
     );
 
-    builtin_start_kbd_macro(&mut eval, vec![Value::T, Value::NIL]).expect("append");
+    builtin_start_kbd_macro(&mut eval, &[Value::T, Value::NIL]).expect("append");
     assert_eq!(
         eval.eval_symbol("kmacro-append-count")
             .expect("kmacro-append-count"),
@@ -445,15 +446,15 @@ fn test_start_with_append_reexecutes_last_macro_when_no_exec_is_nil() {
             .expect("kmacro-append-ignore-direct-called"),
         Value::NIL
     );
-    builtin_end_kbd_macro(&mut eval, vec![]).expect("end append");
+    builtin_end_kbd_macro(&mut eval, &[]).expect("end append");
     assert_eq!(
-        eval.command_loop().last_kbd_macro(),
-        Some([Value::symbol("ignore")].as_slice())
+        last_macro_events(&eval),
+        Some(vec![Value::symbol("ignore")])
     );
 }
 
 #[test]
-fn test_start_with_append_real_key_macro_reexecutes_via_command_loop_and_marks_append() {
+fn test_start_with_append_real_key_macro_reexecutes_via_command_loop() {
     crate::test_utils::init_test_tracing();
 
     let mut eval = crate::test_utils::new_context();
@@ -469,10 +470,10 @@ fn test_start_with_append_real_key_macro_reexecutes_via_command_loop_and_marks_a
                    (setq kmacro-append-real-count (1+ kmacro-append-real-count))))))"#,
     );
 
-    builtin_start_kbd_macro(&mut eval, vec![]).expect("start");
-    builtin_store_kbd_macro_event(&mut eval, vec![Value::char('a')]).expect("store a");
+    builtin_start_kbd_macro(&mut eval, &[]).expect("start");
+    builtin_store_kbd_macro_event(&mut eval, &[Value::char('a')]).expect("store a");
     eval.finalize_kbd_macro_runtime_chars();
-    builtin_end_kbd_macro(&mut eval, vec![]).expect("end");
+    builtin_end_kbd_macro(&mut eval, &[]).expect("end");
 
     assert_eq!(
         eval.eval_symbol("kmacro-append-real-count")
@@ -480,18 +481,20 @@ fn test_start_with_append_real_key_macro_reexecutes_via_command_loop_and_marks_a
         Value::fixnum(0)
     );
 
-    builtin_start_kbd_macro(&mut eval, vec![Value::T, Value::NIL]).expect("append");
+    builtin_start_kbd_macro(&mut eval, &[Value::T, Value::NIL]).expect("append");
     assert_eq!(
         eval.eval_symbol("kmacro-append-real-count")
             .expect("kmacro-append-real-count"),
         Value::fixnum(1)
     );
+    // GNU `start-kbd-macro` sets the slot to `t` when appending too
+    // (`src/macros.c:118`); `kmacro.el` stores `append` itself.
     assert_eq!(
         eval.eval_symbol("defining-kbd-macro")
             .expect("defining-kbd-macro"),
-        Value::symbol("append")
+        Value::T
     );
-    builtin_end_kbd_macro(&mut eval, vec![]).expect("end append");
+    builtin_end_kbd_macro(&mut eval, &[]).expect("end append");
 }
 
 #[test]
@@ -507,19 +510,19 @@ fn test_start_with_append_no_exec_skips_reexecution() {
                    (setq kmacro-no-exec-count (1+ kmacro-no-exec-count)))))",
     );
 
-    builtin_start_kbd_macro(&mut eval, vec![]).expect("start");
-    builtin_store_kbd_macro_event(&mut eval, vec![Value::symbol("kmacro-no-exec-bump")])
+    builtin_start_kbd_macro(&mut eval, &[]).expect("start");
+    builtin_store_kbd_macro_event(&mut eval, &[Value::symbol("kmacro-no-exec-bump")])
         .expect("store");
     eval.finalize_kbd_macro_runtime_chars();
-    builtin_end_kbd_macro(&mut eval, vec![]).expect("end");
+    builtin_end_kbd_macro(&mut eval, &[]).expect("end");
 
-    builtin_start_kbd_macro(&mut eval, vec![Value::T, Value::T]).expect("append");
+    builtin_start_kbd_macro(&mut eval, &[Value::T, Value::T]).expect("append");
     assert_eq!(
         eval.eval_symbol("kmacro-no-exec-count")
             .expect("kmacro-no-exec-count"),
         Value::fixnum(0)
     );
-    builtin_end_kbd_macro(&mut eval, vec![]).expect("end append");
+    builtin_end_kbd_macro(&mut eval, &[]).expect("end append");
 }
 
 #[test]
@@ -529,7 +532,7 @@ fn test_call_last_macro_no_macro() {
     let mut eval = crate::test_utils::new_context();
 
     // No macro defined -- should error
-    let result = builtin_call_last_kbd_macro(&mut eval, vec![]);
+    let result = builtin_call_last_kbd_macro(&mut eval, &[]);
     assert!(result.is_err());
 }
 
@@ -540,7 +543,7 @@ fn test_store_event_wrong_args() {
     let mut eval = crate::test_utils::new_context();
 
     // Wrong arg count
-    let result = builtin_store_kbd_macro_event(&mut eval, vec![]);
+    let result = builtin_store_kbd_macro_event(&mut eval, &[]);
     assert!(result.is_err());
 }
 
@@ -553,8 +556,7 @@ fn test_execute_kbd_macro_restores_outer_execution_state() {
     eval.begin_executing_kbd_macro_runtime(outer.clone());
     eval.command_loop_mut().keyboard.kboard.kbd_macro_index = 1;
 
-    builtin_execute_kbd_macro(&mut eval, vec![Value::vector(vec![])])
-        .expect("execute nested macro");
+    builtin_execute_kbd_macro(&mut eval, &[Value::vector(vec![])]).expect("execute nested macro");
 
     assert_eq!(
         eval.command_loop()
@@ -894,12 +896,12 @@ fn test_call_last_kbd_macro_raw_prefix_repeats_real_key_macro() {
                    (setq kmacro-call-last-count (1+ kmacro-call-last-count))))))"#,
     );
 
-    builtin_start_kbd_macro(&mut eval, vec![]).expect("start");
-    builtin_store_kbd_macro_event(&mut eval, vec![Value::char('a')]).expect("store a");
+    builtin_start_kbd_macro(&mut eval, &[]).expect("start");
+    builtin_store_kbd_macro_event(&mut eval, &[Value::char('a')]).expect("store a");
     eval.finalize_kbd_macro_runtime_chars();
-    builtin_end_kbd_macro(&mut eval, vec![]).expect("end");
+    builtin_end_kbd_macro(&mut eval, &[]).expect("end");
 
-    builtin_call_last_kbd_macro(&mut eval, vec![Value::list(vec![Value::fixnum(4)])])
+    builtin_call_last_kbd_macro(&mut eval, &[Value::list(vec![Value::fixnum(4)])])
         .expect("call-last with raw prefix");
 
     assert_eq!(
@@ -930,11 +932,11 @@ fn test_call_last_kbd_macro_symbol_events_use_command_loop_dispatch() {
                          (1+ kmacro-call-last-symbol-count))))))"#,
     );
 
-    builtin_start_kbd_macro(&mut eval, vec![]).expect("start");
-    builtin_store_kbd_macro_event(&mut eval, vec![Value::symbol("ignore")]).expect("store ignore");
+    builtin_start_kbd_macro(&mut eval, &[]).expect("start");
+    builtin_store_kbd_macro_event(&mut eval, &[Value::symbol("ignore")]).expect("store ignore");
     eval.finalize_kbd_macro_runtime_chars();
-    builtin_end_kbd_macro(&mut eval, vec![]).expect("end");
-    builtin_call_last_kbd_macro(&mut eval, vec![]).expect("call-last");
+    builtin_end_kbd_macro(&mut eval, &[]).expect("end");
+    builtin_call_last_kbd_macro(&mut eval, &[]).expect("call-last");
 
     assert_eq!(
         eval.eval_symbol("kmacro-call-last-symbol-count")
@@ -972,7 +974,7 @@ fn test_execute_kbd_macro_zero_count_uses_loopfunc_for_real_key_macro() {
 
     builtin_execute_kbd_macro(
         &mut eval,
-        vec![
+        &[
             Value::string("a"),
             Value::fixnum(0),
             Value::symbol("kmacro-loopfunc"),
@@ -1009,20 +1011,17 @@ fn test_end_kbd_macro_repeat_executes_remaining_iterations() {
                    (setq kmacro-end-repeat-count (1+ kmacro-end-repeat-count))))))"#,
     );
 
-    builtin_start_kbd_macro(&mut eval, vec![]).expect("start");
-    builtin_store_kbd_macro_event(&mut eval, vec![Value::char('a')]).expect("store a");
+    builtin_start_kbd_macro(&mut eval, &[]).expect("start");
+    builtin_store_kbd_macro_event(&mut eval, &[Value::char('a')]).expect("store a");
     eval.finalize_kbd_macro_runtime_chars();
-    builtin_end_kbd_macro(&mut eval, vec![Value::fixnum(3)]).expect("end with repeat");
+    builtin_end_kbd_macro(&mut eval, &[Value::fixnum(3)]).expect("end with repeat");
 
     assert_eq!(
         eval.eval_symbol("kmacro-end-repeat-count")
             .expect("kmacro-end-repeat-count"),
         Value::fixnum(2)
     );
-    assert_eq!(
-        eval.command_loop().last_kbd_macro(),
-        Some([Value::char('a')].as_slice())
-    );
+    assert_eq!(last_macro_events(&eval), Some(vec![Value::char('a')]));
 }
 
 #[test]
@@ -1137,14 +1136,15 @@ fn test_last_kbd_macro_builtin() {
 
     let mut eval = crate::test_utils::new_context();
 
-    assert_eq!(
-        builtin_last_kbd_macro(&mut eval, vec![]).unwrap(),
-        Value::NIL
-    );
+    assert_eq!(builtin_last_kbd_macro(&mut eval, &[]).unwrap(), Value::NIL);
 
-    eval.command_loop_mut().keyboard.kboard.last_kbd_macro =
-        Some(vec![Value::char('x'), Value::char('y')]);
-    let value = builtin_last_kbd_macro(&mut eval, vec![]).unwrap();
+    let kb = eval.current_kboard();
+    eval.kset(
+        kb,
+        crate::emacs_core::forward::KeyboardVariable::LastKbdMacro,
+        Value::vector(vec![Value::char('x'), Value::char('y')]),
+    );
+    let value = builtin_last_kbd_macro(&mut eval, &[]).unwrap();
     match value.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = value.as_vector_data().unwrap().clone();
@@ -1153,27 +1153,21 @@ fn test_last_kbd_macro_builtin() {
         other => panic!("expected vector, got {other:?}"),
     }
 
-    assert!(builtin_last_kbd_macro(&mut eval, vec![Value::NIL]).is_err());
+    assert!(builtin_last_kbd_macro(&mut eval, &[Value::NIL]).is_err());
 }
 
 #[test]
 fn test_kmacro_p_builtin_subset() {
     crate::test_utils::init_test_tracing();
-    assert_eq!(builtin_kmacro_p(vec![Value::NIL]).unwrap(), Value::NIL);
+    assert_eq!(builtin_kmacro_p(&[Value::NIL]).unwrap(), Value::NIL);
     assert_eq!(
-        builtin_kmacro_p(vec![Value::vector(vec![])]).unwrap(),
+        builtin_kmacro_p(&[Value::vector(vec![])]).unwrap(),
         Value::T
     );
-    assert_eq!(
-        builtin_kmacro_p(vec![Value::string("abc")]).unwrap(),
-        Value::T
-    );
-    assert_eq!(
-        builtin_kmacro_p(vec![Value::fixnum(1)]).unwrap(),
-        Value::NIL
-    );
-    assert!(builtin_kmacro_p(vec![]).is_err());
-    assert!(builtin_kmacro_p(vec![Value::NIL, Value::NIL]).is_err());
+    assert_eq!(builtin_kmacro_p(&[Value::string("abc")]).unwrap(), Value::T);
+    assert_eq!(builtin_kmacro_p(&[Value::fixnum(1)]).unwrap(), Value::NIL);
+    assert!(builtin_kmacro_p(&[]).is_err());
+    assert!(builtin_kmacro_p(&[Value::NIL, Value::NIL]).is_err());
 }
 
 #[test]
@@ -1183,26 +1177,18 @@ fn test_kmacro_builtin_arity_contracts() {
     let mut eval = crate::test_utils::new_context();
 
     assert_eq!(
-        builtin_start_kbd_macro(&mut eval, vec![Value::NIL, Value::NIL]).unwrap(),
+        builtin_start_kbd_macro(&mut eval, &[Value::NIL, Value::NIL]).unwrap(),
         Value::NIL
     );
-    assert!(builtin_start_kbd_macro(&mut eval, vec![Value::NIL, Value::NIL]).is_err());
-    assert_eq!(
-        builtin_end_kbd_macro(&mut eval, vec![]).unwrap(),
-        Value::NIL
-    );
-    assert!(builtin_start_kbd_macro(&mut eval, vec![Value::NIL, Value::NIL, Value::NIL]).is_err());
-    assert!(builtin_end_kbd_macro(&mut eval, vec![Value::NIL, Value::NIL, Value::NIL]).is_err());
+    assert!(builtin_start_kbd_macro(&mut eval, &[Value::NIL, Value::NIL]).is_err());
+    assert_eq!(builtin_end_kbd_macro(&mut eval, &[]).unwrap(), Value::NIL);
+    assert!(builtin_start_kbd_macro(&mut eval, &[Value::NIL, Value::NIL, Value::NIL]).is_err());
+    assert!(builtin_end_kbd_macro(&mut eval, &[Value::NIL, Value::NIL, Value::NIL]).is_err());
+    assert!(builtin_call_last_kbd_macro(&mut eval, &[Value::NIL, Value::NIL, Value::NIL]).is_err());
+    assert!(builtin_execute_kbd_macro(&mut eval, &[]).is_err());
     assert!(
-        builtin_call_last_kbd_macro(&mut eval, vec![Value::NIL, Value::NIL, Value::NIL]).is_err()
-    );
-    assert!(builtin_execute_kbd_macro(&mut eval, vec![]).is_err());
-    assert!(
-        builtin_execute_kbd_macro(
-            &mut eval,
-            vec![Value::NIL, Value::NIL, Value::NIL, Value::NIL]
-        )
-        .is_err()
+        builtin_execute_kbd_macro(&mut eval, &[Value::NIL, Value::NIL, Value::NIL, Value::NIL])
+            .is_err()
     );
 }
 
@@ -1213,18 +1199,18 @@ fn test_name_last_kbd_macro() {
     let mut eval = crate::test_utils::new_context();
 
     // No macro -- should error
-    let result = builtin_name_last_kbd_macro(&mut eval, vec![Value::symbol("my-macro")]);
+    let result = builtin_name_last_kbd_macro(&mut eval, &[Value::symbol("my-macro")]);
     assert!(result.is_err());
 
     // Record a macro
-    builtin_start_kbd_macro(&mut eval, vec![]).expect("start");
-    builtin_store_kbd_macro_event(&mut eval, vec![Value::symbol(intern("forward-char"))])
+    builtin_start_kbd_macro(&mut eval, &[]).expect("start");
+    builtin_store_kbd_macro_event(&mut eval, &[Value::symbol(intern("forward-char"))])
         .expect("store");
     eval.finalize_kbd_macro_runtime_chars();
-    builtin_end_kbd_macro(&mut eval, vec![]).expect("end");
+    builtin_end_kbd_macro(&mut eval, &[]).expect("end");
 
     // Name it
-    let result = builtin_name_last_kbd_macro(&mut eval, vec![Value::symbol("my-macro")]);
+    let result = builtin_name_last_kbd_macro(&mut eval, &[Value::symbol("my-macro")]);
     assert!(result.is_ok());
 
     // Check that the symbol has a function binding
@@ -1245,7 +1231,7 @@ fn test_name_last_kbd_macro_wrong_type() {
 
     let mut eval = crate::test_utils::new_context();
 
-    let result = builtin_name_last_kbd_macro(&mut eval, vec![Value::fixnum(42)]);
+    let result = builtin_name_last_kbd_macro(&mut eval, &[Value::fixnum(42)]);
     assert!(result.is_err());
 }
 

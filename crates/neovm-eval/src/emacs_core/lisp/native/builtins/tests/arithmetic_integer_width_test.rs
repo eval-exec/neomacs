@@ -360,7 +360,7 @@ fn integer_width_context_on_its_owner_thread_preserves_the_spawning_threads_defa
         // The spawning thread uses only immediate values, never the worker's heap.
         assert!(!super::integer_width_below(65536));
         assert!(super::integer_width_below(65537));
-        let result = super::builtin_expt(vec![Value::fixnum(2), Value::fixnum(65536)]);
+        let result = super::builtin_expt(&[Value::fixnum(2), Value::fixnum(65536)]);
         assert!(
             result.is_err(),
             "worker policy {form} changed the spawning thread's default limit"

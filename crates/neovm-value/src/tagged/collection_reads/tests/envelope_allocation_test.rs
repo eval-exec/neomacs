@@ -24,7 +24,7 @@ fn identity(index: usize, count: usize, epoch: usize, retain_half: bool) -> usiz
 
 #[test]
 fn collection_reads_envelope_turnover_allocation_counters() {
-    for count in [24, 512] {
+    for count in [24, 512, 2048] {
         for retain_half in [false, true] {
             let mut envelope = ObservedEnvelope::new();
             let mut total = (0, 0);
@@ -49,17 +49,29 @@ fn collection_reads_envelope_turnover_allocation_counters() {
                     }
                 });
                 assert_eq!(envelope.owners.len(), count);
-                let ledger_len =
-                    |ledger: &SortedAddressLedger| ledger.bulk.len() + ledger.hot.len();
+                let ledger_len = |ledger: &SortedAddressLedger| -> usize {
+                    ledger.leaves.iter().map(Vec::len).sum()
+                };
                 assert_eq!(ledger_len(&envelope.addresses), count);
                 assert_eq!(ledger_len(&envelope.slot_addresses), count / 2);
-                // Both runs stay sorted and disjoint; the hot run may hold the
-                // whole population until it reaches the merge limit.
-                let (bulk, hot) = (&envelope.addresses.bulk, &envelope.addresses.hot);
-                assert!(bulk.windows(2).all(|pair| pair[0] < pair[1]));
-                assert!(hot.windows(2).all(|pair| pair[0] < pair[1]));
-                let mut observed: Vec<usize> = envelope.addresses.iter().collect();
-                observed.sort_unstable();
+                // Every chunk stays non-empty, below capacity, strictly sorted,
+                // and aligned with its directory key.
+                assert_eq!(
+                    envelope.addresses.keys.len(),
+                    envelope.addresses.leaves.len()
+                );
+                for (key, leaf) in envelope
+                    .addresses
+                    .keys
+                    .iter()
+                    .zip(envelope.addresses.leaves.iter())
+                {
+                    assert!(!leaf.is_empty() && leaf.len() < LEAF_CAPACITY);
+                    assert_eq!(*key, leaf[0]);
+                    assert!(leaf.windows(2).all(|pair| pair[0] < pair[1]));
+                }
+                let observed: Vec<usize> = envelope.addresses.iter().collect();
+                assert_eq!(observed.len(), count);
                 assert!(observed.windows(2).all(|pair| pair[0] < pair[1]));
                 if epoch >= WARMUP {
                     assert_eq!(

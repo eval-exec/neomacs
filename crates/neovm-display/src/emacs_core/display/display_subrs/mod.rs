@@ -15,8 +15,8 @@ use neovm_eval::emacs_core::builtins::{
 };
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::subr::{
-    FixedMin1, FixedMin2, FixedMin3, FixedMin4, FixedMin5, FixedMin6, FixedMin7, NativeFn,
-    NoEvalPlaceholder, SubrArity, SubrSpec,
+    FixedMin1, FixedMin2, FixedMin3, FixedMin4, FixedMin5, FixedMin6, FixedMin7, NoEvalPlaceholder,
+    SubrSpec,
 };
 
 /// Canonical display step `terminal_shader_video_xwidget` (46 registrations;
@@ -37,7 +37,7 @@ const SPEC_BUFFER_TEXT_PIXEL_SIZE_00: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
             crate::emacs_core::xdisp::builtin_buffer_text_pixel_size(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
         },
         FixedMin4::Zero,
@@ -74,7 +74,7 @@ const SPEC_FORMAT_MODE_LINE_02: SubrSpec =
         "posn-at-point",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::xdisp::builtin_posn_at_point(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::Zero,
     ));
@@ -84,7 +84,7 @@ const SPEC_FORMAT_MODE_LINE_03: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
             crate::emacs_core::xdisp::builtin_posn_at_x_y(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
         },
         FixedMin4::Two,
@@ -95,7 +95,7 @@ const SPEC_FORMAT_MODE_LINE_04: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::window_cmds::builtin_coordinates_in_window_p(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::Two,
@@ -105,7 +105,7 @@ const SPEC_FORMAT_MODE_LINE_05: SubrSpec =
         "tool-bar-height",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::xdisp::builtin_tool_bar_height_ctx(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::Zero,
     ));
@@ -114,7 +114,7 @@ const SPEC_FORMAT_MODE_LINE_06: SubrSpec =
         "tab-bar-height",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::xdisp::builtin_tab_bar_height_ctx(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::Zero,
     ));
@@ -136,7 +136,7 @@ const SPEC_SELECTED_WINDOW_00: SubrSpec =
     },));
 const SPEC_SELECTED_WINDOW_01: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0("old-selected-window", |ctx| {
-        crate::emacs_core::window_cmds::builtin_old_selected_window(ctx, ::std::vec![])
+        crate::emacs_core::window_cmds::builtin_old_selected_window(ctx, &[])
     },))
     .requires_eval_state();
 const SPEC_SELECTED_WINDOW_02: SubrSpec =
@@ -144,7 +144,7 @@ const SPEC_SELECTED_WINDOW_02: SubrSpec =
         "minibuffer-window",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_minibuffer_window(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -163,7 +163,7 @@ const SPEC_SELECTED_WINDOW_04: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::window_cmds::builtin_set_window_parameter(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Three,
@@ -173,7 +173,7 @@ const SPEC_SELECTED_WINDOW_05: SubrSpec =
         "window-parameters",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_parameters(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -182,7 +182,7 @@ const SPEC_SELECTED_WINDOW_06: SubrSpec =
         "window-parent",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_parent(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -191,7 +191,7 @@ const SPEC_SELECTED_WINDOW_07: SubrSpec =
         "window-top-child",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_top_child(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -200,7 +200,7 @@ const SPEC_SELECTED_WINDOW_08: SubrSpec =
         "window-left-child",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_left_child(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ))
@@ -210,7 +210,7 @@ const SPEC_SELECTED_WINDOW_09: SubrSpec =
         "window-next-sibling",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_next_sibling(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ))
@@ -220,7 +220,7 @@ const SPEC_SELECTED_WINDOW_10: SubrSpec =
         "window-prev-sibling",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_prev_sibling(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ))
@@ -230,7 +230,7 @@ const SPEC_SELECTED_WINDOW_11: SubrSpec =
         "window-normal-size",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_window_normal_size(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::Zero,
     ))
@@ -240,7 +240,7 @@ const SPEC_SELECTED_WINDOW_12: SubrSpec =
         "window-display-table",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_display_table(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -249,7 +249,7 @@ const SPEC_SELECTED_WINDOW_13: SubrSpec =
         "window-cursor-type",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_cursor_type(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -276,7 +276,7 @@ const SPEC_SELECTED_WINDOW_16: SubrSpec =
         "window-end",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_window_end(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::Zero,
     ));
@@ -285,7 +285,7 @@ const SPEC_SELECTED_WINDOW_17: SubrSpec =
         "window-point",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_point(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -294,7 +294,7 @@ const SPEC_SELECTED_WINDOW_18: SubrSpec =
         "window-use-time",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_use_time(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -303,7 +303,7 @@ const SPEC_SELECTED_WINDOW_19: SubrSpec =
         "window-bump-use-time",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_bump_use_time(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ))
@@ -313,7 +313,7 @@ const SPEC_SELECTED_WINDOW_20: SubrSpec =
         "window-old-point",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_old_point(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -322,7 +322,7 @@ const SPEC_SELECTED_WINDOW_21: SubrSpec =
         "window-old-buffer",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_old_buffer(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -331,7 +331,7 @@ const SPEC_SELECTED_WINDOW_22: SubrSpec =
         "window-prev-buffers",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_prev_buffers(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -340,7 +340,7 @@ const SPEC_SELECTED_WINDOW_23: SubrSpec =
         "window-next-buffers",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_next_buffers(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -349,7 +349,7 @@ const SPEC_SELECTED_WINDOW_24: SubrSpec =
         "window-left-column",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_left_column(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -358,7 +358,7 @@ const SPEC_SELECTED_WINDOW_25: SubrSpec =
         "window-top-line",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_top_line(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -464,19 +464,23 @@ const SPEC_SELECTED_WINDOW_36: SubrSpec =
 const SPEC_SELECTED_WINDOW_37: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "window-text-height",
-        |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_window_text_height(
-            ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
-        ),
+        |ctx, fixed_arg_0, fixed_arg_1| {
+            crate::emacs_core::window_cmds::builtin_window_text_height(
+                ctx,
+                &[fixed_arg_0, fixed_arg_1],
+            )
+        },
         FixedMin2::Zero,
     ));
 const SPEC_SELECTED_WINDOW_38: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "window-text-width",
-        |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_window_text_width(
-            ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
-        ),
+        |ctx, fixed_arg_0, fixed_arg_1| {
+            crate::emacs_core::window_cmds::builtin_window_text_width(
+                ctx,
+                &[fixed_arg_0, fixed_arg_1],
+            )
+        },
         FixedMin2::Zero,
     ));
 const SPEC_SELECTED_WINDOW_39: SubrSpec =
@@ -484,17 +488,19 @@ const SPEC_SELECTED_WINDOW_39: SubrSpec =
         "window-total-height",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_window_total_height(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::Zero,
     ));
 const SPEC_SELECTED_WINDOW_40: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "window-total-width",
-        |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_window_total_width(
-            ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
-        ),
+        |ctx, fixed_arg_0, fixed_arg_1| {
+            crate::emacs_core::window_cmds::builtin_window_total_width(
+                ctx,
+                &[fixed_arg_0, fixed_arg_1],
+            )
+        },
         FixedMin2::Zero,
     ));
 const SPEC_SELECTED_WINDOW_41: SubrSpec =
@@ -503,7 +509,7 @@ const SPEC_SELECTED_WINDOW_41: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::window_cmds::builtin_window_list(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Zero,
@@ -523,10 +529,12 @@ const SPEC_SELECTED_WINDOW_42: SubrSpec =
 const SPEC_SELECTED_WINDOW_43: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "get-buffer-window",
-        |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_get_buffer_window(
-            ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
-        ),
+        |ctx, fixed_arg_0, fixed_arg_1| {
+            crate::emacs_core::window_cmds::builtin_get_buffer_window(
+                ctx,
+                &[fixed_arg_0, fixed_arg_1],
+            )
+        },
         FixedMin2::Zero,
     ));
 const SPEC_SELECTED_WINDOW_44: SubrSpec =
@@ -543,7 +551,7 @@ const SPEC_SELECTED_WINDOW_45: SubrSpec =
         "window-minibuffer-p",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_minibuffer_p(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -553,7 +561,7 @@ const SPEC_SELECTED_WINDOW_46: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::window_cmds::builtin_window_at(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Two,
@@ -574,7 +582,7 @@ const SPEC_SELECTED_WINDOW_48: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::window_cmds::builtin_set_window_start(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Two,
@@ -584,7 +592,7 @@ const SPEC_SELECTED_WINDOW_49: SubrSpec =
         "set-window-hscroll",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_set_window_hscroll(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::Two,
     ));
@@ -594,7 +602,7 @@ const SPEC_SELECTED_WINDOW_50: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::window_cmds::builtin_set_window_margins(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Two,
@@ -605,12 +613,12 @@ const SPEC_SELECTED_WINDOW_51: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
             crate::emacs_core::window_cmds::builtin_set_window_fringes(
                 ctx,
-                ::std::vec![
+                &[
                     fixed_arg_0,
                     fixed_arg_1,
                     fixed_arg_2,
                     fixed_arg_3,
-                    fixed_arg_4
+                    fixed_arg_4,
                 ],
             )
         },
@@ -630,10 +638,12 @@ const SPEC_SELECTED_WINDOW_52: SubrSpec =
 const SPEC_SELECTED_WINDOW_53: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "set-window-point",
-        |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_set_window_point(
-            ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
-        ),
+        |ctx, fixed_arg_0, fixed_arg_1| {
+            crate::emacs_core::window_cmds::builtin_set_window_point(
+                ctx,
+                &[fixed_arg_0, fixed_arg_1],
+            )
+        },
         FixedMin2::Two,
     ));
 const SPEC_SELECTED_WINDOW_54: SubrSpec =
@@ -642,12 +652,12 @@ const SPEC_SELECTED_WINDOW_54: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
             crate::emacs_core::window_cmds::builtin_split_window_internal(
                 ctx,
-                ::std::vec![
+                &[
                     fixed_arg_0,
                     fixed_arg_1,
                     fixed_arg_2,
                     fixed_arg_3,
-                    fixed_arg_4
+                    fixed_arg_4,
                 ],
             )
         },
@@ -659,17 +669,14 @@ const SPEC_SELECTED_WINDOW_55: SubrSpec =
         "select-window",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_select_window(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::One,
     ));
 const SPEC_SELECTED_WINDOW_56: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "scroll-up",
-        |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_scroll_up(
-            ctx,
-            ::std::vec![fixed_arg_0]
-        ),
+        |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_scroll_up(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     ))
     .interactive(
@@ -678,10 +685,7 @@ const SPEC_SELECTED_WINDOW_56: SubrSpec =
 const SPEC_SELECTED_WINDOW_57: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "scroll-down",
-        |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_scroll_down(
-            ctx,
-            ::std::vec![fixed_arg_0]
-        ),
+        |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_scroll_down(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     ))
     .interactive(
@@ -692,7 +696,7 @@ const SPEC_SELECTED_WINDOW_58: SubrSpec =
         "scroll-left",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_scroll_left(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::Zero,
     ))
@@ -704,7 +708,7 @@ const SPEC_SELECTED_WINDOW_59: SubrSpec =
         "scroll-right",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_scroll_right(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::Zero,
     ))
@@ -716,7 +720,7 @@ const SPEC_SELECTED_WINDOW_60: SubrSpec =
         "window-resize-apply",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_window_resize_apply(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::Zero,
     ));
@@ -725,7 +729,7 @@ const SPEC_SELECTED_WINDOW_61: SubrSpec =
         "recenter",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_recenter(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::Zero,
     ))
@@ -738,7 +742,7 @@ const SPEC_SELECTED_WINDOW_62: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::window_cmds::builtin_next_window(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Zero,
@@ -749,7 +753,7 @@ const SPEC_SELECTED_WINDOW_63: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::window_cmds::builtin_previous_window(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Zero,
@@ -760,7 +764,7 @@ const SPEC_SELECTED_WINDOW_64: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::window_cmds::builtin_set_window_buffer(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Two,
@@ -771,7 +775,7 @@ const SPEC_SELECTED_WINDOW_65: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::window_cmds::builtin_neomacs_record_window_navigation_intent(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::One,
@@ -782,7 +786,7 @@ const SPEC_SELECTED_WINDOW_66: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::window_cmds::builtin_neomacs_record_frame_navigation_intent(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::One,
@@ -861,7 +865,7 @@ pub fn register_selected_window(ctx: &mut Context) {
 /// Canonical display step `selected_frame` (1 registrations).
 const SPEC_SELECTED_FRAME_00: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0("selected-frame", |ctx| {
-        crate::emacs_core::frame::builtin_selected_frame(ctx, ::std::vec![])
+        crate::emacs_core::frame::builtin_selected_frame(ctx, &[])
     },));
 #[doc(hidden)]
 pub fn register_selected_frame(ctx: &mut Context) {
@@ -871,16 +875,13 @@ pub fn register_selected_frame(ctx: &mut Context) {
 /// Canonical display step `next_frame` (35 registrations).
 const SPEC_NEXT_FRAME_00: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
     "next-frame",
-    |ctx, fixed_arg_0, fixed_arg_1| builtin_next_frame(ctx, ::std::vec![fixed_arg_0, fixed_arg_1]),
+    |ctx, fixed_arg_0, fixed_arg_1| builtin_next_frame(ctx, &[fixed_arg_0, fixed_arg_1]),
     FixedMin2::Zero,
 ))
 .placeholder(NoEvalPlaceholder::Nil);
 const SPEC_NEXT_FRAME_01: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
     "previous-frame",
-    |ctx, fixed_arg_0, fixed_arg_1| builtin_previous_frame(
-        ctx,
-        ::std::vec![fixed_arg_0, fixed_arg_1]
-    ),
+    |ctx, fixed_arg_0, fixed_arg_1| builtin_previous_frame(ctx, &[fixed_arg_0, fixed_arg_1]),
     FixedMin2::Zero,
 ))
 .placeholder(NoEvalPlaceholder::Nil);
@@ -888,7 +889,7 @@ const SPEC_NEXT_FRAME_02: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(S
     "select-frame",
     |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::frame::builtin_select_frame(
         ctx,
-        ::std::vec![fixed_arg_0, fixed_arg_1]
+        &[fixed_arg_0, fixed_arg_1]
     ),
     FixedMin2::One,
 ))
@@ -897,30 +898,24 @@ const SPEC_NEXT_FRAME_02: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(S
 );
 const SPEC_NEXT_FRAME_03: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0(
     "last-nonminibuffer-frame",
-    |ctx| crate::emacs_core::frame::builtin_selected_frame(ctx, ::std::vec![]),
+    |ctx| crate::emacs_core::frame::builtin_selected_frame(ctx, &[]),
 ));
 const SPEC_NEXT_FRAME_04: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0("visible-frame-list", |ctx| {
-        crate::emacs_core::frame::builtin_visible_frame_list(ctx, ::std::vec![])
+        crate::emacs_core::frame::builtin_visible_frame_list(ctx, &[])
     },));
 const SPEC_NEXT_FRAME_05: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0("frame-list", |ctx| {
-        crate::emacs_core::frame::builtin_frame_list(ctx, ::std::vec![])
+        crate::emacs_core::frame::builtin_frame_list(ctx, &[])
     },));
 const SPEC_NEXT_FRAME_06: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "x-create-frame",
-    |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_x_create_frame(
-        ctx,
-        ::std::vec![fixed_arg_0]
-    ),
+    |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_x_create_frame(ctx, &[fixed_arg_0]),
     FixedMin1::One,
 ));
 const SPEC_NEXT_FRAME_07: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "make-frame-visible",
-    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_make_frame_visible(
-        ctx,
-        ::std::vec![fixed_arg_0]
-    ),
+    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_make_frame_visible(ctx, &[fixed_arg_0]),
     FixedMin1::Zero,
 ))
 .interactive(
@@ -928,10 +923,7 @@ const SPEC_NEXT_FRAME_07: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(S
 );
 const SPEC_NEXT_FRAME_08: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "iconify-frame",
-    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_iconify_frame(
-        ctx,
-        ::std::vec![fixed_arg_0]
-    ),
+    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_iconify_frame(ctx, &[fixed_arg_0]),
     FixedMin1::Zero,
 ))
 .interactive(
@@ -941,7 +933,7 @@ const SPEC_NEXT_FRAME_09: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(S
     "delete-frame",
     |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::frame::builtin_delete_frame(
         ctx,
-        ::std::vec![fixed_arg_0, fixed_arg_1]
+        &[fixed_arg_0, fixed_arg_1]
     ),
     FixedMin2::Zero,
 ))
@@ -960,82 +952,52 @@ const SPEC_NEXT_FRAME_11: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(S
 ));
 const SPEC_NEXT_FRAME_12: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "frame-native-height",
-    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_native_height(
-        ctx,
-        ::std::vec![fixed_arg_0]
-    ),
+    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_native_height(ctx, &[fixed_arg_0]),
     FixedMin1::Zero,
 ));
 const SPEC_NEXT_FRAME_13: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "frame-native-width",
-    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_native_width(
-        ctx,
-        ::std::vec![fixed_arg_0]
-    ),
+    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_native_width(ctx, &[fixed_arg_0]),
     FixedMin1::Zero,
 ));
 const SPEC_NEXT_FRAME_14: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "frame-text-cols",
-    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_text_cols(
-        ctx,
-        ::std::vec![fixed_arg_0]
-    ),
+    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_text_cols(ctx, &[fixed_arg_0]),
     FixedMin1::Zero,
 ));
 const SPEC_NEXT_FRAME_15: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "frame-text-height",
-    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_text_height(
-        ctx,
-        ::std::vec![fixed_arg_0]
-    ),
+    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_text_height(ctx, &[fixed_arg_0]),
     FixedMin1::Zero,
 ));
 const SPEC_NEXT_FRAME_16: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "frame-text-lines",
-    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_text_lines(
-        ctx,
-        ::std::vec![fixed_arg_0]
-    ),
+    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_text_lines(ctx, &[fixed_arg_0]),
     FixedMin1::Zero,
 ));
 const SPEC_NEXT_FRAME_17: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "frame-text-width",
-    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_text_width(
-        ctx,
-        ::std::vec![fixed_arg_0]
-    ),
+    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_text_width(ctx, &[fixed_arg_0]),
     FixedMin1::Zero,
 ));
 const SPEC_NEXT_FRAME_18: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "frame-total-cols",
-    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_total_cols(
-        ctx,
-        ::std::vec![fixed_arg_0]
-    ),
+    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_total_cols(ctx, &[fixed_arg_0]),
     FixedMin1::Zero,
 ));
 const SPEC_NEXT_FRAME_19: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "frame-total-lines",
-    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_total_lines(
-        ctx,
-        ::std::vec![fixed_arg_0]
-    ),
+    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_total_lines(ctx, &[fixed_arg_0]),
     FixedMin1::Zero,
 ));
 const SPEC_NEXT_FRAME_20: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "frame-position",
-    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_position(
-        ctx,
-        ::std::vec![fixed_arg_0]
-    ),
+    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_position(ctx, &[fixed_arg_0]),
     FixedMin1::Zero,
 ));
 const SPEC_NEXT_FRAME_21: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "frame-parameters",
-    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_parameters(
-        ctx,
-        ::std::vec![fixed_arg_0]
-    ),
+    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_parameters(ctx, &[fixed_arg_0]),
     FixedMin1::Zero,
 ));
 const SPEC_NEXT_FRAME_22: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed4(
@@ -1043,7 +1005,7 @@ const SPEC_NEXT_FRAME_22: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(S
     |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
         crate::emacs_core::frame::builtin_set_frame_height(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
+            &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
         )
     },
     FixedMin4::Two,
@@ -1058,7 +1020,7 @@ const SPEC_NEXT_FRAME_23: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(S
     |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
         crate::emacs_core::frame::builtin_set_frame_width(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
+            &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
         )
     },
     FixedMin4::Two,
@@ -1073,7 +1035,7 @@ const SPEC_NEXT_FRAME_24: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(S
     |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
         crate::emacs_core::frame::builtin_set_frame_size(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
+            &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
         )
     },
     FixedMin4::Three,
@@ -1083,17 +1045,14 @@ const SPEC_NEXT_FRAME_25: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(S
     |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
         crate::emacs_core::frame::builtin_set_frame_position(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+            &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
         )
     },
     FixedMin3::Three,
 ));
 const SPEC_NEXT_FRAME_26: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "frame-visible-p",
-    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_visible_p(
-        ctx,
-        ::std::vec![fixed_arg_0]
-    ),
+    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_visible_p(ctx, &[fixed_arg_0]),
     FixedMin1::One,
 ));
 const SPEC_NEXT_FRAME_27: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
@@ -1105,7 +1064,7 @@ const SPEC_NEXT_FRAME_28: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(S
     "frame-initial-p",
     |ctx, fixed_arg_0| crate::emacs_core::terminal::pure::builtin_frame_initial_p(
         ctx,
-        ::std::vec![fixed_arg_0]
+        &[fixed_arg_0]
     ),
     FixedMin1::Zero,
 ));
@@ -1113,7 +1072,7 @@ const SPEC_NEXT_FRAME_29: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(S
     "frame-first-window",
     |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_frame_first_window(
         ctx,
-        ::std::vec![fixed_arg_0]
+        &[fixed_arg_0]
     ),
     FixedMin1::Zero,
 ));
@@ -1127,10 +1086,7 @@ const SPEC_NEXT_FRAME_30: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(S
 ));
 const SPEC_NEXT_FRAME_31: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "windowp",
-    |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_windowp(
-        ctx,
-        ::std::vec![fixed_arg_0]
-    ),
+    |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_windowp(ctx, &[fixed_arg_0]),
     FixedMin1::One,
 ));
 const SPEC_NEXT_FRAME_32: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
@@ -1140,7 +1096,7 @@ const SPEC_NEXT_FRAME_32: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(S
 ));
 const SPEC_NEXT_FRAME_33: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "framep",
-    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_framep(ctx, ::std::vec![fixed_arg_0]),
+    |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_framep(ctx, &[fixed_arg_0]),
     FixedMin1::One,
 ));
 const SPEC_NEXT_FRAME_34: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
@@ -1194,7 +1150,7 @@ const SPEC_X_OPEN_CONNECTION_00: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::display::builtin_x_open_connection(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::One,
@@ -1205,7 +1161,7 @@ const SPEC_X_OPEN_CONNECTION_01: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
             crate::emacs_core::display::builtin_x_get_resource(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
         },
         FixedMin4::Two,
@@ -1216,7 +1172,7 @@ const SPEC_X_OPEN_CONNECTION_02: SubrSpec =
         "ns-get-resource",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::display::builtin_ns_get_resource(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::Two,
     ));
@@ -1227,7 +1183,7 @@ const SPEC_X_OPEN_CONNECTION_03: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::display::builtin_ns_set_resource(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Three,
@@ -1235,16 +1191,13 @@ const SPEC_X_OPEN_CONNECTION_03: SubrSpec =
 #[cfg(target_os = "macos")]
 const SPEC_X_OPEN_CONNECTION_NS_HIDE_OTHERS: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0("ns-hide-others", |ctx| {
-        crate::emacs_core::display::builtin_ns_hide_others(ctx, ::std::vec![])
+        crate::emacs_core::display::builtin_ns_hide_others(ctx, &[])
     },));
 #[cfg(target_os = "macos")]
 const SPEC_X_OPEN_CONNECTION_NS_HIDE_EMACS: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "ns-hide-emacs",
-        |ctx, fixed_arg_0| crate::emacs_core::display::builtin_ns_hide_emacs(
-            ctx,
-            ::std::vec![fixed_arg_0]
-        ),
+        |ctx, fixed_arg_0| crate::emacs_core::display::builtin_ns_hide_emacs(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     ));
 #[cfg(target_os = "macos")]
@@ -1254,12 +1207,12 @@ const SPEC_X_OPEN_CONNECTION_NS_READ_FILE_NAME: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
             crate::emacs_core::display::builtin_ns_read_file_name(
                 ctx,
-                ::std::vec![
+                &[
                     fixed_arg_0,
                     fixed_arg_1,
                     fixed_arg_2,
                     fixed_arg_3,
-                    fixed_arg_4
+                    fixed_arg_4,
                 ],
             )
         },
@@ -1271,7 +1224,7 @@ const SPEC_X_OPEN_CONNECTION_NS_POPUP_COLOR_PANEL: SubrSpec =
         "ns-popup-color-panel",
         |ctx, fixed_arg_0| crate::emacs_core::display::builtin_ns_popup_color_panel(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ))
@@ -1281,7 +1234,7 @@ const SPEC_X_OPEN_CONNECTION_NS_POPUP_COLOR_PANEL: SubrSpec =
 #[cfg(target_os = "macos")]
 const SPEC_X_OPEN_CONNECTION_NS_SHOW_CHARACTER_PALETTE: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(
     SubrSpec::fixed0("ns-show-character-palette", |ctx| {
-        crate::emacs_core::display::builtin_ns_show_character_palette(ctx, ::std::vec![])
+        crate::emacs_core::display::builtin_ns_show_character_palette(ctx, &[])
     },)
 );
 const SPEC_X_OPEN_CONNECTION_04: SubrSpec =
@@ -1290,12 +1243,12 @@ const SPEC_X_OPEN_CONNECTION_04: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
             crate::emacs_core::display::builtin_x_list_fonts(
                 ctx,
-                ::std::vec![
+                &[
                     fixed_arg_0,
                     fixed_arg_1,
                     fixed_arg_2,
                     fixed_arg_3,
-                    fixed_arg_4
+                    fixed_arg_4,
                 ],
             )
         },
@@ -1304,10 +1257,7 @@ const SPEC_X_OPEN_CONNECTION_04: SubrSpec =
 const SPEC_X_OPEN_CONNECTION_05: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "window-system",
-        |ctx, fixed_arg_0| crate::emacs_core::display::builtin_window_system(
-            ctx,
-            ::std::vec![fixed_arg_0]
-        ),
+        |ctx, fixed_arg_0| crate::emacs_core::display::builtin_window_system(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     ))
     .requires_eval_state();
@@ -1316,7 +1266,7 @@ const SPEC_X_OPEN_CONNECTION_06: SubrSpec =
         "x-server-version",
         |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_server_version(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1324,19 +1274,18 @@ const SPEC_X_OPEN_CONNECTION_06: SubrSpec =
 const SPEC_X_OPEN_CONNECTION_07: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "x-server-input-extension-version",
-        |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_server_input_extension_version(
-            ctx,
-            ::std::vec![fixed_arg_0]
-        ),
+        |ctx, fixed_arg_0| {
+            crate::emacs_core::display::builtin_x_server_input_extension_version(
+                ctx,
+                &[fixed_arg_0],
+            )
+        },
         FixedMin1::Zero,
     ));
 const SPEC_X_OPEN_CONNECTION_08: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "x-server-vendor",
-        |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_server_vendor(
-            ctx,
-            ::std::vec![fixed_arg_0]
-        ),
+        |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_server_vendor(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     ));
 const SPEC_X_OPEN_CONNECTION_09: SubrSpec =
@@ -1344,7 +1293,7 @@ const SPEC_X_OPEN_CONNECTION_09: SubrSpec =
         "x-display-mm-height",
         |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_display_mm_height(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1353,7 +1302,7 @@ const SPEC_X_OPEN_CONNECTION_10: SubrSpec =
         "x-display-mm-width",
         |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_display_mm_width(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1362,7 +1311,7 @@ const SPEC_X_OPEN_CONNECTION_11: SubrSpec =
         "x-display-planes",
         |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_display_planes(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1371,7 +1320,7 @@ const SPEC_X_OPEN_CONNECTION_12: SubrSpec =
         "x-display-screens",
         |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_display_screens(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1380,7 +1329,7 @@ const SPEC_X_OPEN_CONNECTION_13: SubrSpec =
         "x-close-connection",
         |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_close_connection(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::One,
     ));
@@ -1445,7 +1394,7 @@ const SPEC_FRAME_PARAMETER_01: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::dispnew::pure::builtin_send_string_to_terminal(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::One,
@@ -1456,7 +1405,7 @@ const SPEC_FRAME_PARAMETER_02: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::dispnew::pure::builtin_internal_show_cursor(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::Two,
@@ -1466,7 +1415,7 @@ const SPEC_FRAME_PARAMETER_03: SubrSpec =
         "internal-show-cursor-p",
         |ctx, fixed_arg_0| crate::emacs_core::dispnew::pure::builtin_internal_show_cursor_p(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1475,7 +1424,7 @@ const SPEC_FRAME_PARAMETER_04: SubrSpec =
         "redraw-frame",
         |ctx, fixed_arg_0| crate::emacs_core::dispnew::pure::builtin_redraw_frame(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1485,7 +1434,7 @@ const SPEC_FRAME_PARAMETER_05: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::display::builtin_display_supports_face_attributes_p(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::One,
@@ -1495,7 +1444,7 @@ const SPEC_FRAME_PARAMETER_06: SubrSpec =
         "terminal-name",
         |ctx, fixed_arg_0| crate::emacs_core::terminal::pure::builtin_terminal_name(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ))
@@ -1516,7 +1465,7 @@ const SPEC_FRAME_PARAMETER_08: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::terminal::pure::builtin_terminal_parameter(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::Two,
@@ -1526,7 +1475,7 @@ const SPEC_FRAME_PARAMETER_09: SubrSpec =
         "terminal-parameters",
         |ctx, fixed_arg_0| crate::emacs_core::terminal::pure::builtin_terminal_parameters(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1536,7 +1485,7 @@ const SPEC_FRAME_PARAMETER_10: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::terminal::pure::builtin_set_terminal_parameter(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Three,
@@ -1544,10 +1493,7 @@ const SPEC_FRAME_PARAMETER_10: SubrSpec =
 const SPEC_FRAME_PARAMETER_11: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "tty-type",
-        |ctx, fixed_arg_0| crate::emacs_core::terminal::pure::builtin_tty_type(
-            ctx,
-            ::std::vec![fixed_arg_0]
-        ),
+        |ctx, fixed_arg_0| crate::emacs_core::terminal::pure::builtin_tty_type(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     ));
 const SPEC_FRAME_PARAMETER_12: SubrSpec =
@@ -1555,7 +1501,7 @@ const SPEC_FRAME_PARAMETER_12: SubrSpec =
         "tty-top-frame",
         |ctx, fixed_arg_0| crate::emacs_core::terminal::pure::builtin_tty_top_frame(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1564,7 +1510,7 @@ const SPEC_FRAME_PARAMETER_13: SubrSpec =
         "tty-display-color-p",
         |ctx, fixed_arg_0| crate::emacs_core::terminal::pure::builtin_tty_display_color_p(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1573,21 +1519,25 @@ const SPEC_FRAME_PARAMETER_14: SubrSpec =
         "tty-display-color-cells",
         |ctx, fixed_arg_0| crate::emacs_core::terminal::pure::builtin_tty_display_color_cells(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
-const SPEC_FRAME_PARAMETER_15: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-    "tty-no-underline",
-    NativeFn::ContextVec(crate::emacs_core::terminal::pure::builtin_tty_no_underline),
-    SubrArity::new(0, Some(1)),
-));
+const SPEC_FRAME_PARAMETER_15: SubrSpec =
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "tty-no-underline",
+        |ctx, fixed_arg_0| crate::emacs_core::terminal::pure::builtin_tty_no_underline(
+            ctx,
+            &[fixed_arg_0]
+        ),
+        FixedMin1::Zero,
+    ));
 const SPEC_FRAME_PARAMETER_16: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "controlling-tty-p",
         |ctx, fixed_arg_0| crate::emacs_core::terminal::pure::builtin_controlling_tty_p(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1596,7 +1546,7 @@ const SPEC_FRAME_PARAMETER_17: SubrSpec =
         "suspend-tty",
         |ctx, fixed_arg_0| crate::emacs_core::terminal::pure::builtin_suspend_tty(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1605,7 +1555,7 @@ const SPEC_FRAME_PARAMETER_18: SubrSpec =
         "resume-tty",
         |ctx, fixed_arg_0| crate::emacs_core::terminal::pure::builtin_resume_tty(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1614,7 +1564,7 @@ const SPEC_FRAME_PARAMETER_19: SubrSpec =
         "frame-terminal",
         |ctx, fixed_arg_0| crate::emacs_core::terminal::pure::builtin_frame_terminal(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1622,19 +1572,18 @@ const SPEC_FRAME_PARAMETER_19: SubrSpec =
 const SPEC_FRAME_PARAMETER_20: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "x-display-monitor-attributes-list",
-        |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_display_monitor_attributes_list(
-            ctx,
-            ::std::vec![fixed_arg_0]
-        ),
+        |ctx, fixed_arg_0| {
+            crate::emacs_core::display::builtin_x_display_monitor_attributes_list(
+                ctx,
+                std::slice::from_ref(&fixed_arg_0),
+            )
+        },
         FixedMin1::Zero,
     ));
 #[cfg(windows)]
 const SPEC_FRAME_PARAMETER_W32_USE_VIRTUAL_TERMINAL_P: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(
     SubrSpec::fixed0("w32-use-virtual-terminal-p", |ctx| {
-        crate::emacs_core::terminal::w32console::builtin_w32_use_virtual_terminal_p(
-            ctx,
-            ::std::vec![],
-        )
+        crate::emacs_core::terminal::w32console::builtin_w32_use_virtual_terminal_p(ctx, &[])
     },)
 );
 #[cfg(windows)]
@@ -1643,7 +1592,7 @@ const SPEC_FRAME_PARAMETER_GET_SCREEN_COLOR: SubrSpec =
         "get-screen-color",
         |ctx, fixed_arg_0| crate::emacs_core::terminal::w32console::builtin_get_screen_color(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1654,7 +1603,7 @@ const SPEC_FRAME_PARAMETER_SET_SCREEN_COLOR: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::terminal::w32console::builtin_set_screen_color(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Two,
@@ -1695,19 +1644,23 @@ pub fn register_frame_parameter(ctx: &mut Context) {
 const SPEC_INTERNAL_LISP_FACE_P_00: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "internal-lisp-face-p",
-        |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::xfaces::builtin_internal_lisp_face_p(
-            ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
-        ),
+        |ctx, fixed_arg_0, fixed_arg_1| {
+            crate::emacs_core::xfaces::builtin_internal_lisp_face_p(
+                ctx,
+                &[fixed_arg_0, fixed_arg_1],
+            )
+        },
         FixedMin2::One,
     ));
 const SPEC_INTERNAL_LISP_FACE_P_01: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "internal-make-lisp-face",
-        |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::xfaces::builtin_internal_make_lisp_face(
-            ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
-        ),
+        |ctx, fixed_arg_0, fixed_arg_1| {
+            crate::emacs_core::xfaces::builtin_internal_make_lisp_face(
+                ctx,
+                &[fixed_arg_0, fixed_arg_1],
+            )
+        },
         FixedMin2::One,
     ));
 const SPEC_INTERNAL_LISP_FACE_P_02: SubrSpec =
@@ -1716,7 +1669,7 @@ const SPEC_INTERNAL_LISP_FACE_P_02: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
             crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
         },
         FixedMin4::Three,
@@ -1735,13 +1688,13 @@ const SPEC_SET_FRAME_SIZE_AND_POSITION_PIXELWISE_00: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4, fixed_arg_5| {
             crate::emacs_core::frame::builtin_set_frame_size_and_position_pixelwise(
                 ctx,
-                ::std::vec![
+                &[
                     fixed_arg_0,
                     fixed_arg_1,
                     fixed_arg_2,
                     fixed_arg_3,
                     fixed_arg_4,
-                    fixed_arg_5
+                    fixed_arg_5,
                 ],
             )
         },
@@ -1756,12 +1709,12 @@ pub fn register_set_frame_size_and_position_pixelwise(ctx: &mut Context) {
 #[cfg(not(any(windows, target_os = "macos")))]
 const SPEC_FONT_GET_SYSTEM_FONT_00: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0("font-get-system-font", |ctx| {
-        crate::emacs_core::font::builtin_font_get_system_font(ctx, ::std::vec![])
+        crate::emacs_core::font::builtin_font_get_system_font(ctx, &[])
     },));
 #[cfg(not(any(windows, target_os = "macos")))]
 const SPEC_FONT_GET_SYSTEM_FONT_01: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(
     SubrSpec::fixed0("font-get-system-normal-font", |ctx| {
-        crate::emacs_core::font::builtin_font_get_system_normal_font(ctx, ::std::vec![])
+        crate::emacs_core::font::builtin_font_get_system_normal_font(ctx, &[])
     },)
 );
 #[doc(hidden)]
@@ -1781,7 +1734,7 @@ const SPEC_FRAME_ANCESTOR_P_00: SubrSpec =
         "frame-ancestor-p",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::frame::builtin_frame_ancestor_p(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::Two,
     ));
@@ -1790,7 +1743,7 @@ const SPEC_FRAME_ANCESTOR_P_01: SubrSpec =
         "frame-bottom-divider-width",
         |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_bottom_divider_width(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1799,17 +1752,14 @@ const SPEC_FRAME_ANCESTOR_P_02: SubrSpec =
         "frame-child-frame-border-width",
         |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_child_frame_border_width(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
 const SPEC_FRAME_ANCESTOR_P_03: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "frame-focus",
-        |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_focus(
-            ctx,
-            ::std::vec![fixed_arg_0]
-        ),
+        |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_focus(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     ));
 #[doc(hidden)]
@@ -1835,17 +1785,14 @@ const SPEC_FRAME_INTERNAL_BORDER_WIDTH_01: SubrSpec =
         "frame-or-buffer-changed-p",
         |ctx, fixed_arg_0| crate::emacs_core::dispnew::builtin_frame_or_buffer_changed_p(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
 const SPEC_FRAME_INTERNAL_BORDER_WIDTH_02: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "frame-parent",
-        |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_parent(
-            ctx,
-            ::std::vec![fixed_arg_0]
-        ),
+        |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_parent(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     ));
 #[doc(hidden)]
@@ -1861,7 +1808,7 @@ const SPEC_FRAME_RIGHT_DIVIDER_WIDTH_00: SubrSpec =
         "frame-right-divider-width",
         |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_right_divider_width(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1870,7 +1817,7 @@ const SPEC_FRAME_RIGHT_DIVIDER_WIDTH_01: SubrSpec =
         "frame-scale-factor",
         |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_scale_factor(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -1886,17 +1833,19 @@ const SPEC_FRAME_WINDOW_STATE_CHANGE_00: SubrSpec =
         "frame-window-state-change",
         |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_frame_window_state_change(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
 const SPEC_FRAME_WINDOW_STATE_CHANGE_01: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "fringe-bitmaps-at-pos",
-        |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::xdisp::builtin_fringe_bitmaps_at_pos(
-            ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
-        ),
+        |ctx, fixed_arg_0, fixed_arg_1| {
+            crate::emacs_core::xdisp::builtin_fringe_bitmaps_at_pos(
+                ctx,
+                &[fixed_arg_0, fixed_arg_1],
+            )
+        },
         FixedMin2::Zero,
     ))
     .requires_eval_state();
@@ -1926,10 +1875,9 @@ pub fn register_handle_switch_frame(ctx: &mut Context) {
 const SPEC_MAKE_FRAME_INVISIBLE_00: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "make-frame-invisible",
-        |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::frame::builtin_make_frame_invisible(
-            ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
-        ),
+        |ctx, fixed_arg_0, fixed_arg_1| {
+            crate::emacs_core::frame::builtin_make_frame_invisible(ctx, &[fixed_arg_0, fixed_arg_1])
+        },
         FixedMin2::Zero,
     ))
     .requires_eval_state()
@@ -1945,10 +1893,12 @@ pub fn register_make_frame_invisible(ctx: &mut Context) {
 const SPEC_NEOMACS_FRAME_SNAPSHOT_00: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "neomacs--frame-snapshot",
-        |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::xdisp::builtin_neomacs_frame_snapshot(
-            ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
-        ),
+        |ctx, fixed_arg_0, fixed_arg_1| {
+            crate::emacs_core::xdisp::builtin_neomacs_frame_snapshot(
+                ctx,
+                &[fixed_arg_0, fixed_arg_1],
+            )
+        },
         FixedMin2::Zero,
     ));
 const SPEC_NEOMACS_FRAME_SNAPSHOT_01: SubrSpec =
@@ -1957,14 +1907,14 @@ const SPEC_NEOMACS_FRAME_SNAPSHOT_01: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::xdisp::builtin_neomacs_write_frame_snapshot(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::One,
     ));
 const SPEC_NEOMACS_FRAME_SNAPSHOT_02: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(
     SubrSpec::fixed0("neomacs--debug-lose-device", |ctx| {
-        crate::emacs_core::xdisp::builtin_neomacs_debug_lose_device(ctx, ::std::vec![])
+        crate::emacs_core::xdisp::builtin_neomacs_debug_lose_device(ctx, &[])
     },)
 );
 #[doc(hidden)]
@@ -1978,10 +1928,9 @@ pub fn register_neomacs_frame_snapshot(ctx: &mut Context) {
 const SPEC_REDIRECT_FRAME_FOCUS_00: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "redirect-frame-focus",
-        |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::frame::builtin_redirect_frame_focus(
-            ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
-        ),
+        |ctx, fixed_arg_0, fixed_arg_1| {
+            crate::emacs_core::frame::builtin_redirect_frame_focus(ctx, &[fixed_arg_0, fixed_arg_1])
+        },
         FixedMin2::One,
     ));
 #[doc(hidden)]
@@ -1993,10 +1942,9 @@ pub fn register_redirect_frame_focus(ctx: &mut Context) {
 const SPEC_RESIZE_MINI_WINDOW_INTERNAL_00: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "resize-mini-window-internal",
-        |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_resize_mini_window_internal(
-            ctx,
-            ::std::vec![fixed_arg_0]
-        ),
+        |ctx, fixed_arg_0| {
+            crate::emacs_core::window_cmds::builtin_resize_mini_window_internal(ctx, &[fixed_arg_0])
+        },
         FixedMin1::One,
     ));
 #[doc(hidden)]
@@ -2011,7 +1959,7 @@ const SPEC_SET_FRAME_WINDOW_STATE_CHANGE_00: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::frame::builtin_set_frame_window_state_change(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::Zero,
@@ -2028,7 +1976,7 @@ const SPEC_SET_WINDOW_NEW_NORMAL_00: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::window_cmds::builtin_set_window_new_normal(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::One,
@@ -2039,7 +1987,7 @@ const SPEC_SET_WINDOW_NEW_NORMAL_01: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::window_cmds::builtin_set_window_new_pixel(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Two,
@@ -2050,7 +1998,7 @@ const SPEC_SET_WINDOW_NEW_NORMAL_02: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::window_cmds::builtin_set_window_new_total(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Two,
@@ -2067,7 +2015,7 @@ const SPEC_TTY_FRAME_AT_00: SubrSpec = neovm_eval::emacs_core::subr::world_subr!
     "tty-frame-at",
     |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_tty_frame_at(
         ctx,
-        ::std::vec![fixed_arg_0, fixed_arg_1]
+        &[fixed_arg_0, fixed_arg_1]
     ),
     FixedMin2::Two,
 ));
@@ -2075,7 +2023,7 @@ const SPEC_TTY_FRAME_AT_01: SubrSpec = neovm_eval::emacs_core::subr::world_subr!
     "tty-frame-edges",
     |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_tty_frame_edges(
         ctx,
-        ::std::vec![fixed_arg_0, fixed_arg_1]
+        &[fixed_arg_0, fixed_arg_1]
     ),
     FixedMin2::Zero,
 ));
@@ -2083,7 +2031,7 @@ const SPEC_TTY_FRAME_AT_02: SubrSpec = neovm_eval::emacs_core::subr::world_subr!
     "tty-frame-geometry",
     |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_tty_frame_geometry(
         ctx,
-        ::std::vec![fixed_arg_0]
+        &[fixed_arg_0]
     ),
     FixedMin1::Zero,
 ));
@@ -2091,7 +2039,7 @@ const SPEC_TTY_FRAME_AT_03: SubrSpec = neovm_eval::emacs_core::subr::world_subr!
     "tty-frame-list-z-order",
     |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_tty_frame_list_z_order(
         ctx,
-        ::std::vec![fixed_arg_0]
+        &[fixed_arg_0]
     ),
     FixedMin1::Zero,
 ));
@@ -2107,10 +2055,9 @@ pub fn register_tty_frame_at(ctx: &mut Context) {
 const SPEC_WINDOW_BOTTOM_DIVIDER_WIDTH_00: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "window-bottom-divider-width",
-        |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_bottom_divider_width(
-            ctx,
-            ::std::vec![fixed_arg_0]
-        ),
+        |ctx, fixed_arg_0| {
+            crate::emacs_core::window_cmds::builtin_window_bottom_divider_width(ctx, &[fixed_arg_0])
+        },
         FixedMin1::Zero,
     ));
 const SPEC_WINDOW_BOTTOM_DIVIDER_WIDTH_01: SubrSpec =
@@ -2119,13 +2066,13 @@ const SPEC_WINDOW_BOTTOM_DIVIDER_WIDTH_01: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4, fixed_arg_5| {
             crate::emacs_core::window_cmds::builtin_window_lines_pixel_dimensions(
                 ctx,
-                ::std::vec![
+                &[
                     fixed_arg_0,
                     fixed_arg_1,
                     fixed_arg_2,
                     fixed_arg_3,
                     fixed_arg_4,
-                    fixed_arg_5
+                    fixed_arg_5,
                 ],
             )
         },
@@ -2136,7 +2083,7 @@ const SPEC_WINDOW_BOTTOM_DIVIDER_WIDTH_02: SubrSpec =
         "window-new-normal",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_new_normal(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2145,7 +2092,7 @@ const SPEC_WINDOW_BOTTOM_DIVIDER_WIDTH_03: SubrSpec =
         "window-new-pixel",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_new_pixel(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2154,7 +2101,7 @@ const SPEC_WINDOW_BOTTOM_DIVIDER_WIDTH_04: SubrSpec =
         "window-new-total",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_new_total(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2163,7 +2110,7 @@ const SPEC_WINDOW_BOTTOM_DIVIDER_WIDTH_05: SubrSpec =
         "window-old-body-pixel-height",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_old_body_pixel_height(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ))
@@ -2173,7 +2120,7 @@ const SPEC_WINDOW_BOTTOM_DIVIDER_WIDTH_06: SubrSpec =
         "window-old-body-pixel-width",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_old_body_pixel_width(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2182,7 +2129,7 @@ const SPEC_WINDOW_BOTTOM_DIVIDER_WIDTH_07: SubrSpec =
         "window-old-pixel-height",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_old_pixel_height(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2191,7 +2138,7 @@ const SPEC_WINDOW_BOTTOM_DIVIDER_WIDTH_08: SubrSpec =
         "window-old-pixel-width",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_old_pixel_width(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2200,7 +2147,7 @@ const SPEC_WINDOW_BOTTOM_DIVIDER_WIDTH_09: SubrSpec =
         "window-right-divider-width",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_right_divider_width(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2209,7 +2156,7 @@ const SPEC_WINDOW_BOTTOM_DIVIDER_WIDTH_10: SubrSpec =
         "window-scroll-bar-height",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_scroll_bar_height(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2218,7 +2165,7 @@ const SPEC_WINDOW_BOTTOM_DIVIDER_WIDTH_11: SubrSpec =
         "window-scroll-bar-width",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_scroll_bar_width(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2250,7 +2197,7 @@ const SPEC_NEOMACS_FRAME_EDGES_00: SubrSpec =
         "neomacs-frame-edges",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_neomacs_frame_edges(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::Zero,
     ));
@@ -2261,6 +2208,7 @@ pub fn register_neomacs_frame_edges(ctx: &mut Context) {
     // names stay in the eval table, so this call only publishes the
     // function pointers.
     crate::emacs_core::window_cmds::install_neomacs_mouse_absolute_pixel_position();
+    crate::emacs_core::window_cmds::install_neomacs_frame_geometry_origin();
 }
 
 /// Canonical display step `effects_modifiers_chrome` (8 registrations).
@@ -2278,7 +2226,7 @@ const SPEC_WINDOW_DISCARD_BUFFER_FROM_WINDOW_00: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::window_cmds::builtin_window_discard_buffer_from_window(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Two,
@@ -2288,7 +2236,7 @@ const SPEC_WINDOW_DISCARD_BUFFER_FROM_WINDOW_01: SubrSpec =
         "window-cursor-info",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_cursor_info(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2297,7 +2245,7 @@ const SPEC_WINDOW_DISCARD_BUFFER_FROM_WINDOW_02: SubrSpec =
         "combine-windows",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::window_cmds::builtin_combine_windows(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::Two,
     ));
@@ -2306,7 +2254,7 @@ const SPEC_WINDOW_DISCARD_BUFFER_FROM_WINDOW_03: SubrSpec =
         "uncombine-window",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_uncombine_window(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::One,
     ));
@@ -2331,7 +2279,7 @@ const SPEC_WINDOW_TEXT_PIXEL_SIZE_00: SubrSpec =
          fixed_arg_5,
          fixed_arg_6| crate::emacs_core::xdisp::builtin_window_text_pixel_size_ctx(
             ctx,
-            ::std::vec![
+            &[
                 fixed_arg_0,
                 fixed_arg_1,
                 fixed_arg_2,
@@ -2349,7 +2297,7 @@ const SPEC_WINDOW_TEXT_PIXEL_SIZE_01: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::xdisp::builtin_pos_visible_in_window_p_ctx(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Zero,
@@ -2359,7 +2307,7 @@ const SPEC_WINDOW_TEXT_PIXEL_SIZE_02: SubrSpec =
         "frame--face-hash-table",
         |ctx, fixed_arg_0| crate::emacs_core::xfaces::builtin_frame_face_hash_table(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2373,12 +2321,12 @@ pub fn register_window_text_pixel_size(ctx: &mut Context) {
 /// Canonical display step `active_minibuffer_window` (30 registrations).
 const SPEC_ACTIVE_MINIBUFFER_WINDOW_00: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(
     SubrSpec::fixed0("active-minibuffer-window", |ctx| {
-        crate::emacs_core::window_cmds::builtin_active_minibuffer_window(ctx, ::std::vec![])
+        crate::emacs_core::window_cmds::builtin_active_minibuffer_window(ctx, &[])
     },)
 );
 const SPEC_ACTIVE_MINIBUFFER_WINDOW_01: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(
     SubrSpec::fixed0("minibuffer-selected-window", |ctx| {
-        crate::emacs_core::window_cmds::builtin_minibuffer_selected_window(ctx, ::std::vec![])
+        crate::emacs_core::window_cmds::builtin_minibuffer_selected_window(ctx, &[])
     },)
 );
 const SPEC_ACTIVE_MINIBUFFER_WINDOW_02: SubrSpec =
@@ -2386,7 +2334,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_02: SubrSpec =
         "window-mode-line-height",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_mode_line_height(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2415,7 +2363,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_05: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::window_cmds::builtin_set_window_display_table(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::Two,
@@ -2426,7 +2374,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_06: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::window_cmds::builtin_set_window_cursor_type(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::Two,
@@ -2437,13 +2385,13 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_07: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4, fixed_arg_5| {
             crate::emacs_core::window_cmds::builtin_set_window_scroll_bars(
                 ctx,
-                ::std::vec![
+                &[
                     fixed_arg_0,
                     fixed_arg_1,
                     fixed_arg_2,
                     fixed_arg_3,
                     fixed_arg_4,
-                    fixed_arg_5
+                    fixed_arg_5,
                 ],
             )
         },
@@ -2455,7 +2403,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_08: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::window_cmds::builtin_set_window_next_buffers(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::Two,
@@ -2466,7 +2414,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_09: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::window_cmds::builtin_set_window_prev_buffers(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::Two,
@@ -2477,7 +2425,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_10: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::window_cmds::builtin_set_window_dedicated_p(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::Two,
@@ -2487,7 +2435,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_11: SubrSpec =
         "delete-window-internal",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_delete_window_internal(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::One,
     ));
@@ -2497,7 +2445,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_12: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::window_cmds::builtin_delete_other_windows_internal(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::Zero,
@@ -2510,7 +2458,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_13: SubrSpec =
         "window-combination-limit",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_window_combination_limit(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::One,
     ));
@@ -2520,7 +2468,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_14: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::window_cmds::builtin_set_window_combination_limit(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::Two,
@@ -2531,23 +2479,25 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_15: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::window_cmds::builtin_window_resize_apply_total(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::Zero,
     ));
 const SPEC_ACTIVE_MINIBUFFER_WINDOW_16: SubrSpec = neovm_eval::emacs_core::subr::world_subr!(
     SubrSpec::fixed0("other-window-for-scrolling", |ctx| {
-        crate::emacs_core::window_cmds::builtin_other_window_for_scrolling(ctx, ::std::vec![])
+        crate::emacs_core::window_cmds::builtin_other_window_for_scrolling(ctx, &[])
     },)
 );
 const SPEC_ACTIVE_MINIBUFFER_WINDOW_17: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "modify-frame-parameters",
-        |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::frame::builtin_modify_frame_parameters(
-            ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
-        ),
+        |ctx, fixed_arg_0, fixed_arg_1| {
+            crate::emacs_core::frame::builtin_modify_frame_parameters(
+                ctx,
+                &[fixed_arg_0, fixed_arg_1],
+            )
+        },
         FixedMin2::Two,
     ));
 const SPEC_ACTIVE_MINIBUFFER_WINDOW_18: SubrSpec =
@@ -2555,7 +2505,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_18: SubrSpec =
         "frame-selected-window",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_frame_selected_window(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2564,7 +2514,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_19: SubrSpec =
         "frame-old-selected-window",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_frame_old_selected_window(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ))
@@ -2575,7 +2525,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_20: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::window_cmds::builtin_set_frame_selected_window(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Two,
@@ -2586,7 +2536,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_21: SubrSpec =
         "x-display-pixel-width",
         |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_display_pixel_width(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2595,7 +2545,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_22: SubrSpec =
         "x-display-pixel-height",
         |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_display_pixel_height(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2604,7 +2554,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_23: SubrSpec =
         "x-server-max-request-size",
         |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_server_max_request_size(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2613,7 +2563,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_24: SubrSpec =
         "x-display-grayscale-p",
         |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_display_grayscale_p(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2622,7 +2572,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_25: SubrSpec =
         "x-display-backing-store",
         |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_display_backing_store(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2631,7 +2581,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_26: SubrSpec =
         "x-display-color-cells",
         |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_display_color_cells(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2640,7 +2590,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_27: SubrSpec =
         "x-display-save-under",
         |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_display_save_under(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2651,7 +2601,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_28: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::display::builtin_x_display_set_last_user_time(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::One,
@@ -2661,7 +2611,7 @@ const SPEC_ACTIVE_MINIBUFFER_WINDOW_29: SubrSpec =
         "x-display-visual-class",
         |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_display_visual_class(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2707,7 +2657,7 @@ const SPEC_INTERNAL_LISP_FACE_EQUAL_P_00: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::xfaces::builtin_internal_lisp_face_equal_p(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Two,
@@ -2718,7 +2668,7 @@ const SPEC_INTERNAL_LISP_FACE_EQUAL_P_01: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::xfaces::builtin_internal_lisp_face_empty_p(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::One,
@@ -2733,11 +2683,13 @@ pub fn register_internal_lisp_face_equal_p(ctx: &mut Context) {
 const SPEC_MERGE_FACE_ATTRIBUTE_00: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "merge-face-attribute",
-        |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::xfaces::builtin_merge_face_attribute_with_eval(
-                ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
-            )
+        |ctx, attribute, value1, value2| {
+            Ok(crate::emacs_core::xfaces::merge_face_attribute(
+                Some(ctx),
+                attribute,
+                value1,
+                value2,
+            ))
         },
         FixedMin3::Three,
     ));
@@ -2746,7 +2698,7 @@ const SPEC_MERGE_FACE_ATTRIBUTE_01: SubrSpec =
         "color-gray-p",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::xfaces::builtin_color_gray_p(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::One,
     ));
@@ -2763,7 +2715,7 @@ const SPEC_COLOR_DISTANCE_00: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
             crate::emacs_core::xfaces::builtin_color_distance(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
         },
         FixedMin4::Two,
@@ -2780,7 +2732,7 @@ const SPEC_INTERNAL_COPY_LISP_FACE_00: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
             crate::emacs_core::xfaces::builtin_internal_copy_lisp_face(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
         },
         FixedMin4::Four,
@@ -2791,7 +2743,7 @@ const SPEC_INTERNAL_COPY_LISP_FACE_01: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::xfaces::builtin_internal_get_lisp_face_attribute(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Two,
@@ -2802,7 +2754,7 @@ const SPEC_INTERNAL_COPY_LISP_FACE_02: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::xfaces::builtin_internal_merge_in_global_face(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::Two,
@@ -2817,7 +2769,7 @@ pub fn register_internal_copy_lisp_face(ctx: &mut Context) {
 /// Canonical display step `redraw_display` (1 registrations).
 const SPEC_REDRAW_DISPLAY_00: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0("redraw-display", |ctx| {
-        crate::emacs_core::dispnew::pure::builtin_redraw_display_in_context(ctx, ::std::vec![])
+        crate::emacs_core::dispnew::pure::builtin_redraw_display_in_context(ctx, &[])
     },))
     .interactive(
         neovm_eval::emacs_core::eval::interactive_registry::BuiltinInteractiveSpec::String(""),
@@ -2833,7 +2785,7 @@ const SPEC_FORCE_WINDOW_UPDATE_00: SubrSpec =
         "force-window-update",
         |ctx, fixed_arg_0| crate::emacs_core::window_cmds::builtin_force_window_update(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -2848,7 +2800,7 @@ const SPEC_X_FOCUS_FRAME_00: SubrSpec =
         "x-focus-frame",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::display::builtin_x_focus_frame(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::One,
     ));
@@ -2864,7 +2816,7 @@ const SPEC_X_POPUP_DIALOG_00: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::display::builtin_x_popup_dialog(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Two,
@@ -2874,7 +2826,7 @@ const SPEC_X_POPUP_DIALOG_01: SubrSpec =
         "x-popup-menu",
         |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::display::builtin_x_popup_menu(
             ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
+            &[fixed_arg_0, fixed_arg_1]
         ),
         FixedMin2::Two,
     ));
@@ -2888,10 +2840,12 @@ pub fn register_x_popup_dialog(ctx: &mut Context) {
 const SPEC_DELETE_TERMINAL_00: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "delete-terminal",
-        |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::terminal::pure::builtin_delete_terminal(
-            ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
-        ),
+        |ctx, fixed_arg_0, fixed_arg_1| {
+            crate::emacs_core::terminal::pure::builtin_delete_terminal(
+                ctx,
+                &[fixed_arg_0, fixed_arg_1],
+            )
+        },
         FixedMin2::Zero,
     ));
 const SPEC_DELETE_TERMINAL_01: SubrSpec =
@@ -2899,7 +2853,7 @@ const SPEC_DELETE_TERMINAL_01: SubrSpec =
         "make-terminal-frame",
         |ctx, fixed_arg_0| crate::emacs_core::frame::builtin_make_terminal_frame(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::One,
     ))
@@ -2910,7 +2864,7 @@ const SPEC_DELETE_TERMINAL_02: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             crate::emacs_core::image::builtin_image_size_in_context(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::One,
@@ -2919,20 +2873,24 @@ const SPEC_DELETE_TERMINAL_02: SubrSpec =
 const SPEC_DELETE_TERMINAL_03: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "image-mask-p",
-        |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::image::builtin_image_mask_p_in_context(
-            ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
-        ),
+        |ctx, fixed_arg_0, fixed_arg_1| {
+            crate::emacs_core::image::builtin_image_mask_p_in_context(
+                ctx,
+                &[fixed_arg_0, fixed_arg_1],
+            )
+        },
         FixedMin2::One,
     ))
     .requires_eval_state();
 const SPEC_DELETE_TERMINAL_04: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "image-flush",
-        |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::image::builtin_image_flush_in_context(
-            ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
-        ),
+        |ctx, fixed_arg_0, fixed_arg_1| {
+            crate::emacs_core::image::builtin_image_flush_in_context(
+                ctx,
+                &[fixed_arg_0, fixed_arg_1],
+            )
+        },
         FixedMin2::One,
     ))
     .requires_eval_state();
@@ -2942,7 +2900,7 @@ const SPEC_DELETE_TERMINAL_05: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::image::builtin_clear_image_cache_in_context(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::Zero,
@@ -2950,16 +2908,18 @@ const SPEC_DELETE_TERMINAL_05: SubrSpec =
     .requires_eval_state();
 const SPEC_DELETE_TERMINAL_06: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0("image-cache-size", |ctx| {
-        crate::emacs_core::image::builtin_image_cache_size_in_context(ctx, ::std::vec![])
+        crate::emacs_core::image::builtin_image_cache_size_in_context(ctx, &[])
     },))
     .requires_eval_state();
 const SPEC_DELETE_TERMINAL_07: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "image-metadata",
-        |ctx, fixed_arg_0, fixed_arg_1| crate::emacs_core::image::builtin_image_metadata_in_context(
-            ctx,
-            ::std::vec![fixed_arg_0, fixed_arg_1]
-        ),
+        |ctx, fixed_arg_0, fixed_arg_1| {
+            crate::emacs_core::image::builtin_image_metadata_in_context(
+                ctx,
+                &[fixed_arg_0, fixed_arg_1],
+            )
+        },
         FixedMin2::One,
     ))
     .requires_eval_state();
@@ -2969,7 +2929,7 @@ const SPEC_DELETE_TERMINAL_08: SubrSpec =
         |ctx, fixed_arg_0, fixed_arg_1| {
             crate::emacs_core::image::builtin_neomacs_image_extent_in_context(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1],
+                &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::One,
@@ -2994,17 +2954,14 @@ const SPEC_IMAGE_TRANSFORMS_P_00: SubrSpec =
         "image-transforms-p",
         |ctx, fixed_arg_0| crate::emacs_core::image::builtin_image_transforms_p(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
 const SPEC_IMAGE_TRANSFORMS_P_01: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "invisible-p",
-        |ctx, fixed_arg_0| crate::emacs_core::xdisp::builtin_invisible_p(
-            ctx,
-            ::std::vec![fixed_arg_0]
-        ),
+        |ctx, fixed_arg_0| crate::emacs_core::xdisp::builtin_invisible_p(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     ));
 const SPEC_IMAGE_TRANSFORMS_P_02: SubrSpec =
@@ -3024,7 +2981,7 @@ const SPEC_CURRENT_BIDI_PARAGRAPH_DIRECTION_00: SubrSpec =
         "current-bidi-paragraph-direction",
         |ctx, fixed_arg_0| crate::emacs_core::xdisp::builtin_current_bidi_paragraph_direction(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::Zero,
     ));
@@ -3039,7 +2996,7 @@ const SPEC_MOVE_TO_WINDOW_LINE_00: SubrSpec =
         "move-to-window-line",
         |ctx, fixed_arg_0| crate::emacs_core::xdisp::builtin_move_to_window_line(
             ctx,
-            ::std::vec![fixed_arg_0]
+            &[fixed_arg_0]
         ),
         FixedMin1::One,
     ))

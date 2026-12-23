@@ -40,7 +40,7 @@ fn step_item(
         item(span, kind),
         start_charpos as usize,
         start_charpos,
-        source_char,
+        source_char.map(neovm_core::emacs_core::emacs_char::EmacsChar::from_char),
     );
     DisplaySourceStepItem::new(source_item, 0).expect("step item")
 }

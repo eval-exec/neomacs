@@ -158,19 +158,20 @@ fn e7p2_d1_command_loop_baseline_witness_refuses_absent_nested_and_minibuf() {
     ctx.command_loop_mut().recursive_depth = 1;
 
     // 3b. Active minibuffer (minibuffers().depth() == 1).
-    let buf_id = ctx
+    let minibuffer = ctx
         .edit
         .buffers
-        .current_buffer_id()
-        .expect("current buffer");
+        .acquire_minibuffer(neovm_edit::buffer::MinibufferDepth::new(1))
+        .minibuffer();
     let permit = ctx
         .minibuffers()
         .prepare_entry(RecursiveMinibufferPolicy::Allow)
         .expect("minibuffer entry permit");
     let prompt = neovm_value::heap_types::LispString::from_utf8("M-x ");
+    let level = ctx.command_loop_level();
     let _ = ctx
         .minibuffers_mut()
-        .enter_with_permit(permit, buf_id, &prompt, None, None);
+        .enter_with_permit(permit, minibuffer, level, &prompt, None, None);
     assert_eq!(ctx.minibuffers().depth(), 1);
     ctx.parallel_between_commands_boundary().unwrap();
     assert!(
@@ -1545,10 +1546,10 @@ fn e7p2_r2_transient_failures_retry_without_permanent_refusal_and_t2_teardown() 
 /// mutate Main's active fairness counters.
 #[test]
 fn e7p2_h3_non_main_baton_worker_cannot_activate_or_refuse_or_mutate_fairness() {
-    use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use crate::emacs_core::subr::SubrSpec;
     use neovm_value::error::EvalResult;
 
-    fn worker_boundary_probe(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn worker_boundary_probe(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         // Attempt to mint a baseline witness from a non-Main worker -> must be None.
         let outer = ctx.specpdl().len();
         let guard = ctx.enter_command_loop_baseline_scope(outer, true)?;
@@ -1564,11 +1565,9 @@ fn e7p2_h3_non_main_baton_worker_cannot_activate_or_refuse_or_mutate_fairness() 
         Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
     ctx.setup_thread_locals();
     // Register test subr BEFORE starting Green threads (hosted/Green startup order).
-    ctx.register_subr(SubrSpec::new(
-        "e7p2-worker-boundary-probe",
-        NativeFn::ContextVec(worker_boundary_probe),
-        SubrArity::new(0, Some(0)),
-    ));
+    ctx.register_subr(SubrSpec::fixed0("e7p2-worker-boundary-probe", |ctx| {
+        worker_boundary_probe(ctx, &[])
+    }));
     ctx.start_green_threads()
         .expect("start Green threads on Main");
     let (outer, guard) = enter_simulated_top_level_command_loop(&mut ctx);

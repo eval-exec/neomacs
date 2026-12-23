@@ -1,12 +1,9 @@
 //! Divergence tests: indent + fill + paragraph + page + line combo.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_indent_line_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"    line1\\n\tline2\\n    line3\\nline4\\nline5\" t t t t 1 0 t nil 4 t nil)""#
     ]];
@@ -42,8 +39,6 @@ fn divergence_indent_line_functions() {
 
 #[test]
 fn divergence_fill_region_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t t 20 t t \"This is a long line that should be filled at the fill-column boundary\\n when we call fill-paragraph.\")""#
     ]];
@@ -69,8 +64,6 @@ fn divergence_fill_region_basic() {
 
 #[test]
 fn divergence_paragraph_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil 69 0 0 t t 0 0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -96,8 +89,6 @@ fn divergence_paragraph_operations() {
 
 #[test]
 fn divergence_page_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp \"Page 1, line 1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -118,8 +109,6 @@ fn divergence_page_operations() {
 
 #[test]
 fn divergence_comment_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     crate::common::assert_oracle_parity(
         r#"(progn
   (insert "line1\nline2\nline3\nline4")
@@ -136,8 +125,6 @@ fn divergence_comment_operations() {
 
 #[test]
 fn divergence_tab_stop_and_indent_tabs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t 4 t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -161,8 +148,6 @@ fn divergence_tab_stop_and_indent_tabs() {
 
 #[test]
 fn divergence_current_column_with_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 t 3 t 4 t 7 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -187,8 +172,6 @@ fn divergence_current_column_with_mixed() {
 
 #[test]
 fn divergence_line_beginning_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t 1 1 t 30 5 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -213,8 +196,6 @@ fn divergence_line_beginning_position() {
 
 #[test]
 fn divergence_delete_indentation_and_newline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -233,8 +214,6 @@ fn divergence_delete_indentation_and_newline() {
 
 #[test]
 fn divergence_move_to_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -61,11 +61,11 @@ fn outcome(result: EvalResult) -> String {
 /// Whether the generic named call resolved NAME since its cache entry was
 /// dropped: `apply_symbol_callable_untraced` records every resolution there.
 fn resolved_generically(ctx: &Context, name: &str) -> bool {
-    ctx.named_call_cache.contains_key(&intern(name))
+    ctx.named_call_cache.contains_key(intern(name))
 }
 
 fn forget_resolution(ctx: &mut Context, name: &str) {
-    ctx.named_call_cache.remove(&intern(name));
+    ctx.named_call_cache.evict(intern(name));
 }
 
 /// Collect, then reuse whatever the sweep freed: a value the test still

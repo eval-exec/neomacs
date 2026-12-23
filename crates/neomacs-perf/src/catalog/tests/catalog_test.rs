@@ -453,6 +453,28 @@ fn the_byte_code_rows_mirror_the_source_rows_they_correct() {
 }
 
 #[test]
+fn audit_hot_path_diagnostics_are_portable_and_stay_out_of_the_editor_score() {
+    for (id, iterations) in [
+        (ScenarioId::GetFileBufferManyBuffers, 200),
+        (ScenarioId::FindCompositionLongAsciiLine, 2_000),
+        (ScenarioId::FindCompositionCombiningRepeat, 5_000),
+    ] {
+        assert_eq!(ScenarioId::from_str(id.as_str()), Ok(id));
+        let spec = scenario(id);
+        assert_eq!(spec.id, id);
+        assert_eq!(spec.default_frontend, Frontend::Batch);
+        assert_eq!(spec.default_iterations.get(), iterations);
+        assert_eq!(spec.primary_metric, MetricName::PerOperationWallTime);
+        assert!(
+            !crate::suite::SuiteId::Standard
+                .scenarios()
+                .iter()
+                .any(|entry| entry.scenario == id)
+        );
+    }
+}
+
+#[test]
 fn bounded_search_diagnostics_are_portable_and_stay_out_of_the_editor_score() {
     for id in [
         ScenarioId::BoundedSearchEditSmall,
@@ -494,10 +516,14 @@ fn rare_call_loop_diagnostics_stay_out_of_editor_score() {
         assert_eq!(spec.default_frontend, Frontend::Batch);
         assert_eq!(
             spec.default_iterations.get(),
-            if id.first_hot_loop_iterations().is_some() {
-                100
-            } else {
-                1_000_000
+            match id.target() {
+                crate::catalog::ScenarioTarget::VmLoop(
+                    crate::catalog::VmLoopScenario::FirstEntry(_),
+                ) => 100,
+                crate::catalog::ScenarioTarget::VmLoop(crate::catalog::VmLoopScenario::Steady(
+                    _,
+                )) => 1_000_000,
+                other => panic!("expected VM loop target for {id}, got {other:?}"),
             }
         );
         assert_eq!(spec.primary_metric, MetricName::PerOperationWallTime);
@@ -517,9 +543,16 @@ fn builtin_call_diagnostics_are_portable_and_excluded_from_the_editor_score() {
         ScenarioId::BuiltinCallStringBytes,
         ScenarioId::BuiltinCallStringLessp,
         ScenarioId::BuiltinCallGetTextProperty,
+        ScenarioId::BuiltinCallGetTextPropertyHit,
         ScenarioId::BuiltinCallMultibyteStringP,
         ScenarioId::BuiltinCallCharOrStringP,
         ScenarioId::BuiltinCallMaxChar,
+        ScenarioId::BuiltinCallLookupKey,
+        ScenarioId::BuiltinCallOverlayStart,
+        ScenarioId::BuiltinCallCharTableRange,
+        ScenarioId::BuiltinCallBoolVectorCountPopulation,
+        ScenarioId::BuiltinCallBufferLiveP,
+        ScenarioId::BuiltinCallFaceAttributeRelativeP,
     ] {
         let spec = scenario(id);
         assert_eq!(id.as_str().parse(), Ok(id));
@@ -584,6 +617,131 @@ fn every_scenario_name_agrees_across_strum_serde_and_round_trip() {
         assert_eq!(id.to_string(), name);
     }
     assert_eq!(seen.len(), ScenarioId::COUNT);
+}
+
+#[test]
+fn scenario_id_and_nested_scenario_target_form_a_bijection_covering_every_harness() {
+    use std::collections::{BTreeSet, HashSet};
+    use strum::VariantArray;
+
+    use crate::catalog::{ScenarioHarness, ScenarioTarget};
+
+    let all_targets = ScenarioTarget::all();
+    assert_eq!(
+        all_targets.len(),
+        ScenarioId::COUNT,
+        "ScenarioTarget::all() must enumerate the same cardinality as ScenarioId"
+    );
+    let mut seen_ids = BTreeSet::new();
+    for &target in &all_targets {
+        let id = target.scenario_id();
+        assert!(
+            seen_ids.insert(id),
+            "duplicate ScenarioTarget mapping to {id:?}"
+        );
+        assert_eq!(
+            id.target(),
+            target,
+            "{target:?} -> {id:?} did not round-trip back to the same ScenarioTarget"
+        );
+    }
+
+    let mut seen_harnesses = HashSet::new();
+    for &id in ScenarioId::VARIANTS {
+        let target: ScenarioTarget = id.target();
+        assert_eq!(
+            target.scenario_id(),
+            id,
+            "{id:?} -> {target:?} did not round-trip back to the same ScenarioId"
+        );
+        let harness = id.harness();
+        assert_eq!(ScenarioHarness::from(target), harness);
+        seen_harnesses.insert(harness);
+    }
+    assert_eq!(
+        seen_harnesses.len(),
+        ScenarioHarness::COUNT,
+        "every ScenarioHarness variant must own at least one ScenarioId"
+    );
+}
+
+#[test]
+fn copy_mode_position_queries_stays_out_of_the_mean_and_exercises_queries() {
+    let id = ScenarioId::CopyModePositionQueries;
+    assert_eq!(ScenarioId::from_str("copy-mode-position-queries"), Ok(id));
+    let spec = scenario(id);
+    assert_eq!(spec.id, id);
+    assert_eq!(
+        spec.default_frontend,
+        Frontend::Gui {
+            width: 1200,
+            height: 800,
+        }
+    );
+    assert_eq!(spec.default_iterations.get(), 20);
+    assert_eq!(spec.primary_metric, MetricName::PerOperationWallTime);
+    assert!(
+        !crate::suite::SuiteId::Standard
+            .scenarios()
+            .iter()
+            .any(|entry| entry.scenario == id),
+        "an unmeasured copy-mode row must not enter the board's geometric mean"
+    );
+
+    let root = crate::workspace_root();
+    let fixture =
+        std::fs::read_to_string(root.join("crates/neomacs-perf/fixtures/editor-workloads.el"))
+            .expect("editor workload fixture");
+    let prepare = elisp_form_at(&fixture, "((equal scenario \"copy-mode-position-queries\")");
+    assert!(prepare.contains("(require 'ghostel)"));
+    assert!(prepare.contains("(fset 'ghostel--focus-event #'ignore)"));
+    assert!(prepare.contains("(ghostel-mode)"));
+    assert!(prepare.contains("(ghostel-copy-mode)"));
+    assert!(prepare.contains("ghostel--fake-cursor-overlay"));
+    assert!(prepare.contains("set-window-vscroll"));
+
+    let branch = elisp_form_at(&fixture, "(\"copy-mode-position-queries\"");
+    assert!(branch.contains("(pos-visible-in-window-p (point) nil t)"));
+    assert!(branch.contains("(pos-visible-in-window-p t nil t)"));
+    assert!(branch.contains("(posn-at-point)"));
+}
+
+#[test]
+fn pixel_scroll_vscroll_stays_out_of_the_mean_and_exercises_vscroll_redisplay() {
+    let id = ScenarioId::PixelScrollVscroll;
+    assert_eq!(ScenarioId::from_str("pixel-scroll-vscroll"), Ok(id));
+    let spec = scenario(id);
+    assert_eq!(spec.id, id);
+    assert_eq!(
+        spec.default_frontend,
+        Frontend::Gui {
+            width: 1200,
+            height: 800,
+        }
+    );
+    assert_eq!(spec.default_iterations.get(), 5);
+    assert_eq!(spec.primary_metric, MetricName::PerOperationWallTime);
+    assert!(
+        !crate::suite::SuiteId::Standard
+            .scenarios()
+            .iter()
+            .any(|entry| entry.scenario == id),
+        "an unmeasured pixel-scroll row must not enter the board's geometric mean"
+    );
+
+    let root = crate::workspace_root();
+    let fixture =
+        std::fs::read_to_string(root.join("crates/neomacs-perf/fixtures/editor-workloads.el"))
+            .expect("editor workload fixture");
+    let prepare = elisp_form_at(&fixture, "((equal scenario \"pixel-scroll-vscroll\")");
+    assert!(prepare.contains("mode-line-format"));
+    assert!(prepare.contains("after-string"));
+    assert!(prepare.contains("(redisplay t)"));
+
+    let branch = elisp_form_at(&fixture, "(\"pixel-scroll-vscroll\"");
+    assert!(branch.contains("set-window-vscroll"));
+    assert!(branch.contains("set-window-start"));
+    assert!(branch.contains("(redisplay t)"));
 }
 
 #[test]
@@ -778,4 +936,169 @@ fn scrolling_long_lines_pins_issue_702_band_and_stays_out_of_standard_mean() {
         "started-wall must not be bound before buffer setup"
     );
     assert!(id.enforces_cohort_load_gate());
+}
+
+#[test]
+fn scrolling_long_lines_jitlock_pins_issue_702_band_and_stays_out_of_standard_mean() {
+    let id = ScenarioId::ScrollingLongLinesJitlock;
+    assert_eq!(ScenarioId::from_str("scrolling-long-lines-jitlock"), Ok(id));
+    let spec = scenario(id);
+    assert_eq!(spec.id, id);
+    assert_eq!(
+        spec.default_frontend,
+        Frontend::Tui {
+            rows: 50,
+            columns: 200,
+        }
+    );
+    assert_eq!(spec.default_iterations.get(), 1);
+    assert_eq!(spec.primary_metric, MetricName::PerOperationWallTime);
+    assert!(spec.description.contains("jit-lock"));
+    assert!(spec.description.contains("179.3"));
+    assert!(spec.description.contains("55%"));
+    assert!(spec.description.contains("319"));
+    assert!(
+        !crate::suite::SuiteId::Standard
+            .scenarios()
+            .iter()
+            .any(|entry| entry.scenario == id),
+        "scrolling-long-lines-jitlock must stay out of the standard suite geometric mean"
+    );
+
+    let root = crate::workspace_root();
+    let fixture = std::fs::read_to_string(
+        root.join("crates/neomacs-perf/fixtures/scrolling-long-lines-jitlock.el"),
+    )
+    .expect("scrolling-long-lines-jitlock fixture");
+    let marker = "(defconst neomacs-perf-jitlock--band-lengths\n  [";
+    let start = fixture.find(marker).expect("band-lengths vector") + marker.len();
+    let end = start + fixture[start..].find(']').expect("band-lengths close");
+    let lengths: Vec<usize> = fixture[start..end]
+        .split_whitespace()
+        .map(|tok| tok.parse::<usize>().expect("integer line length"))
+        .collect();
+    assert_eq!(lengths.len(), 20);
+    let sum: usize = lengths.iter().sum();
+    assert_eq!(sum, 3586, "mean must be exactly 3586 / 20 = 179.30");
+    let over_200 = lengths.iter().filter(|&&len| len > 200).count();
+    assert_eq!(over_200, 11, "11/20 = 55.0% must exceed 200 columns");
+    assert_eq!(lengths.iter().copied().max(), Some(319));
+    assert!(fixture.contains("(setq-local truncate-lines t)"));
+    assert!(fixture.contains("(hl-line-mode 1)"));
+    assert!(fixture.contains("(margin right-margin)"));
+    assert!(fixture.contains("(jit-lock-register #'neomacs-perf-jitlock--fontify-region)"));
+    assert!(fixture.contains("(byte-compile 'neomacs-perf-jitlock--fontify-region)"));
+    assert!(fixture.contains("(scenario . \"scrolling-long-lines-jitlock\")"));
+    let gc_at = fixture
+        .find("(garbage-collect)")
+        .expect("pre-timing garbage-collect");
+    let wall_start_at = fixture
+        .find("(setq started-wall (float-time))")
+        .expect("post-setup started-wall capture");
+    let cold_at = fixture.find(";; COLD pass:").expect("cold pass comment");
+    let wall_end_at = fixture
+        .find("(setq elapsed-wall-us")
+        .expect("post-warm elapsed-wall-us computation");
+    let checksum_at = fixture
+        .find("(final-checksum")
+        .expect("post-loop final-checksum");
+    assert!(
+        gc_at < wall_start_at && wall_start_at < cold_at,
+        "started-wall must be captured after setup/GC and before the cold scroll pass"
+    );
+    assert!(
+        cold_at < wall_end_at && wall_end_at < checksum_at,
+        "elapsed-wall-us must be computed after the warm scroll pass and before post-loop checksums"
+    );
+    assert!(id.enforces_cohort_load_gate());
+}
+
+#[test]
+fn image_preview_is_an_opt_in_gui_workload_over_generated_images() {
+    let id = ScenarioId::ImagePreview;
+    assert_eq!(ScenarioId::from_str("image-preview"), Ok(id));
+    let spec = scenario(id);
+    assert_eq!(spec.id, id);
+    assert_eq!(
+        spec.default_frontend,
+        Frontend::Gui {
+            width: 1200,
+            height: 800,
+        }
+    );
+    assert_eq!(
+        spec.default_iterations,
+        NonZeroU32::new(6).expect("non-zero default")
+    );
+    assert_eq!(spec.primary_metric, MetricName::PerOperationWallTime);
+    assert!(spec.description.contains("8K"));
+    assert!(
+        !crate::suite::SuiteId::Standard
+            .scenarios()
+            .iter()
+            .any(|entry| entry.scenario == id),
+        "an unmeasured image-preview row must not enter the board's geometric mean"
+    );
+
+    let root = crate::workspace_root();
+    let fixture =
+        std::fs::read_to_string(root.join("crates/neomacs-perf/fixtures/image-preview.el"))
+            .expect("image-preview fixture");
+    assert!(fixture.contains("(scenario . \"image-preview\")"));
+    assert!(fixture.contains("(clear-image-cache t)"));
+    assert!(
+        fixture.contains("(setq max-image-size nil)"),
+        "the fixture must lift GNU's default 10x-frame image-size limit for generated 8K sources"
+    );
+    assert!(fixture.contains("(image-size image t)"));
+    assert!(fixture.contains("(image-cache-size)"));
+    assert!(fixture.contains(":max-width max-width"));
+    assert!(fixture.contains(":max-height max-height"));
+    assert!(
+        !root
+            .join("crates/neomacs-perf/fixtures")
+            .read_dir()
+            .expect("fixtures directory")
+            .filter_map(Result::ok)
+            .any(|entry| matches!(
+                entry
+                    .path()
+                    .extension()
+                    .and_then(|extension| extension.to_str()),
+                Some("png" | "jpg" | "jpeg")
+            )),
+        "binary image fixtures must not be tracked in the performance fixture directory"
+    );
+}
+
+#[test]
+fn gui_startup_is_an_opt_in_one_shot_gui_row_gated_on_the_first_frame() {
+    let id = ScenarioId::GuiStartup;
+    assert_eq!(ScenarioId::from_str("gui-startup"), Ok(id));
+    let spec = scenario(id);
+    assert_eq!(spec.id, id);
+    assert!(matches!(spec.default_frontend, Frontend::Gui { .. }));
+    assert_eq!(
+        spec.default_iterations,
+        NonZeroU32::new(1).expect("non-zero default")
+    );
+    assert_eq!(spec.primary_metric, MetricName::LaunchToFirstFrame);
+    assert!(
+        !crate::suite::SuiteId::Standard
+            .scenarios()
+            .iter()
+            .any(|entry| entry.scenario == id),
+        "an unmeasured gui-startup row must not enter the board's geometric mean"
+    );
+
+    let root = crate::workspace_root();
+    let fixture = std::fs::read_to_string(root.join("crates/neomacs-perf/fixtures/gui-startup.el"))
+        .expect("gui-startup fixture");
+    assert!(fixture.contains("(scenario . \"gui-startup\")"));
+    assert!(
+        fixture.contains("(add-hook 'window-setup-hook"),
+        "the fixture must stamp window setup from the hook startup.el runs last"
+    );
+    assert!(fixture.contains("NEOMACS_STARTUP_TIMELINE"));
+    assert!(fixture.contains("NEOMACS_PERF_LAUNCH_UNIX_US"));
 }

@@ -4,12 +4,9 @@
 //! eval with lexical-binding flag, and function introspection.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_closure_captures_outer_lexical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK 20""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(let ((x 10))
@@ -20,8 +17,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_closure_mutates_captured_var() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK 3""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(let ((counter 0))
@@ -34,8 +29,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_let_parallel_vs_let_star() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (11 2)""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -45,8 +38,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_lexical_shadow_dynamic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (200 300 200 200)""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -60,8 +51,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_closure_over_loop_variable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (0 1 2 3 4)""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(let ((fns nil))
@@ -72,16 +61,12 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_funcall_with_and_rest() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (1 (2 3 4))""#]];
 crate::common::assert_oracle_parity_expect(r#"(funcall (lambda (a &rest b) (list a b)) 1 2 3 4)"#, expect);
 }
 
 #[test]
 fn divergence_funcall_with_and_optional() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK ((1 nil nil) (1 2 nil) (1 2 3))""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -92,8 +77,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_function_type_introspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (t nil t t nil)""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -106,8 +89,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_apply_spreads_last_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (15 0 (1 2 3 4))""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -118,8 +99,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_mapcar_mapc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK ((2 3 4 5 6) (c b a))""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -131,8 +110,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_recursive_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK 3628800""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(letrec ((fact (lambda (n)
@@ -142,8 +119,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_dyn_wind_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (outer-cleanup inner-cleanup body)""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(let ((log nil))
@@ -161,8 +136,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_catch_throw_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (from-inner 42)""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -176,8 +149,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_eval_with_lexical_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (5 5)""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -187,8 +158,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_closure_with_docstring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (42 \"docstring\")""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(let ((fn (lambda (x) "docstring" (1+ x))))

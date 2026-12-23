@@ -4,8 +4,6 @@
 //! removing specific advice, advice on advised functions, advice with
 //! stateful closures.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_advice_patterns_filter_args_and_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // :filter-args receives (args-list) and must return modified (args-list).
     // :filter-return receives the return value and must return modified value.
     let form = r#"(progn
@@ -65,8 +61,6 @@ fn oracle_prop_advice_patterns_filter_args_and_return() {
 
 #[test]
 fn oracle_prop_advice_patterns_multiple_around_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When multiple :around advisors are stacked, the last-added
     // wraps outermost. Each :around receives the next in chain as orig-fn.
     let form = r#"(progn
@@ -125,8 +119,6 @@ fn oracle_prop_advice_patterns_multiple_around_nesting() {
 
 #[test]
 fn oracle_prop_advice_patterns_selective_removal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Add 3 advisors, remove the middle one, verify remaining behavior.
     let form = r#"(progn
   (defvar neovm--ap-sel-log nil)
@@ -184,8 +176,6 @@ fn oracle_prop_advice_patterns_selective_removal() {
 
 #[test]
 fn oracle_prop_advice_patterns_stateful_closures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use lexical closures to maintain per-advice state:
     // a call counter and a result accumulator.
     let form = r#"(progn
@@ -243,8 +233,6 @@ fn oracle_prop_advice_patterns_stateful_closures() {
 
 #[test]
 fn oracle_prop_advice_patterns_override_conditional() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // :override replaces the function entirely.
     // Unlike :around, the original function is NOT passed.
     // We use :around to conditionally delegate or override.
@@ -293,8 +281,6 @@ fn oracle_prop_advice_patterns_override_conditional() {
 
 #[test]
 fn oracle_prop_advice_patterns_retry_wrapper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a retry wrapper using :around advice.
     // A flaky function fails N times then succeeds. The advice retries up to
     // a max number of attempts, logging each attempt.
@@ -376,8 +362,6 @@ fn oracle_prop_advice_patterns_retry_wrapper() {
 
 #[test]
 fn oracle_prop_advice_patterns_access_control() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use :around advice to implement an access control layer.
     // Functions are guarded by permission checks; different "users"
     // have different permissions.

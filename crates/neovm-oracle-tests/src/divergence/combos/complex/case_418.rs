@@ -3,12 +3,10 @@
 //! password caching, mail stubs, and prettify-symbols.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// process-coding-system: querying process encoding.
 #[test]
 fn div_cx418_process_coding_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -29,7 +27,6 @@ fn div_cx418_process_coding_system() {
 /// set-process-coding-system: changing process encoding.
 #[test]
 fn div_cx418_set_process_coding_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -49,7 +46,6 @@ fn div_cx418_set_process_coding_system() {
 /// open-network-stream (may be stubbed).
 #[test]
 fn div_cx418_open_network_stream() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK file-error""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -64,7 +60,6 @@ fn div_cx418_open_network_stream() {
 /// json-read with json-object-type = hash-table.
 #[test]
 fn div_cx418_json_read_hash_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function json-read-from-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -82,7 +77,6 @@ fn div_cx418_json_read_hash_table() {
 /// json-pretty-print: formatting JSON with indentation.
 #[test]
 fn div_cx418_json_pretty_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function json-read-from-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -96,7 +90,6 @@ fn div_cx418_json_pretty_print() {
 /// emacs-version / system-configuration queries.
 #[test]
 fn div_cx418_emacs_version_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function system-configuration)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -112,7 +105,6 @@ fn div_cx418_emacs_version_system() {
 /// emacs-build-time / emacs-repository-version.
 #[test]
 fn div_cx418_emacs_build_info() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -127,7 +119,6 @@ fn div_cx418_emacs_build_info() {
 /// system-type and system-name differences.
 #[test]
 fn div_cx418_system_type_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"gnu/linux\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -141,7 +132,6 @@ fn div_cx418_system_type_name() {
 /// format-seconds: formatting time intervals.
 #[test]
 fn div_cx418_format_seconds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"0 years 0 days 1 hour 1 minute 1 second\" \"1:1:1\" \"\")""#
     ]];
@@ -158,7 +148,6 @@ fn div_cx418_format_seconds() {
 /// decoded-time-add / decoded-time-period.
 #[test]
 fn div_cx418_decoded_time_add() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (void-function void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -175,7 +164,6 @@ fn div_cx418_decoded_time_add() {
 /// timezone functions: current-time-zone-offset.
 #[test]
 fn div_cx418_timezone_offset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function current-time-zone-offset)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -189,7 +177,6 @@ fn div_cx418_timezone_offset() {
 /// calendar day-of-week / day-number.
 #[test]
 fn div_cx418_calendar_day_week() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function calendar-iso-date)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -206,7 +193,6 @@ fn div_cx418_calendar_day_week() {
 /// auth-source: authentication backend (may be stubbed).
 #[test]
 fn div_cx418_auth_source() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -221,7 +207,6 @@ fn div_cx418_auth_source() {
 /// password-cache: cache operations only (no interactive prompt).
 #[test]
 fn div_cx418_password_cache() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -237,7 +222,6 @@ fn div_cx418_password_cache() {
 /// compose-mail / mail-bury (mail stubs).
 #[test]
 fn div_cx418_compose_mail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -252,7 +236,6 @@ fn div_cx418_compose_mail() {
 /// prettify-symbols-mode: symbol prettification.
 #[test]
 fn div_cx418_prettify_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"(lambda (x) x)\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -272,7 +255,6 @@ fn div_cx418_prettify_symbols() {
 /// locale-info: system locale information.
 #[test]
 fn div_cx418_locale_info() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"UTF-8\" [\"Sunday\" \"Monday\" \"Tuesday\" \"Wednesday\" \"Thursday\" \"Friday\" \"Saturday\"] [\"January\" \"February\" \"March\" \"April\" \"May\" \"June\" \"July\" \"August\" \"September\" \"October\" \"November\" \"December\"])""#
     ]];
@@ -289,7 +271,6 @@ fn div_cx418_locale_info() {
 /// parse-time: parsing date/time strings.
 #[test]
 fn div_cx418_parse_time_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((0 30 14 15 1 2024 nil -1 nil) (nil nil nil 16 6 2024 nil -1 nil))""#
     ]];
@@ -306,7 +287,6 @@ fn div_cx418_parse_time_string() {
 /// seconds-to-string / time-to-duration.
 #[test]
 fn div_cx418_seconds_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"0s\" \"60.00s\" \"61.02m\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

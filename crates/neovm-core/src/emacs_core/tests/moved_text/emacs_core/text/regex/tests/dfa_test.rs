@@ -2281,6 +2281,7 @@ impl SyntaxLookup for CustomTableLookup {
         Some(LookupClassKey::Tables {
             syntax: usize::MAX,
             category: 0,
+            case_table: 0,
         })
     }
 
@@ -2508,6 +2509,7 @@ impl SyntaxLookup for ScriptBoundaryLookup {
         Some(LookupClassKey::Tables {
             syntax: 1,
             category: 1,
+            case_table: 0,
         })
     }
 
@@ -2681,6 +2683,7 @@ impl SyntaxLookup for RawCurrentSymbolLookup {
         Some(LookupClassKey::Tables {
             syntax: usize::MAX - 1,
             category: 0,
+            case_table: 0,
         })
     }
 

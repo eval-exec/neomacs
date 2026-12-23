@@ -1,12 +1,9 @@
 //! Divergence tests: format edge cases, propertize, and string conversion.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_number_to_string_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"0\" \"0\" \"2305843009213693951\" \"-2305843009213693952\" \"1.5\" \"-15000000000.0\")""#
     ]];
@@ -24,8 +21,6 @@ fn divergence_number_to_string_edge() {
 
 #[test]
 fn divergence_string_to_number_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (42 0 100000.0 0 42 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -41,8 +36,6 @@ fn divergence_string_to_number_edge() {
 
 #[test]
 fn divergence_format_percent_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"0\" \"-1\" \"+42\" \" 42\" \"ff\" \"10\" \"1010\" \"nil\" \"(a b c)\")""#
     ]];
@@ -63,8 +56,6 @@ fn divergence_format_percent_edge() {
 
 #[test]
 fn divergence_format_float_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"0.000000\" \"-0.000000\" \"4\" \"0.0001\" \"100000\" \"0.000000e+00\")""#
     ]];
@@ -82,8 +73,6 @@ fn divergence_format_float_edge() {
 
 #[test]
 fn divergence_format_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"        42\" \"42        \" \"0000000042\" \"   hi\" \"hi   \")""#
     ]];
@@ -100,8 +89,6 @@ fn divergence_format_width() {
 
 #[test]
 fn divergence_char_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"A\" \"中\" 72 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -115,8 +102,6 @@ fn divergence_char_to_string() {
 
 #[test]
 fn divergence_concat_vs_mapconcat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"abc\" \"\" \"a-b-c\" \"A B\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -130,8 +115,6 @@ fn divergence_concat_vs_mapconcat() {
 
 #[test]
 fn divergence_string_equals_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function string-version-compare)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -148,8 +131,6 @@ fn divergence_string_equals_edge() {
 
 #[test]
 fn divergence_string_reverse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function string-reverse)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -162,8 +143,6 @@ fn divergence_string_reverse() {
 
 #[test]
 fn divergence_string_fill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"xxxxx\" \"hello\" \"hello\" \"hello\" \"hello\" \"hello\")""#
     ]];

@@ -3,11 +3,9 @@
 //! variants, stderr capture, pipe-process lifecycle, process-list ordering.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx337_process_filter_chunked_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 18 \"line1\\nline2\\nline3\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -37,7 +35,6 @@ fn div_cx337_process_filter_chunked_capture() {
 
 #[test]
 fn div_cx337_process_sentinel_exit_and_signal_events() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:exit . \"exited abnormally with code 7\\n\") (:sig . \"terminated\\n\") 7 exit 15 signal)""#
     ]];
@@ -73,7 +70,6 @@ fn div_cx337_process_sentinel_exit_and_signal_events() {
 
 #[test]
 fn div_cx337_process_coding_system_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"世界\\nProcess neo-cx337-cs finished\\n\" 33)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -106,7 +102,6 @@ fn div_cx337_process_coding_system_override() {
 
 #[test]
 fn div_cx337_process_environment_override_with_multiple_vars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"Process neo-cx337-env finished\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -130,7 +125,6 @@ fn div_cx337_process_environment_override_with_multiple_vars() {
 
 #[test]
 fn div_cx337_process_stderr_capture_separate_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"OUT\\n\\nProcess neo-cx337-stderr finished\" \"ERR\\n\\nProcess neo-cx337-stderr stderr finished\")""#
     ]];
@@ -158,7 +152,6 @@ fn div_cx337_process_stderr_capture_separate_buffer() {
 
 #[test]
 fn div_cx337_make_pipe_process_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -184,7 +177,6 @@ fn div_cx337_make_pipe_process_lifecycle() {
 
 #[test]
 fn div_cx337_process_send_string_and_eof_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"alpha beta gamma\\n\\nProcess neo-cx337-eof finished\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -208,7 +200,6 @@ fn div_cx337_process_send_string_and_eof_round_trip() {
 
 #[test]
 fn div_cx337_process_plist_set_get_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:val1 :val2 99 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -229,7 +220,6 @@ fn div_cx337_process_plist_set_get_round_trip() {
 
 #[test]
 fn div_cx337_process_mark_position_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 44 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -258,7 +248,6 @@ fn div_cx337_process_mark_position_query() {
 
 #[test]
 fn div_cx337_process_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

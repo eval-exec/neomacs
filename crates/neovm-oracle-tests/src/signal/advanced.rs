@@ -4,8 +4,6 @@
 //! `error` function, `user-error` vs `error` differences, error
 //! classification/recovery, and error wrapping/chaining.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_signal_adv_custom_error_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define a custom error symbol by putting 'error-conditions and
     // 'error-message properties, then signal and catch it.
     let form = r#"(unwind-protect
@@ -54,8 +50,6 @@ fn oracle_prop_signal_adv_custom_error_symbol() {
 
 #[test]
 fn oracle_prop_signal_adv_complex_data_payloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Error data can be arbitrarily complex: nested lists, alists, vectors.
     let form = r#"(list
       ;; Nested list payload
@@ -96,8 +90,6 @@ fn oracle_prop_signal_adv_complex_data_payloads() {
 
 #[test]
 fn oracle_prop_signal_adv_error_hierarchy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a 3-level error hierarchy:
     // error -> neovm-test-io-error -> neovm-test-file-not-found
     let form = r#"(unwind-protect
@@ -143,8 +135,6 @@ fn oracle_prop_signal_adv_error_hierarchy() {
 
 #[test]
 fn oracle_prop_signal_adv_builtin_hierarchy_catch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Built-in error types form a hierarchy. Test that parent catches
     // work for several built-in error families.
     let form = r#"(list
@@ -179,8 +169,6 @@ fn oracle_prop_signal_adv_builtin_hierarchy_catch() {
 
 #[test]
 fn oracle_prop_signal_adv_handler_bind_normal_return_continues_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU eval.c:Fhandler_bind_1 installs dynamic handlers that observe a
     // signal before condition-case.  If a handler returns normally, it does
     // not consume the signal; handler search continues from where it left off.
@@ -221,8 +209,6 @@ fn oracle_prop_signal_adv_handler_bind_normal_return_continues_search() {
 
 #[test]
 fn oracle_prop_signal_adv_error_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The `error` function signals an error with a formatted string message.
     let form = r#"(list
       ;; Basic error with simple string
@@ -259,8 +245,6 @@ fn oracle_prop_signal_adv_error_function() {
 
 #[test]
 fn oracle_prop_signal_adv_user_error_vs_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // user-error signals 'user-error, which IS caught by (error ...)
     // handler since user-error is a child of error. But a specific
     // (user-error ...) handler catches it more precisely.
@@ -298,8 +282,6 @@ fn oracle_prop_signal_adv_user_error_vs_error() {
 
 #[test]
 fn oracle_prop_signal_adv_classification_recovery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a "robust executor" that classifies errors and applies
     // different recovery strategies: retry, default, or escalate.
     let form = r#"(unwind-protect
@@ -369,8 +351,6 @@ fn oracle_prop_signal_adv_classification_recovery() {
 
 #[test]
 fn oracle_prop_signal_adv_error_wrapping_chaining() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate error chaining: each layer catches, adds context,
     // and re-signals with accumulated information.
     let form = r#"(let ((wrap-error

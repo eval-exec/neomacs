@@ -3,11 +3,8 @@
 //! missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_font_selection_order_registry_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'face-font-family-alternatives)
       (boundp 'face-font-registry-alternatives)
@@ -29,7 +26,6 @@ fn div_v8_font_selection_order_registry_var_sweep() {
 
 #[test]
 fn div_v8_face_attribute_canonical_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'face-new-frame-defaults)
       (boundp 'face-default-stipple)
@@ -50,7 +46,6 @@ fn div_v8_face_attribute_canonical_var_sweep() {
 
 #[test]
 fn div_v8_color_palette_x_resources_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'color-names-alist)
       (boundp 'color-distance-rgb)

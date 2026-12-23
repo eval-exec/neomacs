@@ -32,8 +32,6 @@ pub(crate) fn register_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray
             neovm_value::value::HashTableTest::Eql,
             0,
             Some(neovm_value::value::HashTableWeakness::Value),
-            1.5,
-            0.8125,
         ),
     );
     // window.c:9483 — DEFVAR_LISP

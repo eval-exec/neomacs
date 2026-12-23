@@ -69,10 +69,10 @@ fn assert_core_identity_matches_canonical_descriptor(context: &mut Context) {
     let expected = IDENTITY_SUBR;
     let id = intern("identity");
     let actual = lookup_global_subr_entry(id).expect("core registered identity");
-    let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(actual_fn))) =
+    let (Some(SubrFn::A1(expected_fn)), Some(SubrFn::A1(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("identity retains the production ContextVec ABI");
+        panic!("identity uses the production fixed1 ABI");
     };
     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
     assert_eq!(expected.name(), "identity");
@@ -98,7 +98,7 @@ fn assert_core_identity_matches_canonical_descriptor(context: &mut Context) {
     assert!(crate::emacs_core::subr::leaf::subr_leaf(id).is_none());
 
     let object = Value::vector(vec![Value::fixnum(17)]);
-    let returned = actual_fn(context, vec![object]).expect("core identity body");
+    let returned = actual_fn(context, object).expect("core identity body");
     assert_eq!(returned.bits(), object.bits());
 }
 
@@ -146,41 +146,43 @@ fn assert_core_classification_matches_canonical_descriptors(context: &mut Contex
         assert!(expected.leaf_spec().is_none());
         assert!(crate::emacs_core::subr::leaf::subr_leaf(id).is_none());
         match (name, expected.function(), actual.function) {
-            (
-                "commandp",
-                Some(SubrFn::ManySlice(expected_fn)),
-                Some(SubrFn::ManySlice(actual_fn)),
-            ) => {
+            ("commandp", Some(SubrFn::A2(expected_fn)), Some(SubrFn::A2(actual_fn))) => {
                 assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
-                assert_eq!(actual_fn(context, &[command]).unwrap(), Value::T);
+                assert_eq!(actual_fn(context, command, Value::NIL).unwrap(), Value::T);
                 assert_eq!(
-                    actual_fn(context, &[Value::symbol("forward-char")]).unwrap(),
+                    actual_fn(context, Value::symbol("forward-char"), Value::NIL).unwrap(),
                     Value::T
                 );
                 let keyboard_macro = Value::string("x");
-                assert_eq!(actual_fn(context, &[keyboard_macro]).unwrap(), Value::T);
                 assert_eq!(
-                    actual_fn(context, &[keyboard_macro, Value::T]).unwrap(),
+                    actual_fn(context, keyboard_macro, Value::NIL).unwrap(),
+                    Value::T
+                );
+                assert_eq!(
+                    actual_fn(context, keyboard_macro, Value::T).unwrap(),
                     Value::NIL
                 );
-                assert_eq!(actual_fn(context, &[Value::fixnum(7)]).unwrap(), Value::NIL);
-                let error = actual_fn(context, &[]).expect_err("commandp requires one argument");
+                assert_eq!(
+                    actual_fn(context, Value::fixnum(7), Value::NIL).unwrap(),
+                    Value::NIL
+                );
+                let error = context
+                    .apply(Value::symbol("commandp"), vec![])
+                    .expect_err("commandp requires one argument");
                 let FlowRef::Signal(signal) = error.kind() else {
                     panic!("commandp wrong arity is a signal");
                 };
                 assert_eq!(signal.symbol, intern("wrong-number-of-arguments"));
             }
-            ("command-modes", Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(actual_fn))) => {
+            ("command-modes", Some(SubrFn::A1(expected_fn)), Some(SubrFn::A1(actual_fn))) => {
                 assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
                 assert_eq!(
-                    actual_fn(context, vec![command]).unwrap(),
+                    actual_fn(context, command).unwrap(),
                     Value::list(vec![Value::symbol("text-mode"), Value::symbol("prog-mode")])
                 );
-                assert_eq!(
-                    actual_fn(context, vec![Value::fixnum(7)]).unwrap(),
-                    Value::NIL
-                );
-                let error = actual_fn(context, vec![])
+                assert_eq!(actual_fn(context, Value::fixnum(7)).unwrap(), Value::NIL);
+                let error = context
+                    .apply(Value::symbol("command-modes"), vec![])
                     .expect_err("command-modes requires exactly one argument");
                 let FlowRef::Signal(signal) = error.kind() else {
                     panic!("command-modes wrong arity is a signal");
@@ -213,10 +215,10 @@ fn assert_core_completions_match_canonical_descriptors(context: &mut Context) {
     ] {
         let id = intern(name);
         let actual = lookup_global_subr_entry(id).expect("core registered completion entry");
-        let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(actual_fn))) =
+        let (Some(SubrFn::A3(expected_fn)), Some(SubrFn::A3(actual_fn))) =
             (expected.function(), actual.function)
         else {
-            panic!("{name} retains the production ContextVec ABI");
+            panic!("{name} uses the production fixed3 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
         assert_eq!(expected.name(), name);
@@ -248,7 +250,7 @@ fn assert_core_completions_match_canonical_descriptors(context: &mut Context) {
         });
         context.push_specpdl_root(input);
         let result =
-            actual_fn(context, vec![input, collection]).expect("actual core completion body");
+            actual_fn(context, input, collection, Value::NIL).expect("actual core completion body");
         context.push_specpdl_root(result);
         match name {
             "try-completion" => assert_eq!(result.as_utf8_str(), Some("alp")),
@@ -259,13 +261,17 @@ fn assert_core_completions_match_canonical_descriptors(context: &mut Context) {
             "test-completion" => {
                 assert_eq!(result, Value::T);
                 assert_eq!(
-                    actual_fn(context, vec![Value::string("al"), collection]).unwrap(),
+                    actual_fn(context, Value::string("al"), collection, Value::NIL).unwrap(),
                     Value::NIL
                 );
             }
             _ => unreachable!(),
         }
-        let error = actual_fn(context, vec![input, collection, Value::NIL, Value::NIL])
+        let error = context
+            .apply(
+                Value::symbol(name),
+                vec![input, collection, Value::NIL, Value::NIL],
+            )
             .expect_err("completion entries retain the legacy three-argument maximum");
         let FlowRef::Signal(signal) = error.kind() else {
             panic!("completion wrong arity is a signal");
@@ -287,11 +293,9 @@ fn assert_core_completions_match_canonical_descriptors(context: &mut Context) {
             .expect("root the obarray and temporarily rebind commandp");
         let result = actual_fn(
             context,
-            vec![
-                Value::string("core-r0-non-command"),
-                table,
-                Value::symbol("commandp"),
-            ],
+            Value::string("core-r0-non-command"),
+            table,
+            Value::symbol("commandp"),
         );
         context
             .eval_str("(fset 'commandp core-r0-original-commandp)")
@@ -319,10 +323,10 @@ fn assert_core_reverse_matches_canonical_descriptor(context: &mut Context) {
     let expected = REVERSE_SUBR;
     let id = intern("reverse");
     let actual = lookup_global_subr_entry(id).expect("core registered reverse");
-    let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(actual_fn))) =
+    let (Some(SubrFn::A1(expected_fn)), Some(SubrFn::A1(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("reverse retains the production ContextVec ABI");
+        panic!("reverse uses the production fixed1 ABI");
     };
     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
     assert_eq!(expected.name(), "reverse");
@@ -349,7 +353,7 @@ fn assert_core_reverse_matches_canonical_descriptor(context: &mut Context) {
 
     let elements = vec![Value::fixnum(1), Value::fixnum(2), Value::fixnum(3)];
     let input = Value::vector(elements.clone());
-    let returned = actual_fn(context, vec![input]).expect("core reverse body");
+    let returned = actual_fn(context, input).expect("core reverse body");
     assert_ne!(returned.bits(), input.bits());
     assert_eq!(
         returned.as_vector_data().expect("reversed vector").to_vec(),
@@ -372,10 +376,10 @@ fn assert_core_subrp_matches_canonical_descriptor(context: &mut Context) {
     let expected = SUBRP_SUBR;
     let id = intern("subrp");
     let actual = lookup_global_subr_entry(id).expect("core registered subrp");
-    let (Some(SubrFn::ManySlice(expected_fn)), Some(SubrFn::ManySlice(actual_fn))) =
+    let (Some(SubrFn::A1(expected_fn)), Some(SubrFn::A1(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("subrp retains the production ManySlice ABI");
+        panic!("subrp uses the production fixed1 ABI");
     };
     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
     assert_eq!(expected.name(), "subrp");
@@ -403,13 +407,15 @@ fn assert_core_subrp_matches_canonical_descriptor(context: &mut Context) {
     let primitive = context
         .eval_str("(symbol-function 'identity)")
         .expect("actual core primitive function object");
-    assert_eq!(actual_fn(context, &[primitive]).unwrap(), Value::T);
+    assert_eq!(actual_fn(context, primitive).unwrap(), Value::T);
     assert_eq!(
-        actual_fn(context, &[Value::symbol("identity")]).unwrap(),
+        actual_fn(context, Value::symbol("identity")).unwrap(),
         Value::NIL
     );
-    assert_eq!(actual_fn(context, &[Value::fixnum(7)]).unwrap(), Value::NIL);
-    let error = actual_fn(context, &[]).expect_err("subrp requires its argument");
+    assert_eq!(actual_fn(context, Value::fixnum(7)).unwrap(), Value::NIL);
+    let error = context
+        .apply(Value::symbol("subrp"), vec![])
+        .expect_err("subrp requires its argument");
     let FlowRef::Signal(signal) = error.kind() else {
         panic!("subrp wrong arity is a signal");
     };
@@ -427,10 +433,10 @@ fn assert_core_hash_table_count_matches_canonical_descriptor(context: &mut Conte
     let expected = HASH_TABLE_COUNT_SUBR;
     let id = intern("hash-table-count");
     let actual = lookup_global_subr_entry(id).expect("core registered hash-table-count");
-    let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(actual_fn))) =
+    let (Some(SubrFn::A1(expected_fn)), Some(SubrFn::A1(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("hash-table-count retains the production Many ABI");
+        panic!("hash-table-count uses the production fixed1 ABI");
     };
     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
     assert_eq!(expected.name(), "hash-table-count");
@@ -452,15 +458,21 @@ fn assert_core_hash_table_count_matches_canonical_descriptor(context: &mut Conte
             .unwrap_or(Value::NIL)
             .is_nil()
     );
-    assert!(expected.leaf_spec().is_none());
-    assert!(crate::emacs_core::subr::leaf::subr_leaf(id).is_none());
+    assert_eq!(
+        expected.leaf_spec().map(|leaf| leaf.id),
+        Some(crate::emacs_core::builtins::leaves::HASH_TABLE_COUNT.id)
+    );
+    assert_eq!(
+        crate::emacs_core::subr::leaf::subr_leaf(id).map(|leaf| leaf.id),
+        Some(crate::emacs_core::builtins::leaves::HASH_TABLE_COUNT.id)
+    );
 
     let table = context
         .eval_str("(let ((h (make-hash-table))) (puthash 'a 1 h) (puthash 'b 2 h) h)")
         .expect("actual core hash table with two entries");
-    assert_eq!(actual_fn(context, vec![table]).unwrap(), Value::fixnum(2));
-    let error = actual_fn(context, vec![Value::fixnum(7)])
-        .expect_err("hash-table-count rejects a non-table");
+    assert_eq!(actual_fn(context, table).unwrap(), Value::fixnum(2));
+    let error =
+        actual_fn(context, Value::fixnum(7)).expect_err("hash-table-count rejects a non-table");
     let FlowRef::Signal(signal) = error.kind() else {
         panic!("hash-table-count wrong type is a signal");
     };
@@ -483,10 +495,10 @@ fn assert_core_string_to_multibyte_matches_canonical_descriptor(context: &mut Co
     let expected = STRING_TO_MULTIBYTE_SUBR;
     let id = intern("string-to-multibyte");
     let actual = lookup_global_subr_entry(id).expect("core registered string-to-multibyte");
-    let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(actual_fn))) =
+    let (Some(SubrFn::A1(expected_fn)), Some(SubrFn::A1(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("string-to-multibyte retains the production Many ABI");
+        panic!("string-to-multibyte uses the production fixed1 ABI");
     };
     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
     assert_eq!(expected.name(), "string-to-multibyte");
@@ -512,7 +524,7 @@ fn assert_core_string_to_multibyte_matches_canonical_descriptor(context: &mut Co
     assert!(crate::emacs_core::subr::leaf::subr_leaf(id).is_none());
 
     let unicode = Value::string("λ🙂");
-    let unchanged = actual_fn(context, vec![unicode]).expect("core Unicode conversion");
+    let unchanged = actual_fn(context, unicode).expect("core Unicode conversion");
     assert_eq!(unchanged.bits(), unicode.bits());
     let byte_cases: [(&[u8], &[u8]); 2] = [
         (&[0x80, 0xff], &[0xc0, 0x80, 0xc1, 0xbf]),
@@ -520,14 +532,14 @@ fn assert_core_string_to_multibyte_matches_canonical_descriptor(context: &mut Co
     ];
     for (bytes, expected_bytes) in byte_cases {
         let input = Value::heap_string(LispString::from_unibyte_slice(bytes));
-        let converted = actual_fn(context, vec![input]).expect("core byte8 conversion");
+        let converted = actual_fn(context, input).expect("core byte8 conversion");
         assert_ne!(converted.bits(), input.bits());
         let string = converted.as_lisp_string().expect("multibyte string");
         assert!(string.is_multibyte());
         assert_eq!(string.as_bytes(), expected_bytes);
     }
-    let error = actual_fn(context, vec![Value::fixnum(7)])
-        .expect_err("string-to-multibyte rejects a non-string");
+    let error =
+        actual_fn(context, Value::fixnum(7)).expect_err("string-to-multibyte rejects a non-string");
     let FlowRef::Signal(signal) = error.kind() else {
         panic!("string-to-multibyte wrong type is a signal");
     };
@@ -548,10 +560,10 @@ fn assert_core_bufferp_matches_canonical_descriptor(context: &mut Context) {
     let expected = BUFFERP_SUBR;
     let id = intern("bufferp");
     let actual = lookup_global_subr_entry(id).expect("core registered bufferp");
-    let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(actual_fn))) =
+    let (Some(SubrFn::A1(expected_fn)), Some(SubrFn::A1(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("bufferp retains the production ContextVec ABI");
+        panic!("bufferp uses the production fixed1 ABI");
     };
     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
     assert_eq!(expected.name(), "bufferp");
@@ -581,11 +593,11 @@ fn assert_core_bufferp_matches_canonical_descriptor(context: &mut Context) {
         .expect("core current buffer");
     assert!(buffer.is_buffer(), "real Context supplies a buffer object");
     assert_eq!(
-        actual_fn(context, vec![buffer]).expect("core bufferp buffer"),
+        actual_fn(context, buffer).expect("core bufferp buffer"),
         Value::T
     );
     assert_eq!(
-        actual_fn(context, vec![Value::NIL]).expect("core bufferp nonbuffer"),
+        actual_fn(context, Value::NIL).expect("core bufferp nonbuffer"),
         Value::NIL
     );
 }
@@ -601,10 +613,10 @@ fn assert_core_number_to_string_matches_canonical_descriptor(context: &mut Conte
     let expected = NUMBER_TO_STRING_SUBR;
     let id = intern("number-to-string");
     let actual = lookup_global_subr_entry(id).expect("core registered number-to-string");
-    let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(actual_fn))) =
+    let (Some(SubrFn::A1(expected_fn)), Some(SubrFn::A1(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("number-to-string retains the production ContextVec ABI");
+        panic!("number-to-string uses the production fixed1 ABI");
     };
     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
     assert_eq!(expected.name(), "number-to-string");
@@ -638,7 +650,7 @@ fn assert_core_number_to_string_matches_canonical_descriptor(context: &mut Conte
         (Value::make_float(1.25), "1.25"),
         (bignum, "18446744073709551616"),
     ] {
-        let result = actual_fn(context, vec![number]).expect("actual core number printer");
+        let result = actual_fn(context, number).expect("actual core number printer");
         let string = result.as_lisp_string().expect("number-to-string result");
         assert_eq!(string.as_bytes(), expected.as_bytes());
         assert!(!string.is_multibyte());
@@ -647,8 +659,7 @@ fn assert_core_number_to_string_matches_canonical_descriptor(context: &mut Conte
         .eval_str("(let ((float-output-format \"%.2f\")) (number-to-string 1.23456789))")
         .expect("core dynamic float-output-format");
     assert_eq!(formatted.as_lisp_string().unwrap().as_bytes(), b"1.23");
-    let error =
-        actual_fn(context, vec![Value::NIL]).expect_err("number-to-string rejects a non-number");
+    let error = actual_fn(context, Value::NIL).expect_err("number-to-string rejects a non-number");
     let FlowRef::Signal(signal) = error.kind() else {
         panic!("number-to-string wrong type is a signal");
     };
@@ -669,10 +680,10 @@ fn assert_core_make_char_table_matches_canonical_descriptor(context: &mut Contex
     let expected = MAKE_CHAR_TABLE_SUBR;
     let id = intern("make-char-table");
     let actual = lookup_global_subr_entry(id).expect("core registered make-char-table");
-    let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(actual_fn))) =
+    let (Some(SubrFn::A2(expected_fn)), Some(SubrFn::A2(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("make-char-table retains the production ContextVec ABI");
+        panic!("make-char-table uses the production fixed2 ABI");
     };
     assert!(
         std::ptr::fn_addr_eq(actual_fn, expected_fn),
@@ -702,12 +713,14 @@ fn assert_core_make_char_table_matches_canonical_descriptor(context: &mut Contex
 
     let purpose = Value::symbol("r0-make-char-table-purpose");
     let init = Value::fixnum(17);
-    let table = actual_fn(context, vec![purpose, init]).expect("core constructor body");
+    let table = actual_fn(context, purpose, init).expect("core constructor body");
     assert!(is_char_table(&table));
-    assert_eq!(builtin_char_table_subtype(vec![table]).unwrap(), purpose);
+    assert_eq!(builtin_char_table_subtype(table).unwrap(), purpose);
     assert_eq!(char_table_default(&table), init);
     assert_eq!(ct_ref(&table, 65), init);
-    let defaulted = actual_fn(context, vec![purpose]).expect("core optional initializer");
+    let defaulted = context
+        .apply(Value::symbol("make-char-table"), vec![purpose])
+        .expect("core optional initializer");
     assert!(is_char_table(&defaulted));
     assert_eq!(char_table_default(&defaulted), Value::NIL);
 }
@@ -724,10 +737,10 @@ fn assert_core_standard_syntax_table_matches_canonical_descriptor(context: &mut 
     let expected = STANDARD_SYNTAX_TABLE_SUBR;
     let id = intern("standard-syntax-table");
     let actual = lookup_global_subr_entry(id).expect("core registered standard-syntax-table");
-    let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(actual_fn))) =
+    let (Some(SubrFn::A0(expected_fn)), Some(SubrFn::A0(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("standard-syntax-table retains the production ContextVec ABI");
+        panic!("standard-syntax-table uses the production fixed0 ABI");
     };
     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
     assert_eq!(expected.name(), "standard-syntax-table");
@@ -753,13 +766,13 @@ fn assert_core_standard_syntax_table_matches_canonical_descriptor(context: &mut 
         Value::NIL
     );
 
-    let table = actual_fn(context, vec![]).expect("core standard syntax body");
+    let table = actual_fn(context).expect("core standard syntax body");
     assert!(is_char_table(&table));
     assert_eq!(
-        builtin_char_table_subtype(vec![table]).unwrap(),
+        builtin_char_table_subtype(table).unwrap(),
         Value::symbol("syntax-table")
     );
-    let again = actual_fn(context, vec![]).expect("core cached standard syntax");
+    let again = actual_fn(context).expect("core cached standard syntax");
     assert_eq!(
         again.bits(),
         table.bits(),
@@ -779,10 +792,10 @@ fn assert_core_copy_marker_matches_canonical_descriptor(context: &mut Context) {
     let expected = COPY_MARKER_SUBR;
     let id = intern("copy-marker");
     let actual = lookup_global_subr_entry(id).expect("core registered copy-marker");
-    let (Some(SubrFn::ManySlice(expected_fn)), Some(SubrFn::ManySlice(actual_fn))) =
+    let (Some(SubrFn::A2(expected_fn)), Some(SubrFn::A2(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("copy-marker retains the production ContextSlice ABI");
+        panic!("copy-marker uses the production fixed2 ABI");
     };
     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
     assert_eq!(expected.name(), "copy-marker");
@@ -810,8 +823,9 @@ fn assert_core_copy_marker_matches_canonical_descriptor(context: &mut Context) {
             .is_none_or(|value| value.is_nil())
     );
 
-    let detached = actual_fn(context, &[]).expect("registered no-argument marker copy");
-    let second = actual_fn(context, &[Value::NIL]).expect("registered nil marker copy");
+    let detached =
+        actual_fn(context, Value::NIL, Value::NIL).expect("registered no-argument marker copy");
+    let second = actual_fn(context, Value::NIL, Value::NIL).expect("registered nil marker copy");
     assert!(detached.is_marker() && second.is_marker());
     assert_ne!(
         detached.bits(),
@@ -819,7 +833,7 @@ fn assert_core_copy_marker_matches_canonical_descriptor(context: &mut Context) {
         "each copy allocates a fresh marker"
     );
     assert_eq!(marker_logical_fields(&detached), Some((None, None, false)));
-    let advancing = actual_fn(context, &[Value::NIL, Value::T])
+    let advancing = actual_fn(context, Value::NIL, Value::T)
         .expect("registered detached marker with insertion type");
     assert_eq!(marker_logical_fields(&advancing), Some((None, None, true)));
 
@@ -848,8 +862,8 @@ fn assert_core_copy_marker_matches_canonical_descriptor(context: &mut Context) {
         LispCharPos1::new(2),
         true,
     );
-    let copied = actual_fn(context, &[source]).expect("registered marker source copy");
-    let typed = actual_fn(context, &[source, Value::T]).expect("registered typed marker copy");
+    let copied = actual_fn(context, source, Value::NIL).expect("registered marker source copy");
+    let typed = actual_fn(context, source, Value::T).expect("registered typed marker copy");
     assert_ne!(copied.bits(), source.bits());
     assert_ne!(typed.bits(), source.bits());
     assert_ne!(typed.bits(), copied.bits());
@@ -881,8 +895,12 @@ fn assert_core_copy_marker_matches_canonical_descriptor(context: &mut Context) {
 
     assert_eq!(context.edit.buffers.current_buffer_id(), Some(current));
     let full_end = context.edit.buffers.get(current).unwrap().z_lisp_char_pos();
-    let numeric = actual_fn(context, &[Value::fixnum(Value::MOST_POSITIVE_FIXNUM)])
-        .expect("registered numeric copy in the current buffer");
+    let numeric = actual_fn(
+        context,
+        Value::fixnum(Value::MOST_POSITIVE_FIXNUM),
+        Value::NIL,
+    )
+    .expect("registered numeric copy in the current buffer");
     assert_eq!(
         marker_logical_fields(&numeric),
         Some((Some(current), Some(full_end), false))
@@ -893,10 +911,6 @@ macro_rules! same_core_subr_entry {
     ($expected:expr, $actual:expr) => {{
         use crate::emacs_core::eval::subr_abi::SubrFn;
         match ($expected.function(), $actual.function) {
-            (Some(SubrFn::Many(a)), Some(SubrFn::Many(b))) => a as usize == b as usize,
-            (Some(SubrFn::ManyNoContext(a)), Some(SubrFn::ManyNoContext(b))) => {
-                a as usize == b as usize
-            }
             (Some(SubrFn::ManySlice(a)), Some(SubrFn::ManySlice(b))) => a as usize == b as usize,
             (Some(SubrFn::A0(a)), Some(SubrFn::A0(b))) => a as usize == b as usize,
             (Some(SubrFn::A1(a)), Some(SubrFn::A1(b))) => a as usize == b as usize,
@@ -968,10 +982,10 @@ fn assert_core_char_table_subtype_matches_canonical_descriptor(context: &mut Con
     let expected = CHAR_TABLE_SUBTYPE_SUBR;
     let id = intern("char-table-subtype");
     let actual = lookup_global_subr_entry(id).expect("core registered char-table-subtype");
-    let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(actual_fn))) =
+    let (Some(SubrFn::A1(expected_fn)), Some(SubrFn::A1(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("char-table-subtype retains the production ContextVec ABI");
+        panic!("char-table-subtype uses the production fixed1 ABI");
     };
     assert!(
         std::ptr::fn_addr_eq(actual_fn, expected_fn),
@@ -1005,22 +1019,23 @@ fn assert_core_char_table_subtype_matches_canonical_descriptor(context: &mut Con
 
     let purpose = Value::symbol("round4-subtype-purpose");
     let table = make_char_table_value(purpose, Value::fixnum(23));
-    let result = actual_fn(context, vec![table]).expect("registered subtype body");
+    let result = actual_fn(context, table).expect("registered subtype body");
     assert_eq!(result, purpose);
     let nil_purpose = make_char_table_value(Value::NIL, Value::NIL);
-    assert_eq!(actual_fn(context, vec![nil_purpose]).unwrap(), Value::NIL);
+    assert_eq!(actual_fn(context, nil_purpose).unwrap(), Value::NIL);
     let bad = Value::fixnum(9);
-    let error = actual_fn(context, vec![bad]).unwrap_err();
+    let error = actual_fn(context, bad).unwrap_err();
     let signal = error.as_signal().expect("wrong-type signal");
     assert_eq!(signal.symbol, intern("wrong-type-argument"));
     assert_eq!(signal.data, vec![Value::symbol("char-table-p"), bad]);
-    let error = actual_fn(context, vec![]).unwrap_err();
+    let error = context
+        .apply(Value::symbol("char-table-subtype"), vec![])
+        .unwrap_err();
     let signal = error.as_signal().expect("arity signal");
     assert_eq!(signal.symbol, intern("wrong-number-of-arguments"));
-    assert_eq!(
-        signal.data,
-        vec![Value::symbol("char-table-subtype"), Value::fixnum(0)]
-    );
+    assert_eq!(signal.data.len(), 2);
+    assert_eq!(signal.data[0].as_subr_id(), Some(id));
+    assert_eq!(signal.data[1], Value::fixnum(0));
 }
 
 fn assert_core_set_char_table_range_matches_canonical_descriptor(context: &mut Context) {
@@ -1034,10 +1049,10 @@ fn assert_core_set_char_table_range_matches_canonical_descriptor(context: &mut C
     let expected = SET_CHAR_TABLE_RANGE_SUBR;
     let id = intern("set-char-table-range");
     let actual = lookup_global_subr_entry(id).expect("core registered range setter");
-    let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(actual_fn))) =
+    let (Some(SubrFn::A3(expected_fn)), Some(SubrFn::A3(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("range setter retains ContextVec ABI");
+        panic!("range setter uses fixed3 ABI");
     };
     assert!(
         std::ptr::fn_addr_eq(actual_fn, expected_fn),
@@ -1073,14 +1088,14 @@ fn assert_core_set_char_table_range_matches_canonical_descriptor(context: &mut C
     let before_tick = char_table_write_tick();
     let before_layout = current_char_table_layout_revision();
     assert_eq!(
-        actual_fn(context, vec![table, Value::NIL, Value::fixnum(42)]).unwrap(),
+        actual_fn(context, table, Value::NIL, Value::fixnum(42)).unwrap(),
         Value::fixnum(42)
     );
     assert_eq!(char_table_default(&table), Value::fixnum(42));
     assert_ne!(char_table_write_tick(), before_tick);
     assert_ne!(current_char_table_layout_revision(), before_layout);
     assert_eq!(
-        actual_fn(context, vec![table, Value::T, Value::fixnum(7)]).unwrap(),
+        actual_fn(context, table, Value::T, Value::fixnum(7)).unwrap(),
         Value::fixnum(7)
     );
     assert_eq!(
@@ -1091,18 +1106,14 @@ fn assert_core_set_char_table_range_matches_canonical_descriptor(context: &mut C
     assert_eq!(ct_ref(&table, 65), Value::fixnum(7));
     assert_eq!(ct_ref(&table, 0x3f_ffff), Value::fixnum(7));
     assert_eq!(
-        actual_fn(
-            context,
-            vec![table, Value::fixnum(0x4e2d), Value::fixnum(9)]
-        )
-        .unwrap(),
+        actual_fn(context, table, Value::fixnum(0x4e2d), Value::fixnum(9)).unwrap(),
         Value::fixnum(9)
     );
     assert_eq!(ct_ref(&table, 0x4e2d), Value::fixnum(9));
 
     let payload = Value::vector(vec![Value::fixnum(17)]);
     let range = Value::cons(Value::fixnum(126), Value::fixnum(129));
-    let returned = actual_fn(context, vec![table, range, payload]).unwrap();
+    let returned = actual_fn(context, table, range, payload).unwrap();
     assert_eq!(returned.bits(), payload.bits());
     for ch in 126..=129 {
         assert_eq!(ct_ref(&table, ch).bits(), payload.bits());
@@ -1111,19 +1122,20 @@ fn assert_core_set_char_table_range_matches_canonical_descriptor(context: &mut C
     assert_eq!(ct_ref(&table, 130), Value::fixnum(7));
     let reverse = Value::cons(Value::fixnum(90), Value::fixnum(65));
     assert_eq!(
-        actual_fn(context, vec![table, reverse, Value::fixnum(10)]).unwrap(),
+        actual_fn(context, table, reverse, Value::fixnum(10)).unwrap(),
         Value::fixnum(10)
     );
     assert_eq!(ct_ref(&table, 65), Value::fixnum(7));
 
     let tick = char_table_write_tick();
-    let error = actual_fn(context, vec![]).unwrap_err();
+    let error = context
+        .apply(Value::symbol("set-char-table-range"), vec![])
+        .unwrap_err();
     let signal = error.as_signal().expect("arity signal");
     assert_eq!(signal.symbol, intern("wrong-number-of-arguments"));
-    assert_eq!(
-        signal.data,
-        vec![Value::symbol("set-char-table-range"), Value::fixnum(0)]
-    );
+    assert_eq!(signal.data.len(), 2);
+    assert_eq!(signal.data[0].as_subr_id(), Some(id));
+    assert_eq!(signal.data[1], Value::fixnum(0));
     assert_eq!(
         char_table_write_tick(),
         tick,
@@ -1134,7 +1146,7 @@ fn assert_core_set_char_table_range_matches_canonical_descriptor(context: &mut C
     let bad_range = Value::string("invalid");
     let tick = char_table_write_tick();
     let layout = current_char_table_layout_revision();
-    let error = actual_fn(context, vec![bad_table, bad_range, Value::NIL]).unwrap_err();
+    let error = actual_fn(context, bad_table, bad_range, Value::NIL).unwrap_err();
     let signal = error.as_signal().expect("table validation signal");
     assert_eq!(signal.symbol, intern("wrong-type-argument"));
     assert_eq!(signal.data, vec![Value::symbol("char-table-p"), bad_table]);
@@ -1151,7 +1163,7 @@ fn assert_core_set_char_table_range_matches_canonical_descriptor(context: &mut C
     ] {
         let pair = Value::cons(car, cdr);
         let layout = current_char_table_layout_revision();
-        let error = actual_fn(context, vec![table, pair, Value::NIL]).unwrap_err();
+        let error = actual_fn(context, table, pair, Value::NIL).unwrap_err();
         let signal = error.as_signal().expect("endpoint validation signal");
         assert_eq!(signal.symbol, intern("wrong-type-argument"));
         assert_eq!(signal.data, vec![Value::symbol("characterp"), offending]);
@@ -1161,7 +1173,10 @@ fn assert_core_set_char_table_range_matches_canonical_descriptor(context: &mut C
     // Exercise the real TextHost variable view, not the no-view style helper.
     let previous_style = context
         .variables()
-        .value_by_name("text-quoting-style")
+        .value_in_buffer(
+            context.edit.buffers.current_buffer(),
+            intern("text-quoting-style"),
+        )
         .unwrap_or(Value::NIL);
     for (style, message) in [
         ("grave", "Invalid RANGE argument to `set-char-table-range'"),
@@ -1178,7 +1193,7 @@ fn assert_core_set_char_table_range_matches_canonical_descriptor(context: &mut C
         let table = make_char_table_value(Value::NIL, Value::NIL);
         for bad in [Value::fixnum(-1), Value::string("invalid")] {
             let layout = current_char_table_layout_revision();
-            let error = actual_fn(context, vec![table, bad, Value::NIL]).unwrap_err();
+            let error = actual_fn(context, table, bad, Value::NIL).unwrap_err();
             let signal = error.as_signal().expect("invalid-range signal");
             assert_eq!(signal.symbol, intern("error"));
             assert_eq!(signal.data.len(), 1);
@@ -1378,10 +1393,10 @@ fn assert_core_copy_syntax_table_matches_canonical_descriptor(
     assert!(expected.leaf_spec().is_none());
     let id = intern("copy-syntax-table");
     let actual = lookup_global_subr_entry(id).expect("actual registered copy-syntax-table");
-    let (Some(SubrFn::Many(actual_fn)), Some(SubrFn::Many(expected_fn))) =
+    let (Some(SubrFn::A1(actual_fn)), Some(SubrFn::A1(expected_fn))) =
         (actual.function, expected.function())
     else {
-        panic!("original registered Many ABI");
+        panic!("registered fixed1 ABI");
     };
     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
     assert_eq!(
@@ -1404,10 +1419,12 @@ fn assert_core_copy_syntax_table_matches_canonical_descriptor(
     };
     use neovm_value::tagged::SymbolMode;
     let current = context.edit.buffers.current_buffer_id();
-    let standard = neovm_text::emacs_core::syntax::builtin_standard_syntax_table(vec![]).unwrap();
+    let standard = neovm_text::emacs_core::syntax::builtin_standard_syntax_table(&[]).unwrap();
     let standard_a = ct_ref(&standard, 'a' as i64);
-    let defaulted = actual_fn(context, vec![]).expect("default standard source");
-    let nil_source = actual_fn(context, vec![Value::NIL]).expect("nil standard source");
+    let defaulted = context
+        .apply(Value::symbol("copy-syntax-table"), vec![])
+        .expect("default standard source");
+    let nil_source = actual_fn(context, Value::NIL).expect("nil standard source");
     assert!(is_char_table(&defaulted) && is_char_table(&nil_source));
     assert_ne!(defaulted.bits(), standard.bits());
     assert_ne!(nil_source.bits(), standard.bits());
@@ -1435,7 +1452,7 @@ fn assert_core_copy_syntax_table_matches_canonical_descriptor(
         })
         .unwrap();
     char_table_set_char_direct(source, 0x1234, shared, SymbolMode::Bare);
-    let copied = actual_fn(context, vec![source]).expect("explicit source");
+    let copied = actual_fn(context, source).expect("explicit source");
     assert_ne!(copied.bits(), source.bits());
     assert_eq!(
         copied.as_char_table_obj().unwrap().purpose().bits(),
@@ -1485,25 +1502,29 @@ fn assert_core_copy_syntax_table_matches_canonical_descriptor(
         Value::fixnum(9),
         make_char_table_value(Value::symbol("not-syntax-table"), Value::NIL),
     ] {
-        let error = actual_fn(context, vec![bad]).unwrap_err();
+        let error = actual_fn(context, bad).unwrap_err();
         let signal = error.as_signal().expect("wrong type");
         assert_eq!(signal.symbol, intern("wrong-type-argument"));
         assert_eq!(signal.data, vec![Value::symbol("syntax-table-p"), bad]);
     }
-    let error = actual_fn(context, vec![Value::NIL, Value::NIL]).unwrap_err();
+    let error = context
+        .apply(
+            Value::symbol("copy-syntax-table"),
+            vec![Value::NIL, Value::NIL],
+        )
+        .unwrap_err();
     let signal = error.as_signal().expect("wrong arity");
     assert_eq!(signal.symbol, intern("wrong-number-of-arguments"));
-    assert_eq!(
-        signal.data,
-        vec![Value::symbol("copy-syntax-table"), Value::fixnum(2)]
-    );
+    assert_eq!(signal.data.len(), 2);
+    assert_eq!(signal.data[0].as_subr_id(), Some(id));
+    assert_eq!(signal.data[1], Value::fixnum(2));
     let original_mode = context.symbols_with_pos_enabled;
     let positioned_purpose = context
         .tagged_heap
         .alloc_symbol_with_pos(purpose, Value::fixnum(17));
     let positioned = make_char_table_value(positioned_purpose, Value::NIL);
     context.symbols_with_pos_enabled = false;
-    let error = actual_fn(context, vec![positioned]).unwrap_err();
+    let error = actual_fn(context, positioned).unwrap_err();
     let signal = error
         .as_signal()
         .expect("bare policy rejects positioned purpose");
@@ -1514,7 +1535,7 @@ fn assert_core_copy_syntax_table_matches_canonical_descriptor(
     );
     context.symbols_with_pos_enabled = true;
     let positioned_copy =
-        actual_fn(context, vec![positioned]).expect("positioned policy projects purpose");
+        actual_fn(context, positioned).expect("positioned policy projects purpose");
     assert_eq!(
         positioned_copy
             .as_char_table_obj()
@@ -1537,10 +1558,10 @@ fn assert_core_buffer_line_statistics_matches_canonical_descriptor(context: &mut
     let expected = BUFFER_LINE_STATISTICS_SUBR;
     let id = intern("buffer-line-statistics");
     let actual = lookup_global_subr_entry(id).expect("core registered buffer-line-statistics");
-    let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(actual_fn))) =
+    let (Some(SubrFn::A1(expected_fn)), Some(SubrFn::A1(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("buffer-line-statistics retains ContextVec ABI");
+        panic!("buffer-line-statistics uses fixed1 ABI");
     };
     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
     assert_eq!(expected.name(), "buffer-line-statistics");
@@ -1565,10 +1586,15 @@ fn assert_core_buffer_line_statistics_matches_canonical_descriptor(context: &mut
     context
         .eval_str("(progn (erase-buffer) (insert \"a\\nbb\"))")
         .expect("statistics fixture");
-    for args in [vec![], vec![Value::NIL]] {
-        let result = actual_fn(context, args).expect("core statistics body");
-        assert_eq!(crate::emacs_core::print::print_value(&result), "(2 2 1.5)");
-    }
+    let result = actual_fn(context, Value::NIL).expect("core statistics body");
+    assert_eq!(crate::emacs_core::print::print_value(&result), "(2 2 1.5)");
+    let result_defaulted = context
+        .apply(Value::symbol("buffer-line-statistics"), vec![])
+        .expect("core statistics defaulted body");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result_defaulted),
+        "(2 2 1.5)"
+    );
 }
 
 fn assert_core_bobp_matches_canonical_descriptor(context: &mut Context) {
@@ -1621,10 +1647,10 @@ fn assert_core_base64_encode_string_matches_canonical_descriptor(context: &mut C
     let expected = BASE64_ENCODE_STRING_SUBR;
     let id = intern("base64-encode-string");
     let actual = lookup_global_subr_entry(id).expect("core registered base64-encode-string");
-    let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(actual_fn))) =
+    let (Some(SubrFn::A2(expected_fn)), Some(SubrFn::A2(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("base64-encode-string retains ContextVec ABI");
+        panic!("base64-encode-string uses fixed2 ABI");
     };
     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
     assert_eq!(expected.name(), "base64-encode-string");
@@ -1646,8 +1672,7 @@ fn assert_core_base64_encode_string_matches_canonical_descriptor(context: &mut C
             .is_nil()
     );
 
-    let result =
-        actual_fn(context, vec![Value::string("abc"), Value::T]).expect("core base64 body");
+    let result = actual_fn(context, Value::string("abc"), Value::T).expect("core base64 body");
     assert_eq!(crate::emacs_core::print::print_value(&result), r#""YWJj""#);
 }
 
@@ -1659,10 +1684,10 @@ fn assert_core_substring_matches_canonical_descriptor(context: &mut Context) {
     let expected = SUBSTRING_SUBR;
     let id = intern("substring");
     let actual = lookup_global_subr_entry(id).expect("core registered substring");
-    let (Some(SubrFn::ManySlice(expected_fn)), Some(SubrFn::ManySlice(actual_fn))) =
+    let (Some(SubrFn::A3(expected_fn)), Some(SubrFn::A3(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("substring retains ContextSlice");
+        panic!("substring uses fixed3");
     };
     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
     assert_eq!(expected.name(), "substring");
@@ -1683,8 +1708,20 @@ fn assert_core_substring_matches_canonical_descriptor(context: &mut Context) {
     );
     assert!(expected.leaf_spec().is_none());
     assert!(crate::emacs_core::subr::leaf::subr_leaf(id).is_none());
-    let call =
-        |context: &mut Context, args: Vec<neovm_value::value::Value>| actual_fn(context, &args);
+    let call = |context: &mut Context, args: Vec<neovm_value::value::Value>| {
+        actual_fn(
+            context,
+            args.first()
+                .copied()
+                .unwrap_or(neovm_value::value::Value::NIL),
+            args.get(1)
+                .copied()
+                .unwrap_or(neovm_value::value::Value::NIL),
+            args.get(2)
+                .copied()
+                .unwrap_or(neovm_value::value::Value::NIL),
+        )
+    };
     use neovm_value::error::FlowRef;
     use neovm_value::heap_types::LispString;
     use neovm_value::value::Value;
@@ -1753,10 +1790,10 @@ fn assert_core_make_indirect_buffer_matches_canonical_descriptor(context: &mut C
     let expected = MAKE_INDIRECT_BUFFER_SUBR;
     let id = intern("make-indirect-buffer");
     let actual = lookup_global_subr_entry(id).expect("core registered make-indirect-buffer");
-    let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(actual_fn))) =
+    let (Some(SubrFn::A4(expected_fn)), Some(SubrFn::A4(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("make-indirect-buffer retains ContextVec");
+        panic!("make-indirect-buffer uses fixed4");
     };
     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
     assert_eq!(expected.name(), "make-indirect-buffer");
@@ -1787,8 +1824,23 @@ fn assert_core_make_indirect_buffer_matches_canonical_descriptor(context: &mut C
     );
     assert!(expected.leaf_spec().is_none());
     assert!(crate::emacs_core::subr::leaf::subr_leaf(id).is_none());
-    let call =
-        |context: &mut Context, args: Vec<neovm_value::value::Value>| actual_fn(context, args);
+    let call = |context: &mut Context, args: Vec<neovm_value::value::Value>| {
+        actual_fn(
+            context,
+            args.first()
+                .copied()
+                .unwrap_or(neovm_value::value::Value::NIL),
+            args.get(1)
+                .copied()
+                .unwrap_or(neovm_value::value::Value::NIL),
+            args.get(2)
+                .copied()
+                .unwrap_or(neovm_value::value::Value::NIL),
+            args.get(3)
+                .copied()
+                .unwrap_or(neovm_value::value::Value::NIL),
+        )
+    };
     use neovm_edit::emacs_core::buffer::{
         builtin_buffer_base_buffer, builtin_goto_char_1, builtin_point_0, builtin_set_buffer_1,
     };
@@ -1821,7 +1873,7 @@ fn assert_core_make_indirect_buffer_matches_canonical_descriptor(context: &mut C
     let indirect_id = indirect.as_buffer_id().expect("indirect buffer result");
     assert_eq!(context.buffer_manager().current_buffer_id(), Some(base_id));
     assert_eq!(
-        builtin_buffer_base_buffer(context.buffer_manager_mut(), vec![indirect]).unwrap(),
+        builtin_buffer_base_buffer(context.buffer_manager_mut(), &[indirect]).unwrap(),
         base
     );
     assert!(
@@ -1862,7 +1914,7 @@ fn assert_core_make_indirect_buffer_matches_canonical_descriptor(context: &mut C
     )
     .unwrap();
     assert_eq!(
-        builtin_buffer_base_buffer(context.buffer_manager_mut(), vec![second]).unwrap(),
+        builtin_buffer_base_buffer(context.buffer_manager_mut(), &[second]).unwrap(),
         base
     );
 

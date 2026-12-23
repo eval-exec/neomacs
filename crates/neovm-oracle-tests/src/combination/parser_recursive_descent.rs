@@ -3,8 +3,6 @@
 //! multiplicative, additive, comparison), AST construction, pretty-printing
 //! AST, evaluating AST, and parser error recovery.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_rd_parser_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tokenizer that produces (type . value) pairs for: numbers, identifiers,
     // operators (+, -, *, /, <, >, =, <=, >=, ==, !=), parentheses, comma.
     let form = r#"
@@ -109,8 +105,6 @@ fn oracle_prop_rd_parser_tokenizer() {
 
 #[test]
 fn oracle_prop_rd_parser_ast_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse arithmetic expressions into AST nodes:
     //   atom = number | ident | '(' expr ')'
     //   unary = ('-' | '+') unary | atom
@@ -312,8 +306,6 @@ fn oracle_prop_rd_parser_ast_construction() {
 
 #[test]
 fn oracle_prop_rd_parser_ast_pretty_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pretty-print AST nodes back into human-readable infix notation,
     // with minimal parentheses based on precedence. Also convert to
     // fully-parenthesized and prefix (Lisp) notation.
@@ -470,8 +462,6 @@ fn oracle_prop_rd_parser_ast_pretty_print() {
 
 #[test]
 fn oracle_prop_rd_parser_ast_evaluator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse an expression, then evaluate the resulting AST in an environment
     // that maps variable names to values. Test arithmetic with variables.
     let form = r#"
@@ -669,8 +659,6 @@ fn oracle_prop_rd_parser_ast_evaluator() {
 
 #[test]
 fn oracle_prop_rd_parser_algebraic_identities() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use the parser+evaluator to verify algebraic identities hold:
     // commutativity, associativity, distributivity, identity elements.
     let form = r#"
@@ -828,8 +816,6 @@ fn oracle_prop_rd_parser_algebraic_identities() {
 
 #[test]
 fn oracle_prop_rd_parser_error_recovery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parser that attempts error recovery: when an unexpected token is found,
     // record an error node and skip to the next reasonable point (e.g.,
     // closing paren or operator). Parse multiple semicolon-separated

@@ -3,7 +3,6 @@
 //! group homomorphism verification, ring operations in Z/nZ,
 //! polynomial ring operations, and GCD via Euclidean algorithm in polynomial ring.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,7 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_algebra_adv_dihedral_group_d3() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; D3 (order 6): rotations r0,r1,r2 and reflections s0,s1,s2
   ;; Encoded as (type . index): (r . 0), (r . 1), (r . 2), (s . 0), (s . 1), (s . 2)
@@ -129,7 +127,6 @@ fn oracle_prop_algebra_adv_dihedral_group_d3() {
 
 #[test]
 fn oracle_prop_algebra_adv_cyclic_group_generators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--cyc-order
     (lambda (a n)
@@ -193,7 +190,6 @@ fn oracle_prop_algebra_adv_cyclic_group_generators() {
 
 #[test]
 fn oracle_prop_algebra_adv_crt_homomorphism() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; CRT isomorphism: Z/12Z -> Z/4Z x Z/3Z
   ;; phi(x) = (x mod 4, x mod 3)
@@ -262,7 +258,6 @@ fn oracle_prop_algebra_adv_crt_homomorphism() {
 
 #[test]
 fn oracle_prop_algebra_adv_ring_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--ring-mul (lambda (a b n) (% (* a b) n)))
   (fset 'neovm--ring-add (lambda (a b n) (% (+ a b) n)))
@@ -337,7 +332,6 @@ fn oracle_prop_algebra_adv_ring_structure() {
 
 #[test]
 fn oracle_prop_algebra_adv_polynomial_ring_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Polynomials as coefficient lists: (a0 a1 a2 ...) = a0 + a1*x + a2*x^2 + ...
   (fset 'neovm--poly-trim
@@ -465,7 +459,6 @@ fn oracle_prop_algebra_adv_polynomial_ring_ops() {
 
 #[test]
 fn oracle_prop_algebra_adv_polynomial_gcd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--poly-trim
     (lambda (p)

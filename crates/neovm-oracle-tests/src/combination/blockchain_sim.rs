@@ -5,8 +5,6 @@
 //! proof-of-work mining, transaction pool, Merkle tree construction,
 //! chain fork resolution (longest chain rule).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_combination_blockchain_block_structure_and_hash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Simple hash: sum of char codes modulo a large prime, output as hex string
   (fset 'neovm--bc-simple-hash
@@ -82,8 +78,6 @@ fn oracle_prop_combination_blockchain_block_structure_and_hash() {
 
 #[test]
 fn oracle_prop_combination_blockchain_chain_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--bc2-hash
     (lambda (data)
@@ -147,8 +141,6 @@ fn oracle_prop_combination_blockchain_chain_validation() {
 
 #[test]
 fn oracle_prop_combination_blockchain_proof_of_work() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--bc3-hash
     (lambda (data)
@@ -200,8 +192,6 @@ fn oracle_prop_combination_blockchain_proof_of_work() {
 
 #[test]
 fn oracle_prop_combination_blockchain_transaction_pool() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Transaction: (id from to amount fee timestamp)
   ;; Pool: sorted by fee descending (miners pick highest fees first)
@@ -272,8 +262,6 @@ fn oracle_prop_combination_blockchain_transaction_pool() {
 
 #[test]
 fn oracle_prop_combination_blockchain_merkle_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--bc5-hash
     (lambda (data)
@@ -354,8 +342,6 @@ fn oracle_prop_combination_blockchain_merkle_tree() {
 
 #[test]
 fn oracle_prop_combination_blockchain_fork_resolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--bc6-hash
     (lambda (data)
@@ -440,8 +426,6 @@ fn oracle_prop_combination_blockchain_fork_resolution() {
 
 #[test]
 fn oracle_prop_combination_blockchain_full_integration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--bc7-chain nil)
   (defvar neovm--bc7-pending nil)

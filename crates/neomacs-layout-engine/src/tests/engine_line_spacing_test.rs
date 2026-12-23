@@ -1474,15 +1474,12 @@ fn hidden_partial_edit_cursor_on_reused_rows_matches_fresh() {
         "dirty_line 9 must stay inside the window, and dedup must keep it distinct \
          from the last visible line: body_starts={starts:?}"
     );
-    // In-window lines replay as a partial edit. `below_window` is below the
-    // matrix, so the edit is a full layout and still matches fresh.
-    let mut in_window = vec![2, 9, last_in_window];
-    in_window.dedup();
-    let cases = in_window
-        .into_iter()
-        .map(|line| (line, 1))
-        .chain(std::iter::once((below_window, 0)));
-    for (dirty_line, edit_windows) in cases {
+    // In-window edits and off-screen below-viewport edits (#1222) both replay
+    // as partial edits that reuse retained rows while keeping hidden-cursor
+    // geometry identical to a fresh layout.
+    let mut cases = vec![2, 9, last_in_window, below_window];
+    cases.dedup();
+    for dirty_line in cases {
         let (mut eval, frame, buffer, window) = incr_editing_frame(&text, 800, 240);
         realize_test_gui_frame(&mut eval, frame);
         eval.buffer_manager_mut()
@@ -1499,23 +1496,10 @@ fn hidden_partial_edit_cursor_on_reused_rows_matches_fresh() {
         ))
         .unwrap();
         engine.layout_frame_rust(&mut eval, frame);
-        assert_eq!(
-            engine.last_layout_stats().edit_windows,
-            edit_windows,
-            "dirty_line={dirty_line}"
-        );
-        if edit_windows == 1 {
-            assert!(
-                engine.last_layout_stats().reused_rows > 0,
-                "dirty_line={dirty_line}"
-            );
-        } else {
-            assert_eq!(
-                engine.last_layout_stats().full_windows,
-                1,
-                "an edit below the window is a full layout: dirty_line={dirty_line}"
-            );
-        }
+        let stats = engine.last_layout_stats();
+        assert_eq!(stats.edit_windows, 1, "dirty_line={dirty_line}");
+        assert_eq!(stats.full_windows, 0, "dirty_line={dirty_line}");
+        assert!(stats.reused_rows > 0, "dirty_line={dirty_line}");
         let actual = eval
             .frame_manager()
             .get(frame)

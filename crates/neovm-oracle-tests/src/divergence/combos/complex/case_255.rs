@@ -2,11 +2,9 @@
 //! `vc-git` availability and repository state queries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx255_magit_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-number-of-arguments)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -23,7 +21,6 @@ fn div_cx255_magit_availability() {
 
 #[test]
 fn div_cx255_forge_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -39,7 +36,6 @@ fn div_cx255_forge_availability() {
 
 #[test]
 fn div_cx255_transient_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -57,7 +53,6 @@ fn div_cx255_transient_availability() {
 
 #[test]
 fn div_cx255_git_commit_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored file-missing)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -75,7 +70,6 @@ fn div_cx255_git_commit_mode_availability() {
 
 #[test]
 fn div_cx255_vc_git_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -93,7 +87,6 @@ fn div_cx255_vc_git_functions() {
 
 #[test]
 fn div_cx255_log_edit_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -107,7 +100,6 @@ fn div_cx255_log_edit_mode_availability() {
 
 #[test]
 fn div_cx255_vc_dir_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -124,7 +116,6 @@ fn div_cx255_vc_dir_availability() {
 
 #[test]
 fn div_cx255_vc_annotate_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -138,7 +129,6 @@ fn div_cx255_vc_annotate_availability() {
 
 #[test]
 fn div_cx255_diff_mode_navigation_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -157,7 +147,6 @@ fn div_cx255_diff_mode_navigation_functions() {
 
 #[test]
 fn div_cx255_vc_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

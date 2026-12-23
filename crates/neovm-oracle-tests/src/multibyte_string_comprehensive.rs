@@ -6,8 +6,6 @@
 //! `string-to-list`, `string-to-vector`, multibyte regex matching,
 //! `string-as-unibyte`/`string-as-multibyte`, and composite characters.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_multibyte_string_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; ASCII string is already multibyte in modern Emacs
   (multibyte-string-p "hello")
@@ -59,8 +55,6 @@ fn oracle_prop_multibyte_string_conversion() {
 
 #[test]
 fn oracle_prop_multibyte_encode_decode_coding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Encode ASCII with utf-8
   (let ((encoded (encode-coding-string "hello" 'utf-8)))
@@ -104,8 +98,6 @@ fn oracle_prop_multibyte_encode_decode_coding() {
 
 #[test]
 fn oracle_prop_multibyte_char_to_string_unicode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Basic ASCII
   (char-to-string ?A)
@@ -147,8 +139,6 @@ fn oracle_prop_multibyte_char_to_string_unicode() {
 
 #[test]
 fn oracle_prop_multibyte_string_width_cjk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; ASCII: each char has width 1
   (string-width "hello")
@@ -185,8 +175,6 @@ fn oracle_prop_multibyte_string_width_cjk() {
 
 #[test]
 fn oracle_prop_multibyte_char_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; ASCII
   (char-width ?a)
@@ -221,8 +209,6 @@ fn oracle_prop_multibyte_char_width() {
 
 #[test]
 fn oracle_prop_multibyte_truncate_string_to_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Basic ASCII truncation
   (truncate-string-to-width "hello world" 5)
@@ -262,8 +248,6 @@ fn oracle_prop_multibyte_truncate_string_to_width() {
 
 #[test]
 fn oracle_prop_multibyte_string_to_list_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; string-to-list on ASCII
   (append (string-to-list "abc") nil)
@@ -310,8 +294,6 @@ fn oracle_prop_multibyte_string_to_list_vector() {
 
 #[test]
 fn oracle_prop_multibyte_regex_matching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Match ASCII in multibyte string
   (string-match "hello" "say hello world")
@@ -356,8 +338,6 @@ fn oracle_prop_multibyte_regex_matching() {
 
 #[test]
 fn oracle_prop_multibyte_string_as_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; string-as-unibyte on ASCII string
   (let ((s (string-as-unibyte "hello")))
@@ -394,8 +374,6 @@ fn oracle_prop_multibyte_string_as_conversion() {
 
 #[test]
 fn oracle_prop_multibyte_comprehensive_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Build a string from codepoints and verify properties
   (let* ((chars (list ?A #x00e9 #x4e2d #x03b1 ?Z))

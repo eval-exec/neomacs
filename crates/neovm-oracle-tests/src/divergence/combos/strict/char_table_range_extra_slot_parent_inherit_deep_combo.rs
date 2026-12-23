@@ -4,11 +4,8 @@
 //! char-table-p / char-table-subtype.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_char_table_range_set_query_uniform_span() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((ct (make-char-table 'foo nil)))
   (aset ct ?a 'a-val)
@@ -36,7 +33,6 @@ fn div_v8_char_table_range_set_query_uniform_span() {
 
 #[test]
 fn div_v8_char_table_extra_slot_parent_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((ct (make-char-table 'foo nil))
        (child (make-char-table 'foo 'child-default)))
@@ -64,7 +60,6 @@ fn div_v8_char_table_extra_slot_parent_inheritance() {
 
 #[test]
 fn div_v8_char_table_optimize_map_char_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((ct (make-char-table 'foo nil)))
   (aset ct ?a 'va)

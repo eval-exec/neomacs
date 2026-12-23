@@ -5,12 +5,9 @@
 //! cl-getf/plist-get default, string-trim/pad custom args.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn alist_get_remove_setf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (((b . 2)) 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -23,8 +20,6 @@ fn alist_get_remove_setf() {
 
 #[test]
 fn assoc_default_opt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 b nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (assoc-default "b" '(("a" . 1) ("b" . 2)))
@@ -36,8 +31,6 @@ fn assoc_default_opt() {
 
 #[test]
 fn cl_find_start_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 3 2 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -49,8 +42,6 @@ fn cl_find_start_end() {
 
 #[test]
 fn cl_getf_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 def nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -62,8 +53,6 @@ fn cl_getf_default() {
 
 #[test]
 fn cl_remove_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((2 2) (4 6 8) (9 9 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -75,8 +64,6 @@ fn cl_remove_count() {
 
 #[test]
 fn cl_subseq_negative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"llo\" \"ell\" (4 5) [1 2 3])""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -88,8 +75,6 @@ fn cl_subseq_negative() {
 
 #[test]
 fn number_sequence_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 2 3 4 5) (5) (1 4 7 10) (0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (number-sequence 1 5) (number-sequence 5) (number-sequence 1 10 3)
@@ -100,8 +85,6 @@ fn number_sequence_default() {
 
 #[test]
 fn read_from_string_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (read-from-string "abc def" 4) (read-from-string "(1 2 3)" 0 5)
@@ -112,8 +95,6 @@ fn read_from_string_bounds() {
 
 #[test]
 fn sort_default_pred() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 2 3) [2 5 8] (\"a\" \"b\" \"c\") (3 2 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (sort (list 3 1 2)) (sort (vector 5 2 8))
@@ -124,8 +105,6 @@ fn sort_default_pred() {
 
 #[test]
 fn string_trim_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"abc\" \"hi\" \"test\" \"---ab\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-trim "xxabcxx" "x+" "x+") (string-trim "  hi  ")

@@ -3,12 +3,9 @@
 //! parse-partial-sexp, scan-lists), and text-property/marker/overlay ops.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn number_format_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"1.0\" \"4611686018427387904\" \"-2305843009213693952\" 0.0 3 3.5 2 -1)""#
     ]];
@@ -21,8 +18,6 @@ fn number_format_edge() {
 
 #[test]
 fn print_circle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r##""OK \"#1=(1 2 3 . #1#)\"""##]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((print-circle t) (l (list 1 2 3)))
@@ -34,8 +29,6 @@ fn print_circle() {
 
 #[test]
 fn print_floats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"1.0\" \"0.1\" \"1e+20\" \"-0.0\" \"100.0\" \"1.5e-10\" \"0.3333333333333333\")""#
     ]];
@@ -49,8 +42,6 @@ fn print_floats() {
 
 #[test]
 fn print_hash_record() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r##""OK (eq 1 \"#s(foo 1 2)\")""##]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((h (make-hash-table :test 'eq :size 4)))
@@ -63,8 +54,6 @@ fn print_hash_record() {
 
 #[test]
 fn print_level_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"(1 (2 ...))\" \"(a b c ...)\" \"[1 2 3 ...]\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -78,8 +67,6 @@ fn print_level_length() {
 
 #[test]
 fn print_quoted_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r##""OK (\"'x\" \"`(a ,b ,@c)\" \"#'fn\")""##]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (prin1-to-string ''x) (prin1-to-string '`(a ,b ,@c))
@@ -90,8 +77,6 @@ fn print_quoted_forms() {
 
 #[test]
 fn print_read_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((objs '((1 2 3) "str" [1 2] (a . b) 3.14 ?x sym)))
@@ -102,8 +87,6 @@ fn print_read_roundtrip() {
 
 #[test]
 fn print_shared() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"(#1=(x) #1#)\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let* ((print-circle t) (shared (list 'x)) (l (list shared shared)))
@@ -114,8 +97,6 @@ fn print_shared() {
 
 #[test]
 fn print_special_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"\\\"a\tb\\nc\\\\\\\"d\\\\\\\\e\\\"\" \"10\" \"9\" \"1\" \"foo\\\\ bar\")""#
     ]];
@@ -129,8 +110,6 @@ fn print_special_chars() {
 
 #[test]
 fn forward_sexp_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (12 17 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -144,8 +123,6 @@ fn forward_sexp_ops() {
 
 #[test]
 fn parse_partial_sexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 6 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -158,8 +135,6 @@ fn parse_partial_sexp() {
 
 #[test]
 fn scan_lists_sexps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 4 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -171,8 +146,6 @@ fn scan_lists_sexps() {
 
 #[test]
 fn syntax_class_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument fixnump nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -185,8 +158,6 @@ fn syntax_class_ops() {
 
 #[test]
 fn syntax_ppss() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 34 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -199,8 +170,6 @@ fn syntax_ppss() {
 
 #[test]
 fn thing_at_point_sexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"world\" \"world\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -212,8 +181,6 @@ fn thing_at_point_sexp() {
 
 #[test]
 fn up_down_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (7 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -226,8 +193,6 @@ fn up_down_list() {
 
 #[test]
 fn insert_with_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold nil #(\"ABCD\" 0 2 (face bold)) \"ABCD\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -240,8 +205,6 @@ fn insert_with_props() {
 
 #[test]
 fn marker_arith() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (7 5 t 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -254,8 +217,6 @@ fn marker_arith() {
 
 #[test]
 fn marker_insertion_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 5 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -269,8 +230,6 @@ fn marker_insertion_type() {
 
 #[test]
 fn overlay_move_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -286,8 +245,6 @@ fn overlay_move_delete() {
 
 #[test]
 fn overlay_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 6 bold 2 (#<overlay in no buffer>))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -302,8 +259,6 @@ fn overlay_ops() {
 
 #[test]
 fn textprop_add_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 nil 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -317,8 +272,6 @@ fn textprop_add_remove() {
 
 #[test]
 fn textprop_put_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold 42 3 (x 42 face bold))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -333,8 +286,6 @@ fn textprop_put_get() {
 
 #[test]
 fn textprop_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 nil 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

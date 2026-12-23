@@ -4,7 +4,9 @@
 //! NOERROR modes, `case-fold-search`, `inhibit-changing-match-data`, and
 //! `syntax-propertize` states that force the general path.
 use crate::test_utils::runtime_startup_context;
-use neovm_eval::emacs_core::builtins::search::frontend_fast_calls_for_test;
+use neovm_eval::emacs_core::builtins::search::{
+    frontend_fast_calls_for_test, frontend_general_fallbacks_for_test,
+};
 use neovm_value::builtin_frontend::set_builtin_frontend_for_test;
 use neovm_value::value::Value;
 
@@ -172,8 +174,10 @@ fn fast_looking_at_answers_like_the_general_path() {
     crate::test_utils::init_test_tracing();
     let general = run_form(LOOKING_AT_MATRIX, false);
     let before = frontend_fast_calls_for_test();
+    let before_general = frontend_general_fallbacks_for_test();
     let fast = run_form(LOOKING_AT_MATRIX, true);
     let fast_calls = frontend_fast_calls_for_test() - before;
+    let general_fallbacks = frontend_general_fallbacks_for_test() - before_general;
     assert_eq!(general.len(), fast.len());
     assert!(general.len() > 3_000, "{} rows", general.len());
     for (index, (general, fast)) in general.iter().zip(&fast).enumerate() {
@@ -184,7 +188,14 @@ fn fast_looking_at_answers_like_the_general_path() {
         "only {fast_calls} of {} calls took the fast path",
         general.len()
     );
-    assert!(fast_calls < general.len(), "every call took the fast path");
+    // `frontend_fast_calls_for_test` also counts internal fast searches
+    // executed inside `emacs-lisp-mode` and `elisp-mode-syntax-propertize`,
+    // so check general-path fallbacks directly to verify that stale
+    // `syntax-propertize--done` cases still fall through to `AnchoredPropertize`.
+    assert!(
+        general_fallbacks > 0,
+        "no `looking-at` call fell through to the general path"
+    );
 }
 
 #[test]
@@ -275,7 +286,7 @@ fn the_knob_turns_the_fast_path_off() {
     crate::test_utils::init_test_tracing();
     let mut eval = runtime_startup_context();
     let form = r#"(with-temp-buffer (insert "abc abc") (goto-char 1)
-                    (list (re-search-forward "b" nil t) (re-search-backward "a" nil t)))"#;
+                    (list (re-search-forward "[b]" nil t) (re-search-backward "[a]" nil t)))"#;
     for (frontend, expected_calls) in [(false, 0), (true, 2)] {
         set_builtin_frontend_for_test(Some(frontend));
         let before = frontend_fast_calls_for_test();

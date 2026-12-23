@@ -2,12 +2,9 @@
 //! Tests time/date operations with format and arithmetic.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_encode_decode_time_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (30 45 14 15 6 2025)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -21,8 +18,6 @@ fn deficiency_encode_decode_time_roundtrip() {
 
 #[test]
 fn deficiency_format_time_string_various_formats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"2024-01-01\" \"12:00:00\" \"Monday\" \"January\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -38,8 +33,6 @@ fn deficiency_format_time_string_various_formats() {
 
 #[test]
 fn deficiency_time_add_and_subtract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"01:00\" \"23:59\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -54,8 +47,6 @@ fn deficiency_time_add_and_subtract() {
 
 #[test]
 fn deficiency_time_less_p_and_float_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -71,8 +62,6 @@ fn deficiency_time_less_p_and_float_time() {
 
 #[test]
 fn deficiency_format_seconds_with_various_durations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"1 day 1 hour:1 minute:1 second\" \"1 hour:1 minute:1 second\" \"2 minutes:5 seconds\")""#
     ]];
@@ -87,8 +76,6 @@ fn deficiency_format_seconds_with_various_durations() {
 
 #[test]
 fn deficiency_current_time_format_and_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -103,8 +90,6 @@ fn deficiency_current_time_format_and_parse() {
 
 #[test]
 fn deficiency_time_difference_in_days() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10.0 10)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -119,8 +104,6 @@ fn deficiency_time_difference_in_days() {
 
 #[test]
 fn deficiency_decode_time_day_of_week() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 nil -18000)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -136,8 +119,6 @@ fn deficiency_decode_time_day_of_week() {
 
 #[test]
 fn deficiency_format_number_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"42\" \"00042\" \"ff\" \"10\" \"3.14\" \"1.000000e+03\" \"hello\" \"A\")""#
     ]];
@@ -157,8 +138,6 @@ fn deficiency_format_number_edge_cases() {
 
 #[test]
 fn deficiency_format_with_field_width_and_alignment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"        hi\" \"hi        \" \"   42\" \"00042\" \"+42\" \"-42\")""#
     ]];

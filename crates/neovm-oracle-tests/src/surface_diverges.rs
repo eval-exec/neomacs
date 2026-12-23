@@ -30,7 +30,6 @@
 //!   zero-width overlays.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 //  D1 · Sticky property inheritance via insert-and-inherit
@@ -43,8 +42,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn surface_d1_insert_and_inherit_middle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK bold""#]];
     // insert-and-inherit into a uniformly-propertied region: the new text
     // should inherit face='bold via default rear-stickiness.
@@ -63,8 +60,6 @@ fn surface_d1_insert_and_inherit_middle() {
 
 #[test]
 fn surface_d1_insert_and_inherit_front_sticky_explicit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK bold""#]];
     // Explicit front-sticky: text inserted at the right boundary inherits.
     crate::common::assert_oracle_parity_expect(
@@ -83,8 +78,6 @@ fn surface_d1_insert_and_inherit_front_sticky_explicit() {
 
 #[test]
 fn surface_d1_insert_and_inherit_rear_nonsticky_blocks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     // rear-nonsticky=t: text inserted at the right boundary should NOT
     // inherit the property.
@@ -104,8 +97,6 @@ fn surface_d1_insert_and_inherit_rear_nonsticky_blocks() {
 
 #[test]
 fn surface_d1_insert_and_inherit_before_front_sticky() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK bold""#]];
     // Insert at position 1 of a front-sticky interval: the inserted text
     // should inherit because front-sticky means "text at my front gets
@@ -126,8 +117,6 @@ fn surface_d1_insert_and_inherit_before_front_sticky() {
 
 #[test]
 fn surface_d1_plain_insert_does_not_inherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     // Verify plain insert does NOT inherit — both GNU and NeoMacs agree.
     // The audit incorrectly expected GNU's plain `insert` to inherit.
@@ -154,8 +143,6 @@ fn surface_d1_plain_insert_does_not_inherit() {
 
 #[test]
 fn surface_d2_multibyte_put_get_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (front front back back)""#]];
     // Greek letters (2 bytes each).  Property boundaries on char positions.
     crate::common::assert_oracle_parity_expect(
@@ -175,8 +162,6 @@ fn surface_d2_multibyte_put_get_roundtrip() {
 
 #[test]
 fn surface_d2_multibyte_boundary_precision() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (a a nil nil)""#]];
     // Property on chars 1-3 of multibyte text.
     crate::common::assert_oracle_parity_expect(
@@ -195,8 +180,6 @@ fn surface_d2_multibyte_boundary_precision() {
 
 #[test]
 fn surface_d2_multibyte_next_property_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 5""#]];
     // Boundary between two property regions in multibyte text.
     crate::common::assert_oracle_parity_expect(
@@ -222,8 +205,6 @@ fn surface_d2_multibyte_next_property_change() {
 
 #[test]
 fn surface_d3_undo_list_populated_after_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     // buffer-undo-list should be non-nil after put-text-property.
     crate::common::assert_oracle_parity_expect(
@@ -240,8 +221,6 @@ fn surface_d3_undo_list_populated_after_put() {
 
 #[test]
 fn surface_d3_undo_restores_previous_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     // Set face=bold, change to italic, undo → should get bold back.
     crate::common::assert_oracle_parity_expect(
@@ -270,8 +249,6 @@ fn surface_d3_undo_restores_previous_property() {
 
 #[test]
 fn surface_d4_after_change_fired_on_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 12 11))""#]];
     // after-change-functions should fire when put-text-property mutates.
     crate::common::assert_oracle_parity_expect(
@@ -292,8 +269,6 @@ fn surface_d4_after_change_fired_on_put() {
 
 #[test]
 fn surface_d4_after_change_fired_on_add() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 6 5))""#]];
     // Same for add-text-properties.
     crate::common::assert_oracle_parity_expect(
@@ -314,8 +289,6 @@ fn surface_d4_after_change_fired_on_add() {
 
 #[test]
 fn surface_d4_after_change_fired_on_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 12 11))""#]];
     // Same for remove-text-properties.
     crate::common::assert_oracle_parity_expect(
@@ -337,8 +310,6 @@ fn surface_d4_after_change_fired_on_remove() {
 
 #[test]
 fn surface_d4_before_change_fired_on_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 6))""#]];
     // GNU calls prepare_to_modify_buffer_1 before property mutations,
     // which runs before-change-functions.
@@ -369,8 +340,6 @@ fn surface_d4_before_change_fired_on_set() {
 
 #[test]
 fn surface_d5_overlay_start_end_track_insertion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (8 12)""#]];
     // Insert text before an overlay: positions should advance.
     crate::common::assert_oracle_parity_expect(
@@ -389,8 +358,6 @@ fn surface_d5_overlay_start_end_track_insertion() {
 
 #[test]
 fn surface_d5_overlay_property_after_insertion_before() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK bold""#]];
     // After inserting 3 chars at position 1, overlay at 5-9 should be at
     // 8-12.  get-char-property at 8 should find it.
@@ -410,8 +377,6 @@ fn surface_d5_overlay_property_after_insertion_before() {
 
 #[test]
 fn surface_d5_overlay_start_end_track_deletion_before() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 7)""#]];
     // Delete text before an overlay: positions should retreat.
     crate::common::assert_oracle_parity_expect(
@@ -438,8 +403,6 @@ fn surface_d5_overlay_start_end_track_deletion_before() {
 
 #[test]
 fn surface_d6_next_property_change_adjacent_equal_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     // Two adjacent regions with identical face=bold.  Both return nil
     // (no property change) — GNU via merge, NeoMacs via skip.
@@ -457,8 +420,6 @@ fn surface_d6_next_property_change_adjacent_equal_props() {
 
 #[test]
 fn surface_d6_next_property_change_three_way() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     // Three regions, same property.  Both return nil.
     crate::common::assert_oracle_parity_expect(
@@ -476,8 +437,6 @@ fn surface_d6_next_property_change_three_way() {
 
 #[test]
 fn surface_d6_merge_after_overlapping_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     // Make adjacent intervals equal by setting same property over full range.
     crate::common::assert_oracle_parity_expect(
@@ -503,8 +462,6 @@ fn surface_d6_merge_after_overlapping_put() {
 
 #[test]
 fn surface_d7_overlay_evaporate_on_delete_content() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK evaporated""#]];
     // Delete entire content of evaporate overlay → overlay removed.
     crate::common::assert_oracle_parity_expect(
@@ -522,8 +479,6 @@ fn surface_d7_overlay_evaporate_on_delete_content() {
 
 #[test]
 fn surface_d7_overlay_evaporate_on_partial_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK evaporated""#]];
     // Delete part of overlay content → overlay survives.
     crate::common::assert_oracle_parity_expect(
@@ -545,8 +500,6 @@ fn surface_d7_overlay_evaporate_on_partial_delete() {
 
 #[test]
 fn surface_d8_read_only_blocks_sticky_insertion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (text-read-only)""#]];
     // Inserting at the front of a read-only, front-sticky interval.
     crate::common::assert_oracle_parity_expect(
@@ -572,8 +525,6 @@ fn surface_d8_read_only_blocks_sticky_insertion() {
 
 #[test]
 fn surface_d9_insert_propertied_string_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK italic""#]];
     // Insert a propertied substring into a buffer with existing properties.
     crate::common::assert_oracle_parity_expect(
@@ -596,8 +547,6 @@ fn surface_d9_insert_propertied_string_merge() {
 
 #[test]
 fn surface_d10_display_property_string_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"XXXXX\"""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -612,8 +561,6 @@ fn surface_d10_display_property_string_value() {
 
 #[test]
 fn surface_d10_display_property_space_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (space :width 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -632,8 +579,6 @@ fn surface_d10_display_property_space_spec() {
 
 #[test]
 fn surface_d11_find_composition_returns_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -651,8 +596,6 @@ fn surface_d11_find_composition_returns_nil() {
 
 #[test]
 fn surface_d12_line_wrap_prefix_storage() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\">> \" \"   \" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -674,8 +617,6 @@ fn surface_d12_line_wrap_prefix_storage() {
 
 #[test]
 fn surface_d13_next_char_property_change_after_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 8 13)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -700,8 +641,6 @@ fn surface_d13_next_char_property_change_after_insert() {
 
 #[test]
 fn surface_d14_invisible_property_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -718,8 +657,6 @@ fn surface_d14_invisible_property_basic() {
 
 #[test]
 fn surface_d14_invisible_p_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"

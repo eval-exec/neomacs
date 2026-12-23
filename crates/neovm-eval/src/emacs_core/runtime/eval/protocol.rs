@@ -25,7 +25,8 @@ use super::{
 use neomacs_display_protocol::font::ResolvedFontIdentity;
 use neomacs_display_protocol::{
     GraphicalDisplayIdentity, GraphicalFaceAttribute, ImageSizeLimit, ImageStateEvent,
-    SelectionOwner, SelectionValue,
+    SelectionError, SelectionExistence, SelectionName, SelectionOfferData, SelectionOwner,
+    SelectionReply, SelectionRequest, SelectionValue,
 };
 use neomacs_display_protocol::{VideoId, WebViewId};
 use neomacs_video_model::{PlaybackAction, VideoDiagnostics, VideoOpenRequest};
@@ -131,6 +132,50 @@ impl TerminalFloatPlacement {
     }
 }
 
+/// Target frame for [`DisplayHost::focus_gui_frame`].
+///
+/// Child frames share their owning top-level frame's native window, so
+/// carrying both IDs makes child-frame focus routing explicit and
+/// exhaustive across the host boundary even before the child's first
+/// display payload is presented.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuiFrameFocusTarget {
+    TopLevel(FrameId),
+    Child {
+        root_frame: FrameId,
+        child_frame: FrameId,
+    },
+}
+
+impl GuiFrameFocusTarget {
+    pub const fn frame_id(self) -> FrameId {
+        match self {
+            Self::TopLevel(frame) => frame,
+            Self::Child { child_frame, .. } => child_frame,
+        }
+    }
+
+    pub const fn root_frame_id(self) -> FrameId {
+        match self {
+            Self::TopLevel(frame) => frame,
+            Self::Child { root_frame, .. } => root_frame,
+        }
+    }
+}
+
+/// Native window activation policy for [`DisplayHost::focus_gui_frame`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuiFrameFocusActivation {
+    /// Request OS-level window activation/focus (GNU `NOACTIVATE` nil).
+    Activate,
+    /// GNU `NOACTIVATE` non-nil on a backend where host activation is
+    /// still used (e.g. Windows/macOS/Wayland).
+    ActivateNoRaise,
+    /// Update logical input focus inside the owning native window only,
+    /// without issuing an OS activation request (`_NET_ACTIVE_WINDOW` on X11).
+    LogicalOnly,
+}
+
 /// A finite, positive scalar used by point-size and relative-size requests.
 ///
 /// Lisp numbers are validated once when they cross the display-host seam, so
@@ -187,15 +232,79 @@ impl FrameFontSize {
     }
 }
 
+/// A pixel size of zero or less, handed to the native font driver unchanged.
+///
+/// GNU `font_open_entity` (`src/font.c:2935-2985`) passes such a size to the
+/// driver's `open_font` as is: 0 when neither the entity nor the request has
+/// a size, or a negative `open-font` operand. What it opens is the driver's
+/// decision. CoreText opens its default size (`src/macfont.m:2682-2700`),
+/// the Cairo driver yields an unusable font that the caller's retry loop
+/// grows to the first usable size (`src/ftcrfont.c:150-152`), and w32font
+/// gives GDI `lfHeight = -size` (`src/w32font.c:1072-1075`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NonPositivePixelSize(i32);
+
+impl NonPositivePixelSize {
+    /// The size GNU passes when nothing names one.
+    pub const ZERO: Self = Self(0);
+
+    /// `None` for a positive size. GNU narrows the Lisp operand to C `int`,
+    /// so anything below `i32::MIN` saturates.
+    pub fn new(pixels: i64) -> Option<Self> {
+        (pixels <= 0).then(|| Self(i32::try_from(pixels).unwrap_or(i32::MIN)))
+    }
+
+    pub const fn get(self) -> i32 {
+        self.0
+    }
+}
+
+/// The pixel size a driver reports for a font it opened: GNU
+/// `font->pixel_size`, which `font-info` and `query-font` return and the
+/// opened font's XLFD name carries (`font_unparse_xlfd` writes `*` for a size
+/// of zero or less, `src/font.c`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DriverPixelSize {
+    /// The size the driver actually opened (CoreText, Cairo).
+    Opened(NonZeroU32),
+    /// The driver repeats the non-positive request although it rendered a
+    /// size of its own (w32font, `src/w32font.c:1142`).
+    AsRequested(NonPositivePixelSize),
+}
+
+impl DriverPixelSize {
+    /// The Lisp-visible `font->pixel_size`.
+    pub fn lisp_value(self) -> i64 {
+        match self {
+            Self::Opened(size) => i64::from(size.get()),
+            Self::AsRequested(size) => i64::from(size.get()),
+        }
+    }
+
+    /// A probe that opened a strike of `pixels`; any opened strike is at
+    /// least 1px.
+    pub fn opened_strike(pixels: u32) -> Self {
+        Self::Opened(NonZeroU32::new(pixels).unwrap_or(NonZeroU32::MIN))
+    }
+
+    /// The XLFD pixel field, or `None` for GNU's `*`.
+    pub fn xlfd_pixels(self) -> Option<NonZeroU32> {
+        match self {
+            Self::Opened(size) => Some(size),
+            Self::AsRequested(_) => None,
+        }
+    }
+}
+
 /// Size used to open a font for a Lisp query, not to resize a frame.
 ///
-/// GNU opens an unsized scalable entity at the smallest usable size, whereas
-/// a named font can request pixels or points. Point conversion belongs to the
+/// A named font can request pixels or points. Point conversion belongs to the
 /// display host; neither the selected frame's font nor backing scale supplies
 /// substitute metrics. An explicit font-spec DPI overrides the display DPI.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FontOpeningSize {
-    SmallestUsable,
+    /// The native driver decides what this size opens (GNU passes it on).
+    DriverChosen(NonPositivePixelSize),
     Pixels(NonZeroU32),
     /// An unsized name uses GNU's moderate default, except on Cocoa where
     /// the native frame's `fontsize` parameter supplies the default points.
@@ -263,10 +372,10 @@ pub enum OpeningGuiFrameClaim {
 pub struct AvailableFontFamilyName(LispString);
 
 impl AvailableFontFamilyName {
+    /// Any non-empty name.  GNU keeps a driver's family bytes as they are,
+    /// including surrounding spaces and raw (unibyte) bytes from an X server.
     pub fn new(name: LispString) -> Option<Self> {
-        name.as_utf8_str()
-            .is_some_and(|name| !name.trim().is_empty())
-            .then_some(Self(name))
+        (!name.as_bytes().is_empty()).then_some(Self(name))
     }
 
     pub fn from_utf8(name: &str) -> Option<Self> {
@@ -308,6 +417,9 @@ pub struct CharFontQuery {
     pub realized_face_epoch: Option<u64>,
     /// The sealed face uses FRAME_FONT (`realize_default_face`).
     pub frame_font: bool,
+    /// Optional explicit `charset` text/overlay property remapped via
+    /// `font-encoding-charset-alist` (GNU `src/fontset.c:984-1003, 1050-1065`).
+    pub preferred_charset: Option<neovm_value::intern::SymId>,
 }
 
 impl CharFontQuery {
@@ -328,6 +440,7 @@ impl CharFontQuery {
             realized_face_id: request.realized_face_id,
             realized_face_epoch: request.realized_face_epoch,
             frame_font: request.frame_font,
+            preferred_charset: request.preferred_charset,
         }
     }
 }
@@ -467,6 +580,60 @@ pub struct FontResolveRequest {
     /// The sealed face's font is FRAME_FONT (`realize_default_face`), so its
     /// opened size is final.
     pub frame_font: bool,
+    /// Optional explicit `charset` text/overlay property remapped via
+    /// `font-encoding-charset-alist` (GNU `src/fontset.c:984-1003, 1050-1065`).
+    pub preferred_charset: Option<neovm_value::intern::SymId>,
+}
+
+/// A graphical connection opened after startup.
+///
+/// `install` runs on the Lisp thread with the evaluator the connection is for,
+/// and installs the host that owns it. Returning `Err` aborts installation
+/// without committing a partial host.
+///
+/// The installation is a callback because it belongs to the frontend. The GUI
+/// host type and the Lisp it needs sit above this crate's dependents, so the
+/// admission path can ask for a connection but cannot finish installing one.
+pub struct OpenedGraphicalConnection {
+    pub identity: neomacs_display_protocol::GraphicalDisplayIdentity,
+    pub install: Box<dyn FnOnce(&mut crate::emacs_core::eval::Context) -> Result<(), String>>,
+}
+
+/// Opens a graphical connection for a frontend that starts without one.
+///
+/// A daemon refuses graphical frames unless it hosted a display connection at
+/// startup, because `graphical_connection_identity` is a read-only query and
+/// nothing establishes a connection through it. A compositor hosted in the same
+/// process inverts that: Emacs starts on a TTY and boots the compositor
+/// afterwards, so the display exists only once the first graphical frame is
+/// asked for. Such a frontend installs an establisher on [`Context`], and the
+/// admission path asks it on `NoConnection`/`NoHost`.
+pub trait GraphicalConnectionEstablisher {
+    /// `Ok(None)` keeps the refusal, which is what a frontend that cannot reach
+    /// a display at all reports.
+    fn open(&mut self, display: Option<&str>) -> Result<Option<OpenedGraphicalConnection>, String>;
+}
+
+/// Typed ownership slot for a late graphical-connection establisher on
+/// [`Context`].
+///
+/// Enforces single-open and re-entrancy safety via the type system without
+/// `thread_local!` or `RefCell` borrows across `open()`.
+#[derive(Default)]
+pub enum GraphicalConnectionEstablisherSlot {
+    /// No late establisher installed (ordinary GUI/TTY/batch sessions).
+    #[default]
+    Unconfigured,
+    /// Ready to attempt opening a late graphical connection.
+    Available(Box<dyn GraphicalConnectionEstablisher>),
+    /// Currently inside `GraphicalConnectionEstablisher::open`; re-entrant
+    /// calls refuse instead of opening a second event loop.
+    InProgress,
+    /// A late graphical connection was opened and installed; subsequent
+    /// admissions go through `Context::display_host`.
+    Established,
+    /// Post-open installation failed; do not attempt to open again.
+    Exhausted,
 }
 
 pub trait DisplayHost {
@@ -513,6 +680,23 @@ pub trait DisplayHost {
 
     #[cfg(target_os = "macos")]
     fn ns_show_panel(&mut self, _panel: neomacs_display_protocol::NsPanelKind) {}
+
+    /// Query the live OS pointer position in Emacs display coordinates relative
+    /// to `frame_id`'s display/screen (`(0, 0)` at top-left), matching GNU
+    /// `ns-mouse-absolute-pixel-position` (`src/nsfns.m:3726-3743`).
+    ///
+    /// Returning `None` asks the caller to fall back to the frame-local pointer
+    /// snapshot plus the frame's native origin.
+    fn mouse_absolute_pixel_position(&mut self, _frame_id: FrameId) -> Option<(i64, i64)> {
+        None
+    }
+
+    /// Warp the live OS pointer to Emacs display coordinates `(x, y)` relative
+    /// to `frame_id`'s display/screen, matching GNU
+    /// `ns-set-mouse-absolute-pixel-position` (`src/nsfns.m:3684-3724`).
+    fn set_mouse_absolute_pixel_position(&mut self, _frame_id: FrameId, _x: i64, _y: i64) -> bool {
+        false
+    }
     fn set_gui_resource_database(&mut self, _resources: &str) {}
 
     /// Record the session's graphical window identity (`x-resource-name` /
@@ -586,6 +770,49 @@ pub trait DisplayHost {
     fn primary_selection_owner(&mut self) -> Result<SelectionOwner, String> {
         Err("PRIMARY selection ownership is unsupported by this display host".to_owned())
     }
+
+    /// Target-aware selection read. `SelectionRequest::Targets` returns a
+    /// target list; other requests return typed wire data or a typed absence.
+    fn selection_get(
+        &mut self,
+        _selection: SelectionName,
+        _request: SelectionRequest,
+    ) -> Result<SelectionReply, SelectionError> {
+        Err(SelectionError::Unsupported(
+            neomacs_display_protocol::SelectionCapability::NamedSelections,
+        ))
+    }
+
+    /// Store or disown a selection from a validated multi-target offer.
+    fn selection_set(
+        &mut self,
+        _selection: SelectionName,
+        _offer: Option<std::sync::Arc<SelectionOfferData>>,
+    ) -> Result<(), SelectionError> {
+        Err(SelectionError::Unsupported(
+            neomacs_display_protocol::SelectionCapability::NamedSelections,
+        ))
+    }
+
+    /// Whether SELECTION currently has an owner/offer.
+    fn selection_exists(
+        &mut self,
+        _selection: SelectionName,
+    ) -> Result<SelectionExistence, SelectionError> {
+        Err(SelectionError::Unsupported(
+            neomacs_display_protocol::SelectionCapability::NamedSelections,
+        ))
+    }
+
+    /// Ownership query for any selection name.
+    fn selection_owner(
+        &mut self,
+        _selection: SelectionName,
+    ) -> Result<SelectionOwner, SelectionError> {
+        Err(SelectionError::Unsupported(
+            neomacs_display_protocol::SelectionCapability::NamedSelections,
+        ))
+    }
     fn set_gui_frame_geometry_hints(
         &mut self,
         _frame_id: FrameId,
@@ -612,12 +839,14 @@ pub trait DisplayHost {
     ///
     /// GNU dispatches this to the toolkit's `focus_frame_hook`
     /// (`src/frame.c:3767`); the win32 hook calls `SetForegroundWindow`
-    /// (`src/w32term.c:7386`). `no_activate` is GNU's NOACTIVATE, which the
-    /// win32 hook documents as having no effect because Windows cannot
-    /// activate an inactive window without also raising it. Backends without
-    /// a non-activating activation request ignore the flag for the same
-    /// reason.
-    fn focus_gui_frame(&mut self, _frame_id: FrameId, _no_activate: bool) -> Result<(), String> {
+    /// (`src/w32term.c:7386`). `target` distinguishes top-level frames from
+    /// child frames composited inside an ancestor's native window, and
+    /// `activation` carries GNU's `NOACTIVATE` policy.
+    fn focus_gui_frame(
+        &mut self,
+        _target: GuiFrameFocusTarget,
+        _activation: GuiFrameFocusActivation,
+    ) -> Result<(), String> {
         Ok(())
     }
     fn set_gui_frame_title(
@@ -678,6 +907,24 @@ pub trait DisplayHost {
         &mut self,
         _frame_id: FrameId,
         _undecorated: bool,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    /// Apply the `ns-appearance` frame parameter (`light`, `dark`, or system
+    /// default) to the platform window (GNU `src/nsterm.m` `ns_set_appearance`).
+    fn set_gui_frame_appearance(
+        &mut self,
+        _frame_id: FrameId,
+        _appearance: neomacs_display_protocol::NativeWindowAppearance,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    /// Apply the `ns-transparent-titlebar` frame parameter to the platform
+    /// window (GNU `src/nsterm.m` `ns_set_transparent_titlebar`).
+    fn set_gui_frame_transparent_titlebar(
+        &mut self,
+        _frame_id: FrameId,
+        _transparent: bool,
     ) -> Result<(), String> {
         Ok(())
     }
@@ -805,7 +1052,24 @@ pub trait DisplayHost {
     /// Wait until one-time initial GUI window / GPU startup finishes so a
     /// startup resize's `x-wait-for-event-timeout` measures only the native
     /// ConfigureNotify roundtrip rather than one-time device initialization.
-    fn wait_for_initial_window_ready(&self) {}
+    ///
+    /// `map_timeout` bounds how long to wait for an unmapped primary window to
+    /// be configured by the compositor (matching GNU's
+    /// `pgtk-wait-for-event-timeout` / `x-wait-for-event-timeout`).
+    fn wait_for_initial_window_ready(
+        &self,
+        _map_timeout: std::time::Duration,
+    ) -> crate::host_effect::contracts::InitialWindowReadyOutcome {
+        crate::host_effect::contracts::InitialWindowReadyOutcome::Ready
+    }
+
+    /// Native X11 window ids `(window-id, outer-window-id)` for `frame_id`.
+    ///
+    /// Only the X11 GUI host knows these; every other host answers `None`, so
+    /// the `window-id` / `outer-window-id` frame parameters stay nil.
+    fn native_x11_window_ids(&self, _frame_id: FrameId) -> Option<(u64, u64)> {
+        None
+    }
     fn destroy_gui_frame(&mut self, _frame_id: FrameId) -> Result<(), String> {
         Ok(())
     }
@@ -849,6 +1113,7 @@ pub trait DisplayHost {
     fn list_font_families(
         &mut self,
         _frame_id: FrameId,
+        _drivers: &[neovm_value::font_driver::FontDriverKind],
     ) -> Result<Vec<AvailableFontFamilyName>, String> {
         Ok(Vec::new())
     }
@@ -979,7 +1244,9 @@ pub trait DisplayHost {
         };
         let weight = request.weight.map(|weight| f32::from(weight.css_weight()));
         let pixel_size = match request.size {
-            FontOpeningSize::SmallestUsable => 0,
+            // No native driver decides here; the file probe opens its
+            // smallest size.
+            FontOpeningSize::DriverChosen(_) => 0,
             FontOpeningSize::Pixels(size) => size.get(),
             // A file-only adapter has no display resolution. Native hosts
             // must resolve point requests using their own font-sizing policy.
@@ -989,6 +1256,7 @@ pub trait DisplayHost {
         };
         let metrics = self.probe_font_px_metrics(file, 0, pixel_size, weight)?;
         Ok(metrics.map(|metrics| ResolvedFontEntityMetrics {
+            driver_pixel_size: DriverPixelSize::opened_strike(metrics.pixel_size),
             metrics,
             file: request.file,
             capability: None,
@@ -998,7 +1266,7 @@ pub trait DisplayHost {
         &mut self,
         _file: &str,
         _face_index: u32,
-    ) -> Result<Option<FontOtfCapability>, String> {
+    ) -> Result<Option<std::sync::Arc<FontOtfCapability>>, String> {
         Ok(None)
     }
     /// Clear host-side font resolution and opened-font metric caches for GNU

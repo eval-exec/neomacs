@@ -5,12 +5,9 @@
 //! definitions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_rx_to_string_core_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'rx)
@@ -30,8 +27,6 @@ fn oracle_prop_rx_to_string_core_forms() {
 
 #[test]
 fn oracle_prop_rx_macro_expansion_and_match_behavior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'rx)
@@ -52,8 +47,6 @@ fn oracle_prop_rx_macro_expansion_and_match_behavior() {
 
 #[test]
 fn oracle_prop_rx_let_and_rx_let_eval_definitions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'rx)
@@ -76,8 +69,6 @@ fn oracle_prop_rx_let_and_rx_let_eval_definitions() {
 
 #[test]
 fn oracle_prop_rx_let_rest_and_binding_error_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'rx)
@@ -110,8 +101,6 @@ fn oracle_prop_rx_let_rest_and_binding_error_contracts() {
 
 #[test]
 fn oracle_prop_rx_define_and_error_signaling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'rx)

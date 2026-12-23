@@ -4,8 +4,6 @@
 //! map-reduce patterns, error recovery pipelines, workflow engines
 //! with conditional branching, and audit trail logging.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_workflow_etl_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; ETL pipeline: extract raw records, transform (clean/enrich), load (aggregate)
   (fset 'neovm--test-etl-extract
@@ -123,8 +119,6 @@ fn oracle_prop_workflow_etl_pipeline() {
 
 #[test]
 fn oracle_prop_workflow_validation_short_circuit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Each validator returns (ok . value) or (err . message)
   ;; Pipeline stops at first error
@@ -201,8 +195,6 @@ fn oracle_prop_workflow_validation_short_circuit() {
 
 #[test]
 fn oracle_prop_workflow_map_reduce() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Split a list into N roughly equal chunks
   (fset 'neovm--test-chunk-list
@@ -307,8 +299,6 @@ fn oracle_prop_workflow_map_reduce() {
 
 #[test]
 fn oracle_prop_workflow_error_recovery_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Process items through stages; if a stage fails for an item,
   ;; log the error and skip that item (continue with the rest)
@@ -379,8 +369,6 @@ fn oracle_prop_workflow_error_recovery_pipeline() {
 
 #[test]
 fn oracle_prop_workflow_conditional_branching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; A workflow engine where each node is either:
   ;;   (action NAME FN) - execute FN and go to next
@@ -495,8 +483,6 @@ fn oracle_prop_workflow_conditional_branching() {
 
 #[test]
 fn oracle_prop_workflow_audit_trail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; An audit-aware pipeline that records input/output at every stage
   (defvar neovm--test-audit-log nil)

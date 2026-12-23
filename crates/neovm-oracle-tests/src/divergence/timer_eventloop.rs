@@ -1,12 +1,9 @@
 //! Divergence tests: timer, idle-timer, and event loop stubs.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_timer_functions_exist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -21,8 +18,6 @@ fn divergence_timer_functions_exist() {
 
 #[test]
 fn divergence_current_idle_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function timep)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -37,8 +32,6 @@ fn divergence_current_idle_time() {
 
 #[test]
 fn divergence_time_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -52,8 +45,6 @@ fn divergence_time_format() {
 
 #[test]
 fn divergence_time_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((t1 (current-time))
@@ -67,8 +58,6 @@ fn divergence_time_arithmetic() {
 
 #[test]
 fn divergence_time_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 2024 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -81,8 +70,6 @@ fn divergence_time_parse() {
 
 #[test]
 fn divergence_encode_decode_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 1705322730.0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((encoded (encode-time 30 45 12 15 1 2024 t)))
@@ -95,8 +82,6 @@ fn divergence_encode_decode_time() {
 
 #[test]
 fn divergence_sleep_for_exists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -109,8 +94,6 @@ fn divergence_sleep_for_exists() {
 
 #[test]
 fn divergence_accept_process_output_exists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -123,8 +106,6 @@ fn divergence_accept_process_output_exists() {
 
 #[test]
 fn divergence_timer_throw_propagates_to_outer_catch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK thrown-from-timer""#]];
     // A non-local `throw` raised from inside a timer callback must propagate
     // out to the matching `(catch TAG …)` that surrounds the `accept-process-
@@ -150,8 +131,6 @@ fn divergence_timer_throw_propagates_to_outer_catch() {
 
 #[test]
 fn divergence_timer_jsonrpc_shape_throw_completes_wait() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK done""#]];
     // jsonrpc-request shape: a `(catch TAG …)` whose body launches a zero-delay
     // timer that `(throw TAG …)` and then spins in `(while t (accept-process-
@@ -167,8 +146,6 @@ fn divergence_timer_jsonrpc_shape_throw_completes_wait() {
 
 #[test]
 fn divergence_timer_error_is_caught_not_propagated() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK wait-finished-normally""#]];
     // An `error` (signal) raised from a timer callback must NOT propagate out of
     // the wait — `timer-event-handler`'s `condition-case-unless-debug err …
@@ -189,8 +166,6 @@ fn divergence_timer_error_is_caught_not_propagated() {
 
 #[test]
 fn divergence_timed_read_preserves_idle_callback_epoch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((timer nil))
@@ -228,9 +203,7 @@ fn oracle_prop_timer_chain_preserves_entry_current_buffer_across_switch_to_buffe
     //
     // Pins that surprising-but-canonical GNU behavior so a future change cannot
     // regress parity by eagerly syncing `current-buffer` to `window-buffer`
-    // between timer callbacks. Intentionally has no
-    // `NEOVM_ENABLE_ORACLE_PROPTEST` gate: this pins a compatibility property
-    // that must not be able to skip.
+    // between timer callbacks.
     let form = r#"(let ((entry (get-buffer-create "timer-entry-buf"))
       (switched (get-buffer-create "timer-switched-buf"))
       (log nil))

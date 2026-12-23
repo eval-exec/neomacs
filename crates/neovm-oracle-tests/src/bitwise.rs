@@ -1,8 +1,6 @@
 //! Oracle parity tests for bitwise operations: `logand`, `logior`,
 //! `logxor`, `lognot`, `ash`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
@@ -13,8 +11,6 @@ use crate::common::{ORACLE_PROP_CASES, assert_ok_eq, assert_oracle_parity, eval_
 
 #[test]
 fn oracle_prop_logand_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 15""#];
     crate::common::assert_oracle_parity_expect("(logand #xff #x0f)", expect);
     let expect = expect_test::expect![r#""OK 8""#];
@@ -27,8 +23,6 @@ fn oracle_prop_logand_basic() {
 
 #[test]
 fn oracle_prop_logand_multiple_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 3""#];
     crate::common::assert_oracle_parity_expect("(logand #xff #x0f #x03)", expect);
     let expect = expect_test::expect![r#""OK 31""#];
@@ -41,8 +35,6 @@ fn oracle_prop_logand_multiple_args() {
 
 #[test]
 fn oracle_prop_logand_negative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK -1""#];
     crate::common::assert_oracle_parity_expect("(logand -1 -1)", expect);
     let expect = expect_test::expect![r#""OK 0""#];
@@ -57,8 +49,6 @@ fn oracle_prop_logand_negative() {
 
 #[test]
 fn oracle_prop_logior_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 255""#];
     crate::common::assert_oracle_parity_expect("(logior #x0f #xf0)", expect);
     let expect = expect_test::expect![r#""OK 15""#];
@@ -69,8 +59,6 @@ fn oracle_prop_logior_basic() {
 
 #[test]
 fn oracle_prop_logior_multiple_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 31""#];
     crate::common::assert_oracle_parity_expect("(logior 1 2 4 8 16)", expect);
     let expect = expect_test::expect![r#""OK 0""#];
@@ -81,8 +69,6 @@ fn oracle_prop_logior_multiple_args() {
 
 #[test]
 fn oracle_prop_logior_negative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK -1""#];
     crate::common::assert_oracle_parity_expect("(logior -1 0)", expect);
     let expect = expect_test::expect![r#""OK -64""#];
@@ -95,8 +81,6 @@ fn oracle_prop_logior_negative() {
 
 #[test]
 fn oracle_prop_logxor_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 240""#];
     crate::common::assert_oracle_parity_expect("(logxor #xff #x0f)", expect);
     let expect = expect_test::expect![r#""OK 6""#];
@@ -109,8 +93,6 @@ fn oracle_prop_logxor_basic() {
 
 #[test]
 fn oracle_prop_logxor_multiple_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 7""#];
     crate::common::assert_oracle_parity_expect("(logxor 1 2 4)", expect);
     let expect = expect_test::expect![r#""OK 0""#];
@@ -121,8 +103,6 @@ fn oracle_prop_logxor_multiple_args() {
 
 #[test]
 fn oracle_prop_logxor_self_inverse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // XOR with itself is always 0
     let form = "(let ((x 12345))
                   (logxor (logxor x 99999) 99999))";
@@ -137,8 +117,6 @@ fn oracle_prop_logxor_self_inverse() {
 
 #[test]
 fn oracle_prop_lognot_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK -1""#];
     crate::common::assert_oracle_parity_expect("(lognot 0)", expect);
     let expect = expect_test::expect![r#""OK 0""#];
@@ -151,8 +129,6 @@ fn oracle_prop_lognot_basic() {
 
 #[test]
 fn oracle_prop_lognot_double_negation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 42""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect("(lognot (lognot 42))", expect);
     assert_ok_eq("42", &o, &n);
@@ -160,8 +136,6 @@ fn oracle_prop_lognot_double_negation() {
 
 #[test]
 fn oracle_prop_logcount_accepts_bignum_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU data.c uses CHECK_INTEGER and has a BIGNUMP path for logcount.  For
     // negative integers it counts zero bits by complementing the value first.
     let form = r#"(let ((big (ash 1 100))
@@ -180,8 +154,6 @@ fn oracle_prop_logcount_accepts_bignum_like_gnu() {
 
 #[test]
 fn oracle_prop_ash_left_shift() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 1""#];
     crate::common::assert_oracle_parity_expect("(ash 1 0)", expect);
     let expect = expect_test::expect![r#""OK 2""#];
@@ -196,8 +168,6 @@ fn oracle_prop_ash_left_shift() {
 
 #[test]
 fn oracle_prop_ash_right_shift() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 128""#];
     crate::common::assert_oracle_parity_expect("(ash 256 -1)", expect);
     let expect = expect_test::expect![r#""OK 16""#];
@@ -212,8 +182,6 @@ fn oracle_prop_ash_right_shift() {
 
 #[test]
 fn oracle_prop_ash_negative_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK -2""#];
     // Arithmetic shift preserves sign
     crate::common::assert_oracle_parity_expect("(ash -1 1)", expect);
@@ -229,8 +197,6 @@ fn oracle_prop_ash_negative_values() {
 
 #[test]
 fn oracle_prop_bitwise_flag_manipulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set/clear/test flags pattern
     let form = "(let ((flags 0)
                       (read-flag 1)
@@ -258,8 +224,6 @@ fn oracle_prop_bitwise_flag_manipulation() {
 
 #[test]
 fn oracle_prop_bitwise_mask_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract bit fields from packed integer
     let form = "(let ((packed (logior (ash 5 8) (ash 3 4) 7)))
                   (let ((high (logand (ash packed -8) #xff))
@@ -272,8 +236,6 @@ fn oracle_prop_bitwise_mask_extraction() {
 
 #[test]
 fn oracle_prop_bitwise_population_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count number of set bits
     let form = "(let ((popcount (lambda (n)
                     (let ((count 0) (val n))
@@ -303,8 +265,6 @@ proptest! {
         a in 0i64..65536,
         b in 0i64..65536,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         // De Morgan's law: ~(a & b) == (~a | ~b) — for positive range
         let form = format!(
             "(= (lognot (logand {} {}))

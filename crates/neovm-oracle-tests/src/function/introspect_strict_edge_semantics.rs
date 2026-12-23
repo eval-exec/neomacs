@@ -5,13 +5,10 @@
 //! GNU src/eval.c, src/data.c: function cell manipulation and type
 //! predicates are central to Emacs' Lisp-2 nature.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_err_kind, assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_defalias_creates_alias() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -24,7 +21,6 @@ fn oracle_defalias_creates_alias() {
 
 #[test]
 fn oracle_indirect_function_follows_alias() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -37,7 +33,6 @@ fn oracle_indirect_function_follows_alias() {
 
 #[test]
 fn oracle_indirect_function_on_subr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect(r#"(subrp (indirect-function 'car))"#, expect);
@@ -46,7 +41,6 @@ fn oracle_indirect_function_on_subr() {
 
 #[test]
 fn oracle_fset_sets_function_cell() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 42""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -59,7 +53,6 @@ fn oracle_fset_sets_function_cell() {
 
 #[test]
 fn oracle_fmakunbound_clears_function_cell() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -73,7 +66,6 @@ fn oracle_fmakunbound_clears_function_cell() {
 
 #[test]
 fn oracle_subrp_on_subr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect(r#"(subrp (symbol-function 'car))"#, expect);
@@ -82,7 +74,6 @@ fn oracle_subrp_on_subr() {
 
 #[test]
 fn oracle_subrp_on_lambda_is_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(subrp (lambda () 1))"#, expect);
     assert_ok_eq("nil", &o, &n);
@@ -90,7 +81,6 @@ fn oracle_subrp_on_lambda_is_nil() {
 
 #[test]
 fn oracle_functionp_on_subr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(functionp 'car)"#, expect);
     assert_ok_eq("t", &o, &n);
@@ -98,7 +88,6 @@ fn oracle_functionp_on_subr() {
 
 #[test]
 fn oracle_functionp_on_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect(r#"(functionp (lambda () 1))"#, expect);
@@ -107,7 +96,6 @@ fn oracle_functionp_on_lambda() {
 
 #[test]
 fn oracle_functionp_on_symbol_without_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (fmakunbound 'neovm--test-nofn) (functionp 'neovm--test-nofn))"#,
@@ -118,7 +106,6 @@ fn oracle_functionp_on_symbol_without_function() {
 
 #[test]
 fn oracle_macrop_on_non_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(macrop 'car)"#, expect);
     assert_ok_eq("nil", &o, &n);
@@ -126,7 +113,6 @@ fn oracle_macrop_on_non_macro() {
 
 #[test]
 fn oracle_commandp_on_non_interactive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(commandp 'car)"#, expect);
     assert_ok_eq("nil", &o, &n);

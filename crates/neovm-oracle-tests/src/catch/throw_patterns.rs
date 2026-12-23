@@ -4,8 +4,6 @@
 //! condition-case and unwind-protect, coroutine simulation,
 //! and exception-like error handling.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_catch_throw_deep_nonlocal_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // throw unwinds through 5 levels of function calls, collecting
     // breadcrumbs along the way via unwind-protect.
     let form = r#"(let ((trail nil))
@@ -56,8 +52,6 @@ fn oracle_prop_catch_throw_deep_nonlocal_return() {
 
 #[test]
 fn oracle_prop_catch_throw_same_tag_innermost_catches() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three levels of catch with the same tag 'done.
     // throw always goes to the innermost matching catch.
     let form = r#"(let ((results nil))
@@ -90,8 +84,6 @@ fn oracle_prop_catch_throw_same_tag_innermost_catches() {
 
 #[test]
 fn oracle_prop_catch_throw_complex_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Throw various complex data structures and verify they arrive intact.
     let form = r#"(list
                     ;; Throw a hash-table (by serializing it)
@@ -125,8 +117,6 @@ fn oracle_prop_catch_throw_complex_values() {
 
 #[test]
 fn oracle_prop_catch_throw_crossing_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // throw should pass through condition-case without being caught
     // (condition-case only catches signals, not throws).
     let form = r#"(let ((log nil))
@@ -164,8 +154,6 @@ fn oracle_prop_catch_throw_crossing_condition_case() {
 
 #[test]
 fn oracle_prop_catch_throw_crossing_unwind_protect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple unwind-protect layers with various cleanup actions.
     // All cleanups must run even though throw bypasses normal flow.
     let form = r#"(let ((resources nil)
@@ -214,8 +202,6 @@ fn oracle_prop_catch_throw_crossing_unwind_protect() {
 
 #[test]
 fn oracle_prop_catch_no_throw_return_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When no throw happens, catch returns the value of its body.
     // Test with various body forms.
     let form = r#"(list
@@ -252,8 +238,6 @@ fn oracle_prop_catch_no_throw_return_values() {
 
 #[test]
 fn oracle_prop_catch_throw_coroutine_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a generator-like coroutine using catch/throw.
     // A "range generator" yields values one at a time.
     let form = r#"(let ((gen-state nil)
@@ -283,8 +267,6 @@ fn oracle_prop_catch_throw_coroutine_simulation() {
 
 #[test]
 fn oracle_prop_catch_throw_exception_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a mini exception system using catch/throw with typed errors.
     // Supports try/catch-like patterns with multiple exception types.
     let form = r#"(let ((safe-divide

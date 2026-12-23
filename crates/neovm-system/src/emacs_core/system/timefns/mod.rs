@@ -884,9 +884,9 @@ fn parse_time_convert_form(
 /// (`src/timefns.c:1309`). Crucially the decoding is exact, so a bignum-TICKS
 /// timestamp (such as the one `encode-time` produces from a float SECOND)
 /// converts losslessly instead of overflowing an i64.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_float_time(args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_float_time(args: &[Value]) -> EvalResult {
     expect_min_max_args("float-time", &args, 0, 1)?;
     let arg = if args.is_empty() { Value::NIL } else { args[0] };
     if matches!(arg.kind(), ValueKind::Float) {
@@ -896,16 +896,16 @@ pub(crate) fn builtin_float_time(args: Vec<Value>) -> EvalResult {
     Ok(Value::make_float(frac_to_double(&th.ticks, &th.hz)))
 }
 /// `(time-add A B)` -> integer seconds, `(HI LO US PS)`, or `(TICKS . HZ)`.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_time_add(args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_time_add(args: &[Value]) -> EvalResult {
     expect_args("time-add", &args, 2)?;
     time_arith(&args[0], &args[1], false)
 }
 /// `(time-subtract A B)` -> integer seconds, `(HI LO US PS)`, or `(TICKS . HZ)`.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_time_subtract(args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_time_subtract(args: &[Value]) -> EvalResult {
     expect_args("time-subtract", &args, 2)?;
     // GNU subtracts identical objects to a zero timestamp without validating,
     // so `(time-subtract X X)` never errors (`src/timefns.c:1238`). The guard
@@ -921,9 +921,9 @@ pub(crate) fn builtin_time_subtract(args: Vec<Value>) -> EvalResult {
     time_arith(&args[0], &args[1], true)
 }
 /// `(time-less-p A B)` -> t or nil
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_time_less_p(args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_time_less_p(args: &[Value]) -> EvalResult {
     expect_args("time-less-p", &args, 2)?;
     // GNU time_cmp short-circuits identical objects (`BASE_EQ`) as equal, so
     // `<` is false (`src/timefns.c:1255`).
@@ -935,9 +935,9 @@ pub(crate) fn builtin_time_less_p(args: Vec<Value>) -> EvalResult {
     ))
 }
 /// `(time-equal-p A B)` -> t or nil
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_time_equal_p(args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_time_equal_p(args: &[Value]) -> EvalResult {
     expect_args("time-equal-p", &args, 2)?;
     // GNU timefns.c:time_cmp first treats identical Lisp objects (`BASE_EQ`,
     // object identity) as equal, so `(time-equal-p nil nil)' and other `eq'
@@ -957,9 +957,9 @@ pub(crate) fn builtin_time_equal_p(args: Vec<Value>) -> EvalResult {
 /// `(current-time-string &optional TIME ZONE)` -> human-readable string.
 ///
 /// Returns a string like `"Mon Jan  2 15:04:05 2006"`.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_current_time_string(args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_current_time_string(args: &[Value]) -> EvalResult {
     expect_min_max_args("current-time-string", &args, 0, 2)?;
     let tm = if args.is_empty() || args[0].is_nil() {
         TimeMicros::now()
@@ -991,11 +991,11 @@ pub(crate) fn builtin_current_time_string(args: Vec<Value>) -> EvalResult {
 /// back empty (e.g. an invalid/too-short abbreviation, or a malformed POSIX
 /// TZ string that libc rejects to UTC), substitute the numeric `+HH[MM[SS]]`
 /// abbreviation rather than reporting an empty string.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_current_time_zone_in_context(
     eval: &mut Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_max_args("current-time-zone", &args, 0, 2)?;
     let tm = if args.is_empty() || args[0].is_nil() {
@@ -1034,9 +1034,9 @@ fn check_cons(obj: &Value) -> Result<(Value, Value), Flow> {
     }
 }
 /// `(encode-time TIME &rest OBSOLESCENT-ARGUMENTS)` -> `(HIGH LOW)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_encode_time(args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_encode_time(args: &[Value]) -> EvalResult {
     // The SECOND field accepts any Lisp time value (GNU decodes it via
     // `decode_lisp_time'); its sub-second resolution carries into the result.
     let (sec, subsec_ticks, hz, min, hour, day, month, year, zone, isdst) = if args.len() == 1 {
@@ -1143,9 +1143,9 @@ pub(crate) fn builtin_encode_time(args: Vec<Value>) -> EvalResult {
 }
 /// `(decode-time &optional TIME ZONE FORM)`
 /// -> `(SECONDS MINUTES HOURS DAY MONTH YEAR DOW DST UTCOFF)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_decode_time(args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_decode_time(args: &[Value]) -> EvalResult {
     expect_min_max_args("decode-time", &args, 0, 3)?;
     // GNU `Fdecode_time` (`src/timefns.c:1542`): with FORM=t it decodes the
     // exact `(TICKS . HZ)` so the broken-down SEC member can carry sub-second
@@ -1203,17 +1203,17 @@ pub(crate) fn builtin_decode_time(args: Vec<Value>) -> EvalResult {
 ///   - `t`             -> `(TICKS . HZ)` (highest precision cons cell)
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_time_convert(args: Vec<Value>) -> EvalResult {
-    builtin_time_convert_with_default_output(args, LispTimeOutput::LegacyList)
+pub(crate) fn builtin_time_convert(args: &[Value]) -> EvalResult {
+    builtin_time_convert_with_default_output(&args, LispTimeOutput::LegacyList)
 }
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_time_convert_in_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_time_convert_in_context(eval: &mut Context, args: &[Value]) -> EvalResult {
     let default_output = lisp_time_output_from_context(eval)?;
     builtin_time_convert_with_default_output(args, default_output)
 }
 fn builtin_time_convert_with_default_output(
-    args: Vec<Value>,
+    args: &[Value],
     default_output: LispTimeOutput,
 ) -> EvalResult {
     expect_min_max_args("time-convert", &args, 1, 2)?;
@@ -1273,9 +1273,9 @@ fn builtin_time_convert_with_default_output(
 /// Mirrors GNU `Fset_time_zone_rule` (`src/timefns.c:1964-1984`): `nil` or
 /// `wall` switches to system wall clock time (`ZoneRule::Wall`), ignoring any
 /// ambient `TZ` in the process environment.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_set_time_zone_rule(args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_set_time_zone_rule(args: &[Value]) -> EvalResult {
     expect_args("set-time-zone-rule", &args, 1)?;
     let rule = if args[0].is_nil() {
         ZoneRule::Wall

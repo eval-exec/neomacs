@@ -370,8 +370,10 @@ fn fuse_front(
                     Tag::Unknown => None,
                 };
                 if let Some(kind) = kind
+                    && neovm_value::tagged::mutate::bytecode_constants_mutation_epoch() == 0
                     && let Some((index, closure, prefix)) = target
                     && let Some(callback) = constants.get(index as usize)
+                    && !callback.bytecode_constants_mutated()
                     && let Some(callee) = callback.get_bytecode_data()
                     && v2_depths(callee, 1, pool_len + 1).is_ok()
                 {
@@ -412,8 +414,10 @@ fn fuse_front(
                 _ => None,
             };
             if handlers == 0
+                && neovm_value::tagged::mutate::bytecode_constants_mutation_epoch() == 0
                 && depth[pc] > nargs
                 && let Some((template, kind, target)) = candidate
+                && !target.bytecode_constants_mutated()
                 && let Some(callee) = target.get_bytecode_data()
             {
                 // Match the existing fuser's census for a proven bytecode

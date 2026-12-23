@@ -11,7 +11,7 @@ use neovm_value::value::Value;
 
 /// `(select-frame FRAME &optional NORECORD)` -> frame.
 #[doc(hidden)]
-pub fn builtin_select_frame(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_select_frame(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("select-frame", &args, 1)?;
     expect_max_args("select-frame", &args, 2)?;
     let frame = args[0];
@@ -38,8 +38,13 @@ pub fn builtin_select_frame(eval: &mut Context, args: Vec<Value>) -> EvalResult 
 #[doc(hidden)]
 pub fn builtin_handle_switch_frame(eval: &mut Context, event: Value) -> EvalResult {
     // GNU performs both effects even when the event is invalid or stale.
+    // `kset_prefix_arg (current_kboard, Vcurrent_prefix_arg)` (frame.c:2136).
     let prefix = eval.eval_symbol("current-prefix-arg").unwrap_or(Value::NIL);
-    eval.assign("prefix-arg", prefix);
+    eval.kset(
+        eval.current_kboard(),
+        neovm_value::forward::KeyboardVariable::PrefixArg,
+        prefix,
+    );
     let hook = hook_symbol_by_name(eval, "mouse-leave-buffer-hook");
     run_named_hook(eval, hook, &[])?;
 

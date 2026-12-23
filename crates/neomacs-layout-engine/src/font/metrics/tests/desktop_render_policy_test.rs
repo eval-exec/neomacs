@@ -1,4 +1,5 @@
 use super::*;
+use crate::font::frame_fonts::FrameFonts;
 use freetype::face::LoadFlag;
 use neomacs_display_protocol::{
     DesktopFontAntialias, DesktopFontHinting, DesktopFontRenderOptions, GraphicalBackend,
@@ -233,11 +234,14 @@ fn frame_font_publication_captures_the_applied_policy_at_the_metric_safe_point()
     let generation = metrics.font_catalog_generation();
     let mut service = Some(metrics);
     let mut initial_frame = FrameDisplayState::new(80, 24, 8.0, 16.0);
-    realize_frame_fonts(&mut initial_frame, &mut service);
+    realize_frame_fonts(&mut initial_frame, FrameFonts::of_optional(&mut service));
     assert_eq!(initial_frame.desktop_font_render_options, Some(full));
     assert!(display.observe_font_render_options(slight));
     let mut before_safe_point = FrameDisplayState::new(80, 24, 8.0, 16.0);
-    realize_frame_fonts(&mut before_safe_point, &mut service);
+    realize_frame_fonts(
+        &mut before_safe_point,
+        FrameFonts::of_optional(&mut service),
+    );
     assert_eq!(
         before_safe_point.desktop_font_render_options,
         Some(full),
@@ -251,7 +255,7 @@ fn frame_font_publication_captures_the_applied_policy_at_the_metric_safe_point()
             .changed()
     );
     let mut refreshed_frame = FrameDisplayState::new(80, 24, 8.0, 16.0);
-    realize_frame_fonts(&mut refreshed_frame, &mut service);
+    realize_frame_fonts(&mut refreshed_frame, FrameFonts::of_optional(&mut service));
     assert_eq!(refreshed_frame.desktop_font_render_options, Some(slight));
     assert_eq!(refreshed_frame.font_catalog_generation, generation);
     assert_eq!(

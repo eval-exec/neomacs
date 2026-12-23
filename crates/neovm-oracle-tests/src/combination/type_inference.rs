@@ -3,8 +3,6 @@
 //! type checking for lambda/application/let expressions,
 //! constraint generation, constraint solving, and polymorphic types.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_type_infer_type_environment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Type representation:
@@ -84,8 +80,6 @@ fn oracle_prop_type_infer_type_environment() {
 
 #[test]
 fn oracle_prop_type_infer_type_variables_and_substitution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Fresh type variable counter
@@ -196,8 +190,6 @@ fn oracle_prop_type_infer_type_variables_and_substitution() {
 
 #[test]
 fn oracle_prop_type_infer_unification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Apply substitution (standalone for this test)
@@ -328,8 +320,6 @@ fn oracle_prop_type_infer_unification() {
 
 #[test]
 fn oracle_prop_type_infer_type_checking_expressions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Minimal type inference engine
@@ -515,8 +505,6 @@ fn oracle_prop_type_infer_type_checking_expressions() {
 
 #[test]
 fn oracle_prop_type_infer_constraint_generation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neovm--ti-cg-counter 0)
@@ -610,8 +598,6 @@ fn oracle_prop_type_infer_constraint_generation() {
 
 #[test]
 fn oracle_prop_type_infer_constraint_solving() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--ti-cs-apply
@@ -735,8 +721,6 @@ fn oracle_prop_type_infer_constraint_solving() {
 
 #[test]
 fn oracle_prop_type_infer_polymorphism() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neovm--ti-poly-counter 0)

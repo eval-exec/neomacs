@@ -3,11 +3,9 @@
 //! override with custom rendering.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx130_cl_defstruct_type_list_vs_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -34,7 +32,6 @@ fn div_cx130_cl_defstruct_type_list_vs_vector() {
 
 #[test]
 fn div_cx130_cl_defstruct_with_included_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -59,7 +56,6 @@ fn div_cx130_cl_defstruct_with_included_slots() {
 
 #[test]
 fn div_cx130_cl_defstruct_print_function_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -81,7 +77,6 @@ fn div_cx130_cl_defstruct_print_function_override() {
 
 #[test]
 fn div_cx130_cl_defstruct_copier_independent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -100,7 +95,6 @@ fn div_cx130_cl_defstruct_copier_independent() {
 
 #[test]
 fn div_cx130_cl_defstruct_predicate_strict() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -118,7 +112,6 @@ fn div_cx130_cl_defstruct_predicate_strict() {
 
 #[test]
 fn div_cx130_cl_defstruct_with_type_vector_no_named() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -138,7 +131,6 @@ fn div_cx130_cl_defstruct_with_type_vector_no_named() {
 
 #[test]
 fn div_cx130_cl_print_object_custom_via_eieio() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -167,7 +159,6 @@ fn div_cx130_cl_print_object_custom_via_eieio() {
 
 #[test]
 fn div_cx130_record_vs_cl_defstruct_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function record-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -186,7 +177,6 @@ fn div_cx130_record_vs_cl_defstruct_print() {
 
 #[test]
 fn div_cx130_cl_defstruct_with_constructor_two_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -206,7 +196,6 @@ fn div_cx130_cl_defstruct_with_constructor_two_forms() {
 
 #[test]
 fn div_cx130_cl_defstruct_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -42,15 +42,15 @@ fn call_with_fresh_context(
 }
 
 fn call_directory_files_and_attributes(args: Vec<Value>) -> EvalResult {
-    call_with_fresh_context(|ctx| builtin_directory_files_and_attributes(ctx, args))
+    call_with_fresh_context(|ctx| builtin_directory_files_and_attributes(ctx, &args))
 }
 
 fn call_file_name_all_completions(args: Vec<Value>) -> EvalResult {
-    call_with_fresh_context(|ctx| builtin_file_name_all_completions(ctx, args))
+    call_with_fresh_context(|ctx| builtin_file_name_all_completions(ctx, &args))
 }
 
 fn call_file_attributes(args: Vec<Value>) -> EvalResult {
-    call_with_fresh_context(|ctx| builtin_file_attributes(ctx, args))
+    call_with_fresh_context(|ctx| builtin_file_attributes(ctx, &args))
 }
 
 fn make_test_dir(
@@ -133,7 +133,7 @@ fn directory_files_and_attributes_decodes_names_before_matching_and_returning_th
     );
     let result = builtin_directory_files_and_attributes(
         &mut eval,
-        vec![
+        &[
             Value::string(dir.to_string_lossy().to_string()),
             Value::NIL,
             Value::string("Übung"),
@@ -341,7 +341,7 @@ fn test_directory_files_and_attributes_eval_respects_default_directory() {
 
     let result = builtin_directory_files_and_attributes(
         &mut eval,
-        vec![
+        &[
             Value::string("fixtures"),
             Value::NIL,
             Value::string("\\.el$"),
@@ -380,11 +380,9 @@ fn test_file_name_completion_basic() {
     create_file(&dir, "foobaz.txt", "");
 
     // "foo" should complete to "fooba" (longest common prefix).
-    let result = builtin_file_name_completion(
-        &mut ctx,
-        vec![Value::string("foo"), Value::string(&dir_str)],
-    )
-    .unwrap();
+    let result =
+        builtin_file_name_completion(&mut ctx, &[Value::string("foo"), Value::string(&dir_str)])
+            .unwrap();
     assert_eq!(result.as_utf8_str(), Some("fooba"));
 
     let _ = fs::remove_dir_all(&dir);
@@ -408,7 +406,7 @@ fn file_name_completion_decodes_the_common_prefix_before_returning_it() {
     );
     let result = builtin_file_name_completion(
         &mut eval,
-        vec![Value::string("Übung"), Value::string(&dir_str)],
+        &[Value::string("Übung"), Value::string(&dir_str)],
     )
     .unwrap();
 
@@ -436,7 +434,7 @@ fn file_name_all_completions_decodes_names_before_returning_them() {
     );
     let result = builtin_file_name_all_completions(
         &mut eval,
-        vec![Value::string("Übung"), Value::string(&dir_str)],
+        &[Value::string("Übung"), Value::string(&dir_str)],
     )
     .unwrap();
 
@@ -460,7 +458,7 @@ fn test_file_name_completion_exact() {
 
     let result = builtin_file_name_completion(
         &mut ctx,
-        vec![Value::string("unique.txt"), Value::string(&dir_str)],
+        &[Value::string("unique.txt"), Value::string(&dir_str)],
     )
     .unwrap();
     // Exact and unique match returns t.
@@ -483,11 +481,9 @@ fn test_file_name_completion_no_match() {
     let (dir, dir_str) = make_test_dir(&scratch, "fnc_none");
     create_file(&dir, "hello.txt", "");
 
-    let result = builtin_file_name_completion(
-        &mut ctx,
-        vec![Value::string("xyz"), Value::string(&dir_str)],
-    )
-    .unwrap();
+    let result =
+        builtin_file_name_completion(&mut ctx, &[Value::string("xyz"), Value::string(&dir_str)])
+            .unwrap();
     assert!(result.is_nil());
 
     let _ = fs::remove_dir_all(&dir);
@@ -505,30 +501,28 @@ fn test_file_name_completion_dot_and_slash_behavior() {
     fs::create_dir(dir.join("subdir")).unwrap();
 
     let dot =
-        builtin_file_name_completion(&mut ctx, vec![Value::string("."), Value::string(&dir_str)])
+        builtin_file_name_completion(&mut ctx, &[Value::string("."), Value::string(&dir_str)])
             .unwrap();
     assert_eq!(dot.as_utf8_str(), Some(".hidden"));
 
     let dotdot =
-        builtin_file_name_completion(&mut ctx, vec![Value::string(".."), Value::string(&dir_str)])
+        builtin_file_name_completion(&mut ctx, &[Value::string(".."), Value::string(&dir_str)])
             .unwrap();
     assert_eq!(dotdot.as_utf8_str(), Some("../"));
 
     let slash =
-        builtin_file_name_completion(&mut ctx, vec![Value::string("./"), Value::string(&dir_str)])
+        builtin_file_name_completion(&mut ctx, &[Value::string("./"), Value::string(&dir_str)])
             .unwrap();
     assert!(slash.is_nil());
 
-    let subdir_prefix = builtin_file_name_completion(
-        &mut ctx,
-        vec![Value::string("sub"), Value::string(&dir_str)],
-    )
-    .unwrap();
+    let subdir_prefix =
+        builtin_file_name_completion(&mut ctx, &[Value::string("sub"), Value::string(&dir_str)])
+            .unwrap();
     assert_eq!(subdir_prefix.as_utf8_str(), Some("subdir/"));
 
     let subdir_with_slash = builtin_file_name_completion(
         &mut ctx,
-        vec![Value::string("subdir/"), Value::string(&dir_str)],
+        &[Value::string("subdir/"), Value::string(&dir_str)],
     )
     .unwrap();
     assert!(subdir_with_slash.is_nil());
@@ -551,7 +545,7 @@ fn test_file_name_completion_predicate_with_eval() {
 
     let dirs_only_none = builtin_file_name_completion(
         &mut eval,
-        vec![
+        &[
             Value::string("a"),
             Value::string(&dir_str),
             Value::symbol("file-directory-p"),
@@ -562,7 +556,7 @@ fn test_file_name_completion_predicate_with_eval() {
 
     let dirs_only_match = builtin_file_name_completion(
         &mut eval,
-        vec![
+        &[
             Value::string("s"),
             Value::string(&dir_str),
             Value::symbol("file-directory-p"),
@@ -573,7 +567,7 @@ fn test_file_name_completion_predicate_with_eval() {
 
     let bad_pred = builtin_file_name_completion(
         &mut eval,
-        vec![
+        &[
             Value::string("a"),
             Value::string(&dir_str),
             Value::fixnum(123),
@@ -604,7 +598,7 @@ fn test_file_name_completion_eval_relative_directory() {
 
     let result = builtin_file_name_completion(
         &mut eval,
-        vec![Value::string("sub"), Value::string("fixtures/")],
+        &[Value::string("sub"), Value::string("fixtures/")],
     )
     .unwrap();
     assert_eq!(result.as_utf8_str(), Some("subdir/"));
@@ -657,11 +651,9 @@ fn test_file_name_all_completions_honors_completion_regexp_list() {
         Value::list(vec![Value::string("con")]),
     );
 
-    let result = builtin_file_name_all_completions(
-        &mut eval,
-        vec![Value::string(""), Value::string(&dir_str)],
-    )
-    .unwrap();
+    let result =
+        builtin_file_name_all_completions(&mut eval, &[Value::string(""), Value::string(&dir_str)])
+            .unwrap();
     let items = list_to_vec(&result).unwrap();
     let names: Vec<&str> = items.iter().map(|v| v.as_utf8_str().unwrap()).collect();
     assert_eq!(items.len(), 2);
@@ -691,11 +683,9 @@ fn test_file_name_all_completions_regexps_fold_when_completion_ignore_case() {
         Value::list(vec![Value::string("con")]),
     );
 
-    let result = builtin_file_name_all_completions(
-        &mut eval,
-        vec![Value::string(""), Value::string(&dir_str)],
-    )
-    .unwrap();
+    let result =
+        builtin_file_name_all_completions(&mut eval, &[Value::string(""), Value::string(&dir_str)])
+            .unwrap();
     let items = list_to_vec(&result).unwrap();
     let names: Vec<&str> = items.iter().map(|v| v.as_utf8_str().unwrap()).collect();
     assert_eq!(items.len(), 2);
@@ -721,11 +711,9 @@ fn test_file_name_all_completions_matches_directory_regex_before_slash() {
         Value::list(vec![Value::string("subdir$")]),
     );
 
-    let result = builtin_file_name_all_completions(
-        &mut eval,
-        vec![Value::string(""), Value::string(&dir_str)],
-    )
-    .unwrap();
+    let result =
+        builtin_file_name_all_completions(&mut eval, &[Value::string(""), Value::string(&dir_str)])
+            .unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].as_utf8_str(), Some("subdir/"));
@@ -734,11 +722,9 @@ fn test_file_name_all_completions_matches_directory_regex_before_slash() {
         "completion-regexp-list",
         Value::list(vec![Value::string("subdir/$")]),
     );
-    let result = builtin_file_name_all_completions(
-        &mut eval,
-        vec![Value::string(""), Value::string(&dir_str)],
-    )
-    .unwrap();
+    let result =
+        builtin_file_name_all_completions(&mut eval, &[Value::string(""), Value::string(&dir_str)])
+            .unwrap();
     assert!(result.is_nil());
 
     let _ = fs::remove_dir_all(&dir);
@@ -764,7 +750,7 @@ fn test_file_name_completion_honors_completion_regexp_list() {
 
     let result = builtin_file_name_completion(
         &mut eval,
-        vec![Value::string(""), Value::string(&dir_str), Value::NIL],
+        &[Value::string(""), Value::string(&dir_str), Value::NIL],
     )
     .unwrap();
     assert_eq!(result.as_utf8_str(), Some("config.el"));
@@ -794,7 +780,7 @@ fn test_file_name_completion_regexps_fold_when_completion_ignore_case() {
 
     let result = builtin_file_name_completion(
         &mut eval,
-        vec![Value::string(""), Value::string(&dir_str), Value::NIL],
+        &[Value::string(""), Value::string(&dir_str), Value::NIL],
     )
     .unwrap();
     // GNU builds the completion from the first matching directory entry and
@@ -880,7 +866,7 @@ fn test_file_name_all_completions_eval_relative_directory() {
 
     let result = builtin_file_name_all_completions(
         &mut eval,
-        vec![Value::string("sub"), Value::string("fixtures/")],
+        &[Value::string("sub"), Value::string("fixtures/")],
     )
     .unwrap();
     let items = list_to_vec(&result).unwrap();
@@ -958,7 +944,7 @@ fn test_file_attributes_accepts_raw_unibyte_filename_value() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let raw = Value::heap_string(crate::heap_types::LispString::from_unibyte(vec![0xFF]));
-    let result = builtin_file_attributes(&mut eval, vec![raw]).unwrap();
+    let result = builtin_file_attributes(&mut eval, &[raw]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1040,7 +1026,7 @@ fn test_file_attributes_eval_respects_default_directory() {
         Value::string(ensure_trailing_slash(&dir_str)),
     );
 
-    let result = builtin_file_attributes(&mut eval, vec![Value::string("alpha.txt")]).unwrap();
+    let result = builtin_file_attributes(&mut eval, &[Value::string("alpha.txt")]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 12);
     assert!(items[0].is_nil());
@@ -1106,10 +1092,10 @@ fn test_file_attributes_lessp() {
     let f1 = Value::cons(Value::string("alpha.txt"), Value::NIL);
     let f2 = Value::cons(Value::string("beta.txt"), Value::NIL);
 
-    let result = builtin_file_attributes_lessp(&mut eval, vec![f1, f2]).unwrap();
+    let result = builtin_file_attributes_lessp(&mut eval, &[f1, f2]).unwrap();
     assert!(result.is_truthy());
 
-    let result = builtin_file_attributes_lessp(&mut eval, vec![f2, f1]).unwrap();
+    let result = builtin_file_attributes_lessp(&mut eval, &[f2, f1]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1120,7 +1106,7 @@ fn test_file_attributes_lessp_equal() {
     let f1 = Value::cons(Value::string("same.txt"), Value::NIL);
     let f2 = Value::cons(Value::string("same.txt"), Value::NIL);
 
-    let result = builtin_file_attributes_lessp(&mut eval, vec![f1, f2]).unwrap();
+    let result = builtin_file_attributes_lessp(&mut eval, &[f1, f2]).unwrap();
     assert!(result.is_nil()); // not less than
 }
 
@@ -1128,11 +1114,9 @@ fn test_file_attributes_lessp_equal() {
 fn test_file_attributes_lessp_bad_args_match_gnu_order() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let err = builtin_file_attributes_lessp(
-        &mut eval,
-        vec![Value::string("alpha"), Value::string("beta")],
-    )
-    .unwrap_err();
+    let err =
+        builtin_file_attributes_lessp(&mut eval, &[Value::string("alpha"), Value::string("beta")])
+            .unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -1161,21 +1145,21 @@ fn test_file_attributes_lessp_coerces_nil_car_like_gnu() {
     // Both cars are nil -> string-lessp "nil" "nil" -> nil (no error).
     let f1 = Value::cons(Value::NIL, Value::cons(Value::fixnum(1), Value::NIL));
     let f2 = Value::cons(Value::NIL, Value::cons(Value::fixnum(2), Value::NIL));
-    let result = builtin_file_attributes_lessp(&mut eval, vec![f1, f2]).unwrap();
+    let result = builtin_file_attributes_lessp(&mut eval, &[f1, f2]).unwrap();
     assert!(result.is_nil());
 
     // A symbol car is likewise coerced via SYMBOL_NAME: "abc" < "xyz" -> t.
     let g1 = Value::cons(Value::symbol("abc"), Value::NIL);
     let g2 = Value::cons(Value::symbol("xyz"), Value::NIL);
     assert!(
-        builtin_file_attributes_lessp(&mut eval, vec![g1, g2])
+        builtin_file_attributes_lessp(&mut eval, &[g1, g2])
             .unwrap()
             .is_truthy()
     );
 
     // A nil argument (not a cons) -> Fcar(nil) = nil -> string-lessp nil nil -> nil.
     assert!(
-        builtin_file_attributes_lessp(&mut eval, vec![Value::NIL, Value::NIL])
+        builtin_file_attributes_lessp(&mut eval, &[Value::NIL, Value::NIL])
             .unwrap()
             .is_nil()
     );
@@ -1183,7 +1167,7 @@ fn test_file_attributes_lessp_coerces_nil_car_like_gnu() {
     // A fixnum car is still rejected, exactly like GNU's string-lessp.
     let h1 = Value::cons(Value::fixnum(1), Value::NIL);
     let h2 = Value::cons(Value::fixnum(2), Value::NIL);
-    let err = builtin_file_attributes_lessp(&mut eval, vec![h1, h2]).unwrap_err();
+    let err = builtin_file_attributes_lessp(&mut eval, &[h1, h2]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected signal, got {other:?}"),
@@ -1197,7 +1181,7 @@ fn test_file_attributes_lessp_coerces_nil_car_like_gnu() {
 #[test]
 fn test_system_users() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_system_users(vec![]).unwrap();
+    let result = builtin_system_users(&[]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert!(!items.is_empty());
     assert!(items[0].is_string());
@@ -1208,7 +1192,7 @@ fn test_system_groups_ignores_override_path() {
     let scratch = neomacs_test_env::TestScratchDir::new("test_system_groups_ignores_override_path")
         .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let baseline = builtin_system_groups(vec![]).unwrap();
+    let baseline = builtin_system_groups(&[]).unwrap();
     let baseline_names = list_to_vec(&baseline).unwrap();
 
     let dir = scratch.path().to_path_buf().join("neovm_group_override");
@@ -1217,7 +1201,7 @@ fn test_system_groups_ignores_override_path() {
     let file = dir.join("group");
     fs::write(&file, "tmpgroup:x:0:\n").unwrap();
     unsafe { std::env::set_var("NEOVM_GROUP_PATH", &file) };
-    let result = builtin_system_groups(vec![]).unwrap();
+    let result = builtin_system_groups(&[]).unwrap();
     let names = list_to_vec(&result).unwrap();
     assert_eq!(names, baseline_names);
     unsafe { std::env::remove_var("NEOVM_GROUP_PATH") };
@@ -1227,7 +1211,7 @@ fn test_system_groups_ignores_override_path() {
 #[test]
 fn test_system_groups() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_system_groups(vec![]).unwrap();
+    let result = builtin_system_groups(&[]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert!(!items.is_empty());
     assert!(items[0].is_string());
@@ -1238,7 +1222,7 @@ fn test_system_users_ignores_override_path() {
     let scratch = neomacs_test_env::TestScratchDir::new("test_system_users_ignores_override_path")
         .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let baseline = builtin_system_users(vec![]).unwrap();
+    let baseline = builtin_system_users(&[]).unwrap();
     let baseline_names = list_to_vec(&baseline).unwrap();
 
     let dir = scratch.path().to_path_buf().join("neovm_passwd_override");
@@ -1247,7 +1231,7 @@ fn test_system_users_ignores_override_path() {
     let file = dir.join("passwd");
     fs::write(&file, "tmpuser:x:0:0::/tmp:/bin/sh\n").unwrap();
     unsafe { std::env::set_var("NEOVM_PASSWD_PATH", &file) };
-    let result = builtin_system_users(vec![]).unwrap();
+    let result = builtin_system_users(&[]).unwrap();
     let names = list_to_vec(&result).unwrap();
     assert_eq!(names, baseline_names);
     unsafe { std::env::remove_var("NEOVM_PASSWD_PATH") };
@@ -1355,13 +1339,13 @@ fn test_file_attributes_wrong_args() {
 #[test]
 fn test_system_users_wrong_args() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_system_users(vec![Value::NIL]).is_err());
+    assert!(builtin_system_users(&[Value::NIL]).is_err());
 }
 
 #[test]
 fn test_system_groups_wrong_args() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_system_groups(vec![Value::NIL]).is_err());
+    assert!(builtin_system_groups(&[Value::NIL]).is_err());
 }
 
 #[cfg(unix)]
@@ -1415,11 +1399,9 @@ fn file_name_completion_reads_current_buffer_syntax_table() {
         Value::list(vec![Value::string("\\`\\sw+\\'")]),
     );
 
-    let all = builtin_file_name_all_completions(
-        &mut eval,
-        vec![Value::string(""), Value::string(&dir_str)],
-    )
-    .unwrap();
+    let all =
+        builtin_file_name_all_completions(&mut eval, &[Value::string(""), Value::string(&dir_str)])
+            .unwrap();
     let names: Vec<String> = list_to_vec(&all)
         .expect("completion list")
         .iter()
@@ -1432,7 +1414,7 @@ fn file_name_completion_reads_current_buffer_syntax_table() {
     );
 
     let one =
-        builtin_file_name_completion(&mut eval, vec![Value::string(""), Value::string(&dir_str)])
+        builtin_file_name_completion(&mut eval, &[Value::string(""), Value::string(&dir_str)])
             .unwrap();
     assert_eq!(
         one.as_utf8_str(),
@@ -1467,7 +1449,7 @@ fn directory_files_and_attributes_match_reads_current_buffer_syntax_table() {
 
     let result = builtin_directory_files_and_attributes(
         &mut eval,
-        vec![
+        &[
             Value::string(&dir_str),
             Value::NIL,
             Value::string("\\`\\sw+\\'"),

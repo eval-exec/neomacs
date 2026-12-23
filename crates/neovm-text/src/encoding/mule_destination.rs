@@ -295,7 +295,7 @@ impl Written {
                         if !run.plist().is_nil() {
                             neovm_edit::emacs_core::textprop::builtin_set_text_properties(
                                 ctx,
-                                vec![
+                                &[
                                     Value::fixnum(origin + run.start().get() as i64),
                                     Value::fixnum(origin + run.end().get() as i64),
                                     run.plist().expose_to_lisp(),

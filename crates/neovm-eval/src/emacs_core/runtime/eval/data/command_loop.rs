@@ -260,6 +260,232 @@ impl neovm_value::gc_trace::GcTrace for KeyEchoState {
     }
 }
 
+/// Per-invocation state of the active key reader suspended while a nested key
+/// read runs.
+///
+/// GNU `read_key_sequence` keeps its in-progress accumulator (`keybuf`, `t`)
+/// and result in C stack locals, so a timer, process filter, translation
+/// callback, menu popup, or input method that performs its own key read
+/// automatically gets an independent reader. Neomacs stores the active reader
+/// on `KBoard`; saving and restoring this bundle around a nested read gives
+/// the same isolation.
+///
+/// Published keyboard state is deliberately not part of this bundle. GNU's
+/// `this_command_keys`/`raw_keybuf` and `immediate_echo` belong to the
+/// `kboard`, not to one `read_key_sequence` invocation: a nested read's
+/// published keys and echo changes remain visible after it returns, and an
+/// ordinary message printed during a nested read keeps GNU's `cancel_echoing`
+/// effect. GNU only saves/restores those fields around the input method call
+/// (`src/keyboard.c:3268-3315`), which has its own snapshot.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct SuspendedKeyReaderState {
+    sequence: ReadKeySequenceState,
+    last_read_menu_rejected: bool,
+}
+
+impl SuspendedKeyReaderState {
+    pub(crate) fn take(keyboard: &mut KBoard) -> Self {
+        Self {
+            sequence: std::mem::take(&mut keyboard.current_key_sequence),
+            last_read_menu_rejected: std::mem::take(&mut keyboard.last_read_menu_rejected),
+        }
+    }
+
+    pub(crate) fn restore(self, keyboard: &mut KBoard) {
+        keyboard.current_key_sequence = self.sequence;
+        keyboard.last_read_menu_rejected = self.last_read_menu_rejected;
+    }
+
+    pub(crate) fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
+        for event in self
+            .sequence
+            .raw_events()
+            .iter()
+            .chain(self.sequence.translated_events())
+        {
+            visit(*event);
+        }
+    }
+}
+
+/// Identity of one entered key-reader scope, used to remove only that scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct KeyReaderScopeToken(u64);
+
+/// A suspended reader together with the terminal whose board owns it.
+///
+/// Nested reads can switch the selected terminal. Restoring must target the
+/// originating terminal's board without selecting it or touching the board of
+/// the terminal that happened to be selected when the nested read returned.
+#[derive(Debug)]
+pub(crate) struct SuspendedKeyReader {
+    terminal_id: u64,
+    state: SuspendedKeyReaderState,
+}
+
+#[derive(Debug)]
+enum KeyReaderFrameKind {
+    /// The outermost read owns `KBoard`'s reader state directly. Its final
+    /// state remains published when the read returns.
+    Outermost,
+    /// A nested read owns `KBoard` while its caller's state is suspended here.
+    Suspended(SuspendedKeyReader),
+}
+
+/// Publication positions owned by one `read_key_sequence` invocation.
+///
+/// Published command keys are keyboard-wide, but GNU's translation replay
+/// (`this_command_key_count = keys_start` followed by replaying `keybuf`)
+/// needs this invocation's own starting prefix and its published events
+/// separately from the mutable accumulator. Keeping this per frame lets a
+/// translation rewrite restore the invoking consumption point without
+/// rolling back the shared publication when no translation occurs.
+#[derive(Debug, Default)]
+struct KeySequencePublication {
+    /// Published command keys present when this invocation began reading.
+    baseline: Vec<Value>,
+    /// Command keys this invocation published for its accumulator positions,
+    /// retaining unstripped mouse fallback events where GNU keeps them.
+    published: Vec<Value>,
+}
+
+impl KeySequencePublication {
+    fn begin(&mut self, command_keys: &[Value]) {
+        self.baseline = command_keys.to_vec();
+        self.published.clear();
+    }
+
+    fn record(&mut self, event: Value) {
+        self.published.push(event);
+    }
+
+    fn rewrite_translation(&mut self, old_translated: &[Value], events: &[Value]) -> Vec<Value> {
+        // Preserve any prefix elements that diverged from `translated_events`
+        // only because of mouse modifier fallback (`double-down-mouse-1` ->
+        // `down-mouse-1`, GNU `src/keyboard.c:11546-11673`).
+        let shared_prefix = old_translated
+            .iter()
+            .zip(events.iter())
+            .take_while(|(old, new)| old == new)
+            .count()
+            .min(self.published.len());
+        self.published.truncate(shared_prefix);
+        self.published.extend_from_slice(&events[shared_prefix..]);
+        let mut published = Vec::with_capacity(self.baseline.len() + self.published.len());
+        published.extend_from_slice(&self.baseline);
+        published.extend_from_slice(&self.published);
+        published
+    }
+
+    fn reset(&mut self, events: &[Value]) {
+        self.baseline.clear();
+        self.published = events.to_vec();
+    }
+
+    fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
+        for event in self.baseline.iter().chain(&self.published) {
+            visit(*event);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct KeyReaderFrame {
+    token: KeyReaderScopeToken,
+    kind: KeyReaderFrameKind,
+    publication: KeySequencePublication,
+}
+
+/// Stack of key-reader invocations, following GNU's per-invocation
+/// `read_key_sequence` stack state.
+///
+/// The outermost frame commits the result to `KBoard`; every nested frame
+/// takes the enclosing reader state out of `KBoard` on entry and restores it
+/// on exit, including error and quit unwinds.
+#[derive(Debug, Default)]
+pub(crate) struct KeyReaderScopeStack {
+    frames: Vec<KeyReaderFrame>,
+    next_token: u64,
+}
+
+impl KeyReaderScopeStack {
+    pub(crate) fn enter(&mut self, terminal_id: u64, keyboard: &mut KBoard) -> KeyReaderScopeToken {
+        let token = KeyReaderScopeToken(self.next_token);
+        self.next_token = self.next_token.wrapping_add(1);
+        let kind = if self.frames.is_empty() {
+            KeyReaderFrameKind::Outermost
+        } else {
+            KeyReaderFrameKind::Suspended(SuspendedKeyReader {
+                terminal_id,
+                state: SuspendedKeyReaderState::take(keyboard),
+            })
+        };
+        self.frames.push(KeyReaderFrame {
+            token,
+            kind,
+            publication: KeySequencePublication::default(),
+        });
+        token
+    }
+
+    pub(crate) fn begin_key_sequence_publication(&mut self, command_keys: &[Value]) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.publication.begin(command_keys);
+        }
+    }
+
+    pub(crate) fn record_published_command_key(&mut self, event: Value) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.publication.record(event);
+        }
+    }
+
+    pub(crate) fn rewrite_published_command_keys(
+        &mut self,
+        old_translated: &[Value],
+        events: &[Value],
+    ) -> Option<Vec<Value>> {
+        let frame = self.frames.last_mut()?;
+        Some(
+            frame
+                .publication
+                .rewrite_translation(old_translated, events),
+        )
+    }
+
+    pub(crate) fn reset_published_command_keys(&mut self, events: &[Value]) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.publication.reset(events);
+        }
+    }
+
+    pub(crate) fn leave(&mut self, token: KeyReaderScopeToken) -> Option<SuspendedKeyReader> {
+        if !self.frames.last().is_some_and(|frame| frame.token == token) {
+            debug_assert!(
+                false,
+                "key reader scope token does not match the active scope"
+            );
+            return None;
+        }
+        match self.frames.pop() {
+            Some(KeyReaderFrame {
+                kind: KeyReaderFrameKind::Suspended(suspended),
+                ..
+            }) => Some(suspended),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
+        for frame in &self.frames {
+            frame.publication.trace_roots_with(visit);
+            if let KeyReaderFrameKind::Suspended(suspended) = &frame.kind {
+                suspended.state.trace_roots_with(visit);
+            }
+        }
+    }
+}
+
 /// Semantic pieces of a keyboard-owned echo message.
 ///
 /// Keeping key names distinct from prose makes it impossible to change the
@@ -338,7 +564,14 @@ pub struct KBoard {
     pub last_help_echo_event: Option<Value>,
     /// Unread command events in the Lisp-visible Emacs event form.
     pub unread_events: VecDeque<Value>,
-    /// Current raw/translated key sequence being accumulated by `read_key_sequence`.
+    /// Input typed on this keyboard while another keyboard held the input
+    /// lock: GNU queues it on the keyboard's `kbd_queue` instead of reading
+    /// it (`read_event_from_main_queue`, `src/keyboard.c:2350-2385`).  It is
+    /// read, in order, once the lock is released.
+    pub(crate) locked_out_input: VecDeque<InputEvent>,
+    /// Current raw/translated key sequence being accumulated by the active
+    /// `read_key_sequence` invocation. Nested reads suspend this state through
+    /// `KeyReaderScopeStack` and restore it when they return.
     pub(crate) current_key_sequence: ReadKeySequenceState,
     /// Last translated key sequence read by the command loop or `read-key*`.
     pub command_keys: Vec<Value>,
@@ -353,16 +586,15 @@ pub struct KBoard {
     input_decode_map: Value,
     /// Terminal-local `local-function-key-map`.
     local_function_key_map: Value,
-    /// Defining keyboard macro (if any).
-    pub defining_kbd_macro: bool,
-    /// Whether the current definition is appending to the prior macro.
-    pub(crate) appending_kbd_macro: bool,
-    /// Keyboard macro buffer being defined, as Lisp-visible Emacs events.
+    /// GNU `kbd_macro_buffer` up to `kbd_macro_ptr`: the events of the
+    /// keyboard macro being defined.  Whether one is being defined, and the
+    /// last one defined, are the keyboard's `defining-kbd-macro` and
+    /// `last-kbd-macro` slots themselves (`src/macros.c`), which Lisp may
+    /// set or bind; only the buffer is private to the keyboard.
     pub kbd_macro_events: Vec<Value>,
-    /// Finalized prefix of `kbd_macro_events` that belongs to completed commands.
+    /// GNU `kbd_macro_end`: the prefix of `kbd_macro_events` that belongs to
+    /// completed commands.
     pub kbd_macro_end: usize,
-    /// The last completed keyboard macro, matching GNU `last-kbd-macro`.
-    pub last_kbd_macro: Option<Vec<Value>>,
     /// Keyboard macro being executed, as Lisp-visible Emacs events.
     pub executing_kbd_macro: Option<Vec<Value>>,
     /// Index into executing keyboard macro.
@@ -494,6 +726,7 @@ impl KBoard {
             presented_mouse_observation: None,
             last_help_echo_event: None,
             unread_events: VecDeque::new(),
+            locked_out_input: VecDeque::new(),
             current_key_sequence: ReadKeySequenceState::new(),
             command_keys: Vec::new(),
             raw_command_keys: Vec::new(),
@@ -501,11 +734,8 @@ impl KBoard {
             key_echo_state: KeyEchoState::Inactive,
             input_decode_map: Value::NIL,
             local_function_key_map: Value::NIL,
-            defining_kbd_macro: false,
-            appending_kbd_macro: false,
             kbd_macro_events: Vec::new(),
             kbd_macro_end: 0,
-            last_kbd_macro: None,
             executing_kbd_macro: None,
             kbd_macro_index: 0,
             executing_kbd_macro_iterations: 0,
@@ -643,6 +873,9 @@ impl KBoard {
     /// (`frame.c:2898-2901`). These slots hold the id. The runtime pins the
     /// object before an explicit collection while the id is still here.
     pub(crate) fn collect_retained_frame_ids(&self, out: &mut Vec<u64>) {
+        for event in &self.locked_out_input {
+            event.retained_frame_ids(out);
+        }
         if let Some(frame_id) = self.internal_last_event_frame {
             out.push(frame_id.0);
         }
@@ -688,6 +921,13 @@ impl KBoard {
         self.raw_command_keys.clear();
     }
 
+    /// Clear only GNU's `raw_keybuf` publication; `read_key_sequence_vs`
+    /// resets it at every reader entry even when CONTINUE-ECHO retains
+    /// `this_command_keys`.
+    pub fn clear_raw_command_keys(&mut self) {
+        self.raw_command_keys.clear();
+    }
+
     pub fn read_command_keys(&self) -> &[Value] {
         &self.command_keys
     }
@@ -722,30 +962,23 @@ impl KBoard {
         &self.recent_input_events
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn start_kbd_macro(&mut self) {
-        self.start_kbd_macro_with_initial(None, false);
-    }
-
-    pub(crate) fn start_kbd_macro_with_initial(
-        &mut self,
-        initial_events: Option<&[Value]>,
-        append: bool,
-    ) {
-        self.defining_kbd_macro = true;
-        self.appending_kbd_macro = append;
+    /// `start-kbd-macro`'s buffer reset (`src/macros.c:64-110`): empty, or
+    /// holding the macro being appended to.
+    pub(crate) fn reset_kbd_macro_buffer(&mut self, initial_events: &[Value]) {
         self.kbd_macro_events.clear();
-        if let Some(initial_events) = initial_events {
-            self.kbd_macro_events.extend_from_slice(initial_events);
-        }
+        self.kbd_macro_events.extend_from_slice(initial_events);
         self.kbd_macro_end = self.kbd_macro_events.len();
     }
 
-    pub(crate) fn store_kbd_macro_event(&mut self, event: Value) {
-        if self.defining_kbd_macro {
-            self.kbd_macro_events.push(event);
-        }
+    /// The store half of GNU `store_kbd_macro_char` (`src/macros.c:180-199`).
+    /// The witness proves the keyboard's `defining-kbd-macro` slot is
+    /// non-nil, which only [`crate::emacs_core::eval::Context`] can check.
+    pub(crate) fn record_kbd_macro_event(
+        &mut self,
+        _recording: &crate::emacs_core::eval::keyboard::KbdMacroRecording,
+        event: Value,
+    ) {
+        self.kbd_macro_events.push(event);
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -757,17 +990,9 @@ impl KBoard {
         self.kbd_macro_events.truncate(self.kbd_macro_end);
     }
 
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn end_kbd_macro(&mut self) -> Vec<Value> {
-        self.defining_kbd_macro = false;
-        self.appending_kbd_macro = false;
-        let finalized = self.kbd_macro_events[..self.kbd_macro_end].to_vec();
-        self.last_kbd_macro = Some(finalized.clone());
-        finalized
-    }
-
-    pub fn last_kbd_macro(&self) -> Option<&[Value]> {
-        self.last_kbd_macro.as_deref()
+    /// The events `end_kbd_macro` makes the macro (`src/macros.c:125-133`).
+    pub(crate) fn finalized_kbd_macro_events(&self) -> &[Value] {
+        &self.kbd_macro_events[..self.kbd_macro_end]
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -848,9 +1073,6 @@ impl neovm_value::gc_trace::GcTrace for KBoard {
         roots.push(self.input_decode_map);
         roots.push(self.local_function_key_map);
         roots.extend(self.kbd_macro_events.iter().copied());
-        if let Some(events) = &self.last_kbd_macro {
-            roots.extend(events.iter().copied());
-        }
         if let Some(events) = &self.executing_kbd_macro {
             roots.extend(events.iter().copied());
         }
@@ -873,6 +1095,38 @@ pub struct KeyboardRuntime {
     parked_kboards: HashMap<u64, KBoard>,
     /// Keyboard-local command-loop state.
     pub kboard: KBoard,
+    /// GNU `single_kboard` (`src/keyboard.c:112`).
+    input_lock: KboardInputLock,
+    /// GNU `kboard_stack` (`src/keyboard.c:862-868`): the keyboards that
+    /// were current when a nested single-keyboard scope began.
+    kboard_stack: Vec<StackedKboard>,
+}
+
+/// One GNU `kboard_stack` entry.  GNU's `pop_kboard` looks the remembered
+/// keyboard up in `terminal_list` (`src/keyboard.c:886-902`); deleting a
+/// keyboard marks its entries here instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StackedKboard {
+    /// The keyboard of this live terminal.
+    Live(u64),
+    /// A keyboard whose terminal was deleted while the scope ran.
+    Deleted,
+}
+
+/// Which keyboards input is read from: GNU's `single_kboard` flag
+/// (`src/keyboard.c:111-112`).
+///
+/// A command, a nested recursive edit, a minibuffer read and a tty menu lock
+/// input to the current keyboard (`temporarily_switch_to_single_kboard`,
+/// `src/keyboard.c:918-943`); input typed on another terminal waits until
+/// the lock is released.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KboardInputLock {
+    /// GNU's "any-kboard state": every keyboard's input is read.
+    #[default]
+    AnyKboard,
+    /// GNU's "single-kboard state": only the current keyboard's input is read.
+    SingleKboard,
 }
 
 /// GNU's `num_nonmacro_input_events` slot, reached by its Lisp name because
@@ -898,14 +1152,12 @@ pub(crate) static ECHO_KEYSTROKES_HELP: WellKnown = WellKnown::EchoKeystrokesHel
 pub(crate) static EXECUTING_KBD_MACRO: WellKnown = WellKnown::ExecutingKbdMacro;
 pub(crate) static INPUT_METHOD_FUNCTION: WellKnown = WellKnown::InputMethodFunction;
 pub(crate) static KEY_TRANSLATION_MAP: WellKnown = WellKnown::KeyTranslationMap;
-pub(crate) static KEYBOARD_TRANSLATE_TABLE: WellKnown = WellKnown::KeyboardTranslateTable;
 pub(crate) static LAST_NONMENU_EVENT: WellKnown = WellKnown::LastNonmenuEvent;
 pub(crate) static THIS_COMMAND_KEYS_SHIFT_TRANSLATED: WellKnown =
     WellKnown::ThisCommandKeysShiftTranslated;
 pub(crate) static TRANSLATE_UPPER_CASE_KEY_BINDINGS: WellKnown =
     WellKnown::TranslateUpperCaseKeyBindings;
 pub(crate) static PREFIX_HELP_COMMAND: WellKnown = WellKnown::PrefixHelpCommand;
-pub(crate) static LAST_KBD_MACRO: WellKnown = WellKnown::LastKbdMacro;
 pub(crate) static AUTO_SAVE_TIMEOUT: WellKnown = WellKnown::AutoSaveTimeout;
 pub(crate) static UNREAD_POST_INPUT_METHOD_EVENTS: WellKnown =
     WellKnown::UnreadPostInputMethodEvents;
@@ -983,17 +1235,90 @@ impl KeyboardRuntime {
             active_terminal_id: crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID,
             parked_kboards: HashMap::new(),
             kboard: KBoard::new(),
+            input_lock: KboardInputLock::AnyKboard,
+            kboard_stack: Vec::new(),
         }
+    }
+
+    /// GNU `single_kboard`.
+    pub fn input_lock(&self) -> KboardInputLock {
+        self.input_lock
+    }
+
+    pub(crate) fn set_input_lock(&mut self, lock: KboardInputLock) {
+        self.input_lock = lock;
+    }
+
+    /// GNU `push_kboard`'s record of the current keyboard.
+    pub(crate) fn push_kboard_record(&mut self) {
+        self.kboard_stack
+            .push(StackedKboard::Live(self.active_terminal_id));
+    }
+
+    /// GNU `pop_kboard`'s record, `None` when no scope is open.
+    pub(crate) fn pop_kboard_record(&mut self) -> Option<StackedKboard> {
+        self.kboard_stack.pop()
+    }
+
+    /// The keyboards whose queued input `read_char` may read: only the
+    /// current one in the single-kboard state (GNU `readable_events`,
+    /// `src/keyboard.c:3701-3712`, and `read_char`'s `!single_kboard` scan,
+    /// `src/keyboard.c:3042`).
+    fn readable_kboards(&self) -> impl Iterator<Item = &KBoard> {
+        let parked = match self.input_lock {
+            KboardInputLock::AnyKboard => Some(self.parked_kboards.values()),
+            KboardInputLock::SingleKboard => None,
+        };
+        std::iter::once(&self.kboard).chain(parked.into_iter().flatten())
+    }
+
+    /// Queue `event` on `terminal`'s keyboard while another keyboard holds
+    /// the input lock.  A quit character replaces what the keyboard had
+    /// queued (`kbd_buffer_store_buffered_event`, `src/keyboard.c:3794-3812`).
+    pub(crate) fn defer_locked_out_input(
+        &mut self,
+        terminal: u64,
+        event: InputEvent,
+        replaces_queue: bool,
+    ) {
+        let kboard = if terminal == self.active_terminal_id {
+            &mut self.kboard
+        } else {
+            self.parked_kboards.entry(terminal).or_default()
+        };
+        if replaces_queue {
+            kboard.locked_out_input.clear();
+        }
+        kboard.locked_out_input.push_back(event);
+    }
+
+    /// The oldest input a released lock let through: the current keyboard's
+    /// first, then another keyboard's, which becomes current (GNU
+    /// `read_char`, `src/keyboard.c:3020-3050`).  None while the lock holds
+    /// for another keyboard.
+    pub(crate) fn take_released_locked_out_input(&mut self) -> Option<InputEvent> {
+        if let Some(event) = self.kboard.locked_out_input.pop_front() {
+            return Some(event);
+        }
+        if self.input_lock == KboardInputLock::SingleKboard {
+            return None;
+        }
+        self.poll_parked_kboard(|kboard| kboard.locked_out_input.pop_front())
     }
 
     /// Frame objects named by ids this keyboard still holds.
     ///
-    /// Called before an explicit collection arms deleted frames. The lookup
-    /// happens here, not in `trace_roots`, so root enumeration does not
-    /// re-enter the heap. An id whose object is already gone is not pinned.
-    /// The caller stores the vector at the end of `Context` so the pin does
-    /// not shift the fields after `command_loop`.
-    pub(crate) fn retained_frame_pins(&self) -> Vec<Value> {
+    /// Called before a major collection (explicit or automatic) arms deleted
+    /// frames, and again before concurrent mark termination. The lookup runs
+    /// against the caller's explicit heap rather than TLS `TAGGED_HEAP` and
+    /// happens outside `trace_roots` so root enumeration never re-enters the
+    /// heap. An id whose object is already gone is not pinned. The caller
+    /// stores the vector at the end of `Context` so the pin does not shift
+    /// the fields after `command_loop`.
+    pub(crate) fn retained_frame_pins_with(
+        &self,
+        frame_value: impl Fn(u64) -> Option<Value>,
+    ) -> Vec<Value> {
         let mut ids = Vec::new();
         for event in self.event_queue.iter() {
             event.retained_frame_ids(&mut ids);
@@ -1007,14 +1332,27 @@ impl KeyboardRuntime {
         }
         ids.sort_unstable();
         ids.dedup();
-        ids.into_iter()
-            .filter_map(Value::registered_frame)
-            .collect()
+        ids.into_iter().filter_map(frame_value).collect()
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn active_terminal_id(&self) -> u64 {
         self.active_terminal_id
+    }
+
+    /// Restore a suspended reader to the terminal board that owned it.
+    ///
+    /// The selected terminal is intentionally left unchanged: a nested read
+    /// may have selected another terminal, whose board must remain untouched.
+    /// If the originating terminal was deleted while the nested read ran,
+    /// there is no board left to restore and the saved state is dropped.
+    pub(crate) fn restore_suspended_key_reader(&mut self, suspended: SuspendedKeyReader) {
+        let SuspendedKeyReader { terminal_id, state } = suspended;
+        if self.active_terminal_id == terminal_id {
+            state.restore(&mut self.kboard);
+        } else if let Some(keyboard) = self.parked_kboards.get_mut(&terminal_id) {
+            state.restore(keyboard);
+        }
     }
 
     pub fn mouse_pixel_position(&self) -> Option<MousePixelPositionState> {
@@ -1037,10 +1375,26 @@ impl KeyboardRuntime {
         self.active_terminal_id = terminal_id;
     }
 
-    pub fn delete_terminal_kboard(&mut self, terminal_id: u64) {
+    /// GNU `delete_kboard` (`src/keyboard.c:13164-13190`): the terminal's
+    /// board ends with it.  When it was the current board, `successor`'s
+    /// board becomes current (GNU: the selected frame's), so no board of a
+    /// deleted terminal is ever parked.  A successor equal to `terminal_id`
+    /// starts that terminal over with a fresh board.
+    ///
+    /// Deleting the current board also leaves the single-kboard state
+    /// (`src/keyboard.c:13180`), and a scope that remembered the board
+    /// finds it gone when it ends (`pop_kboard`, `src/keyboard.c:897-902`).
+    pub fn delete_terminal_kboard(&mut self, terminal_id: u64, successor: u64) {
         self.parked_kboards.remove(&terminal_id);
+        for entry in &mut self.kboard_stack {
+            if *entry == StackedKboard::Live(terminal_id) {
+                *entry = StackedKboard::Deleted;
+            }
+        }
         if self.active_terminal_id == terminal_id {
-            self.kboard = KBoard::default();
+            self.kboard = self.parked_kboards.remove(&successor).unwrap_or_default();
+            self.active_terminal_id = successor;
+            self.input_lock = KboardInputLock::AnyKboard;
         }
     }
 
@@ -1102,7 +1456,12 @@ impl KeyboardRuntime {
         self.kboard
             .unread_events
             .pop_front()
-            .or_else(|| self.poll_parked_kboard(|kboard| kboard.unread_events.pop_front()))
+            .or_else(|| match self.input_lock {
+                KboardInputLock::AnyKboard => {
+                    self.poll_parked_kboard(|kboard| kboard.unread_events.pop_front())
+                }
+                KboardInputLock::SingleKboard => None,
+            })
     }
 
     pub(crate) fn next_executing_kbd_macro_event(&mut self) -> Option<Value> {
@@ -1129,21 +1488,20 @@ impl KeyboardRuntime {
     /// excluding deferred `unread_switch_frame` (`unread_selection_event`) and
     /// Lisp `unread-command-events`.
     ///
-    /// GNU narrows this scan to `current_kboard` when `single_kboard` is set;
-    /// Neomacs does not yet track `single_kboard`, so like the other
-    /// `KeyboardRuntime` predicates below this scans `self.kboards()`.
+    /// GNU narrows this scan to `current_kboard` when `single_kboard` is set,
+    /// and so does [`Self::readable_kboards`].
     pub(crate) fn has_pending_kboard_unread_events(&self) -> bool {
-        self.kboards()
-            .any(|kboard| !kboard.unread_events.is_empty())
+        self.readable_kboards()
+            .any(|kboard| !kboard.unread_events.is_empty() || !kboard.locked_out_input.is_empty())
     }
 
     /// Return whether a keyboard read can consume a queued low-level or
     /// deferred-selection event before consulting the frontend transport.
     /// The filtered `input-pending-p` predicate is intentionally separate.
     pub(crate) fn has_pending_low_level_input(&self) -> bool {
-        self.kboards().any(|kboard| {
-            kboard.unread_selection_event.is_some() || !kboard.unread_events.is_empty()
-        })
+        self.kboards()
+            .any(|kboard| kboard.unread_selection_event.is_some())
+            || self.has_pending_kboard_unread_events()
     }
 
     /// Whether GNU's filtered `input-pending-p` query sees a low-level event.
@@ -1153,6 +1511,8 @@ impl KeyboardRuntime {
     /// terminal ring inspected by `readable_events`.  It remains readable but
     /// must not preempt idle work.  Events in `unread_events` mirror that
     /// terminal ring and therefore use GNU's configured event-kind filter.
+    /// Input a released lock lets through is typed key and button input,
+    /// which no filter ignores.
     #[doc(hidden)]
     pub fn has_pending_low_level_input_for_query(
         &self,
@@ -1160,15 +1520,16 @@ impl KeyboardRuntime {
         ignored_while_no_input: impl Fn(&str) -> bool,
         mode: SymbolMode,
     ) -> bool {
-        self.kboards().any(|kboard| {
-            kboard.unread_events.iter().copied().any(|event| {
-                Self::low_level_event_counts_as_pending(
-                    event,
-                    filter,
-                    &ignored_while_no_input,
-                    mode,
-                )
-            })
+        self.readable_kboards().any(|kboard| {
+            !kboard.locked_out_input.is_empty()
+                || kboard.unread_events.iter().copied().any(|event| {
+                    Self::low_level_event_counts_as_pending(
+                        event,
+                        filter,
+                        &ignored_while_no_input,
+                        mode,
+                    )
+                })
         })
     }
 
@@ -1282,7 +1643,6 @@ impl KeyboardRuntime {
                 InputEvent::NativeNonKey { kind, .. } => kind.to_emacs_event_value(),
                 _ => continue,
             };
-            self.kboard.store_kbd_macro_event(emacs_event);
             return Some(emacs_event);
         }
 
@@ -1294,36 +1654,13 @@ impl KeyboardRuntime {
     }
 
     pub(crate) fn push_key_sequence_input_event(&mut self, event: Value) {
-        let was_empty = self.kboard.current_key_sequence.raw_events().is_empty();
         self.kboard.current_key_sequence.push_input_event(event);
-        if was_empty {
-            self.kboard.command_keys.clear();
-        }
+        // Publication is keyboard-wide, following GNU `add_command_key` and
+        // `raw_keybuf`: append to whatever the keyboard has published,
+        // including a nested reader's keys, instead of deriving it from this
+        // invocation's restored accumulator.
         self.kboard.command_keys.push(event);
-        self.kboard.raw_command_keys = self.kboard.current_key_sequence.raw_events().to_vec();
-    }
-
-    pub(crate) fn rewrite_key_sequence_translation(&mut self, events: Vec<Value>) {
-        let old_translated = self.kboard.current_key_sequence.translated_events();
-        if events == old_translated {
-            return;
-        }
-        // Preserve any prefix elements that diverged from `translated_events`
-        // only because of mouse modifier fallback (`double-down-mouse-1` ->
-        // `down-mouse-1`, GNU `src/keyboard.c:11546-11673`).
-        let shared_prefix = old_translated
-            .iter()
-            .zip(events.iter())
-            .take_while(|(old, new)| old == new)
-            .count()
-            .min(self.kboard.command_keys.len());
-        self.kboard.command_keys.truncate(shared_prefix);
-        self.kboard
-            .command_keys
-            .extend_from_slice(&events[shared_prefix..]);
-        self.kboard
-            .current_key_sequence
-            .replace_translated_events(events);
+        self.kboard.raw_command_keys.push(event);
     }
 
     /// Replace only `keybuf` (`translated_events`) after mouse modifier
@@ -1346,13 +1683,6 @@ impl KeyboardRuntime {
         self.kboard.current_key_sequence.snapshot()
     }
 
-    pub(crate) fn command_keys_snapshot(&self) -> (Vec<Value>, Vec<Value>) {
-        (
-            self.kboard.command_keys.clone(),
-            self.kboard.current_key_sequence.raw_events().to_vec(),
-        )
-    }
-
     pub fn set_command_key_sequences(&mut self, translated: Vec<Value>, raw: Vec<Value>) {
         self.kboard.command_keys = translated;
         self.kboard.raw_command_keys = raw;
@@ -1370,6 +1700,10 @@ impl KeyboardRuntime {
     pub fn clear_read_command_keys(&mut self) {
         self.kboard.command_keys.clear();
         self.kboard.raw_command_keys.clear();
+    }
+
+    pub fn clear_raw_command_keys(&mut self) {
+        self.kboard.clear_raw_command_keys();
     }
 
     pub fn read_command_keys(&self) -> &[Value] {
@@ -1401,25 +1735,6 @@ impl KeyboardRuntime {
         self.kboard.recent_input_events.clear();
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn start_kbd_macro(&mut self) {
-        self.kboard.start_kbd_macro();
-    }
-
-    pub(crate) fn start_kbd_macro_with_initial(
-        &mut self,
-        initial_events: Option<&[Value]>,
-        append: bool,
-    ) {
-        self.kboard
-            .start_kbd_macro_with_initial(initial_events, append);
-    }
-
-    pub(crate) fn store_kbd_macro_event(&mut self, event: Value) {
-        self.kboard.store_kbd_macro_event(event);
-    }
-
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn finalize_kbd_macro_chars(&mut self) {
         self.kboard.finalize_kbd_macro_chars();
@@ -1427,15 +1742,6 @@ impl KeyboardRuntime {
 
     pub(crate) fn cancel_kbd_macro_events(&mut self) {
         self.kboard.cancel_kbd_macro_events();
-    }
-
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn end_kbd_macro(&mut self) -> Vec<Value> {
-        self.kboard.end_kbd_macro()
-    }
-
-    pub fn last_kbd_macro(&self) -> Option<&[Value]> {
-        self.kboard.last_kbd_macro()
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -1485,6 +1791,59 @@ impl ReadCharInputPendingLatch {
     }
 }
 
+/// GNU-style idle timer epoch state machine.
+///
+/// Unifies the former `(idle_start_time, last_idle_start_time)` pair so
+/// impossible states (active idle without a recorded epoch, or diverging
+/// current and last epochs) are unrepresentable at compile time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum IdleClock {
+    /// Never entered an idle period yet.
+    #[default]
+    NeverIdle,
+    /// Currently idle since this instant (which is also the last idle epoch).
+    Active(Instant),
+    /// Previously idle; paused across non-user/internal activity and resumable.
+    Suspended(Instant),
+}
+
+impl IdleClock {
+    pub(crate) const fn is_active(self) -> bool {
+        matches!(self, Self::Active(_))
+    }
+
+    pub(crate) const fn active_start(self) -> Option<Instant> {
+        match self {
+            Self::Active(start) => Some(start),
+            Self::NeverIdle | Self::Suspended(_) => None,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) const fn last_start(self) -> Option<Instant> {
+        match self {
+            Self::Active(start) | Self::Suspended(start) => Some(start),
+            Self::NeverIdle => None,
+        }
+    }
+
+    pub(crate) fn start(&mut self, now: Instant) {
+        *self = Self::Active(now);
+    }
+
+    pub(crate) fn stop(&mut self) {
+        if let Self::Active(start) = *self {
+            *self = Self::Suspended(start);
+        }
+    }
+
+    pub(crate) fn resume(&mut self) {
+        if let Self::Suspended(start) = *self {
+            *self = Self::Active(start);
+        }
+    }
+}
+
 /// State of the command loop.
 pub struct CommandLoop {
     /// Keyboard-local runtime state.
@@ -1504,10 +1863,8 @@ pub struct CommandLoop {
     pub quit_flag: bool,
     /// Inhibit quit (during critical sections).
     pub inhibit_quit: bool,
-    /// GNU-style idle timer epoch: when Emacs most recently became idle.
-    pub(crate) idle_start_time: Option<std::time::Instant>,
-    /// Last idle epoch preserved across non-user internal events.
-    pub(crate) last_idle_start_time: Option<std::time::Instant>,
+    /// GNU-style idle timer epoch and resumable last-idle state.
+    pub(crate) idle_clock: IdleClock,
     /// Value of `num_nonmacro_input_events` the last time an
     /// auto-save fired from the command loop. GNU tracks this in
     /// `static intmax_t last_auto_save` (`src/keyboard.c:237`) -- a plain C
@@ -1533,13 +1890,13 @@ impl CommandLoop {
     #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn idle_start_time_for_test(&self) -> Option<std::time::Instant> {
-        self.idle_start_time
+        self.idle_clock.active_start()
     }
 
     #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn last_idle_start_time_for_test(&self) -> Option<std::time::Instant> {
-        self.last_idle_start_time
+        self.idle_clock.last_start()
     }
 
     pub fn new() -> Self {
@@ -1552,8 +1909,7 @@ impl CommandLoop {
             running: false,
             quit_flag: false,
             inhibit_quit: false,
-            idle_start_time: None,
-            last_idle_start_time: None,
+            idle_clock: IdleClock::NeverIdle,
             last_auto_save_input_events: 0,
             timers_run: 0,
             last_non_minibuffer_size: 0,
@@ -1610,6 +1966,10 @@ impl CommandLoop {
         self.keyboard.clear_read_command_keys();
     }
 
+    pub fn clear_raw_command_keys(&mut self) {
+        self.keyboard.clear_raw_command_keys();
+    }
+
     pub fn read_command_keys(&self) -> &[Value] {
         self.keyboard.read_command_keys()
     }
@@ -1655,26 +2015,6 @@ impl CommandLoop {
         self.keyboard.clear_recent_input_events();
     }
 
-    /// Start recording a keyboard macro.
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn start_kbd_macro(&mut self) {
-        self.keyboard.start_kbd_macro();
-    }
-
-    pub(crate) fn start_kbd_macro_with_initial(
-        &mut self,
-        initial_events: Option<&[Value]>,
-        append: bool,
-    ) {
-        self.keyboard
-            .start_kbd_macro_with_initial(initial_events, append);
-    }
-
-    pub(crate) fn store_kbd_macro_event(&mut self, event: Value) {
-        self.keyboard.store_kbd_macro_event(event);
-    }
-
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn finalize_kbd_macro_chars(&mut self) {
         self.keyboard.finalize_kbd_macro_chars();
@@ -1682,16 +2022,6 @@ impl CommandLoop {
 
     pub(crate) fn cancel_kbd_macro_events(&mut self) {
         self.keyboard.cancel_kbd_macro_events();
-    }
-
-    /// Stop recording a keyboard macro.
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn end_kbd_macro(&mut self) -> Vec<Value> {
-        self.keyboard.end_kbd_macro()
-    }
-
-    pub fn last_kbd_macro(&self) -> Option<&[Value]> {
-        self.keyboard.last_kbd_macro()
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -1732,5 +2062,107 @@ impl neovm_value::gc_trace::GcTrace for CommandLoop {
     fn trace_roots(&self, roots: &mut Vec<Value>) {
         self.keyboard.trace_roots(roots);
         self.presented_interactions.trace_roots(roots);
+    }
+}
+
+#[cfg(test)]
+mod key_reader_scope_tests {
+    use super::*;
+
+    #[test]
+    fn nested_scope_isolates_accumulator_but_not_published_keyboard_state() {
+        let mut keyboard = KBoard::new();
+        keyboard
+            .current_key_sequence
+            .push_input_event(Value::fixnum(1));
+        keyboard.command_keys.push(Value::fixnum(1));
+        keyboard.raw_command_keys.push(Value::fixnum(1));
+        keyboard.key_echo_state = KeyEchoState::Immediate {
+            prompt: Some(LispString::from_utf8("outer: ")),
+        };
+
+        let mut scopes = KeyReaderScopeStack::default();
+        let outer = scopes.enter(7, &mut keyboard);
+        let nested = scopes.enter(7, &mut keyboard);
+        assert!(keyboard.current_key_sequence.raw_events().is_empty());
+        // Published command keys and echo ownership are keyboard-wide GNU
+        // state, not part of the suspended reader invocation.
+        assert_eq!(keyboard.command_keys, vec![Value::fixnum(1)]);
+        assert_eq!(keyboard.raw_command_keys, vec![Value::fixnum(1)]);
+        assert!(matches!(
+            keyboard.key_echo_state,
+            KeyEchoState::Immediate { .. }
+        ));
+
+        keyboard
+            .current_key_sequence
+            .push_input_event(Value::fixnum(2));
+        keyboard.command_keys = vec![Value::fixnum(2)];
+        keyboard.raw_command_keys = vec![Value::fixnum(2)];
+        keyboard.key_echo_state = KeyEchoState::Inactive;
+
+        let suspended = scopes
+            .leave(nested)
+            .expect("nested scope should return its suspended reader");
+        suspended.state.restore(&mut keyboard);
+        assert_eq!(
+            keyboard.current_key_sequence.raw_events(),
+            &[Value::fixnum(1)]
+        );
+        // The nested read's publication and echo cancellation persist.
+        assert_eq!(keyboard.command_keys, vec![Value::fixnum(2)]);
+        assert_eq!(keyboard.raw_command_keys, vec![Value::fixnum(2)]);
+        assert_eq!(keyboard.key_echo_state, KeyEchoState::Inactive);
+        assert!(scopes.leave(outer).is_none());
+    }
+
+    #[test]
+    fn suspended_reader_restores_to_originating_terminal_without_switching() {
+        let mut runtime = KeyboardRuntime::new();
+        runtime.active_terminal_id = 1;
+        runtime
+            .kboard
+            .current_key_sequence
+            .push_input_event(Value::fixnum(1));
+        runtime.kboard.command_keys.push(Value::fixnum(1));
+
+        let mut scopes = KeyReaderScopeStack::default();
+        let outer = scopes.enter(runtime.active_terminal_id(), &mut runtime.kboard);
+        let nested = scopes.enter(runtime.active_terminal_id(), &mut runtime.kboard);
+        assert!(runtime.kboard.current_key_sequence.raw_events().is_empty());
+
+        // A nested read switches to terminal B and records B's own sequence.
+        runtime.select_terminal(2);
+        runtime
+            .kboard
+            .current_key_sequence
+            .push_input_event(Value::fixnum(2));
+        runtime.kboard.command_keys.push(Value::fixnum(2));
+
+        let suspended = scopes
+            .leave(nested)
+            .expect("nested scope should return its suspended reader");
+        runtime.restore_suspended_key_reader(suspended);
+
+        // Selected terminal stays B and B's board is untouched.
+        assert_eq!(runtime.active_terminal_id(), 2);
+        assert_eq!(
+            runtime.kboard.current_key_sequence.raw_events(),
+            &[Value::fixnum(2)]
+        );
+        assert_eq!(runtime.kboard.command_keys, vec![Value::fixnum(2)]);
+
+        // Terminal A's parked board receives A's suspended reader state, while
+        // its published command keys remain keyboard-wide.
+        let a_board = runtime
+            .parked_kboards
+            .get(&1)
+            .expect("terminal A board should remain parked");
+        assert_eq!(
+            a_board.current_key_sequence.raw_events(),
+            &[Value::fixnum(1)]
+        );
+        assert_eq!(a_board.command_keys, vec![Value::fixnum(1)]);
+        assert!(scopes.leave(outer).is_none());
     }
 }

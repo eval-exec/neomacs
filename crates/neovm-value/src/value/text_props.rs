@@ -31,6 +31,10 @@ use super::{Value, eq_value, equal_value};
 use crate::error::{Flow, LispCondition, signal};
 use crate::gc_trace::GcTrace;
 use crate::tagged::collection_reads::{self, LivePlistJournal};
+use crate::tagged::gc::{
+    ExposedPlistMutationEpoch, cons_is_exposed_plist, current_exposed_plist_mutation_epoch,
+    mark_exposed_plist_pair, mark_exposed_plist_prefix, mark_exposed_plist_spine,
+};
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -172,15 +176,22 @@ pub struct BorrowedIntervalPlist<'a> {
     source: &'a TextPropertyTable,
     position: CharPos0,
     plist: Value,
+    watched_props: Option<WatchedPropFlags>,
 }
 
 impl<'a> BorrowedIntervalPlist<'a> {
     #[inline]
-    fn new(source: &'a TextPropertyTable, position: CharPos0, plist: Value) -> Self {
+    fn new(
+        source: &'a TextPropertyTable,
+        position: CharPos0,
+        plist: Value,
+        watched_props: Option<WatchedPropFlags>,
+    ) -> Self {
         Self {
             source,
             position,
             plist,
+            watched_props,
         }
     }
 
@@ -190,21 +201,57 @@ impl<'a> BorrowedIntervalPlist<'a> {
     }
 
     /// Pairs in plist order. An incomplete final pair has no value.
+    ///
+    /// Uses Floyd's tortoise-and-hare cycle detection so circular plists
+    /// (possible when Lisp mutates a plist returned by `text-properties-at`)
+    /// terminate without looping indefinitely.
     #[inline]
     pub fn entries(self) -> impl Iterator<Item = (Value, Option<Value>)> + use<'a> {
+        let mode = self.source.spine_read_mode();
         let mut tail = self.plist;
+        let mut slow = self.plist;
+        let mut advance_slow = false;
         std::iter::from_fn(move || {
             if !tail.is_cons() {
                 return None;
             }
-            let name = tail.cons_car();
-            let rest = tail.cons_cdr();
+            let (name, rest) = match mode {
+                SpineReadMode::Observed => (tail.cons_car(), tail.cons_cdr()),
+                SpineReadMode::Unobserved => {
+                    (tail.cons_car_unobserved(), tail.cons_cdr_unobserved())
+                }
+            };
             if !rest.is_cons() {
                 tail = Value::NIL;
                 return Some((name, None));
             }
-            let value = rest.cons_car();
-            tail = rest.cons_cdr();
+            let (value, next_tail) = match mode {
+                SpineReadMode::Observed => (rest.cons_car(), rest.cons_cdr()),
+                SpineReadMode::Unobserved => {
+                    (rest.cons_car_unobserved(), rest.cons_cdr_unobserved())
+                }
+            };
+            tail = next_tail;
+            if advance_slow {
+                if slow.is_cons() {
+                    let slow_rest = match mode {
+                        SpineReadMode::Observed => slow.cons_cdr(),
+                        SpineReadMode::Unobserved => slow.cons_cdr_unobserved(),
+                    };
+                    slow = if slow_rest.is_cons() {
+                        match mode {
+                            SpineReadMode::Observed => slow_rest.cons_cdr(),
+                            SpineReadMode::Unobserved => slow_rest.cons_cdr_unobserved(),
+                        }
+                    } else {
+                        Value::NIL
+                    };
+                }
+                if tail.is_cons() && tail.bits() == slow.bits() {
+                    tail = Value::NIL;
+                }
+            }
+            advance_slow = !advance_slow;
             Some((name, Some(value)))
         })
     }
@@ -222,20 +269,35 @@ impl<'a> BorrowedIntervalPlist<'a> {
     #[doc(hidden)]
     #[inline]
     pub fn spine_cells(self) -> impl Iterator<Item = (Value, Option<Value>)> + use<'a> {
+        let mode = self.source.spine_read_mode();
         let mut tail = self.plist;
         std::iter::from_fn(move || {
             if !tail.is_cons() {
                 return None;
             }
-            let car = tail.cons_car();
-            tail = tail.cons_cdr();
+            let (car, next) = match mode {
+                SpineReadMode::Observed => (tail.cons_car(), tail.cons_cdr()),
+                SpineReadMode::Unobserved => {
+                    (tail.cons_car_unobserved(), tail.cons_cdr_unobserved())
+                }
+            };
+            tail = next;
             Some((car, (!tail.is_cons()).then_some(tail)))
         })
     }
 
     #[inline]
     pub fn get_eq(self, name: Value) -> Option<Value> {
-        plist_value_get(self.plist, name)
+        let ctx = self.source.spine_read_context();
+        if let Some(watched_props) = self.watched_props
+            && ctx.watched_flags_current
+        {
+            let key_flag = WatchedPropFlags::for_key(name);
+            if !key_flag.is_empty() && !watched_props.intersects(key_flag) {
+                return None;
+            }
+        }
+        plist_value_get_mode(self.plist, name, ctx.mode)
     }
 
     /// Lookup with the same malformed and circular-list handling as Lisp
@@ -254,23 +316,8 @@ impl<'a> BorrowedIntervalPlist<'a> {
         name: Value,
         fallback: Value,
     ) -> (Option<Value>, Option<Value>) {
-        let mut fallback_value = None;
-        let mut tail = self.plist;
-        while tail.is_cons() {
-            let key = tail.cons_car();
-            let rest = tail.cons_cdr();
-            if !rest.is_cons() {
-                break;
-            }
-            if eq_value(&key, &name) {
-                return (Some(rest.cons_car()), fallback_value);
-            }
-            if eq_value(&key, &fallback) {
-                fallback_value = Some(rest.cons_car());
-            }
-            tail = rest.cons_cdr();
-        }
-        (None, fallback_value)
+        let mode = self.source.spine_read_mode();
+        plist_value_get_with_fallback_mode(self.plist, name, fallback, mode)
     }
 
     #[inline]
@@ -288,6 +335,27 @@ impl<'a> BorrowedIntervalPlist<'a> {
 /// Probe related property names at one character, seating its interval on
 /// demand. Subsequent probes read the actual plist of the same interval.
 #[doc(hidden)]
+/// Result of a single-descent text-property display-stop probe at one character
+/// position when overlays, `char-property-alias-alist`, and
+/// `default-text-properties` are absent.
+#[derive(Clone, Copy, Debug)]
+pub enum DirectDisplayStop {
+    /// Neither `invisible`, `display`, `composition`, nor `category` is present
+    /// in the interval covering `pos`. `until_char` is the exclusive end of
+    /// that interval (`None` when the table is empty or `pos` is past the end).
+    Clear { until_char: Option<CharPos0> },
+    /// At least one display-stop or `category` property is present in the
+    /// interval covering `pos`.
+    HasRelevantProp {
+        /// Direct `invisible` property value in this interval, if present.
+        invisible: Option<Value>,
+        /// Whether `category` is present (requiring plist resolution on the category).
+        has_category: bool,
+        /// Exclusive end of this interval.
+        until_char: CharPos0,
+    },
+}
+
 pub struct PointPropertyRead<'a> {
     table: &'a TextPropertyTable,
     pos: CharPos0,
@@ -295,14 +363,33 @@ pub struct PointPropertyRead<'a> {
 }
 
 impl PointPropertyRead<'_> {
+    /// True when the text-property interval at `self.pos` carries an empty
+    /// (`nil`) plist (or the object has no interval tree at all).
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        if !self.table.interval_tree_present() {
+            return true;
+        }
+        let Some(node) = *self
+            .node
+            .get_or_init(|| self.table.find_interval(self.pos).map(|(_, node)| node))
+        else {
+            return true;
+        };
+        node.plist.is_nil()
+    }
+
     #[inline]
     pub fn get(&self, name: Value) -> Option<Value> {
         if self.node.get().is_none() && self.table.can_prove_name_absent_without_plist_read(name) {
             return None;
         }
-        self.node
-            .get_or_init(|| self.table.find_interval(self.pos).map(|(_, node)| node))
-            .and_then(|node| plist_value_get(node.plist, name))
+        let node = (*self
+            .node
+            .get_or_init(|| self.table.find_interval(self.pos).map(|(_, node)| node)))?;
+        let ctx = self.table.spine_read_context();
+        let key_flag = WatchedPropFlags::for_key(name);
+        plist_value_get_node(node, name, key_flag, ctx)
     }
 }
 
@@ -323,7 +410,7 @@ impl<'a> BorrowedObjectIntervalPlistRun<'a> {
 
     #[inline]
     pub fn plist(self) -> BorrowedIntervalPlist<'a> {
-        BorrowedIntervalPlist::new(self.source, self.run.start(), self.run.plist())
+        BorrowedIntervalPlist::new(self.source, self.run.start(), self.run.plist(), None)
     }
 }
 
@@ -457,11 +544,124 @@ struct SyntaxPropertySymbols {
     category: SymId,
 }
 
-fn syntax_property_symbols() -> &'static SyntaxPropertySymbols {
-    static SYMS: std::sync::OnceLock<SyntaxPropertySymbols> = std::sync::OnceLock::new();
-    SYMS.get_or_init(|| SyntaxPropertySymbols {
+struct WatchedPropertySymbols {
+    syntax_table: SymId,
+    category: SymId,
+    invisible: SymId,
+    display: SymId,
+    line_prefix: SymId,
+    wrap_prefix: SymId,
+    composition: SymId,
+    font_lock_face: SymId,
+}
+
+fn watched_property_symbols() -> &'static WatchedPropertySymbols {
+    static SYMS: std::sync::OnceLock<WatchedPropertySymbols> = std::sync::OnceLock::new();
+    SYMS.get_or_init(|| WatchedPropertySymbols {
         syntax_table: crate::intern::intern("syntax-table"),
         category: crate::intern::intern("category"),
+        invisible: crate::intern::intern("invisible"),
+        display: crate::intern::intern("display"),
+        line_prefix: crate::intern::intern("line-prefix"),
+        wrap_prefix: crate::intern::intern("wrap-prefix"),
+        composition: crate::intern::intern("composition"),
+        font_lock_face: crate::intern::intern("font-lock-face"),
+    })
+}
+
+/// Compact 8-bit presence summary stored inline on every [`IntervalNode`] (in
+/// the same single byte previously occupied by `has_syntax_prop: bool`, adding
+/// zero bytes to `IntervalNode`). Each bit records whether the node's plist
+/// contains the corresponding well-known display/motion/syntax key, allowing
+/// hot scans (`invisible`, `display`, `line-prefix`, `wrap-prefix`,
+/// `composition`, `syntax-table`, `category`, `font-lock-face`) to prove key
+/// absence on an interval in O(1) without walking unrelated properties.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct WatchedPropFlags(u8);
+
+impl WatchedPropFlags {
+    const NONE: Self = Self(0);
+    const SYNTAX_TABLE: Self = Self(1 << 0);
+    const CATEGORY: Self = Self(1 << 1);
+    const INVISIBLE: Self = Self(1 << 2);
+    const DISPLAY: Self = Self(1 << 3);
+    const LINE_PREFIX: Self = Self(1 << 4);
+    const WRAP_PREFIX: Self = Self(1 << 5);
+    const COMPOSITION: Self = Self(1 << 6);
+    const FONT_LOCK_FACE: Self = Self(1 << 7);
+
+    const SYNTAX_MASK: u8 = Self::SYNTAX_TABLE.0 | Self::CATEGORY.0;
+    const DISPLAY_STOP_MASK: u8 =
+        Self::INVISIBLE.0 | Self::DISPLAY.0 | Self::COMPOSITION.0 | Self::CATEGORY.0;
+
+    #[inline(always)]
+    const fn has_syntax(self) -> bool {
+        (self.0 & Self::SYNTAX_MASK) != 0
+    }
+
+    #[inline(always)]
+    const fn has_display_stop(self) -> bool {
+        (self.0 & Self::DISPLAY_STOP_MASK) != 0
+    }
+
+    #[inline(always)]
+    const fn contains(self, flag: Self) -> bool {
+        (self.0 & flag.0) != 0
+    }
+
+    #[inline(always)]
+    const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    #[inline(always)]
+    const fn intersects(self, other: Self) -> bool {
+        (self.0 & other.0) != 0
+    }
+
+    #[inline(always)]
+    const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    #[inline]
+    fn for_key(key: Value) -> Self {
+        let Some(id) = key.as_bare_symbol_id() else {
+            return Self::NONE;
+        };
+        let syms = watched_property_symbols();
+        if id == syms.syntax_table {
+            Self::SYNTAX_TABLE
+        } else if id == syms.category {
+            Self::CATEGORY
+        } else if id == syms.invisible {
+            Self::INVISIBLE
+        } else if id == syms.display {
+            Self::DISPLAY
+        } else if id == syms.line_prefix {
+            Self::LINE_PREFIX
+        } else if id == syms.wrap_prefix {
+            Self::WRAP_PREFIX
+        } else if id == syms.composition {
+            Self::COMPOSITION
+        } else if id == syms.font_lock_face {
+            Self::FONT_LOCK_FACE
+        } else {
+            Self::NONE
+        }
+    }
+}
+
+static_assertions::const_assert_eq!(std::mem::size_of::<WatchedPropFlags>(), 1);
+
+fn syntax_property_symbols() -> &'static SyntaxPropertySymbols {
+    static SYMS: std::sync::OnceLock<SyntaxPropertySymbols> = std::sync::OnceLock::new();
+    SYMS.get_or_init(|| {
+        let watched = watched_property_symbols();
+        SyntaxPropertySymbols {
+            syntax_table: watched.syntax_table,
+            category: watched.category,
+        }
     })
 }
 
@@ -504,20 +704,145 @@ fn plist_value_prepend_pair(plist: Value, key: Value, value: Value) -> Value {
     result
 }
 
-fn plist_value_get(plist: Value, key: Value) -> Option<Value> {
+/// Whether an interval plist spine traversal must record per-cons-cell
+/// `collection_reads` dependencies (`Observed`) or may walk spine links
+/// unobserved (`Unobserved`) because either no capture is active or the
+/// enclosing capture is already guarded by O(1) `text_prop_watched_tick` +
+/// `exposed_plist_epoch` dependencies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpineReadMode {
+    Observed,
+    Unobserved,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SpineReadContext {
+    mode: SpineReadMode,
+    watched_flags_current: bool,
+}
+
+#[inline]
+fn plist_value_get_node(
+    node: &IntervalNode,
+    key: Value,
+    key_flag: WatchedPropFlags,
+    ctx: SpineReadContext,
+) -> Option<Value> {
+    if ctx.watched_flags_current && !key_flag.is_empty() && !node.watched_props.intersects(key_flag)
+    {
+        return None;
+    }
+    plist_value_get_mode(node.plist, key, ctx.mode)
+}
+
+#[inline]
+fn plist_value_get_impl<const OBSERVED: bool>(plist: Value, key: Value) -> Option<Value> {
     let mut tail = plist;
     while tail.is_cons() {
-        let name = tail.cons_car();
-        let rest = tail.cons_cdr();
+        let name = if OBSERVED {
+            tail.cons_car()
+        } else {
+            tail.cons_car_unobserved()
+        };
+        let rest = if OBSERVED {
+            tail.cons_cdr()
+        } else {
+            tail.cons_cdr_unobserved()
+        };
         if !rest.is_cons() {
             return None;
         }
         if eq_value(&name, &key) {
-            return Some(rest.cons_car());
+            return Some(if OBSERVED {
+                rest.cons_car()
+            } else {
+                rest.cons_car_unobserved()
+            });
         }
-        tail = rest.cons_cdr();
+        tail = if OBSERVED {
+            rest.cons_cdr()
+        } else {
+            rest.cons_cdr_unobserved()
+        };
     }
     None
+}
+
+#[inline]
+fn plist_value_get_mode(plist: Value, key: Value, mode: SpineReadMode) -> Option<Value> {
+    match mode {
+        SpineReadMode::Observed => plist_value_get_impl::<true>(plist, key),
+        SpineReadMode::Unobserved => plist_value_get_impl::<false>(plist, key),
+    }
+}
+
+#[inline]
+fn plist_value_get(plist: Value, key: Value) -> Option<Value> {
+    plist_value_get_impl::<true>(plist, key)
+}
+
+#[inline]
+fn plist_value_get_with_fallback_impl<const OBSERVED: bool>(
+    plist: Value,
+    name: Value,
+    fallback: Value,
+) -> (Option<Value>, Option<Value>) {
+    let mut fallback_value = None;
+    let mut tail = plist;
+    while tail.is_cons() {
+        let key = if OBSERVED {
+            tail.cons_car()
+        } else {
+            tail.cons_car_unobserved()
+        };
+        let rest = if OBSERVED {
+            tail.cons_cdr()
+        } else {
+            tail.cons_cdr_unobserved()
+        };
+        if !rest.is_cons() {
+            break;
+        }
+        if eq_value(&key, &name) {
+            let val = if OBSERVED {
+                rest.cons_car()
+            } else {
+                rest.cons_car_unobserved()
+            };
+            return (Some(val), fallback_value);
+        }
+        if eq_value(&key, &fallback) {
+            let val = if OBSERVED {
+                rest.cons_car()
+            } else {
+                rest.cons_car_unobserved()
+            };
+            fallback_value = Some(val);
+        }
+        tail = if OBSERVED {
+            rest.cons_cdr()
+        } else {
+            rest.cons_cdr_unobserved()
+        };
+    }
+    (None, fallback_value)
+}
+
+#[inline]
+fn plist_value_get_with_fallback_mode(
+    plist: Value,
+    name: Value,
+    fallback: Value,
+    mode: SpineReadMode,
+) -> (Option<Value>, Option<Value>) {
+    match mode {
+        SpineReadMode::Observed => {
+            plist_value_get_with_fallback_impl::<true>(plist, name, fallback)
+        }
+        SpineReadMode::Unobserved => {
+            plist_value_get_with_fallback_impl::<false>(plist, name, fallback)
+        }
+    }
 }
 
 /// Revisions are local to the mutator. `LispString::clone` can share
@@ -550,10 +875,22 @@ impl Default for SharedRevision {
     }
 }
 
+/// Sticky watch marker recording that an active `collection_reads` capture read
+/// this table's interval plist spines unobserved under `text_prop_watched_tick`.
+/// Any subsequent typed mutation to this table (or any shallow-clone sibling
+/// sharing its `PlistRevisions` family) bumps `text_prop_watched_tick`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum SpineReadWatch {
+    #[default]
+    Unwatched,
+    Watched,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct PlistRevisionState {
     writes: SharedRevision,
     exposures: SharedRevision,
+    spine_watch: SpineReadWatch,
 }
 
 /// Observation of typed writes and publication in a shallow-copy family.
@@ -640,7 +977,36 @@ impl PlistRevisions {
         self.remember_current_exposures();
     }
 
+    #[inline]
+    fn mark_spine_watched(&self) {
+        if let Some(shared) = self.shared.get() {
+            let mut state = shared.get();
+            if state.spine_watch != SpineReadWatch::Watched {
+                state.spine_watch = SpineReadWatch::Watched;
+                shared.set(state);
+            }
+            return;
+        }
+        let mut observed = self.observed.get();
+        if observed.spine_watch != SpineReadWatch::Watched {
+            observed.spine_watch = SpineReadWatch::Watched;
+            self.observed.set(observed);
+        }
+    }
+
+    #[inline]
+    fn note_spine_mutation(&self) {
+        let watched = match self.shared.get() {
+            Some(shared) => shared.get().spine_watch == SpineReadWatch::Watched,
+            None => self.observed.get().spine_watch == SpineReadWatch::Watched,
+        };
+        if watched {
+            collection_reads::bump_text_prop_watched_write_tick();
+        }
+    }
+
     fn note_shared_write(&self) {
+        self.note_spine_mutation();
         let Some(shared) = self.shared.get() else {
             return;
         };
@@ -679,7 +1045,7 @@ fn plist_value_put_replace(
                 return false;
             }
             revisions.note_shared_write();
-            rest.set_car(value);
+            rest.set_car_from_text_property_table(value);
             return true;
         }
         tail = rest.cons_cdr();
@@ -691,7 +1057,12 @@ fn plist_value_put_replace(
     // plist (splits copy it), so sharing the tail is private. The old code
     // materialized every pair into a Vec and rebuilt the whole plist — n new
     // conses + a Vec per added property, 1,269 times in the type-sim window.
-    *plist = plist_value_prepend_pair(*plist, key, value);
+    let old_head = *plist;
+    let updated = plist_value_prepend_pair(old_head, key, value);
+    if cons_is_exposed_plist(old_head) {
+        mark_exposed_plist_pair(updated);
+    }
+    *plist = updated;
     true
 }
 
@@ -723,7 +1094,7 @@ fn plist_value_put_replace_appending_new(
                 return false;
             }
             revisions.note_shared_write();
-            rest.set_car(value);
+            rest.set_car_from_text_property_table(value);
             return true;
         }
         prev = tail;
@@ -738,17 +1109,25 @@ fn plist_value_put_replace_appending_new(
     if prev.is_nil() {
         // GNU plist_put's empty/no-complete-pair branch conses in front,
         // keeping any malformed tail.
-        let value_cell = Value::cons(value, *plist);
+        let old_head = *plist;
+        let value_cell = Value::cons(value, old_head);
         push_scratch_gc_root(value_cell);
-        *plist = Value::cons(key, value_cell);
+        let pair = Value::cons(key, value_cell);
+        if cons_is_exposed_plist(old_head) {
+            mark_exposed_plist_pair(pair);
+        }
+        *plist = pair;
     } else {
         let value_cell = Value::cons(value, Value::NIL);
         push_scratch_gc_root(value_cell);
         let pair = Value::cons(key, value_cell);
+        if cons_is_exposed_plist(prev) {
+            mark_exposed_plist_pair(pair);
+        }
         // `prev` is the last complete pair's key cell; its cdr is the pair's
         // value cell, whose cdr is the malformed tail or nil.
         revisions.note_shared_write();
-        prev.cons_cdr().set_cdr(pair);
+        prev.cons_cdr().set_cdr_from_text_property_table(pair);
     }
     restore_scratch_gc_roots(saved);
     true
@@ -792,7 +1171,7 @@ fn plist_value_remove(plist: &mut Value, key: Value, revisions: &PlistRevisions)
             let this_val = this.cons_cdr();
             if this_val.is_cons() {
                 revisions.note_shared_write();
-                val_cell.set_cdr(this_val.cons_cdr());
+                val_cell.set_cdr_from_text_property_table(this_val.cons_cdr());
                 changed = true;
                 continue; // stay on the same tail; another match may follow
             }
@@ -908,14 +1287,15 @@ struct IntervalNode {
     left: Option<IntervalId>,
     right: Option<IntervalId>,
     parent: Option<IntervalId>,
-    /// Whether the plist contains a syntax-table or category key.
-    has_syntax_prop: bool,
+    /// Compact presence summary for hot display/motion/syntax property keys
+    /// (including `syntax-table` and `category`).
+    watched_props: WatchedPropFlags,
     plist: IntervalPlist,
 }
 
 impl IntervalNode {
     fn new(length: CharLen, position: CharPos0, plist: IntervalPlist) -> Self {
-        let has_syntax_prop = Self::plist_has_syntax_property(plist);
+        let watched_props = Self::plist_watched_props(plist);
         Self {
             #[cfg(debug_assertions)]
             generation: 0,
@@ -924,7 +1304,7 @@ impl IntervalNode {
             left: None,
             right: None,
             parent: None,
-            has_syntax_prop,
+            watched_props,
             plist,
         }
     }
@@ -932,7 +1312,7 @@ impl IntervalNode {
     fn with_cached(
         length: CharLen,
         position: CharPos0,
-        has_syntax_prop: bool,
+        watched_props: WatchedPropFlags,
         plist: IntervalPlist,
     ) -> Self {
         Self {
@@ -943,13 +1323,35 @@ impl IntervalNode {
             left: None,
             right: None,
             parent: None,
-            has_syntax_prop,
+            watched_props,
             plist,
         }
     }
 
+    #[inline(always)]
+    fn has_syntax_prop(&self) -> bool {
+        self.watched_props.has_syntax()
+    }
+
     fn is_empty_plist(&self) -> bool {
         self.plist.is_nil()
+    }
+
+    fn plist_watched_props(mut plist: Value) -> WatchedPropFlags {
+        if !plist.is_cons() {
+            return WatchedPropFlags::NONE;
+        }
+        let mut flags = WatchedPropFlags::NONE;
+        while plist.is_cons() {
+            let key = plist.cons_car_unobserved();
+            let rest = plist.cons_cdr_unobserved();
+            if !rest.is_cons() {
+                break;
+            }
+            flags = flags.union(WatchedPropFlags::for_key(key));
+            plist = rest.cons_cdr_unobserved();
+        }
+        flags
     }
 
     fn plist_has_syntax_property(mut plist: Value) -> bool {
@@ -972,8 +1374,53 @@ impl IntervalNode {
     }
 
     fn refresh_cache(&mut self) {
-        self.has_syntax_prop = Self::plist_has_syntax_property(self.plist);
+        self.watched_props = Self::plist_watched_props(self.plist);
     }
+}
+
+/// Publication state shared across shallow clones of a single interval plist
+/// spine. Recording the monotonic [`ExposedPlistMutationEpoch`] at exposure
+/// distinguishes read-only exposure (`text-properties-at`) from an actual
+/// external Lisp cons mutation (`setcar`/`setcdr`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum SharedPlistExposure {
+    #[default]
+    Unexposed,
+    ExposedAt(ExposedPlistMutationEpoch),
+}
+
+impl SharedPlistExposure {
+    #[inline]
+    fn is_exposed(self) -> bool {
+        matches!(self, Self::ExposedAt(_))
+    }
+
+    #[inline]
+    fn exposed_epoch(self) -> Option<ExposedPlistMutationEpoch> {
+        match self {
+            Self::Unexposed => None,
+            Self::ExposedAt(epoch) => Some(epoch),
+        }
+    }
+
+    #[inline]
+    fn is_mutated_at(self, current_epoch: ExposedPlistMutationEpoch) -> bool {
+        matches!(self, Self::ExposedAt(epoch) if epoch != current_epoch)
+    }
+}
+
+/// Table-wide mutation status of exposed interval plist spines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExposedMutationStatus {
+    /// No interval plist in this table is exposed to Lisp.
+    NoneExposed,
+    /// One or more interval plists were exposed to Lisp, and zero external
+    /// cons writes (`setcar`/`setcdr`) have touched any exposed interval plist
+    /// since the earliest exposure.
+    AllClean,
+    /// At least one exposed interval plist predates an external cons write to
+    /// an exposed interval plist and may have been mutated in place.
+    SomeMayBeMutated,
 }
 
 /// The origin of a nonempty spine. A shallow native copy shares the marker.
@@ -982,26 +1429,45 @@ impl IntervalNode {
 enum PlistProvenance {
     #[default]
     Native,
-    Shared(Rc<Cell<bool>>),
+    Shared(Rc<Cell<SharedPlistExposure>>),
     CopiedLive,
 }
 
 impl PlistProvenance {
+    #[inline]
     fn is_exposed(&self) -> bool {
-        matches!(self, Self::Shared(marker) if marker.get())
+        matches!(self, Self::Shared(marker) if marker.get().is_exposed())
+    }
+
+    #[inline]
+    fn exposed_epoch(&self) -> Option<ExposedPlistMutationEpoch> {
+        match self {
+            Self::Shared(marker) => marker.get().exposed_epoch(),
+            Self::Native | Self::CopiedLive => None,
+        }
+    }
+
+    #[inline]
+    fn is_mutated_exposed_at(&self, current_epoch: ExposedPlistMutationEpoch) -> bool {
+        matches!(self, Self::Shared(marker) if marker.get().is_mutated_at(current_epoch))
+    }
+
+    #[inline]
+    fn is_mutated_exposed(&self) -> bool {
+        self.is_mutated_exposed_at(current_exposed_plist_mutation_epoch())
     }
 
     fn for_copy(&self, copy: IntervalPlist) -> Self {
-        if !copy.is_nil() && (matches!(self, Self::CopiedLive) || self.is_exposed()) {
+        if !copy.is_nil() && (matches!(self, Self::CopiedLive) || self.is_mutated_exposed()) {
             Self::CopiedLive
         } else {
             Self::Native
         }
     }
 
-    fn share(&mut self) -> &Rc<Cell<bool>> {
+    fn share(&mut self) -> &Rc<Cell<SharedPlistExposure>> {
         if matches!(self, Self::Native) {
-            *self = Self::Shared(Rc::new(Cell::new(false)));
+            *self = Self::Shared(Rc::new(Cell::new(SharedPlistExposure::Unexposed)));
         }
         let Self::Shared(marker) = self else {
             unreachable!("a copied plist must be indexed before publication or cloning");
@@ -1013,7 +1479,7 @@ impl PlistProvenance {
 #[derive(Clone, Debug)]
 struct IntervalRun {
     range: CharRange,
-    has_syntax_prop: bool,
+    watched_props: WatchedPropFlags,
     plist: IntervalPlist,
     provenance: PlistProvenance,
     /// How many times this run refreshed its syntax flag. Slice copies the
@@ -1032,10 +1498,10 @@ impl IntervalRun {
     }
 
     fn new_in_char_range(range: CharRange, plist: IntervalPlist) -> Self {
-        let has_syntax_prop = IntervalNode::plist_has_syntax_property(plist);
+        let watched_props = IntervalNode::plist_watched_props(plist);
         Self {
             range,
-            has_syntax_prop,
+            watched_props,
             plist,
             provenance: PlistProvenance::Native,
             #[cfg(test)]
@@ -1053,7 +1519,7 @@ impl IntervalRun {
     ) -> Self {
         Self {
             range: CharRange::from_start_len(start, length),
-            has_syntax_prop: node.has_syntax_prop,
+            watched_props: node.watched_props,
             plist: node.plist,
             provenance,
             #[cfg(test)]
@@ -1061,6 +1527,11 @@ impl IntervalRun {
             #[cfg(test)]
             normalizations: Cell::new(0),
         }
+    }
+
+    #[inline(always)]
+    fn has_syntax_prop(&self) -> bool {
+        self.watched_props.has_syntax()
     }
 
     fn start(&self) -> CharPos0 {
@@ -1094,7 +1565,7 @@ impl IntervalRun {
     fn refresh_cache(&mut self) {
         #[cfg(test)]
         self.syntax_refreshes.set(self.syntax_refreshes.get() + 1);
-        self.has_syntax_prop = IntervalNode::plist_has_syntax_property(self.plist);
+        self.watched_props = IntervalNode::plist_watched_props(self.plist);
     }
 
     fn replace_with_fresh_plist(&mut self, plist: IntervalPlist) {
@@ -1113,7 +1584,7 @@ impl IntervalRun {
         IntervalNode::with_cached(
             self.len(),
             self.range.start(),
-            self.has_syntax_prop,
+            self.watched_props,
             self.plist,
         )
     }
@@ -1153,6 +1624,11 @@ struct TrackedPlists {
     slots: Vec<TrackedPlistSlot>,
     native_owners: Option<Rc<()>>,
     exposed: FxHashSet<IntervalId>,
+    /// Earliest `ExposedPlistMutationEpoch` among all currently exposed nodes
+    /// in `self.exposed`. When `Some(epoch)` equals
+    /// `current_exposed_plist_mutation_epoch()`, every exposed spine in this
+    /// table is provably unmutated by external Lisp `setcar`/`setcdr`.
+    earliest_exposed_epoch: Option<ExposedPlistMutationEpoch>,
     pending_copies: FxHashSet<IntervalId>,
     names: ExposedNameCache,
     #[cfg(test)]
@@ -1165,6 +1641,40 @@ impl TrackedPlists {
             slots: vec![TrackedPlistSlot::default(); len],
             ..Self::default()
         }
+    }
+
+    #[inline]
+    fn record_exposed_epoch(&mut self, epoch: Option<ExposedPlistMutationEpoch>) {
+        if let Some(epoch) = epoch {
+            self.earliest_exposed_epoch = Some(
+                self.earliest_exposed_epoch
+                    .map_or(epoch, |cur| cur.min(epoch)),
+            );
+        }
+    }
+
+    fn recompute_earliest_exposed_epoch(&mut self) {
+        self.earliest_exposed_epoch = self
+            .exposed
+            .iter()
+            .filter_map(|&id| self.slots[id.0].provenance.exposed_epoch())
+            .min();
+    }
+
+    #[inline]
+    fn exposed_mutation_status(&self) -> ExposedMutationStatus {
+        match self.earliest_exposed_epoch {
+            None => ExposedMutationStatus::NoneExposed,
+            Some(earliest) if earliest == current_exposed_plist_mutation_epoch() => {
+                ExposedMutationStatus::AllClean
+            }
+            Some(_) => ExposedMutationStatus::SomeMayBeMutated,
+        }
+    }
+
+    #[inline]
+    fn has_mutated_exposed_nodes(&self) -> bool {
+        self.exposed_mutation_status() == ExposedMutationStatus::SomeMayBeMutated
     }
 
     fn can_release(&self) -> bool {
@@ -1206,6 +1716,7 @@ impl TrackedPlists {
 
     fn rebuild(&mut self, nodes: &[IntervalNode], root: Option<IntervalId>) {
         self.exposed.clear();
+        self.earliest_exposed_epoch = None;
         self.pending_copies.clear();
         self.rebuild_subtree(nodes, root);
         self.names.clear();
@@ -1216,29 +1727,41 @@ impl TrackedPlists {
         let node = &nodes[id.0];
         self.rebuild_subtree(nodes, node.left);
         self.rebuild_subtree(nodes, node.right);
-        let provenance = &self.slots[id.0].provenance;
-        if provenance.is_exposed() {
+        let exposed_epoch = self.slots[id.0].provenance.exposed_epoch();
+        let is_copied = matches!(self.slots[id.0].provenance, PlistProvenance::CopiedLive);
+        if let Some(epoch) = exposed_epoch {
             self.exposed.insert(id);
+            self.record_exposed_epoch(Some(epoch));
         }
-        if matches!(provenance, PlistProvenance::CopiedLive) {
+        if is_copied {
             self.pending_copies.insert(id);
         }
         self.update_subtree_exposure(nodes, id);
     }
 
     fn sync_node_membership(&mut self, id: IntervalId) -> bool {
-        let provenance = &self.slots[id.0].provenance;
-        let exposed = provenance.is_exposed();
+        let exposed_epoch = self.slots[id.0].provenance.exposed_epoch();
+        let exposed = exposed_epoch.is_some();
         let changed = if exposed {
-            self.exposed.insert(id)
+            let inserted = self.exposed.insert(id);
+            self.record_exposed_epoch(exposed_epoch);
+            inserted
         } else {
-            self.exposed.remove(&id)
+            let removed = self.exposed.remove(&id);
+            if removed {
+                if self.exposed.is_empty() {
+                    self.earliest_exposed_epoch = None;
+                } else {
+                    self.recompute_earliest_exposed_epoch();
+                }
+            }
+            removed
         };
         // A new root can keep the same membership when it retains the tail.
         if exposed || changed {
             self.names.clear();
         }
-        if matches!(provenance, PlistProvenance::CopiedLive) {
+        if matches!(self.slots[id.0].provenance, PlistProvenance::CopiedLive) {
             self.pending_copies.insert(id);
         } else {
             self.pending_copies.remove(&id);
@@ -1551,20 +2074,33 @@ impl IntervalTree {
     /// Publish the original spine before handing it to Lisp. A marker shared
     /// by native owners can publish more than one local node.
     fn expose_plist_at(&self, id: IntervalId) -> bool {
-        if self.nodes[id].plist.is_nil() {
+        let plist = self.nodes[id].plist;
+        if plist.is_nil() {
             return false;
         }
         let mut entry = self.tracked_plists.borrow_mut();
         let tracked =
             entry.get_or_insert_with(|| Box::new(TrackedPlists::with_slots(self.nodes.len())));
         if tracked.exposed.contains(&id) {
+            // A typed prepend (`put-text-property`) may have added new head
+            // cells since initial exposure; mark any unmarked prefix in O(1).
+            mark_exposed_plist_prefix(plist);
             return false;
         }
+        // Mark the exposed spine and publish the JIT barrier window BEFORE
+        // capturing the mutation epoch so no subsequent Lisp `setcar`/`setcdr`
+        // (interpreter or JIT) can escape undetected.
+        mark_exposed_plist_spine(plist);
+        let epoch = current_exposed_plist_mutation_epoch();
         let marker = tracked.slots[id.0].provenance.share();
         let unique = Rc::strong_count(marker) == 1;
-        marker.set(true);
+        if !marker.get().is_exposed() {
+            marker.set(SharedPlistExposure::ExposedAt(epoch));
+        }
+        let recorded_epoch = marker.get().exposed_epoch();
         if unique {
             tracked.exposed.insert(id);
+            tracked.record_exposed_epoch(recorded_epoch);
             tracked.names.clear();
             tracked.propagate(&self.nodes, Some(id));
         } else {
@@ -1587,7 +2123,14 @@ impl IntervalTree {
             let (_, id) = self
                 .find_id(run.start())
                 .expect("a published run is seated in its original table");
-            published |= !tracked.slots[id.0].provenance.share().replace(true);
+            let plist = self.nodes[id].plist;
+            mark_exposed_plist_spine(plist);
+            let epoch = current_exposed_plist_mutation_epoch();
+            let marker = tracked.slots[id.0].provenance.share();
+            if !marker.get().is_exposed() {
+                marker.set(SharedPlistExposure::ExposedAt(epoch));
+                published = true;
+            }
         }
         if published {
             tracked.rebuild(&self.nodes, self.root);
@@ -1618,6 +2161,7 @@ impl IntervalTree {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     fn has_exposed_nodes(&self) -> bool {
         self.tracked_plists
             .borrow()
@@ -1625,18 +2169,54 @@ impl IntervalTree {
             .is_some_and(|tracked| tracked.subtree_has_exposure(self.root))
     }
 
+    fn has_mutated_exposed_nodes(&self) -> bool {
+        self.has_mutated_exposed_nodes_at(current_exposed_plist_mutation_epoch())
+    }
+
+    #[inline]
+    fn has_mutated_exposed_nodes_at(&self, current_epoch: ExposedPlistMutationEpoch) -> bool {
+        self.tracked_plists
+            .borrow()
+            .as_deref()
+            .is_some_and(|tracked| {
+                tracked.subtree_has_exposure(self.root)
+                    && matches!(
+                        tracked.earliest_exposed_epoch,
+                        Some(earliest) if earliest != current_epoch
+                    )
+            })
+    }
+
+    fn earliest_exposed_epoch(&self) -> Option<ExposedPlistMutationEpoch> {
+        self.tracked_plists
+            .borrow()
+            .as_deref()
+            .and_then(|tracked| tracked.earliest_exposed_epoch)
+    }
+
     /// The caller has confirmed the family revisions; check the remaining
     /// unindexed state and release tracking in the same borrow.
-    fn unindexed_plists_absent_and_release(&self) -> bool {
+    /// Returns `(all_covered, has_clean_exposures)`.
+    fn unindexed_plists_absent_and_release_at(
+        &self,
+        current_epoch: ExposedPlistMutationEpoch,
+    ) -> (bool, bool) {
         let mut tracking = self.tracked_plists.borrow_mut();
         let Some(tracked) = tracking.as_deref_mut() else {
-            return true;
+            return (true, false);
         };
-        let absent = !tracked.subtree_has_exposure(self.root) && tracked.pending_copies.is_empty();
+        let has_exposed = tracked.subtree_has_exposure(self.root);
+        let has_mutated_exposure = has_exposed
+            && matches!(
+                tracked.earliest_exposed_epoch,
+                Some(earliest) if earliest != current_epoch
+            );
+        let absent = !has_mutated_exposure && tracked.pending_copies.is_empty();
         if absent && tracked.can_release() {
             *tracking = None;
+            return (true, false);
         }
-        absent
+        (absent, has_exposed && !has_mutated_exposure)
     }
 
     /// Sparse access after reconciliation. The callback reads the named
@@ -1699,14 +2279,14 @@ impl IntervalTree {
                 "only exposed spines may enter the journaled exposure summary"
             );
             let node = &self.nodes[id];
-            (node.plist, node.has_syntax_prop)
+            (node.plist, node.has_syntax_prop())
         }))
     }
 
     /// Whether both the live plists and the indexed facts agree that exposed
     /// intervals carry neither syntax key. Private intervals may carry them.
     fn exposed_plists_are_syntax_neutral(&self) -> bool {
-        !self.has_exposed_nodes()
+        !self.has_mutated_exposed_nodes()
             || self
                 .inspect_exposed_names(|_, neutral| neutral)
                 .unwrap_or(false)
@@ -1731,7 +2311,42 @@ impl IntervalTree {
         }
     }
 
-    /// Return the full bounds of the first exposed interval touching the query.
+    /// Return the full bounds of the first exposed interval touching the query
+    /// that may have been externally mutated since exposure.
+    fn mutated_exposed_range_in(&self, range: CharRange) -> Option<CharRange> {
+        debug_assert!(!range.is_empty());
+        let root = self.root?;
+        let tracking = self.tracked_plists.borrow();
+        let tracked = tracking.as_deref()?;
+        if !tracked.slots[root.0].subtree_exposed || !tracked.has_mutated_exposed_nodes() {
+            return None;
+        }
+        let current_epoch = current_exposed_plist_mutation_epoch();
+        let pos = range.start();
+        // The position memo covers geometry. Read the node's current
+        // exposure separately because publication moves no boundaries.
+        if self.cache_gen.get() == self.version.load(Ordering::Relaxed) {
+            let start = CharPos0::new(self.cache_start.load(Ordering::Relaxed));
+            let end = CharPos0::new(self.cache_end.load(Ordering::Relaxed));
+            if start <= pos && pos < end {
+                if tracked.slots[self.cache_id.load().0]
+                    .provenance
+                    .is_mutated_exposed_at(current_epoch)
+                {
+                    return Some(CharRange::new(start, end));
+                }
+                if range.end() <= end {
+                    return None;
+                }
+            }
+        }
+        self.first_mutated_exposed_range(tracked, Some(root), CharPos0::ZERO, pos, current_epoch)
+            .filter(|exposed| exposed.start() < range.end())
+    }
+
+    /// Return the full bounds of the first exposed interval touching the query
+    /// regardless of whether it has been mutated externally.
+    #[cfg(test)]
     fn exposed_range_in(&self, range: CharRange) -> Option<CharRange> {
         debug_assert!(!range.is_empty());
         let root = self.root?;
@@ -1741,8 +2356,6 @@ impl IntervalTree {
             return None;
         }
         let pos = range.start();
-        // The position memo covers geometry. Read the node's current
-        // exposure separately because publication moves no boundaries.
         if self.cache_gen.get() == self.version.load(Ordering::Relaxed) {
             let start = CharPos0::new(self.cache_start.load(Ordering::Relaxed));
             let end = CharPos0::new(self.cache_end.load(Ordering::Relaxed));
@@ -1763,7 +2376,45 @@ impl IntervalTree {
     }
 
     /// The contiguous in-order partition restricts the walk to the search
-    /// path for pos and the path to the next exposed node.
+    /// path for pos and the path to the next mutated exposed node.
+    fn first_mutated_exposed_range(
+        &self,
+        tracked: &TrackedPlists,
+        root: Option<IntervalId>,
+        subtree_start: CharPos0,
+        pos: CharPos0,
+        current_epoch: ExposedPlistMutationEpoch,
+    ) -> Option<CharRange> {
+        let id = root?;
+        #[cfg(test)]
+        self.exposed_search_visits
+            .set(self.exposed_search_visits.get() + 1);
+        let node = &self.nodes[id];
+        let slot = &tracked.slots[id.0];
+        let subtree_end = subtree_start.add_len(node.total_length);
+        if !slot.subtree_exposed || subtree_end <= pos {
+            return None;
+        }
+        let start = subtree_start.add_len(self.subtree_len(node.left));
+        if pos < start
+            && let Some(range) = self.first_mutated_exposed_range(
+                tracked,
+                node.left,
+                subtree_start,
+                pos,
+                current_epoch,
+            )
+        {
+            return Some(range);
+        }
+        let end = subtree_end.saturating_sub_len(self.subtree_len(node.right));
+        if pos < end && slot.provenance.is_mutated_exposed_at(current_epoch) {
+            return Some(CharRange::new(start, end));
+        }
+        self.first_mutated_exposed_range(tracked, node.right, end, pos, current_epoch)
+    }
+
+    #[cfg(test)]
     fn first_exposed_range(
         &self,
         tracked: &TrackedPlists,
@@ -1772,7 +2423,6 @@ impl IntervalTree {
         pos: CharPos0,
     ) -> Option<CharRange> {
         let id = root?;
-        #[cfg(test)]
         self.exposed_search_visits
             .set(self.exposed_search_visits.get() + 1);
         let node = &self.nodes[id];
@@ -1794,13 +2444,23 @@ impl IntervalTree {
         self.first_exposed_range(tracked, node.right, end, pos)
     }
 
+    fn mutated_exposed_range_at_or_before(&self, pos: CharPos0) -> Option<CharRange> {
+        let tracking = self.tracked_plists.borrow();
+        let tracked = tracking.as_deref()?;
+        if !tracked.has_mutated_exposed_nodes() {
+            return None;
+        }
+        let current_epoch = current_exposed_plist_mutation_epoch();
+        self.last_mutated_exposed_range(tracked, self.root, CharPos0::ZERO, pos, current_epoch)
+    }
+
+    #[cfg(test)]
     fn exposed_range_at_or_before(&self, pos: CharPos0) -> Option<CharRange> {
         let tracking = self.tracked_plists.borrow();
         self.last_exposed_range(tracking.as_deref()?, self.root, CharPos0::ZERO, pos)
     }
 
-    /// Reverse counterpart of first_exposed_range. A boundary belongs to the
-    /// interval on its right.
+    #[cfg(test)]
     fn last_exposed_range(
         &self,
         tracked: &TrackedPlists,
@@ -1809,7 +2469,6 @@ impl IntervalTree {
         pos: CharPos0,
     ) -> Option<CharRange> {
         let id = root?;
-        #[cfg(test)]
         self.exposed_search_visits
             .set(self.exposed_search_visits.get() + 1);
         let node = &self.nodes[id];
@@ -1830,6 +2489,41 @@ impl IntervalTree {
             return Some(CharRange::new(start, end));
         }
         self.last_exposed_range(tracked, node.left, subtree_start, pos)
+    }
+
+    /// Reverse counterpart of first_mutated_exposed_range. A boundary belongs
+    /// to the interval on its right.
+    fn last_mutated_exposed_range(
+        &self,
+        tracked: &TrackedPlists,
+        root: Option<IntervalId>,
+        subtree_start: CharPos0,
+        pos: CharPos0,
+        current_epoch: ExposedPlistMutationEpoch,
+    ) -> Option<CharRange> {
+        let id = root?;
+        #[cfg(test)]
+        self.exposed_search_visits
+            .set(self.exposed_search_visits.get() + 1);
+        let node = &self.nodes[id];
+        let slot = &tracked.slots[id.0];
+        if !slot.subtree_exposed || pos < subtree_start {
+            return None;
+        }
+        let start = subtree_start.add_len(self.subtree_len(node.left));
+        let end = subtree_start
+            .add_len(node.total_length)
+            .saturating_sub_len(self.subtree_len(node.right));
+        if end <= pos
+            && let Some(range) =
+                self.last_mutated_exposed_range(tracked, node.right, end, pos, current_epoch)
+        {
+            return Some(range);
+        }
+        if start <= pos && slot.provenance.is_mutated_exposed_at(current_epoch) {
+            return Some(CharRange::new(start, end));
+        }
+        self.last_mutated_exposed_range(tracked, node.left, subtree_start, pos, current_epoch)
     }
 
     /// Install an arena slot's provenance and update exposure membership.
@@ -1854,11 +2548,11 @@ impl IntervalTree {
 
     fn refresh_written_plist(&mut self, id: IntervalId, previous: Value) {
         let node = &mut self.nodes[id];
-        let had_syntax_prop = node.has_syntax_prop;
+        let had_syntax_prop = node.has_syntax_prop();
         node.refresh_cache();
         if let Some(tracked) = self.tracked_plists.get_mut().as_deref_mut()
             && tracked.slots[id.0].provenance.is_exposed()
-            && (node.plist.bits() != previous.bits() || node.has_syntax_prop != had_syntax_prop)
+            && (node.plist.bits() != previous.bits() || node.has_syntax_prop() != had_syntax_prop)
         {
             // The cons journal does not cover root moves or cached bits.
             tracked.names.clear();
@@ -2672,8 +3366,7 @@ impl IntervalTree {
         let new_len = len.saturating_sub(offset);
         let old_right = self.nodes[id].right;
         let plist = copy_plist_value(self.nodes[id].plist);
-        let mut new =
-            IntervalNode::with_cached(new_len, pos, self.nodes[id].has_syntax_prop, plist);
+        let mut new = IntervalNode::with_cached(new_len, pos, self.nodes[id].watched_props, plist);
         let provenance = self.copied_plist_provenance(id, plist);
         if matches!(provenance, PlistProvenance::CopiedLive) {
             new.refresh_cache();
@@ -2734,7 +3427,7 @@ impl IntervalTree {
     ) -> (IntervalNode, PlistProvenance) {
         let node = &self.nodes[id];
         let mut result =
-            IntervalNode::with_cached(CharLen::ZERO, CharPos0::ZERO, node.has_syntax_prop, plist);
+            IntervalNode::with_cached(CharLen::ZERO, CharPos0::ZERO, node.watched_props, plist);
         let tracking = self.tracked_plists.borrow();
         let Some(tracked) = tracking.as_deref() else {
             return (result, PlistProvenance::Native);
@@ -2760,7 +3453,7 @@ impl IntervalTree {
         if matches!(provenance, PlistProvenance::CopiedLive) {
             node.refresh_cache();
         } else {
-            node.has_syntax_prop = run.has_syntax_prop;
+            node.watched_props = run.watched_props;
         }
         self.attach_plist_provenance(id, provenance);
     }
@@ -3444,6 +4137,7 @@ impl IntervalTree {
         self.test_counts
             .point_lookups
             .set(self.test_counts.point_lookups.get() + 1);
+        let mut id = self.root?;
         // Positional last-descent memo (see the `version`/`cache_*` fields): a lookup
         // that lands inside the previously located interval, at the same tree
         // version, returns without re-descending.
@@ -3497,7 +4191,6 @@ impl IntervalTree {
                 }
             }
         }
-        let mut id = self.root?;
         let mut base = CharPos0::ZERO;
         loop {
             let node = &self.nodes[id];
@@ -3626,26 +4319,192 @@ fn syntax_relevant_names() -> [Value; 2] {
     ]
 }
 
-fn watched_keys_equal_eq_plist(left: Value, right: Value, keys: &[Value]) -> bool {
-    keys.iter().all(|k| {
-        let a = plist_value_get(left, *k).unwrap_or(Value::NIL);
-        let b = plist_value_get(right, *k).unwrap_or(Value::NIL);
-        eq_value(&a, &b)
-    })
+const WATCHED_STACK_CAP: usize = 8;
+
+/// Pre-extracted watched-key values from the starting interval of a scan,
+/// eliminating redundant per-interval re-walks of the starting plist and
+/// pairing each key with its [`WatchedPropFlags`] bit for O(1) absence skips.
+enum WatchedKeyValues {
+    Stack {
+        len: usize,
+        flags: [WatchedPropFlags; WATCHED_STACK_CAP],
+        values: [Value; WATCHED_STACK_CAP],
+    },
+    Heap {
+        flags: Vec<WatchedPropFlags>,
+        values: Vec<Value>,
+    },
 }
 
-/// Like [`watched_keys_equal_eq_plist`], but distinguishes an absent key from
-/// one explicitly present with value nil.  Effective-property scans need that
-/// distinction: an explicit nil `mouse-face` suppresses
-/// `default-text-properties`, while an absent key lets the default apply.
-fn watched_keys_state_equal_eq_plist(left: Value, right: Value, keys: &[Value]) -> bool {
-    keys.iter().all(
-        |key| match (plist_value_get(left, *key), plist_value_get(right, *key)) {
-            (None, None) => true,
-            (Some(left), Some(right)) => eq_value(&left, &right),
-            _ => false,
-        },
-    )
+impl WatchedKeyValues {
+    #[inline]
+    fn from_node(node: &IntervalNode, keys: &[Value], ctx: SpineReadContext) -> Self {
+        if keys.len() <= WATCHED_STACK_CAP {
+            let mut flags = [WatchedPropFlags::NONE; WATCHED_STACK_CAP];
+            let mut values = [Value::NIL; WATCHED_STACK_CAP];
+            for (index, &key) in keys.iter().enumerate() {
+                let flag = WatchedPropFlags::for_key(key);
+                flags[index] = flag;
+                values[index] = plist_value_get_node(node, key, flag, ctx).unwrap_or(Value::NIL);
+            }
+            Self::Stack {
+                len: keys.len(),
+                flags,
+                values,
+            }
+        } else {
+            let mut flags = Vec::with_capacity(keys.len());
+            let mut values = Vec::with_capacity(keys.len());
+            for &key in keys {
+                let flag = WatchedPropFlags::for_key(key);
+                flags.push(flag);
+                values.push(plist_value_get_node(node, key, flag, ctx).unwrap_or(Value::NIL));
+            }
+            Self::Heap { flags, values }
+        }
+    }
+
+    #[inline]
+    fn slices(&self) -> (&[WatchedPropFlags], &[Value]) {
+        match self {
+            Self::Stack { len, flags, values } => (&flags[..*len], &values[..*len]),
+            Self::Heap { flags, values } => (flags.as_slice(), values.as_slice()),
+        }
+    }
+
+    #[inline]
+    fn matches_node(&self, keys: &[Value], node: &IntervalNode, ctx: SpineReadContext) -> bool {
+        let (flags, values) = self.slices();
+        for index in 0..keys.len() {
+            let candidate =
+                plist_value_get_node(node, keys[index], flags[index], ctx).unwrap_or(Value::NIL);
+            if !eq_value(&values[index], &candidate) {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[inline]
+    fn all_nil(&self) -> bool {
+        let (_, values) = self.slices();
+        values.iter().all(|value| eq_value(value, &Value::NIL))
+    }
+}
+
+/// Presence-aware counterpart of [`WatchedKeyValues`], distinguishing absent
+/// keys (`None`) from explicit `nil` values (`Some(Value::NIL)`).
+enum WatchedKeyStates {
+    Stack {
+        len: usize,
+        flags: [WatchedPropFlags; WATCHED_STACK_CAP],
+        states: [Option<Value>; WATCHED_STACK_CAP],
+    },
+    Heap {
+        flags: Vec<WatchedPropFlags>,
+        states: Vec<Option<Value>>,
+    },
+}
+
+impl WatchedKeyStates {
+    #[inline]
+    fn from_node(node: &IntervalNode, keys: &[Value], ctx: SpineReadContext) -> Self {
+        if keys.len() <= WATCHED_STACK_CAP {
+            let mut flags = [WatchedPropFlags::NONE; WATCHED_STACK_CAP];
+            let mut states = [None; WATCHED_STACK_CAP];
+            for (index, &key) in keys.iter().enumerate() {
+                let flag = WatchedPropFlags::for_key(key);
+                flags[index] = flag;
+                states[index] = plist_value_get_node(node, key, flag, ctx);
+            }
+            Self::Stack {
+                len: keys.len(),
+                flags,
+                states,
+            }
+        } else {
+            let mut flags = Vec::with_capacity(keys.len());
+            let mut states = Vec::with_capacity(keys.len());
+            for &key in keys {
+                let flag = WatchedPropFlags::for_key(key);
+                flags.push(flag);
+                states.push(plist_value_get_node(node, key, flag, ctx));
+            }
+            Self::Heap { flags, states }
+        }
+    }
+
+    #[inline]
+    fn all_absent(keys: &[Value]) -> Self {
+        if keys.len() <= WATCHED_STACK_CAP {
+            let mut flags = [WatchedPropFlags::NONE; WATCHED_STACK_CAP];
+            for (index, &key) in keys.iter().enumerate() {
+                flags[index] = WatchedPropFlags::for_key(key);
+            }
+            Self::Stack {
+                len: keys.len(),
+                flags,
+                states: [None; WATCHED_STACK_CAP],
+            }
+        } else {
+            let flags = keys
+                .iter()
+                .copied()
+                .map(WatchedPropFlags::for_key)
+                .collect();
+            let states = vec![None; keys.len()];
+            Self::Heap { flags, states }
+        }
+    }
+
+    #[inline]
+    fn slices(&self) -> (&[WatchedPropFlags], &[Option<Value>]) {
+        match self {
+            Self::Stack { len, flags, states } => (&flags[..*len], &states[..*len]),
+            Self::Heap { flags, states } => (flags.as_slice(), states.as_slice()),
+        }
+    }
+
+    #[inline]
+    fn matches_node(&self, keys: &[Value], node: &IntervalNode, ctx: SpineReadContext) -> bool {
+        let (flags, states) = self.slices();
+        for index in 0..keys.len() {
+            let candidate = plist_value_get_node(node, keys[index], flags[index], ctx);
+            match (states[index], candidate) {
+                (None, None) => {}
+                (Some(expected), Some(actual)) if eq_value(&expected, &actual) => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    #[inline]
+    fn is_all_absent(&self) -> bool {
+        let (_, states) = self.slices();
+        states.iter().all(Option::is_none)
+    }
+}
+
+#[inline]
+fn watched_keys_equal_eq_plist_mode(
+    left: Value,
+    right: Value,
+    keys: &[Value],
+    mode: SpineReadMode,
+) -> bool {
+    match mode {
+        SpineReadMode::Observed => keys.iter().all(|k| {
+            let a = plist_value_get_impl::<true>(left, *k).unwrap_or(Value::NIL);
+            let b = plist_value_get_impl::<true>(right, *k).unwrap_or(Value::NIL);
+            eq_value(&a, &b)
+        }),
+        SpineReadMode::Unobserved => keys.iter().all(|k| {
+            let a = plist_value_get_impl::<false>(left, *k).unwrap_or(Value::NIL);
+            let b = plist_value_get_impl::<false>(right, *k).unwrap_or(Value::NIL);
+            eq_value(&a, &b)
+        }),
+    }
 }
 
 /// Return whether `plist` contains any `(key, val)` pair matching by `eq`
@@ -4177,6 +5036,7 @@ pub struct TextPropertyReadView {
     // Capture the summary and the shared-spine revision together.
     property_names: ConservativePropertyNames,
     exposed_plists: Vec<Value>,
+    earliest_exposed_epoch: Option<ExposedPlistMutationEpoch>,
     exposed_names: ExposedNameCache,
     plist_revisions: PlistRevisions,
 }
@@ -4195,6 +5055,7 @@ impl TextPropertyTable {
                 .map(|&id| self.intervals.nodes[id].plist)
                 .collect()
         });
+        let earliest_exposed_epoch = self.intervals.earliest_exposed_epoch();
         TextPropertyReadView {
             runs: self
                 .intervals
@@ -4203,6 +5064,7 @@ impl TextPropertyTable {
                 .collect(),
             property_names: self.property_names.borrow().clone(),
             exposed_plists,
+            earliest_exposed_epoch,
             exposed_names: ExposedNameCache::default(),
             plist_revisions: self.plist_revisions.share(!self.intervals.is_empty()),
         }
@@ -4214,17 +5076,24 @@ impl TextPropertyReadView {
         if !self.plist_revisions.exposures_are_current()
             || !self.plist_revisions.typed_writes_are_current()
             || self.property_names.presence(name) == PropertyNamePresence::PossiblyPresent
-            || (!self.exposed_plists.is_empty()
-                && self.exposed_names.may_contain_any(&[name], || {
-                    ExposedNameCache::summarize(
-                        self.exposed_plists.iter().map(|&plist| (plist, false)),
-                    )
-                }))
         {
-            PropertyNamePresence::PossiblyPresent
-        } else {
-            PropertyNamePresence::DefinitelyAbsent
+            return PropertyNamePresence::PossiblyPresent;
         }
+        if !self.exposed_plists.is_empty() {
+            let current_epoch = current_exposed_plist_mutation_epoch();
+            if self.earliest_exposed_epoch == Some(current_epoch) {
+                if collection_reads::is_active() {
+                    collection_reads::record_exposed_plist_epoch_dependency(current_epoch);
+                }
+                return PropertyNamePresence::DefinitelyAbsent;
+            }
+            if self.exposed_names.may_contain_any(&[name], || {
+                ExposedNameCache::summarize(self.exposed_plists.iter().map(|&plist| (plist, false)))
+            }) {
+                return PropertyNamePresence::PossiblyPresent;
+            }
+        }
+        PropertyNamePresence::DefinitelyAbsent
     }
 
     pub fn is_empty(&self) -> bool {
@@ -4243,11 +5112,31 @@ impl TextPropertyReadView {
         self.rank_at(pos).map(|rank| self.runs[rank].plist())
     }
 
+    #[inline]
+    fn spine_read_mode(&self) -> SpineReadMode {
+        if !collection_reads::is_active() {
+            return SpineReadMode::Unobserved;
+        }
+        if !self.plist_revisions.typed_writes_are_current()
+            || !self.plist_revisions.exposures_are_current()
+        {
+            return SpineReadMode::Observed;
+        }
+        let current_epoch = current_exposed_plist_mutation_epoch();
+        if !self.exposed_plists.is_empty() && self.earliest_exposed_epoch != Some(current_epoch) {
+            return SpineReadMode::Observed;
+        }
+        self.plist_revisions.mark_spine_watched();
+        collection_reads::record_text_prop_and_exposed_plist_dependency(current_epoch);
+        SpineReadMode::Unobserved
+    }
+
     pub fn get_property_at_char_pos(&self, pos: CharPos0, name: Value) -> Option<Value> {
         if self.property_name_presence(name) == PropertyNamePresence::DefinitelyAbsent {
             return None;
         }
-        plist_value_get(self.plist_at(pos)?, name)
+        let mode = self.spine_read_mode();
+        plist_value_get_mode(self.plist_at(pos)?, name, mode)
     }
 
     /// Preserve the existing first-key-wins map projection, used by layout's
@@ -4276,10 +5165,11 @@ impl TextPropertyReadView {
         let Some(rank) = self.rank_at(range.start()) else {
             return false;
         };
+        let mode = self.spine_read_mode();
         self.runs[rank..]
             .iter()
             .take_while(|run| run.start() < range.end())
-            .any(|run| !watched_keys_equal_eq_plist(run.plist(), Value::NIL, keys))
+            .any(|run| !watched_keys_equal_eq_plist_mode(run.plist(), Value::NIL, keys, mode))
     }
 
     /// Like TextPropertyTable, ignore raw boundaries with EQ-equivalent
@@ -4296,6 +5186,25 @@ impl TextPropertyReadView {
         (!plists_equal_eq(&current, &[])).then_some(end)
     }
 
+    /// Previous raw interval boundary strictly before `pos` (or `CharPos0::ZERO`
+    /// when `pos > 0` lies in the first interval or before any interval).
+    pub fn previous_property_boundary_before_char_pos(&self, pos: CharPos0) -> Option<CharPos0> {
+        if pos == CharPos0::ZERO {
+            return None;
+        }
+        let prev = CharPos0::new(pos.get() - 1);
+        match self.rank_at(prev) {
+            Some(rank) => Some(self.runs[rank].start()),
+            None => Some(
+                self.runs
+                    .last()
+                    .map(ObjectIntervalPlistRun::end)
+                    .filter(|&end| end < pos)
+                    .unwrap_or(CharPos0::ZERO),
+            ),
+        }
+    }
+
     pub fn next_single_property_change_after_char_pos(
         &self,
         pos: CharPos0,
@@ -4305,10 +5214,12 @@ impl TextPropertyReadView {
             return None;
         }
         let rank = self.rank_at(pos)?;
-        let current = plist_value_get(self.runs[rank].plist(), name).unwrap_or(Value::NIL);
+        let mode = self.spine_read_mode();
+        let current =
+            plist_value_get_mode(self.runs[rank].plist(), name, mode).unwrap_or(Value::NIL);
         let mut boundary = self.runs[rank].end();
         for run in &self.runs[rank + 1..] {
-            let value = plist_value_get(run.plist(), name).unwrap_or(Value::NIL);
+            let value = plist_value_get_mode(run.plist(), name, mode).unwrap_or(Value::NIL);
             if !eq_value(&current, &value) {
                 return Some(run.start());
             }
@@ -4325,9 +5236,10 @@ impl TextPropertyReadView {
         if self.property_name_presence(name) == PropertyNamePresence::DefinitelyAbsent {
             return None;
         }
+        let mode = self.spine_read_mode();
         let (current, mut boundary, mut previous) = match self.rank_at(pos) {
             Some(rank) => (
-                plist_value_get(self.runs[rank].plist(), name),
+                plist_value_get_mode(self.runs[rank].plist(), name, mode),
                 self.runs[rank].start(),
                 rank.checked_sub(1),
             ),
@@ -4345,7 +5257,7 @@ impl TextPropertyReadView {
                 return current.is_some().then_some(CharPos0::ZERO);
             };
             let run = &self.runs[rank];
-            let before = plist_value_get(run.plist(), name).unwrap_or(Value::NIL);
+            let before = plist_value_get_mode(run.plist(), name, mode).unwrap_or(Value::NIL);
             if !eq_value(&current_normalized, &before) {
                 return Some(boundary);
             }
@@ -4409,6 +5321,12 @@ pub struct TextPropertyTable {
     // A split can preserve a Lisp-written syntax key in a private spine.
     // This change need not lie within the mutator's requested character range.
     copied_syntax_tick: Cell<u64>,
+    /// Monotonic high-water tick bumped whenever an external Lisp cons write
+    /// advances `EXPOSED_PLIST_MUTATION_EPOCH` while this table has exposed
+    /// interval plists. Never decreases when exposed intervals are later
+    /// detached, preventing revision-key collisions in syntax/fontified memos.
+    exposed_mutation_tick: Cell<u64>,
+    observed_exposed_mutation_epoch: Cell<Option<ExposedPlistMutationEpoch>>,
     /// Lazy "does ANY interval carry a syntax-relevant key?" memo, packed as
     /// `((syntax_prop_tick + 1) << 1) | any` — the +1 makes the default `0`
     /// never match, and the answer self-recomputes on first query after a
@@ -4619,6 +5537,8 @@ impl Clone for TextPropertyTable {
             journal_mark: JournalMark::Fresh,
             syntax_prop_tick: self.syntax_prop_tick,
             copied_syntax_tick: Cell::new(self.copied_syntax_tick.get()),
+            exposed_mutation_tick: Cell::new(self.exposed_mutation_tick.get()),
+            observed_exposed_mutation_epoch: Cell::new(self.observed_exposed_mutation_epoch.get()),
             syntax_prop_any: std::sync::atomic::AtomicU64::new(
                 self.syntax_prop_any.load(Ordering::Relaxed),
             ),
@@ -4712,6 +5632,17 @@ impl TextPropertyTable {
     }
 }
 
+/// Stopping rule for backward watched-property scans in [`TextPropertyTable`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PreviousBoundaryFloor {
+    /// Unbounded scan down to buffer start (`0`, inclusive of a synthetic change
+    /// against implicit `NIL` before `0`).
+    StartOfBuffer,
+    /// Bounded scan returning only state changes strictly after `floor`
+    /// (symmetric for both `floor == 0` and `floor > 0`).
+    Exclusive(CharPos0),
+}
+
 impl TextPropertyTable {
     pub fn new() -> Self {
         Self {
@@ -4723,6 +5654,8 @@ impl TextPropertyTable {
             journal_mark: JournalMark::Fresh,
             syntax_prop_tick: 0,
             copied_syntax_tick: Cell::new(0),
+            exposed_mutation_tick: Cell::new(0),
+            observed_exposed_mutation_epoch: Cell::new(None),
             syntax_prop_any: std::sync::atomic::AtomicU64::new(0),
             syntax_prop_ranges: std::sync::Mutex::new((0, Vec::new())),
             syntax_prop_range_hint: Cell::new(0),
@@ -4777,6 +5710,66 @@ impl TextPropertyTable {
         self.mutation_tick
     }
 
+    /// Increment `mutation_tick` and notify `collection_reads` if any earlier
+    /// capture read this table's interval plist spines unobserved.
+    #[inline]
+    fn bump_mutation_tick(&mut self) {
+        self.mutation_tick = self.mutation_tick.wrapping_add(1);
+        self.plist_revisions.note_spine_mutation();
+    }
+
+    /// Choose whether an interval plist spine walk on this table may use
+    /// unobserved cons reads.
+    #[inline]
+    fn spine_read_mode(&self) -> SpineReadMode {
+        self.spine_read_context().mode
+    }
+
+    /// Choose spine-read observation mode and whether per-node
+    /// [`WatchedPropFlags`] are provably current for this table.
+    #[inline]
+    fn spine_read_context(&self) -> SpineReadContext {
+        if !collection_reads::is_active() {
+            let watched_flags_current = if !self.intervals.has_tracking() {
+                true
+            } else {
+                self.plist_revisions.typed_writes_are_current()
+                    && self.plist_revisions.exposures_are_current()
+                    && !self.intervals.has_mutated_exposed_nodes()
+            };
+            return SpineReadContext {
+                mode: SpineReadMode::Unobserved,
+                watched_flags_current,
+            };
+        }
+        self.spine_read_context_in_capture()
+    }
+
+    #[inline]
+    fn spine_read_context_in_capture(&self) -> SpineReadContext {
+        if !self.plist_revisions.typed_writes_are_current()
+            || !self.plist_revisions.exposures_are_current()
+        {
+            return SpineReadContext {
+                mode: SpineReadMode::Observed,
+                watched_flags_current: false,
+            };
+        }
+        let current_epoch = current_exposed_plist_mutation_epoch();
+        if self.intervals.has_mutated_exposed_nodes_at(current_epoch) {
+            return SpineReadContext {
+                mode: SpineReadMode::Observed,
+                watched_flags_current: false,
+            };
+        }
+        self.plist_revisions.mark_spine_watched();
+        collection_reads::record_text_prop_and_exposed_plist_dependency(current_epoch);
+        SpineReadContext {
+            mode: SpineReadMode::Unobserved,
+            watched_flags_current: true,
+        }
+    }
+
     /// Armed by `with_string_text_props_mut` before the closure runs.
     pub(crate) fn arm_journal_mark(&mut self) {
         self.journal_mark = JournalMark::Armed;
@@ -4792,6 +5785,21 @@ impl TextPropertyTable {
         self.journal_mark != JournalMark::Armed
     }
 
+    /// Monotonic tick recording each external exposed-plist mutation epoch
+    /// observed while this table holds exposed interval plists.
+    #[inline]
+    fn current_exposed_mutation_tick(&self) -> u64 {
+        if self.intervals.has_mutated_exposed_nodes() {
+            let current = current_exposed_plist_mutation_epoch();
+            if self.observed_exposed_mutation_epoch.get() != Some(current) {
+                self.observed_exposed_mutation_epoch.set(Some(current));
+                self.exposed_mutation_tick
+                    .set(self.exposed_mutation_tick.get().wrapping_add(1));
+            }
+        }
+        self.exposed_mutation_tick.get()
+    }
+
     /// Current syntax-relevant mutation tick — see the field doc.
     pub fn syntax_prop_tick(&self) -> u64 {
         if self.intervals.with_fresh_copy_nodes(|ids| !ids.is_empty()) {
@@ -4799,6 +5807,7 @@ impl TextPropertyTable {
         }
         self.native_syntax_prop_tick()
             .wrapping_add(self.copied_syntax_tick.get())
+            .wrapping_add(self.current_exposed_mutation_tick())
     }
 
     /// Mutate an owned table and report the syntax change attributable to
@@ -4826,6 +5835,7 @@ impl TextPropertyTable {
     pub fn fontified_span_revision(&self) -> u64 {
         self.mutation_tick
             .wrapping_add(self.plist_revisions.exposure_count())
+            .wrapping_add(self.current_exposed_mutation_tick())
     }
 
     /// Whether a property NAME can influence syntax resolution.
@@ -4879,7 +5889,7 @@ impl TextPropertyTable {
             for &id in ids {
                 let node = &self.intervals.nodes[id];
                 names.observe_plist(node.plist);
-                copied_syntax |= node.has_syntax_prop;
+                copied_syntax |= node.has_syntax_prop();
             }
             Some(copied_syntax)
         });
@@ -4976,7 +5986,18 @@ impl TextPropertyTable {
         if !revisions_are_current {
             return false;
         }
-        self.intervals.unindexed_plists_absent_and_release()
+        let current_epoch = current_exposed_plist_mutation_epoch();
+        let (absent, has_clean_exposures) = self
+            .intervals
+            .unindexed_plists_absent_and_release_at(current_epoch);
+        if absent && has_clean_exposures && collection_reads::is_active() {
+            // Tie the active capture's certificate to the exposed-plist
+            // mutation epoch so any subsequent Lisp `setcar`/`setcdr` on an
+            // exposed plist invalidates the certificate in O(1) without
+            // observing every exposed spine cell.
+            collection_reads::record_exposed_plist_epoch_dependency(current_epoch);
+        }
+        absent
     }
 
     /// Take the cheap absence path before seating a single interval.
@@ -5002,7 +6023,7 @@ impl TextPropertyTable {
         self.intervals.is_empty()
             || (self.plist_revisions.typed_writes_are_current()
                 && self.plist_revisions.exposures_are_current()
-                && !self.intervals.has_exposed_nodes())
+                && !self.intervals.has_mutated_exposed_nodes())
     }
 
     /// Whether a cache may reuse facts about this character range.
@@ -5011,7 +6032,7 @@ impl TextPropertyTable {
             || self.intervals.is_empty()
             || !self.intervals.has_tracking()
             || (self.plist_range_revisions_are_current()
-                && self.intervals.exposed_range_in(range).is_none())
+                && self.intervals.mutated_exposed_range_in(range).is_none())
     }
 
     /// Whether cached interval syntax can be reused in this range. Callers
@@ -5061,7 +6082,9 @@ impl TextPropertyTable {
         {
             return None;
         }
-        if !self.intervals.has_exposed_nodes() {
+        if !self.intervals.has_exposed_nodes()
+            || (!collection_reads::is_active() && !self.intervals.has_mutated_exposed_nodes())
+        {
             return Some(SyntaxPlistCoverage::Private);
         }
         let neutral = self
@@ -5077,8 +6100,12 @@ impl TextPropertyTable {
         if !self.plist_range_revisions_are_current() {
             return None;
         }
-        let neutral = self.intervals.has_exposed_nodes()
-            && self.intervals.exposed_plists_are_syntax_neutral();
+        if !self.intervals.has_exposed_nodes()
+            || (!collection_reads::is_active() && !self.intervals.has_mutated_exposed_nodes())
+        {
+            return Some(SyntaxPlistCoverage::Private);
+        }
+        let neutral = self.intervals.exposed_plists_are_syntax_neutral();
         self.classify_syntax_plist_range(range, neutral)
     }
 
@@ -5091,7 +6118,7 @@ impl TextPropertyTable {
             return Some(SyntaxPlistCoverage::NeutralExposures);
         }
         self.intervals
-            .exposed_range_in(range)
+            .mutated_exposed_range_in(range)
             .is_none()
             .then_some(SyntaxPlistCoverage::Private)
     }
@@ -5226,6 +6253,8 @@ impl TextPropertyTable {
             journal_mark: JournalMark::Fresh,
             syntax_prop_tick: 0,
             copied_syntax_tick: Cell::new(0),
+            exposed_mutation_tick: Cell::new(0),
+            observed_exposed_mutation_epoch: Cell::new(None),
             syntax_prop_any: std::sync::atomic::AtomicU64::new(0),
             syntax_prop_ranges: std::sync::Mutex::new((0, Vec::new())),
             syntax_prop_range_hint: Cell::new(0),
@@ -5253,6 +6282,8 @@ impl TextPropertyTable {
             journal_mark: JournalMark::Fresh,
             syntax_prop_tick: 0,
             copied_syntax_tick: Cell::new(0),
+            exposed_mutation_tick: Cell::new(0),
+            observed_exposed_mutation_epoch: Cell::new(None),
             syntax_prop_any: std::sync::atomic::AtomicU64::new(0),
             syntax_prop_ranges: std::sync::Mutex::new((0, Vec::new())),
             syntax_prop_range_hint: Cell::new(0),
@@ -5330,7 +6361,7 @@ impl TextPropertyTable {
         runs: Vec<IntervalRun>,
         property_names: ReplacementPropertyNames<'_>,
     ) {
-        self.mutation_tick += 1;
+        self.bump_mutation_tick();
         // The replacement can be empty (every grafted run nil), but the table
         // already owned GNU's tree.
         self.note_interval_tree_presence();
@@ -5402,7 +6433,7 @@ impl TextPropertyTable {
         value: Value,
         new_position: NewPropertyPosition,
     ) -> bool {
-        self.mutation_tick += 1;
+        self.bump_mutation_tick();
         if Self::name_is_syntax_relevant(name) {
             self.syntax_prop_tick += 1;
             self.syntax_ranges_note_put(range);
@@ -5460,6 +6491,30 @@ impl TextPropertyTable {
         properties: &[(Value, Value)],
         application: PropertyPlistApplication,
     ) -> bool {
+        if range.is_empty() || properties.is_empty() {
+            return false;
+        }
+        if properties.len() == 1 {
+            let (name, value) = properties[0];
+            return self.put_property_for_object_len_raw(range, object_len, name, value);
+        }
+        // Single-pass walk when all property names are distinct (the common
+        // `add-text-properties` / `propertize` case): descends and splits the
+        // interval tree once instead of `properties.len()` times.
+        let has_duplicate_key = properties.len() > 32
+            || properties.iter().enumerate().any(|(i, &(name, _))| {
+                properties[i + 1..]
+                    .iter()
+                    .any(|&(other, _)| eq_value(&name, &other))
+            });
+        if !has_duplicate_key {
+            return self.apply_distinct_property_plist_for_object_len_raw(
+                range,
+                object_len,
+                properties,
+                application,
+            );
+        }
         let mut changed = false;
         let mut apply = |&(name, value): &(Value, Value)| {
             changed |= self.put_property_for_object_len_raw(range, object_len, name, value);
@@ -5473,6 +6528,147 @@ impl TextPropertyTable {
         changed
     }
 
+    fn apply_distinct_property_plist_for_object_len_raw(
+        &mut self,
+        range: CharRange,
+        object_len: CharLen,
+        properties: &[(Value, Value)],
+        application: PropertyPlistApplication,
+    ) -> bool {
+        self.bump_mutation_tick();
+        let mut any_syntax_relevant = false;
+        for &(name, _) in properties {
+            self.property_names.get_mut().observe(name);
+            if Self::name_is_syntax_relevant(name) {
+                any_syntax_relevant = true;
+            }
+        }
+        if any_syntax_relevant {
+            self.syntax_prop_tick += 1;
+        }
+        let (changed, written) =
+            self.apply_distinct_property_plist_walk(range, object_len, properties, application);
+        self.note_interval_tree_presence();
+        if any_syntax_relevant {
+            let noted = written.unwrap_or_else(|| CharRange::new(range.start(), range.start()));
+            self.syntax_ranges_note_put(noted);
+        }
+        if changed {
+            self.mark_journal_dirty();
+        }
+        changed
+    }
+
+    fn apply_distinct_property_plist_walk(
+        &mut self,
+        range: CharRange,
+        object_len: CharLen,
+        properties: &[(Value, Value)],
+        application: PropertyPlistApplication,
+    ) -> (bool, Option<CharRange>) {
+        self.intervals
+            .ensure_cover(CharPos0::ZERO.add_len(object_len).max(range.end()));
+
+        let Some((seat_start, mut id)) = self.intervals.find_id(range.start()) else {
+            return (false, None);
+        };
+        let has_all_properties = |plist: Value| {
+            properties.iter().all(|&(name, value)| {
+                plist_value_get(plist, name).is_some_and(|existing| eq_value(&existing, &value))
+            })
+        };
+        let apply_all_to_node = |table: &mut Self, node_id: IntervalId| -> bool {
+            let previous = table.intervals.nodes[node_id].plist;
+            let mut node_changed = false;
+            match application {
+                PropertyPlistApplication::AddProperties => {
+                    for &(name, value) in properties {
+                        node_changed |= plist_value_put_replace(
+                            &mut table.intervals.nodes[node_id].plist,
+                            name,
+                            value,
+                            &table.plist_revisions,
+                        );
+                    }
+                }
+                PropertyPlistApplication::PreserveSuppliedOrder => {
+                    for &(name, value) in properties.iter().rev() {
+                        node_changed |= plist_value_put_replace(
+                            &mut table.intervals.nodes[node_id].plist,
+                            name,
+                            value,
+                            &table.plist_revisions,
+                        );
+                    }
+                }
+            }
+            if node_changed {
+                table.intervals.refresh_written_plist(node_id, previous);
+            }
+            node_changed
+        };
+
+        let mut node_start = seat_start;
+        let mut node_end = self.intervals.interval_end(node_start, id);
+        if has_all_properties(self.intervals.nodes[id].plist) {
+            loop {
+                if node_end >= range.end() {
+                    return (false, None);
+                }
+                let Some(next) = self.intervals.next_id(id) else {
+                    return (false, None);
+                };
+                id = next;
+                node_start = node_end;
+                node_end = self.intervals.interval_end(node_start, id);
+                if !has_all_properties(self.intervals.nodes[id].plist) {
+                    break;
+                }
+            }
+        } else if seat_start < range.start() {
+            let original = self.intervals.nodes[id].plist;
+            let right = self
+                .intervals
+                .node_shaped_like(id, copy_plist_value(original));
+            let right_id =
+                self.intervals
+                    .split_node_right_raw(id, node_start, range.start(), right);
+            self.intervals.balance_after_split(id);
+            id = right_id;
+            node_start = range.start();
+        }
+
+        let written_start = node_start;
+        let mut changed = false;
+        loop {
+            if node_end >= range.end() {
+                if has_all_properties(self.intervals.nodes[id].plist) {
+                    let written = (written_start < node_start)
+                        .then(|| CharRange::new(written_start, node_start));
+                    return (changed, written);
+                }
+                if node_end > range.end() {
+                    let original = self.intervals.nodes[id].plist;
+                    let right = self.intervals.node_shaped_like(id, original);
+                    self.intervals
+                        .split_node_right_raw(id, node_start, range.end(), right);
+                    let copied = copy_plist_value(original);
+                    self.intervals.set_node_plist_from_copy(id, copied);
+                    self.intervals.balance_after_split(id);
+                }
+                changed |= apply_all_to_node(self, id);
+                return (changed, Some(CharRange::new(written_start, range.end())));
+            }
+            changed |= apply_all_to_node(self, id);
+            let Some(next) = self.intervals.next_id(id) else {
+                return (changed, Some(CharRange::new(written_start, node_end)));
+            };
+            id = next;
+            node_start = node_end;
+            node_end = self.intervals.interval_end(node_start, id);
+        }
+    }
+
     fn put_property_for_object_len_raw(
         &mut self,
         range: CharRange,
@@ -5480,7 +6676,7 @@ impl TextPropertyTable {
         name: Value,
         value: Value,
     ) -> bool {
-        self.mutation_tick += 1;
+        self.bump_mutation_tick();
         let syntax_relevant = Self::name_is_syntax_relevant(name);
         if syntax_relevant {
             self.syntax_prop_tick += 1;
@@ -5669,8 +6865,9 @@ impl TextPropertyTable {
     /// property change. That walk ran per character on the byte-addressed
     /// scanners (regexp matching, forward-comment) until this existed.
     pub fn interval_plist_at_char_pos(&self, pos: CharPos0) -> Option<BorrowedIntervalPlist<'_>> {
-        self.find_interval(pos)
-            .map(|(start, node)| BorrowedIntervalPlist::new(self, start, node.plist))
+        self.find_interval(pos).map(|(start, node)| {
+            BorrowedIntervalPlist::new(self, start, node.plist, Some(node.watched_props))
+        })
     }
 
     fn get_property_raw(&self, pos: CharPos0, name: Value) -> Option<Value> {
@@ -5680,7 +6877,9 @@ impl TextPropertyTable {
             return None;
         }
         let (_, node) = self.find_interval(pos)?;
-        plist_value_get(node.plist, name)
+        let ctx = self.spine_read_context();
+        let key_flag = WatchedPropFlags::for_key(name);
+        plist_value_get_node(node, name, key_flag, ctx)
     }
 
     #[doc(hidden)]
@@ -5711,7 +6910,9 @@ impl TextPropertyTable {
             Some((start, id)) => {
                 let node = &self.intervals.nodes[id];
                 let end = self.intervals.interval_end(start, id);
-                (plist_value_get(node.plist, name), start, end)
+                let ctx = self.spine_read_context();
+                let key_flag = WatchedPropFlags::for_key(name);
+                (plist_value_get_node(node, name, key_flag, ctx), start, end)
             }
             None => {
                 let end = self
@@ -5742,7 +6943,12 @@ impl TextPropertyTable {
                 let node = &self.intervals.nodes[id];
                 let end = self.intervals.interval_end(start, id);
                 (
-                    Some(BorrowedIntervalPlist::new(self, start, node.plist)),
+                    Some(BorrowedIntervalPlist::new(
+                        self,
+                        start,
+                        node.plist,
+                        Some(node.watched_props),
+                    )),
                     start,
                     end,
                 )
@@ -5786,21 +6992,48 @@ impl TextPropertyTable {
         let Some((_, mut boundary, first_node)) = cursor.next() else {
             return cap;
         };
-        let current = first_node.plist;
+        let ctx = self.spine_read_context();
+        if let &[key] = keys {
+            let key_flag = WatchedPropFlags::for_key(key);
+            let current =
+                plist_value_get_node(first_node, key, key_flag, ctx).unwrap_or(Value::NIL);
+            loop {
+                if boundary >= cap {
+                    return cap;
+                }
+                match cursor.next() {
+                    Some((_, end, node)) => {
+                        let candidate =
+                            plist_value_get_node(node, key, key_flag, ctx).unwrap_or(Value::NIL);
+                        if !eq_value(&current, &candidate) {
+                            return boundary;
+                        }
+                        boundary = end;
+                    }
+                    None => {
+                        if !eq_value(&current, &Value::NIL) {
+                            return boundary;
+                        }
+                        return cap;
+                    }
+                }
+            }
+        }
+        let current = WatchedKeyValues::from_node(first_node, keys, ctx);
         loop {
             if boundary >= cap {
                 return cap;
             }
             match cursor.next() {
                 Some((_, end, node)) => {
-                    if !watched_keys_equal_eq_plist(current, node.plist, keys) {
+                    if !current.matches_node(keys, node, ctx) {
                         return boundary;
                     }
                     boundary = end;
                 }
                 None => {
                     // Trailing implicit-nil region at the tree end.
-                    if !watched_keys_equal_eq_plist(current, Value::NIL, keys) {
+                    if !current.all_nil() {
                         return boundary;
                     }
                     return cap;
@@ -5821,28 +7054,29 @@ impl TextPropertyTable {
         cap: CharPos0,
         keys: &[Value],
     ) -> CharPos0 {
-        if cap <= pos {
+        if cap <= pos || self.property_names_are_absent(keys) {
             return cap;
         }
         let mut cursor = self.intervals.cursor_at(pos);
         let Some((_, mut boundary, first_node)) = cursor.next() else {
             return cap;
         };
-        let current = first_node.plist;
+        let ctx = self.spine_read_context();
+        let current = WatchedKeyStates::from_node(first_node, keys, ctx);
         loop {
             if boundary >= cap {
                 return cap;
             }
             match cursor.next() {
                 Some((_, end, node)) => {
-                    if !watched_keys_state_equal_eq_plist(current, node.plist, keys) {
+                    if !current.matches_node(keys, node, ctx) {
                         return boundary;
                     }
                     boundary = end;
                 }
                 None => {
                     // Trailing implicit-nil region at the tree end.
-                    if !watched_keys_state_equal_eq_plist(current, Value::NIL, keys) {
+                    if !current.is_all_absent() {
                         return boundary;
                     }
                     return cap;
@@ -5868,8 +7102,38 @@ impl TextPropertyTable {
         let Some((start, mut id)) = self.intervals.find_id(pos) else {
             return cap;
         };
-        let current = self.intervals.nodes[id].plist;
+        let ctx = self.spine_read_context();
+        let first_node = &self.intervals.nodes[id];
         let mut boundary = self.intervals.interval_end(start, id);
+        if let &[key] = keys {
+            let key_flag = WatchedPropFlags::for_key(key);
+            let current =
+                plist_value_get_node(first_node, key, key_flag, ctx).unwrap_or(Value::NIL);
+            loop {
+                if boundary >= cap {
+                    return cap;
+                }
+                match self.intervals.next_id(id) {
+                    Some(next_id) => {
+                        let node = &self.intervals.nodes[next_id];
+                        let candidate =
+                            plist_value_get_node(node, key, key_flag, ctx).unwrap_or(Value::NIL);
+                        if !eq_value(&current, &candidate) {
+                            return boundary;
+                        }
+                        boundary = self.intervals.interval_end(boundary, next_id);
+                        id = next_id;
+                    }
+                    None => {
+                        if !eq_value(&current, &Value::NIL) {
+                            return boundary;
+                        }
+                        return cap;
+                    }
+                }
+            }
+        }
+        let current = WatchedKeyValues::from_node(first_node, keys, ctx);
         loop {
             if boundary >= cap {
                 return cap;
@@ -5877,7 +7141,7 @@ impl TextPropertyTable {
             match self.intervals.next_id(id) {
                 Some(next_id) => {
                     let node = &self.intervals.nodes[next_id];
-                    if !watched_keys_equal_eq_plist(current, node.plist, keys) {
+                    if !current.matches_node(keys, node, ctx) {
                         return boundary;
                     }
                     boundary = self.intervals.interval_end(boundary, next_id);
@@ -5885,7 +7149,7 @@ impl TextPropertyTable {
                 }
                 None => {
                     // The region beyond tree coverage reads as implicit nil.
-                    if !watched_keys_equal_eq_plist(current, Value::NIL, keys) {
+                    if !current.all_nil() {
                         return boundary;
                     }
                     return cap;
@@ -5928,7 +7192,10 @@ impl TextPropertyTable {
             let end = self.next_watched_property_state_change(pos, cap, &syntax_relevant_names());
             return SyntaxPropertyRunEnd::Untracked(end);
         }
-        let cap = match self.intervals.exposed_range_in(CharRange::new(pos, cap)) {
+        let cap = match self
+            .intervals
+            .mutated_exposed_range_in(CharRange::new(pos, cap))
+        {
             Some(exposed) if exposed.start() <= pos => {
                 // Resolve the live interval, then refill at its edge.
                 return SyntaxPropertyRunEnd::Untracked(cap.min(exposed.end()));
@@ -5998,7 +7265,7 @@ impl TextPropertyTable {
         if guard.0 != self.syntax_prop_tick + 1 {
             let mut ranges = Vec::new();
             for (start, end, node) in self.intervals.cursor_at(CharPos0::ZERO) {
-                if node.has_syntax_prop {
+                if node.has_syntax_prop() {
                     ranges.push((start, end));
                 }
             }
@@ -6065,20 +7332,17 @@ impl TextPropertyTable {
         let Some((start, mut boundary, first)) = cursor.next() else {
             return project(None, pos, cap);
         };
-        let end = if first.has_syntax_prop {
+        let end = if first.has_syntax_prop() {
             let keys = syntax_relevant_names();
+            let ctx = self.spine_read_context();
+            let current = WatchedKeyStates::from_node(first, &keys, ctx);
             loop {
                 if boundary >= cap {
                     break cap;
                 }
                 match cursor.next() {
                     Some((_, end, node))
-                        if node.has_syntax_prop
-                            && watched_keys_state_equal_eq_plist(
-                                first.plist,
-                                node.plist,
-                                &keys,
-                            ) =>
+                        if node.has_syntax_prop() && current.matches_node(&keys, node, ctx) =>
                     {
                         boundary = end;
                     }
@@ -6092,7 +7356,7 @@ impl TextPropertyTable {
                 }
                 match cursor.next() {
                     Some((_, end, node)) => {
-                        if node.has_syntax_prop {
+                        if node.has_syntax_prop() {
                             break boundary;
                         }
                         boundary = end;
@@ -6102,7 +7366,12 @@ impl TextPropertyTable {
             }
         };
         project(
-            Some(BorrowedIntervalPlist::new(self, start, first.plist)),
+            Some(BorrowedIntervalPlist::new(
+                self,
+                start,
+                first.plist,
+                Some(first.watched_props),
+            )),
             start,
             end,
         )
@@ -6130,7 +7399,7 @@ impl TextPropertyTable {
                 )
                 .unwrap_or(CharPos0::ZERO);
         }
-        let floor = match self.intervals.exposed_range_at_or_before(pos) {
+        let floor = match self.intervals.mutated_exposed_range_at_or_before(pos) {
             Some(exposed) if pos < exposed.end() => return exposed.start(),
             Some(exposed) => exposed.end(),
             None => CharPos0::ZERO,
@@ -6152,14 +7421,14 @@ impl TextPropertyTable {
             let Some((last_start, last_id)) = self.intervals.last_interval() else {
                 return CharPos0::ZERO;
             };
-            return if self.intervals.nodes[last_id].has_syntax_prop {
+            return if self.intervals.nodes[last_id].has_syntax_prop() {
                 CharPos0::ZERO.add_len(self.intervals.len())
             } else {
                 self.previous_indexed_syntax_prop_state_start(last_start)
             };
         };
-        let current = self.intervals.nodes[id].plist;
-        if self.intervals.nodes[id].has_syntax_prop {
+        let first_node = &self.intervals.nodes[id];
+        if first_node.has_syntax_prop() {
             // Inside a prop-carrying run: step contiguous real intervals and
             // stop at the first gap or state change. Ranges are NOT trusted as
             // constant runs: an incremental put may merge several intervals,
@@ -6170,11 +7439,13 @@ impl TextPropertyTable {
                 (previous_start, previous)
             });
             let mut cursor = self.intervals.reverse_cursor_from(seat);
+            let ctx = self.spine_read_context();
+            let current = WatchedKeyStates::from_node(first_node, &keys, ctx);
             while let Some((previous_start, previous_end, previous)) = cursor.next() {
-                if previous_end != run_start || !previous.has_syntax_prop {
+                if previous_end != run_start || !previous.has_syntax_prop() {
                     break;
                 }
-                if !watched_keys_state_equal_eq_plist(previous.plist, current, &keys) {
+                if !current.matches_node(&keys, previous, ctx) {
                     break;
                 }
                 run_start = previous_start;
@@ -6189,7 +7460,7 @@ impl TextPropertyTable {
             if guard.0 != self.syntax_prop_tick + 1 {
                 let mut ranges = Vec::new();
                 for (start, end, node) in self.intervals.cursor_at(CharPos0::ZERO) {
-                    if node.has_syntax_prop {
+                    if node.has_syntax_prop() {
                         ranges.push((start, end));
                     }
                 }
@@ -6210,7 +7481,7 @@ impl TextPropertyTable {
                         break;
                     };
                     let interval_end = self.intervals.interval_end(interval_start, interval_id);
-                    if self.intervals.nodes[interval_id].has_syntax_prop {
+                    if self.intervals.nodes[interval_id].has_syntax_prop() {
                         return interval_end.min(pos);
                     }
                     if interval_start <= range_start {
@@ -6229,7 +7500,7 @@ impl TextPropertyTable {
             let Some((interval_start, interval_id)) = self.intervals.find_id(probe) else {
                 return CharPos0::ZERO;
             };
-            if self.intervals.nodes[interval_id].has_syntax_prop {
+            if self.intervals.nodes[interval_id].has_syntax_prop() {
                 return self
                     .intervals
                     .interval_end(interval_start, interval_id)
@@ -6320,7 +7591,7 @@ impl TextPropertyTable {
         let actual: Vec<(usize, usize)> = self
             .intervals
             .cursor_at(CharPos0::ZERO)
-            .filter(|(_, _, node)| node.has_syntax_prop)
+            .filter(|(_, _, node)| node.has_syntax_prop())
             .map(|(s, e, _)| (s.get(), e.get()))
             .collect();
         let packed = self.syntax_prop_any.load(Ordering::Relaxed);
@@ -6394,9 +7665,10 @@ impl TextPropertyTable {
                 .any(|(_, _, node)| IntervalNode::plist_has_syntax_property(node.plist));
         }
         self.has_any_indexed_syntax_prop_interval()
-            || self
-                .intervals
-                .exposed_may_contain_any(&syntax_relevant_names())
+            || (self.intervals.has_mutated_exposed_nodes()
+                && self
+                    .intervals
+                    .exposed_may_contain_any(&syntax_relevant_names()))
     }
 
     fn has_any_indexed_syntax_prop_interval(&self) -> bool {
@@ -6428,7 +7700,7 @@ impl TextPropertyTable {
         let any = self
             .intervals
             .cursor_at(CharPos0::ZERO)
-            .any(|(_, _, node)| node.has_syntax_prop);
+            .any(|(_, _, node)| node.has_syntax_prop());
         self.syntax_prop_any.store(
             ((self.syntax_prop_tick + 1) << 1) | u64::from(any),
             Ordering::Relaxed,
@@ -6458,10 +7730,43 @@ impl TextPropertyTable {
             return false;
         }
 
+        let ctx = self.spine_read_context();
+        if let &[key] = keys {
+            let key_flag = WatchedPropFlags::for_key(key);
+            return self
+                .intervals
+                .cursor_at(range.start())
+                .take_while(|(start, _, _)| *start < range.end())
+                .any(|(_, _, node)| {
+                    !plist_value_get_node(node, key, key_flag, ctx)
+                        .unwrap_or(Value::NIL)
+                        .is_nil()
+                });
+        }
+        let nil_target = if keys.len() <= WATCHED_STACK_CAP {
+            let mut flags = [WatchedPropFlags::NONE; WATCHED_STACK_CAP];
+            for (index, &key) in keys.iter().enumerate() {
+                flags[index] = WatchedPropFlags::for_key(key);
+            }
+            WatchedKeyValues::Stack {
+                len: keys.len(),
+                flags,
+                values: [Value::NIL; WATCHED_STACK_CAP],
+            }
+        } else {
+            WatchedKeyValues::Heap {
+                flags: keys
+                    .iter()
+                    .copied()
+                    .map(WatchedPropFlags::for_key)
+                    .collect(),
+                values: vec![Value::NIL; keys.len()],
+            }
+        };
         self.intervals
             .cursor_at(range.start())
             .take_while(|(start, _, _)| *start < range.end())
-            .any(|(_, _, node)| !watched_keys_equal_eq_plist(node.plist, Value::NIL, keys))
+            .any(|(_, _, node)| !nil_target.matches_node(keys, node, ctx))
     }
 
     pub fn get_properties_at_char_pos(&self, pos: CharPos0) -> HashMap<Value, Value> {
@@ -6625,7 +7930,7 @@ impl TextPropertyTable {
                     .any(|name| plist_value_get(self.intervals.nodes[id].plist, *name).is_some());
             if visit {
                 if !changed {
-                    self.mutation_tick += 1;
+                    self.bump_mutation_tick();
                     if names
                         .iter()
                         .any(|name| Self::name_is_syntax_relevant(*name))
@@ -6681,7 +7986,7 @@ impl TextPropertyTable {
     }
 
     fn remove_all_properties_raw(&mut self, range: CharRange) {
-        self.mutation_tick += 1;
+        self.bump_mutation_tick();
         self.syntax_prop_tick += 1;
         // Pure removal: stale-presence entries only shorten runs (values
         // always resolve fresh) — keep them and revalidate the guard.
@@ -6722,7 +8027,7 @@ impl TextPropertyTable {
         object_len: CharLen,
         plist: Vec<(Value, Value)>,
     ) {
-        self.mutation_tick += 1;
+        self.bump_mutation_tick();
         self.syntax_prop_tick += 1;
         if plist
             .iter()
@@ -6879,7 +8184,9 @@ impl TextPropertyTable {
         // instead of two find_id descents per boundary.
         let mut cursor = self.intervals.cursor_at(pos);
         let (_, first_end, first_node) = cursor.next()?;
-        let current = plist_value_get(first_node.plist, name).unwrap_or(Value::NIL);
+        let ctx = self.spine_read_context();
+        let key_flag = WatchedPropFlags::for_key(name);
+        let current = plist_value_get_node(first_node, name, key_flag, ctx).unwrap_or(Value::NIL);
         let mut boundary = first_end;
         for (start, end, node) in cursor {
             // Soft cap: once the next interval begins at or beyond `limit`, stop
@@ -6891,7 +8198,7 @@ impl TextPropertyTable {
             if limit.is_some_and(|limit| start >= limit) {
                 return limit;
             }
-            let value = plist_value_get(node.plist, name).unwrap_or(Value::NIL);
+            let value = plist_value_get_node(node, name, key_flag, ctx).unwrap_or(Value::NIL);
             if !eq_value(&current, &value) {
                 return Some(start);
             }
@@ -6903,6 +8210,97 @@ impl TextPropertyTable {
             return Some(boundary);
         }
         None
+    }
+
+    /// Single-descent probe for `invisible`, `display`, `composition`, and
+    /// `category` at `pos`, returning the covering interval's exclusive end so
+    /// motion/display scanners can advance their stop cache without re-searching
+    /// the interval tree.
+    #[inline]
+    pub fn display_stop_probe_at_char_pos(&self, pos: CharPos0) -> DirectDisplayStop {
+        if !self.interval_tree_present() {
+            return DirectDisplayStop::Clear { until_char: None };
+        }
+        let Some((start, id)) = self.intervals.find_id(pos) else {
+            return DirectDisplayStop::Clear { until_char: None };
+        };
+        let node = &self.intervals.nodes[id];
+        let until_char = self.intervals.interval_end(start, id);
+        if !node.watched_props.has_display_stop() {
+            return DirectDisplayStop::Clear {
+                until_char: Some(until_char),
+            };
+        }
+        let has_category = node.watched_props.contains(WatchedPropFlags::CATEGORY);
+        let invisible = if node.watched_props.contains(WatchedPropFlags::INVISIBLE) {
+            let ctx = self.spine_read_context();
+            plist_value_get_node(
+                node,
+                Value::symbol("invisible"),
+                WatchedPropFlags::INVISIBLE,
+                ctx,
+            )
+        } else {
+            None
+        };
+        DirectDisplayStop::HasRelevantProp {
+            invisible,
+            has_category,
+            until_char,
+        }
+    }
+
+    pub fn run_end_while_property_char_pos(
+        &self,
+        start: CharPos0,
+        limit: CharPos0,
+        name: Value,
+        category_sym: Value,
+        mut resolve_category: impl FnMut(Value) -> Option<Value>,
+        mut predicate: impl FnMut(Value) -> bool,
+    ) -> Option<CharPos0> {
+        if start >= limit || !self.interval_tree_present() {
+            return None;
+        }
+        let mut cursor = self.intervals.cursor_at(start);
+        let (_, first_end, first_node) = cursor.next()?;
+        let ctx = self.spine_read_context();
+        let key_flag = WatchedPropFlags::for_key(name);
+        let cat_flag = WatchedPropFlags::for_key(category_sym);
+        let mut resolve_node = |node: &IntervalNode| -> Value {
+            if node.plist.is_nil() {
+                return Value::NIL;
+            }
+            if let Some(val) = plist_value_get_node(node, name, key_flag, ctx) {
+                return val;
+            }
+            if let Some(cat) = plist_value_get_node(node, category_sym, cat_flag, ctx)
+                && let Some(val) = resolve_category(cat)
+            {
+                return val;
+            }
+            Value::NIL
+        };
+        if !predicate(resolve_node(first_node)) {
+            return None;
+        }
+        let mut boundary = first_end.min(limit);
+        if boundary >= limit {
+            return Some(limit);
+        }
+        for (iv_start, iv_end, node) in cursor {
+            if iv_start >= limit {
+                return Some(limit);
+            }
+            if !predicate(resolve_node(node)) {
+                return Some(iv_start);
+            }
+            boundary = iv_end.min(limit);
+            if boundary >= limit {
+                return Some(limit);
+            }
+        }
+        Some(boundary)
     }
 
     fn next_property_change_raw(&self, pos: CharPos0, bound: Option<CharPos0>) -> Option<CharPos0> {
@@ -6951,9 +8349,11 @@ impl TextPropertyTable {
         // (the value just before `boundary`) and returning `boundary` on the first
         // difference -- the same positions the old two-find_id-per-boundary walk
         // reported, with one seat + O(1) steps.
+        let ctx = self.spine_read_context();
+        let key_flag = WatchedPropFlags::for_key(name);
         let (current, mut boundary, seat) = match self.intervals.find_id(pos) {
             Some((start, id)) => {
-                let current = plist_value_get(self.intervals.nodes[id].plist, name);
+                let current = plist_value_get_node(&self.intervals.nodes[id], name, key_flag, ctx);
                 let seat = self.intervals.prev_id(id).map(|prev| {
                     let prev_start = start.saturating_sub_len(self.intervals.node_len(prev));
                     (prev_start, prev)
@@ -6977,7 +8377,8 @@ impl TextPropertyTable {
             }
             match cursor.next() {
                 Some((start, _, node)) => {
-                    let value_before = plist_value_get(node.plist, name).unwrap_or(Value::NIL);
+                    let value_before =
+                        plist_value_get_node(node, name, key_flag, ctx).unwrap_or(Value::NIL);
                     if !eq_value(&current_norm, &value_before) {
                         return Some(boundary);
                     }
@@ -6996,9 +8397,45 @@ impl TextPropertyTable {
         pos: CharPos0,
         keys: &[Value],
     ) -> Option<CharPos0> {
-        let (current_plist, mut boundary, seat) = match self.intervals.find_id(pos) {
+        self.previous_watched_property_state_change_before_char_pos_with_floor(
+            pos,
+            PreviousBoundaryFloor::StartOfBuffer,
+            keys,
+        )
+    }
+
+    /// Bounded variant of
+    /// [`Self::previous_watched_property_state_change_before_char_pos`] that
+    /// preserves the inclusive-at-`pos` starting contract (`find_id(pos)`) and
+    /// stops once the scan reaches or passes `floor`, returning only state
+    /// changes strictly after `floor` (symmetric for both `floor == 0` and
+    /// `floor > 0`).
+    pub fn previous_watched_property_state_change_before_char_pos_bounded(
+        &self,
+        pos: CharPos0,
+        floor: CharPos0,
+        keys: &[Value],
+    ) -> Option<CharPos0> {
+        self.previous_watched_property_state_change_before_char_pos_with_floor(
+            pos,
+            PreviousBoundaryFloor::Exclusive(floor),
+            keys,
+        )
+    }
+
+    fn previous_watched_property_state_change_before_char_pos_with_floor(
+        &self,
+        pos: CharPos0,
+        floor: PreviousBoundaryFloor,
+        keys: &[Value],
+    ) -> Option<CharPos0> {
+        if self.property_names_are_absent(keys) {
+            return None;
+        }
+        let ctx = self.spine_read_context();
+        let (current, mut boundary, seat) = match self.intervals.find_id(pos) {
             Some((start, id)) => {
-                let current = self.intervals.nodes[id].plist;
+                let current = WatchedKeyStates::from_node(&self.intervals.nodes[id], keys, ctx);
                 let seat = self.intervals.prev_id(id).map(|prev| {
                     let prev_start = start.saturating_sub_len(self.intervals.node_len(prev));
                     (prev_start, prev)
@@ -7009,26 +8446,35 @@ impl TextPropertyTable {
                 // Past the tree end every key is absent.
                 let last = self.intervals.last_interval()?;
                 let tree_len = CharPos0::ZERO.add_len(self.intervals.len());
-                (Value::NIL, tree_len, Some(last))
+                (WatchedKeyStates::all_absent(keys), tree_len, Some(last))
             }
         };
         let mut cursor = self.intervals.reverse_cursor_from(seat);
         loop {
-            if boundary == CharPos0::ZERO {
-                return (!watched_keys_state_equal_eq_plist(current_plist, Value::NIL, keys))
-                    .then_some(CharPos0::ZERO);
+            match floor {
+                PreviousBoundaryFloor::Exclusive(exclusive_floor)
+                    if boundary <= exclusive_floor =>
+                {
+                    return None;
+                }
+                PreviousBoundaryFloor::StartOfBuffer if boundary == CharPos0::ZERO => {
+                    return (!current.is_all_absent()).then_some(CharPos0::ZERO);
+                }
+                _ => {}
             }
             match cursor.next() {
                 Some((start, _, node)) => {
-                    if !watched_keys_state_equal_eq_plist(current_plist, node.plist, keys) {
+                    if !current.matches_node(keys, node, ctx) {
                         return Some(boundary);
                     }
                     boundary = start;
                 }
-                None => {
-                    return (!watched_keys_state_equal_eq_plist(current_plist, Value::NIL, keys))
-                        .then_some(CharPos0::ZERO);
-                }
+                None => match floor {
+                    PreviousBoundaryFloor::StartOfBuffer => {
+                        return (!current.is_all_absent()).then_some(CharPos0::ZERO);
+                    }
+                    PreviousBoundaryFloor::Exclusive(_) => return None,
+                },
             }
         }
     }
@@ -7084,7 +8530,7 @@ impl TextPropertyTable {
             if !f(
                 start,
                 end,
-                BorrowedIntervalPlist::new(self, start, node.plist),
+                BorrowedIntervalPlist::new(self, start, node.plist, Some(node.watched_props)),
             ) {
                 return;
             }
@@ -7128,7 +8574,7 @@ impl TextPropertyTable {
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn adjust_for_insert_raw(&mut self, pos: CharPos0, len: CharLen) {
-        self.mutation_tick += 1;
+        self.bump_mutation_tick();
         if len.is_empty() {
             return;
         }
@@ -7158,7 +8604,7 @@ impl TextPropertyTable {
     }
 
     fn adjust_for_delete_raw(&mut self, range: CharRange) {
-        self.mutation_tick += 1;
+        self.bump_mutation_tick();
         if range.is_empty() {
             return;
         }
@@ -7193,7 +8639,7 @@ impl TextPropertyTable {
     }
 
     fn adjust_for_replace_raw(&mut self, start: CharPos0, old_len: CharLen, new_len: CharLen) {
-        self.mutation_tick += 1;
+        self.bump_mutation_tick();
         // A replace is a position adjustment, and this function performs it by
         // delegating to exactly the insert/delete adjusters below -- the same
         // calls that transform the interval tree. Those already keep the
@@ -7390,7 +8836,12 @@ impl TextPropertyTable {
         self.try_for_each_interval_overlapping(range, |interval_range, node| {
             f(
                 interval_range,
-                BorrowedIntervalPlist::new(self, interval_range.start(), node.plist),
+                BorrowedIntervalPlist::new(
+                    self,
+                    interval_range.start(),
+                    node.plist,
+                    Some(node.watched_props),
+                ),
             )
         })
     }
@@ -7690,9 +9141,9 @@ impl TextPropertyTable {
         let runs = IntervalTree::normalize_runs_preserving_shape(runs);
 
         // Append bumps these ticks even when the normalized slice is empty.
-        self.mutation_tick += 1;
+        self.bump_mutation_tick();
         self.syntax_prop_tick += 1;
-        if runs.iter().any(|run| run.has_syntax_prop) {
+        if runs.iter().any(IntervalRun::has_syntax_prop) {
             if let Ok(mut guard) = self.syntax_prop_ranges.lock() {
                 *guard = (0, Vec::new());
             }
@@ -7737,7 +9188,7 @@ impl TextPropertyTable {
         offset: CharLen,
         new_root: impl FnMut(Value),
     ) {
-        self.mutation_tick += 1;
+        self.bump_mutation_tick();
         self.syntax_prop_tick += 1;
         if other.has_any_syntax_prop_interval() {
             if let Ok(mut guard) = self.syntax_prop_ranges.lock() {
@@ -7806,7 +9257,7 @@ impl TextPropertyTable {
     }
 
     fn merge_missing_shifted_raw(&mut self, other: &TextPropertyTable, offset: CharLen) {
-        self.mutation_tick += 1;
+        self.bump_mutation_tick();
         self.syntax_prop_tick += 1;
         if other.has_any_syntax_prop_interval() {
             if let Ok(mut guard) = self.syntax_prop_ranges.lock() {
@@ -7868,7 +9319,7 @@ impl TextPropertyTable {
     /// buffer (8% of the Lisp thread on the GUI typing profile of a 258 KB
     /// fontified file).
     fn merge_adjacent_equal_properties_around(&mut self, range: CharRange) {
-        self.mutation_tick += 1;
+        self.bump_mutation_tick();
         if range.start() > range.end() {
             return;
         }
@@ -8070,7 +9521,7 @@ impl TextPropertyTable {
                     .ok_or_else(invalid_interval_plan)?;
                 // GNU intervals.c:971-978 stretches the original interval;
                 // neither its plist identity nor its partition changes.
-                self.mutation_tick += 1;
+                self.bump_mutation_tick();
                 if let Ok(mut guard) = self.syntax_prop_ranges.lock()
                     && guard.0 == self.syntax_prop_tick + 1
                 {
@@ -8227,7 +9678,7 @@ pub(crate) mod b13_test_hooks {
         }
 
         pub(crate) fn set_properties_raw(&mut self, range: CharRange, plist: Vec<(Value, Value)>) {
-            self.mutation_tick += 1;
+            self.bump_mutation_tick();
             self.syntax_prop_tick += 1;
             if plist
                 .iter()
@@ -8290,7 +9741,7 @@ pub(crate) mod b13_test_hooks {
             other: &TextPropertyTable,
             offset: CharLen,
         ) {
-            self.mutation_tick += 1;
+            self.bump_mutation_tick();
             self.syntax_prop_tick += 1;
             for run in other.intervals.runs() {
                 self.property_names.get_mut().observe_plist(run.plist);
@@ -8329,7 +9780,7 @@ pub(crate) mod b13_test_hooks {
             &mut self,
             range: CharRange,
         ) {
-            self.mutation_tick += 1;
+            self.bump_mutation_tick();
             let mut runs = self.intervals.runs();
             let start = range.start();
             let end = range.end();

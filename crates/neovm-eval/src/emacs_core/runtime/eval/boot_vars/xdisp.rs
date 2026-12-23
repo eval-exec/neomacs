@@ -191,6 +191,33 @@ pub(crate) fn register_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray
     obarray
         .put_property("fontset-info", "char-table-extra-slots", Value::fixnum(1))
         .expect("char-table-extra-slots plist should always be valid during init");
+    // GNU's built-in font driver supersessions, put by the drivers this
+    // build compiles (`src/ftcrfont.c:769`, `src/w32uniscribe.c:1611`).
+    // `font_update_drivers` reads the live property, so Lisp may change it.
+    for port in neovm_value::font_driver::FontDriverPort::for_this_platform() {
+        for &driver in port.registration() {
+            if let Some(by) = driver.builtin_superseded_by() {
+                obarray
+                    .put_property(
+                        driver.symbol_name(),
+                        "font-driver-superseded-by",
+                        Value::symbol(by.symbol_name()),
+                    )
+                    .expect("font-driver-superseded-by plist should be valid during init");
+            }
+        }
+    }
+    // `syms_of_ftfont` also puts the FreeType pair in a HarfBuzz build
+    // (`src/ftfont.c:3190-3192`), though Cairo frames do not register it.
+    if !cfg!(any(target_os = "macos", windows)) {
+        obarray
+            .put_property(
+                "freetype",
+                "font-driver-superseded-by",
+                Value::symbol("freetypehb"),
+            )
+            .expect("font-driver-superseded-by plist should be valid during init");
+    }
     obarray
         .put_property(
             "glyphless-char-display",

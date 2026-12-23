@@ -2,12 +2,9 @@
 //! Tests multiple regex matches with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_regex_multi_match_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -54,8 +51,6 @@ fn combo_regex_multi_match_marker_overlay_undo() {
 
 #[test]
 fn combo_regex_multi_match_narrow_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -95,8 +90,6 @@ fn combo_regex_multi_match_narrow_marker() {
 
 #[test]
 fn combo_regex_multi_match_clone_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -138,8 +131,6 @@ fn combo_regex_multi_match_clone_overlay() {
 
 #[test]
 fn combo_regex_multi_match_multi_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -185,8 +176,6 @@ fn combo_regex_multi_match_multi_overlay_undo() {
 
 #[test]
 fn combo_regex_multi_match_textprop_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

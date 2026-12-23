@@ -2,8 +2,6 @@
 //! make-vector, vector, vconcat, aref/aset, nested vectors, fillarray,
 //! copy-sequence, sort, seq-* operations, equal, and data structure building.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_vector_creation_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; make-vector with various init types
   (make-vector 5 0)
@@ -55,8 +51,6 @@ fn oracle_prop_vector_creation_comprehensive() {
 
 #[test]
 fn oracle_prop_vector_aref_aset_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic aref
   (let ((v [10 20 30 40 50]))
@@ -111,8 +105,6 @@ fn oracle_prop_vector_aref_aset_boundaries() {
 
 #[test]
 fn oracle_prop_nested_vectors_deep_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; 3-level nesting
   (let ((v (vector (vector (vector 'deep)))))
@@ -163,8 +155,6 @@ fn oracle_prop_nested_vectors_deep_access() {
 
 #[test]
 fn oracle_prop_fillarray_vector_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic fillarray
   (let ((v (vector 1 2 3 4 5)))
@@ -216,8 +206,6 @@ fn oracle_prop_fillarray_vector_comprehensive() {
 
 #[test]
 fn oracle_prop_copy_sequence_vector_independence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic copy
   (let* ((orig [1 2 3 4 5])
@@ -266,8 +254,6 @@ fn oracle_prop_copy_sequence_vector_independence() {
 
 #[test]
 fn oracle_prop_vector_equal_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Same contents
   (equal [1 2 3] [1 2 3])
@@ -307,8 +293,6 @@ fn oracle_prop_vector_equal_comparison() {
 
 #[test]
 fn oracle_prop_vector_data_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Record-style struct: [name age city]
   (fset 'neovm--test-make-person (lambda (name age city) (vector name age city)))
@@ -389,8 +373,6 @@ fn oracle_prop_vector_data_structures() {
 
 #[test]
 fn oracle_prop_vector_sort_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Sort integers ascending/descending
   (sort (vector 5 1 9 3 7 2 8 4 6 10) #'<)

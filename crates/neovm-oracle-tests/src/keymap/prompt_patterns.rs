@@ -2,8 +2,6 @@
 //! `set-keymap-parent` with complex patterns: hierarchical keymap systems,
 //! introspection, prompt strings, and deep inheritance chains.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_keymapp_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test keymapp on a wide variety of Elisp objects: keymaps, non-keymaps,
     // and edge cases like cons cells starting with 'keymap.
     let form = r#"(list
@@ -53,8 +49,6 @@ fn oracle_prop_keymapp_comprehensive() {
 
 #[test]
 fn oracle_prop_keymap_parent_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test keymap-parent returning nil for parentless keymaps,
     // and returning the actual parent after set-keymap-parent.
     let form = r#"(let ((m1 (make-sparse-keymap))
@@ -85,8 +79,6 @@ fn oracle_prop_keymap_parent_basic() {
 
 #[test]
 fn oracle_prop_keymap_prompt_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test keymap-prompt returning the prompt string or nil.
     let form = r#"(list
                     ;; Keymap with prompt
@@ -113,8 +105,6 @@ fn oracle_prop_keymap_prompt_basic() {
 
 #[test]
 fn oracle_prop_keymap_parent_lookup_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that setting a parent keymap enables key lookup inheritance,
     // and that child bindings shadow parent bindings properly.
     let form = r#"(let ((parent (make-sparse-keymap))
@@ -164,8 +154,6 @@ fn oracle_prop_keymap_parent_lookup_inheritance() {
 
 #[test]
 fn oracle_prop_keymap_hierarchical_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a four-level keymap hierarchy simulating a mode system:
     // fundamental-mode -> text-mode -> prog-mode -> emacs-lisp-mode
     let form = r#"(let ((fundamental (make-sparse-keymap))
@@ -224,8 +212,6 @@ fn oracle_prop_keymap_hierarchical_system() {
 
 #[test]
 fn oracle_prop_keymap_introspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use map-keymap to collect all direct bindings of a keymap,
     // and compare with inherited bindings via parent chain.
     let form = r#"(let ((parent (make-sparse-keymap))
@@ -276,8 +262,6 @@ fn oracle_prop_keymap_introspection() {
 
 #[test]
 fn oracle_prop_keymap_prefix_with_prompts_and_parents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a complex keymap system with prefix keys that have their own
     // prompt strings, combined with parent inheritance for the prefix sub-keymaps.
     let form = r#"(let ((base-map (make-sparse-keymap))
@@ -340,8 +324,6 @@ fn oracle_prop_keymap_prefix_with_prompts_and_parents() {
 
 #[test]
 fn oracle_prop_keymap_parent_reassignment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that changing the parent of a keymap dynamically alters
     // what keys resolve to, and that setting parent to nil removes inheritance.
     let form = r#"(let ((p1 (make-sparse-keymap))

@@ -24,6 +24,7 @@ use crate::display_spec::{
     DisplaySpecHead, DisplayVideoReference, parse_display_image_layout_with_colors,
     parse_display_surface_source_layout, parse_display_video_layout, parse_display_webkit_layout,
 };
+use crate::font::frame_fonts::FrameFonts;
 use crate::font::metrics::{
     FontMetricsService, image_font_for_face, image_font_for_spec, image_font_or_diagnose,
 };
@@ -32,15 +33,18 @@ use crate::neovm_bridge::{
     BufferFaceRemapping, FaceResolver, LayoutBufferView, OrderedFaceSources, ResolvedFace,
 };
 use crate::types::WindowParams;
-use crate::unicode::decode_utf8;
+use crate::unicode::EmacsTextSlice;
 use neomacs_display_protocol::ImageFaceFont;
 use neomacs_display_protocol::face::BasicFaceId;
 use neomacs_display_protocol::types::FaceId;
 use neovm_core::buffer::CharPos0;
 use neovm_core::emacs_core::Value;
 use neovm_core::emacs_core::emacs_char::EmacsChar;
-use neovm_core::emacs_core::eval::{DisplayHost, SurfaceChannelKind};
+use neovm_core::emacs_core::eval::{DisplayHost, SurfaceChannelKind, VariableView};
 use neovm_core::emacs_core::image_catalog::ImageScaleEnvironment;
+use neovm_core::emacs_core::plist::plist_get;
+use neovm_core::emacs_core::symbol::Obarray;
+use neovm_core::emacs_core::textprop::{DirectCharProperties, resolve_effective_char_property};
 use neovm_core::emacs_core::value::list_to_vec;
 use neovm_core::emacs_core::video::parse_video_display_reference;
 // Internal per-glyph face-resolution caches keyed by FaceId / cache keys
@@ -48,6 +52,90 @@ use neovm_core::emacs_core::video::parse_video_display_reference;
 // were the largest residual SipHash callers in a Doom scroll profile after the
 // atlas/font caches were swapped.
 use rustc_hash::FxHashMap as HashMap;
+
+/// Object-safe symbol-plist lookup for `category` text-property indirection
+/// (`Fget_text_property` / `lookup_char_property`, GNU `src/intervals.c:1712-1728`).
+pub(crate) trait CategorySymbolPropertyLookup {
+    fn category_symbol_property(&self, category: Value, property: Value) -> Option<Value>;
+}
+
+impl CategorySymbolPropertyLookup for Obarray {
+    fn category_symbol_property(&self, category: Value, property: Value) -> Option<Value> {
+        let id = category.as_bare_symbol_id()?;
+        neovm_core::emacs_core::symbol::SymbolPropertyRevision::observe(id);
+        plist_get(self.symbol_plist_id(id), &property)
+    }
+}
+
+impl<B: LayoutBufferView + ?Sized> CategorySymbolPropertyLookup for B {
+    fn category_symbol_property(&self, category: Value, property: Value) -> Option<Value> {
+        self.layout_category_symbol_property(category, property)
+    }
+}
+
+/// Borrow-compatible category lookup for TTY chrome renders that hold
+/// `&mut Context` inside a `RefCell` for face realization.
+pub(crate) struct RefCellCategoryLookup<'a>(
+    pub(crate) &'a std::cell::RefCell<Option<&'a mut neovm_core::emacs_core::eval::Context>>,
+);
+
+impl CategorySymbolPropertyLookup for RefCellCategoryLookup<'_> {
+    fn category_symbol_property(&self, category: Value, property: Value) -> Option<Value> {
+        let guard = self.0.borrow();
+        let evaluator = guard.as_deref()?;
+        evaluator
+            .obarray()
+            .category_symbol_property(category, property)
+    }
+}
+
+/// Collect alias property names for `property` from `char-property-alias-alist`,
+/// guarding both the outer alist and the inner alias list against circular cons
+/// chains via Floyd's tortoise-and-hare algorithm.
+pub(crate) fn char_property_aliases_for(alist: Option<Value>, property: Value) -> Vec<Value> {
+    let mut aliases = Vec::new();
+    let Some(mut cursor) = alist else {
+        return aliases;
+    };
+    let mut slow = cursor;
+    let mut advance_slow = false;
+    while cursor.is_cons() {
+        let entry = cursor.cons_car();
+        cursor = cursor.cons_cdr();
+        if entry.is_cons() && entry.cons_car().bits() == property.bits() {
+            let mut tail = entry.cons_cdr();
+            let mut inner_slow = tail;
+            let mut advance_inner_slow = false;
+            while tail.is_cons() {
+                let alias = tail.cons_car();
+                tail = tail.cons_cdr();
+                if alias.bits() != property.bits()
+                    && !aliases
+                        .iter()
+                        .any(|existing: &Value| existing.bits() == alias.bits())
+                {
+                    aliases.push(alias);
+                }
+                if advance_inner_slow {
+                    inner_slow = inner_slow.cons_cdr();
+                    if tail.bits() == inner_slow.bits() {
+                        break;
+                    }
+                }
+                advance_inner_slow = !advance_inner_slow;
+            }
+            break;
+        }
+        if advance_slow {
+            slow = slow.cons_cdr();
+            if cursor.bits() == slow.bits() {
+                break;
+            }
+        }
+        advance_slow = !advance_slow;
+    }
+    aliases
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct DisplaySourceFaceBasis<'a> {
@@ -125,6 +213,7 @@ pub(crate) struct DisplaySourceResolveParams<'a> {
         Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
     face_basis: DisplaySourceFaceBasis<'a>,
     display_host: Option<&'a dyn DisplayHost>,
+    category_lookup: Option<&'a dyn CategorySymbolPropertyLookup>,
     image_scale_environment: ImageScaleEnvironment,
     pending_sync_images: Option<&'a crate::types::PendingSyncImageQueue>,
 }
@@ -135,6 +224,14 @@ impl<'a> DisplaySourceResolveParams<'a> {
         rules: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
     ) -> Self {
         self.automatic_composition = rules;
+        self
+    }
+
+    pub(crate) fn with_category_lookup(
+        mut self,
+        lookup: Option<&'a dyn CategorySymbolPropertyLookup>,
+    ) -> Self {
+        self.category_lookup = lookup;
         self
     }
 
@@ -155,6 +252,7 @@ impl<'a> DisplaySourceResolveParams<'a> {
             automatic_composition: None,
             face_basis,
             display_host,
+            category_lookup: None,
             image_scale_environment,
             pending_sync_images: None,
         }
@@ -182,6 +280,7 @@ const MAX_OBSERVED_FACE_LOOKUPS: usize = 256;
 #[derive(Default)]
 pub(crate) struct DisplaySourceResolveState {
     face_cache: HashMap<DisplayFaceCacheKey, FaceId>,
+    charset_face_cache: HashMap<(FaceId, Option<neovm_core::emacs_core::SymId>), FaceId>,
     observed_face_lookups: HashMap<(FaceId, usize), ObservedFaceLookup>,
     #[cfg(test)]
     structural_face_lookups: usize,
@@ -609,9 +708,9 @@ impl DisplayReplacementMediaSourceItem {
 pub(crate) struct DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
     display_property: &'a DisplayPropertyClassification,
     anchor_charpos: CharPos0,
-    source_text: &'source [u8],
+    source_text: EmacsTextSlice<'source>,
     active_face_state: &'a DisplayRowActiveFaceState,
-    font_metrics: &'a mut Option<FontMetricsService>,
+    font_metrics: FrameFonts<'a>,
     current_x: f32,
     content_x: f32,
     params: &'a WindowParams,
@@ -623,9 +722,9 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
     pub(crate) fn from_typed_replacement(
         display_property: &'a DisplayPropertyClassification,
         anchor_charpos: CharPos0,
-        source_text: &'source [u8],
+        source_text: EmacsTextSlice<'source>,
         active_face_state: &'a DisplayRowActiveFaceState,
-        font_metrics: &'a mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'a>,
         current_x: f32,
         content_x: f32,
         params: &'a WindowParams,
@@ -648,7 +747,7 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
         self.active_face_state.metrics()
     }
 
-    pub(crate) fn resolve(self) -> Option<DisplayPropertyReplacementSourceItem> {
+    pub(crate) fn resolve(mut self) -> Option<DisplayPropertyReplacementSourceItem> {
         let display_property = self.display_property;
         // The payload of the replacement is the SPEC that produced it, not the
         // whole `display` value -- see `DisplayPropertyClassification`.
@@ -661,9 +760,11 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
             let content = match margin.content() {
                 DisplayMarginContent::String(value) => DisplayMarginEmissionContent::String(*value),
                 DisplayMarginContent::Stretch { layout, .. } => {
-                    let (source_char, _) = decode_utf8(source_text);
+                    let source_char = source_text
+                        .decode_first()
+                        .map_or_else(|| EmacsChar::from_char('\0'), |(character, _)| character);
                     DisplayMarginEmissionContent::Item(DisplayItemKind::Stretch(
-                        layout.bind_source(EmacsChar::from_char(source_char)),
+                        layout.bind_source(source_char),
                     ))
                 }
                 DisplayMarginContent::Media {
@@ -716,10 +817,16 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
                     .with_string_cursor_slot_width_px(cursor_slot_width_px)
             }
             DisplayReplacementProperty::Stretch(_) => {
-                let (display_ch, _) = decode_utf8(source_text);
+                let display_ch = source_text
+                    .decode_first()
+                    .and_then(|(character, _)| character.as_rust_char())
+                    .unwrap_or('\\');
                 let display_char_width = self
                     .active_face_state
-                    .display_replacement_stretch_source_char_width(self.font_metrics, display_ch);
+                    .display_replacement_stretch_source_char_width(
+                        self.font_metrics.reborrow(),
+                        display_ch,
+                    );
                 DisplayPropertyReplacementSourceInputs::empty()
                     .with_stretch_display_char_width_px(display_char_width)
                     .with_image_font(if self.params.space_image_catalog.is_some()
@@ -781,12 +888,114 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum DisplaySourceFaceScope {
     FrameLocal,
-    BufferLocal(BufferFaceRemapping),
+    FrameLocalWithVars {
+        char_property_alias_alist: Option<Value>,
+        default_text_properties: Option<Value>,
+    },
+    BufferLocal {
+        remapping: BufferFaceRemapping,
+        font_encoding_charset_alist: Option<Value>,
+        char_property_alias_alist: Option<Value>,
+        default_text_properties: Option<Value>,
+    },
 }
 
 impl DisplaySourceFaceScope {
+    pub(crate) fn frame_local_with_vars(vars: VariableView<'_>) -> Self {
+        Self::FrameLocalWithVars {
+            char_property_alias_alist: vars.value_without_buffer(
+                neovm_core::emacs_core::eval::BufferlessAccess::ProcessOrFrameGlobal,
+                crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist.sym_id(),
+            ),
+            default_text_properties: vars.value_without_buffer(
+                neovm_core::emacs_core::eval::BufferlessAccess::ProcessOrFrameGlobal,
+                crate::neovm_bridge::LayoutVar::DefaultTextProperties.sym_id(),
+            ),
+        }
+    }
+
     pub(crate) fn for_buffer(buffer: &impl LayoutBufferView) -> Self {
-        Self::BufferLocal(BufferFaceRemapping::capture(buffer))
+        Self::BufferLocal {
+            remapping: BufferFaceRemapping::capture(buffer),
+            font_encoding_charset_alist: buffer.layout_buffer_local_value(
+                crate::neovm_bridge::LayoutVar::FontEncodingCharsetAlist,
+            ),
+            char_property_alias_alist: buffer
+                .layout_buffer_local_value(crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist),
+            default_text_properties: buffer
+                .layout_buffer_local_value(crate::neovm_bridge::LayoutVar::DefaultTextProperties),
+        }
+    }
+
+    pub(crate) fn for_buffer_with_vars(
+        buffer: &impl LayoutBufferView,
+        vars: VariableView<'_>,
+    ) -> Self {
+        Self::BufferLocal {
+            remapping: BufferFaceRemapping::capture(buffer),
+            font_encoding_charset_alist: buffer
+                .layout_buffer_local_value(crate::neovm_bridge::LayoutVar::FontEncodingCharsetAlist)
+                .or_else(|| {
+                    vars.value_without_buffer(
+                        neovm_core::emacs_core::eval::BufferlessAccess::ExplicitDefault,
+                        crate::neovm_bridge::LayoutVar::FontEncodingCharsetAlist.sym_id(),
+                    )
+                }),
+            char_property_alias_alist: buffer
+                .layout_buffer_local_value(crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist)
+                .or_else(|| {
+                    vars.value_without_buffer(
+                        neovm_core::emacs_core::eval::BufferlessAccess::ExplicitDefault,
+                        crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist.sym_id(),
+                    )
+                }),
+            default_text_properties: buffer
+                .layout_buffer_local_value(crate::neovm_bridge::LayoutVar::DefaultTextProperties)
+                .or_else(|| {
+                    vars.value_without_buffer(
+                        neovm_core::emacs_core::eval::BufferlessAccess::ExplicitDefault,
+                        crate::neovm_bridge::LayoutVar::DefaultTextProperties.sym_id(),
+                    )
+                }),
+        }
+    }
+
+    pub(crate) fn font_encoding_charset_alist(self) -> Option<Value> {
+        match self {
+            Self::FrameLocal | Self::FrameLocalWithVars { .. } => None,
+            Self::BufferLocal {
+                font_encoding_charset_alist,
+                ..
+            } => font_encoding_charset_alist,
+        }
+    }
+
+    pub(crate) fn char_property_alias_alist(self) -> Option<Value> {
+        match self {
+            Self::FrameLocal => None,
+            Self::FrameLocalWithVars {
+                char_property_alias_alist,
+                ..
+            }
+            | Self::BufferLocal {
+                char_property_alias_alist,
+                ..
+            } => char_property_alias_alist,
+        }
+    }
+
+    pub(crate) fn default_text_properties(self) -> Option<Value> {
+        match self {
+            Self::FrameLocal => None,
+            Self::FrameLocalWithVars {
+                default_text_properties,
+                ..
+            }
+            | Self::BufferLocal {
+                default_text_properties,
+                ..
+            } => default_text_properties,
+        }
     }
 
     fn resolve_face_value_over(
@@ -796,8 +1005,10 @@ impl DisplaySourceFaceScope {
         face_value: &Value,
     ) -> Option<ResolvedFace> {
         match self {
-            Self::FrameLocal => resolver.resolve_face_value_over(base, face_value),
-            Self::BufferLocal(remapping) => {
+            Self::FrameLocal | Self::FrameLocalWithVars { .. } => {
+                resolver.resolve_face_value_over(base, face_value)
+            }
+            Self::BufferLocal { remapping, .. } => {
                 resolver.resolve_remapped_face_value_over(remapping, base, face_value)
             }
         }
@@ -809,8 +1020,10 @@ impl DisplaySourceFaceScope {
         value: Value,
     ) -> Option<ResolvedFace> {
         match self {
-            Self::FrameLocal => resolver.resolve_named_face_producer(value),
-            Self::BufferLocal(remapping) => {
+            Self::FrameLocal | Self::FrameLocalWithVars { .. } => {
+                resolver.resolve_named_face_producer(value)
+            }
+            Self::BufferLocal { remapping, .. } => {
                 resolver.resolve_remapped_named_face_producer(remapping, value)
             }
         }
@@ -824,8 +1037,10 @@ impl DisplaySourceFaceScope {
         face_ref: &Value,
     ) -> Option<ResolvedFace> {
         match self {
-            Self::FrameLocal => resolver.resolve_lisp_face_over(base, lisp_face_id),
-            Self::BufferLocal(remapping) => {
+            Self::FrameLocal | Self::FrameLocalWithVars { .. } => {
+                resolver.resolve_lisp_face_over(base, lisp_face_id)
+            }
+            Self::BufferLocal { remapping, .. } => {
                 resolver.resolve_remapped_face_value_over(remapping, base, face_ref)
             }
         }
@@ -838,8 +1053,10 @@ impl DisplaySourceFaceScope {
         sources: &OrderedFaceSources,
     ) -> Option<ResolvedFace> {
         match self {
-            Self::FrameLocal => resolver.resolve_face_sources_over(base, sources),
-            Self::BufferLocal(remapping) => {
+            Self::FrameLocal | Self::FrameLocalWithVars { .. } => {
+                resolver.resolve_face_sources_over(base, sources)
+            }
+            Self::BufferLocal { remapping, .. } => {
                 resolver.resolve_remapped_face_sources_over(remapping, base, sources)
             }
         }
@@ -849,6 +1066,7 @@ impl DisplaySourceFaceScope {
 pub(crate) struct DisplaySourcePropertyResolver<'a> {
     font_metrics: Option<&'a mut FontMetricsService>,
     face_scope: DisplaySourceFaceScope,
+    category_lookup: Option<&'a dyn CategorySymbolPropertyLookup>,
     params: DisplaySourceResolveParams<'a>,
     state: &'a mut DisplaySourceResolveState,
     face_ids: &'a mut FrameFaceAttempt,
@@ -873,12 +1091,17 @@ impl<'a> DisplaySourcePropertyResolver<'a> {
     }
 
     pub(crate) fn buffer_local(
-        buffer: &impl LayoutBufferView,
+        buffer: &'a impl LayoutBufferView,
         params: DisplaySourceResolveParams<'a>,
         state: &'a mut DisplaySourceResolveState,
         face_ids: &'a mut FrameFaceAttempt,
         pending_faces: &'a mut Vec<PendingDisplaySourceFace>,
     ) -> Self {
+        let params = if params.category_lookup.is_some() {
+            params
+        } else {
+            params.with_category_lookup(Some(buffer))
+        };
         Self::with_scope(
             DisplaySourceFaceScope::for_buffer(buffer),
             params,
@@ -896,10 +1119,12 @@ impl<'a> DisplaySourcePropertyResolver<'a> {
         pending_faces: &'a mut Vec<PendingDisplaySourceFace>,
     ) -> Self {
         let face_basis = params.face_basis();
+        let category_lookup = params.category_lookup;
         state.remember_face(face_basis.base_face_id(), face_basis.base_face());
         Self {
             font_metrics: None,
             face_scope,
+            category_lookup,
             params,
             state,
             face_ids,
@@ -970,8 +1195,9 @@ impl<'a> DisplaySourcePropertyResolver<'a> {
 
     fn resolve_height_face_ref(&mut self, face: RenderFaceRef, factor: f32) -> RenderFaceRef {
         let face_basis = self.params.face_basis();
-        let fallback = face_basis.fallback_metrics();
-        if fallback.char_width() <= 1.0 && fallback.row_height() <= 1.0 {
+        // A terminal frame's faces have no font, so `:height' cannot change a
+        // terminal row (`realize_tty_face').
+        if !face_basis.face_resolver().is_window_system() {
             return face;
         }
 
@@ -988,11 +1214,7 @@ impl<'a> DisplaySourcePropertyResolver<'a> {
         // This resolver has no font service of its own; the installed active
         // face is measured later, so only the stored `ResolvedFace` keeps the
         // scaled-advance fallback here.
-        let measurement = if face_basis.face_resolver().is_window_system() {
-            crate::display_face_layout::HeightFaceMeasurement::DeferredFont
-        } else {
-            crate::display_face_layout::HeightFaceMeasurement::LogicalCells
-        };
+        let measurement = crate::display_face_layout::HeightFaceMeasurement::DeferredFont;
         let Some(resolved) =
             height_adjusted_face(&source, face_basis.height_basis(), factor, measurement)
         else {
@@ -1190,6 +1412,79 @@ impl DisplayItemFaceResolver for DisplaySourcePropertyResolver<'_> {
         )
     }
 
+    fn resolve_preferred_charset_ref(
+        &mut self,
+        base: RenderFaceRef,
+        preferred_charset: Option<neovm_core::emacs_core::SymId>,
+    ) -> RenderFaceRef {
+        let face_basis = self.params.face_basis();
+        let base_face_id = render_face_ref_id(base, face_basis.base_face_id());
+        let base_resolved = self.state.resolved_face_for(base, face_basis.base_face());
+        if base_resolved.preferred_charset == preferred_charset {
+            return base;
+        }
+        let cache_key = (base_face_id, preferred_charset);
+        if let Some(&face_id) = self.state.charset_face_cache.get(&cache_key) {
+            return RenderFaceRef::FaceId(face_id);
+        }
+        let mut resolved = base_resolved.clone();
+        resolved.preferred_charset = preferred_charset;
+        let face_id = if same_resolved_face(&resolved, face_basis.base_face()) {
+            face_basis.base_face_id()
+        } else {
+            crate::display_row::face_state::stable_face_id_for_resolved(self.face_ids, &resolved)
+        };
+        self.state.charset_face_cache.insert(cache_key, face_id);
+        self.state.remember_face(face_id, &resolved);
+        self.pending_faces
+            .push(PendingDisplaySourceFace::new(face_id, resolved));
+        RenderFaceRef::FaceId(face_id)
+    }
+
+    fn resolve_charset_property_ref(
+        &mut self,
+        base: RenderFaceRef,
+        charset_prop: Option<Value>,
+    ) -> RenderFaceRef {
+        let preferred_charset = charset_prop.and_then(|prop| {
+            self.params
+                .face_basis()
+                .face_resolver()
+                .resolve_preferred_charset_prop(self.face_scope.font_encoding_charset_alist(), prop)
+        });
+        self.resolve_preferred_charset_ref(base, preferred_charset)
+    }
+
+    fn resolve_string_text_property(
+        &self,
+        props: Option<&neovm_core::buffer::text_props::TextPropertyReadView>,
+        char_pos: CharPos0,
+        property: Value,
+    ) -> Option<Value> {
+        let direct = DirectCharProperties::from_getter(
+            |name| props.and_then(|table| table.get_property_at_char_pos(char_pos, name)),
+            property,
+        );
+        let aliases =
+            char_property_aliases_for(self.face_scope.char_property_alias_alist(), property);
+        let default = self
+            .face_scope
+            .default_text_properties()
+            .filter(|value| value.is_cons())
+            .and_then(|defaults| plist_get(defaults, &property));
+        resolve_effective_char_property(
+            direct,
+            |category, prop| {
+                self.category_lookup
+                    .and_then(|lookup| lookup.category_symbol_property(category, prop))
+            },
+            property,
+            aliases,
+            |alias| props.and_then(|table| table.get_property_at_char_pos(char_pos, alias)),
+            default,
+        )
+    }
+
     fn resolve_display_media_replacement(
         &mut self,
         display_prop: Value,
@@ -1314,24 +1609,67 @@ pub(crate) fn resolve_display_media_property(
     display_prop: &Value,
     params: DisplayMediaResolveParams<'_>,
 ) -> Option<DisplayMediaReplacement> {
-    resolve_image_display_property(display_prop, params.clone())
-        .or_else(|| resolve_video_display_property(display_prop, params.clone()))
-        .or_else(|| resolve_webkit_display_property(display_prop, params.clone()))
-        .or_else(|| resolve_surface_display_property(display_prop, params))
+    if !display_prop.is_cons() {
+        return None;
+    }
+    enum ParsedMediaProperty {
+        Image(crate::display_spec::DisplayImageLayout),
+        Video(crate::display_spec::DisplayVideoLayout),
+        Webkit(crate::display_spec::DisplayWebKitLayout),
+        Surface(crate::display_spec::DisplaySurfaceSourceLayout),
+    }
+
+    let fallback_char_w =
+        DisplayRowCharWidthPolicy::new(params.fallback_metrics.char_width()).fallback();
+    let parsed = crate::cursor_source_dependencies::observe_heap_projection(*display_prop, || {
+        if DisplaySpecHead::Image.is_head_of(display_prop) {
+            parse_display_image_layout_with_colors(
+                display_prop,
+                params.default_fg,
+                params.default_bg,
+                params.frame_foreground,
+                params.frame_background,
+                params.platform_colors,
+            )
+            .map(ParsedMediaProperty::Image)
+        } else if DisplaySpecHead::Video.is_head_of(display_prop) {
+            parse_display_video_layout(
+                display_prop,
+                fallback_char_w * 40.0,
+                params.fallback_metrics.row_height() * 12.0,
+            )
+            .map(ParsedMediaProperty::Video)
+        } else if DisplaySpecHead::Webkit.is_head_of(display_prop) {
+            parse_display_webkit_layout(
+                display_prop,
+                fallback_char_w * 40.0,
+                params.fallback_metrics.row_height() * 12.0,
+            )
+            .map(ParsedMediaProperty::Webkit)
+        } else if DisplaySpecHead::Surface.is_head_of(display_prop) {
+            parse_display_surface_source_layout(
+                display_prop,
+                fallback_char_w * 40.0,
+                params.fallback_metrics.row_height() * 4.0,
+            )
+            .map(ParsedMediaProperty::Surface)
+        } else {
+            None
+        }
+    })?;
+
+    match parsed {
+        ParsedMediaProperty::Image(spec) => resolve_parsed_image_display_property(spec, params),
+        ParsedMediaProperty::Video(spec) => resolve_parsed_video_display_property(spec, params),
+        ParsedMediaProperty::Webkit(spec) => resolve_parsed_webkit_display_property(spec, params),
+        ParsedMediaProperty::Surface(spec) => resolve_parsed_surface_display_property(spec, params),
+    }
 }
 
-fn resolve_image_display_property(
-    display_prop: &Value,
+fn resolve_parsed_image_display_property(
+    spec: crate::display_spec::DisplayImageLayout,
     params: DisplayMediaResolveParams<'_>,
 ) -> Option<DisplayMediaReplacement> {
-    let spec = parse_display_image_layout_with_colors(
-        display_prop,
-        params.default_fg,
-        params.default_bg,
-        params.frame_foreground,
-        params.frame_background,
-        params.platform_colors,
-    )?;
     // An editor image without a certified face font is unavailable, never standalone.
     let font = image_font_or_diagnose(
         params
@@ -1450,15 +1788,10 @@ fn resolve_image_display_property(
     }))
 }
 
-fn resolve_video_display_property(
-    display_prop: &Value,
+fn resolve_parsed_video_display_property(
+    spec: crate::display_spec::DisplayVideoLayout,
     params: DisplayMediaResolveParams<'_>,
 ) -> Option<DisplayMediaReplacement> {
-    let spec = parse_display_video_layout(
-        display_prop,
-        DisplayRowCharWidthPolicy::new(params.fallback_metrics.char_width()).fallback() * 40.0,
-        params.fallback_metrics.row_height() * 12.0,
-    )?;
     let video_id = match &spec.reference {
         DisplayVideoReference::Session(id) => *id,
         DisplayVideoReference::Resolve(request) => {
@@ -1478,15 +1811,10 @@ fn resolve_video_display_property(
     }))
 }
 
-fn resolve_webkit_display_property(
-    display_prop: &Value,
+fn resolve_parsed_webkit_display_property(
+    spec: crate::display_spec::DisplayWebKitLayout,
     params: DisplayMediaResolveParams<'_>,
 ) -> Option<DisplayMediaReplacement> {
-    let spec = parse_display_webkit_layout(
-        display_prop,
-        DisplayRowCharWidthPolicy::new(params.fallback_metrics.char_width()).fallback() * 40.0,
-        params.fallback_metrics.row_height() * 12.0,
-    )?;
     let resolved = params
         .display_host
         .request_webkit(spec.request.clone())
@@ -1511,15 +1839,10 @@ fn resolve_webkit_display_property(
 /// the video host, `:autoplay` defaulting to t — a never-playing channel
 /// samples black forever). The resolved `(kind, id)` becomes part of the
 /// memo key.
-fn resolve_surface_display_property(
-    display_prop: &Value,
+fn resolve_parsed_surface_display_property(
+    mut spec: crate::display_spec::DisplaySurfaceSourceLayout,
     params: DisplayMediaResolveParams<'_>,
 ) -> Option<DisplayMediaReplacement> {
-    let mut spec = parse_display_surface_source_layout(
-        display_prop,
-        DisplayRowCharWidthPolicy::new(params.fallback_metrics.char_width()).fallback() * 40.0,
-        params.fallback_metrics.row_height() * 4.0,
-    )?;
     if let Some(channel_value) = spec.channel0_value {
         // A named-but-unresolvable channel keeps the surface unresolved
         // (blank) rather than silently rendering with a black channel.
@@ -1547,51 +1870,68 @@ fn resolve_surface_channel(
     {
         return Some((SurfaceChannelKind::Surface, id));
     }
-    if DisplaySpecHead::Image.is_head_of(value) {
-        let spec = parse_display_image_layout_with_colors(
-            value,
-            params.default_fg,
-            params.default_bg,
-            params.frame_foreground,
-            params.frame_background,
-            params.platform_colors,
-        )?;
-        let font = image_font_or_diagnose(
-            params
-                .font
-                .clone()
-                .ok_or(crate::font::metrics::ImageFontUnavailable::NoOpenedFont),
-        )?;
-        let request = spec.into_resolve_request(
-            params.image_scale_environment,
-            params.image_dimension_environment,
-            font,
-        );
-        let lookup = params
-            .display_host
-            .image_catalog()?
-            .lookup(request, params.image_scale_environment.size_limit());
-        return Some((
-            SurfaceChannelKind::Image,
-            lookup.placement().image_id().get(),
-        ));
+    if !value.is_cons() {
+        return None;
     }
-    if DisplaySpecHead::Video.is_head_of(value) {
-        let items = list_to_vec(value)?;
-        let video_id = match parse_video_display_reference(&items, true)? {
-            DisplayVideoReference::Session(id) => id,
-            DisplayVideoReference::Resolve(request) => {
+    enum ParsedSurfaceChannel {
+        Image(crate::display_spec::DisplayImageLayout),
+        Video(DisplayVideoReference),
+    }
+    let parsed = crate::cursor_source_dependencies::observe_heap_projection(*value, || {
+        if DisplaySpecHead::Image.is_head_of(value) {
+            parse_display_image_layout_with_colors(
+                value,
+                params.default_fg,
+                params.default_bg,
+                params.frame_foreground,
+                params.frame_background,
+                params.platform_colors,
+            )
+            .map(ParsedSurfaceChannel::Image)
+        } else if DisplaySpecHead::Video.is_head_of(value) {
+            let items = list_to_vec(value)?;
+            parse_video_display_reference(&items, true).map(ParsedSurfaceChannel::Video)
+        } else {
+            None
+        }
+    })?;
+    match parsed {
+        ParsedSurfaceChannel::Image(spec) => {
+            let font = image_font_or_diagnose(
                 params
-                    .display_host
-                    .request_video(request)
-                    .ok()
-                    .flatten()?
-                    .video_id
-            }
-        };
-        return Some((SurfaceChannelKind::Video, video_id.get()));
+                    .font
+                    .clone()
+                    .ok_or(crate::font::metrics::ImageFontUnavailable::NoOpenedFont),
+            )?;
+            let request = spec.into_resolve_request(
+                params.image_scale_environment,
+                params.image_dimension_environment,
+                font,
+            );
+            let lookup = params
+                .display_host
+                .image_catalog()?
+                .lookup(request, params.image_scale_environment.size_limit());
+            Some((
+                SurfaceChannelKind::Image,
+                lookup.placement().image_id().get(),
+            ))
+        }
+        ParsedSurfaceChannel::Video(reference) => {
+            let video_id = match reference {
+                DisplayVideoReference::Session(id) => id,
+                DisplayVideoReference::Resolve(request) => {
+                    params
+                        .display_host
+                        .request_video(request)
+                        .ok()
+                        .flatten()?
+                        .video_id
+                }
+            };
+            Some((SurfaceChannelKind::Video, video_id.get()))
+        }
     }
-    None
 }
 
 fn display_media_id(id: u32) -> i32 {
@@ -1684,6 +2024,7 @@ pub(crate) fn same_resolved_face(lhs: &ResolvedFace, rhs: &ResolvedFace) -> bool
         && lhs.font_family == rhs.font_family
         && lhs.font_foundry == rhs.font_foundry
         && lhs.font_fontset == rhs.font_fontset
+        && lhs.preferred_charset == rhs.preferred_charset
         && lhs.font_weight == rhs.font_weight
         && lhs.font_slant == rhs.font_slant
         && lhs.font_width == rhs.font_width

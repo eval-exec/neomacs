@@ -3,11 +3,8 @@
 //! and obarrayp / obarray internals.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_do_symbols_private_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (let ((ob (make-obarray 100))
@@ -24,7 +21,6 @@ fn div_v8_cl_do_symbols_private_obarray() {
 
 #[test]
 fn div_v8_mapatoms_collect_sort_private_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((ob (make-obarray 50))
       (collected nil))
@@ -40,7 +36,6 @@ fn div_v8_mapatoms_collect_sort_private_obarray() {
 
 #[test]
 fn div_v8_cl_do_all_symbols_count_subset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (let ((count 0))

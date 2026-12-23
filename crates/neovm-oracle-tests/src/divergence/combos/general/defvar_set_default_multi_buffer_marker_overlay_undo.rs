@@ -9,12 +9,9 @@
 //! interact correctly with buffer-local bindings across multiple buffers.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_defvar_make_local_multi_buffer_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -74,8 +71,6 @@ fn combo_defvar_make_local_multi_buffer_marker_overlay_undo() {
 
 #[test]
 fn combo_set_default_buffer_local_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -129,8 +124,6 @@ fn combo_set_default_buffer_local_marker_overlay_undo() {
 
 #[test]
 fn combo_make_variable_buffer_local_kill_buffer_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((#(\"AAAAXX-BBBB-CCCC\" 0 4 (zone a) 7 11 (zone b) 12 16 (zone c)) b1-val 5 1 17 a nil) (#(\"DDDD-EEEE-FFFF\" 0 4 (zone d) 5 9 (zone e) 10 14 (zone f)) b2-val d e)) global)""#
     ]];
@@ -182,8 +175,6 @@ fn combo_make_variable_buffer_local_kill_buffer_marker_overlay_undo() {
 
 #[test]
 fn combo_defvar_let_binding_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -234,8 +225,6 @@ fn combo_defvar_let_binding_marker_overlay_undo() {
 
 #[test]
 fn combo_defvar_narrow_set_default_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

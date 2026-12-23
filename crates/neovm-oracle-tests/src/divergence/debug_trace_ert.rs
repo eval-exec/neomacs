@@ -1,12 +1,9 @@
 //! Divergence tests: edebug, trace, elp, and debugging facilities.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_trace_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -20,8 +17,6 @@ fn divergence_trace_functions() {
 
 #[test]
 fn divergence_backtrace_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -34,8 +29,6 @@ fn divergence_backtrace_functions() {
 
 #[test]
 fn divergence_test_cover() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -48,8 +41,6 @@ fn divergence_test_cover() {
 
 #[test]
 fn divergence_ert_framework() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -62,8 +53,6 @@ fn divergence_ert_framework() {
 
 #[test]
 fn divergence_checkdoc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -76,8 +65,6 @@ fn divergence_checkdoc() {
 
 #[test]
 fn divergence_lisp_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -91,8 +78,6 @@ fn divergence_lisp_interaction() {
 
 #[test]
 fn divergence_elisp_bytecomp_warnings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable byte-compile-warnings)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -106,8 +91,6 @@ fn divergence_elisp_bytecomp_warnings() {
 
 #[test]
 fn divergence_subr_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function max-specpdl-size)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -121,8 +104,6 @@ fn divergence_subr_depth() {
 
 #[test]
 fn divergence_lread_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable load-dangerously-install-links)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

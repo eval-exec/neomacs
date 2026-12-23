@@ -124,13 +124,8 @@ pub fn buffer_read_only_active_in_state<'a, Vars: EditVariableRead<'a>>(
 /// Whether `inhibit-read-only` lets a read-only BUF be changed.
 #[inline(never)]
 fn inhibit_read_only_in_state<'a, Vars: EditVariableRead<'a>>(vars: Vars, buf: &Buffer) -> bool {
-    let iro = inhibit_read_only_symbol();
-    if let Some(value) = buf.get_buffer_local_by_sym_id_gated(iro, vars.obarray().is_localized(iro))
-        && value.is_truthy()
-    {
-        return true;
-    }
-    vars.value_or_nil(iro).is_truthy()
+    vars.value_in_buffer(Some(buf), inhibit_read_only_symbol())
+        .is_some_and(|value| value.is_truthy())
 }
 
 #[doc(hidden)]
@@ -1157,23 +1152,26 @@ fn signal_after_change_with_reported_chars<H: crate::emacs_core::edit_host::Edit
     // position caches beside the authoritative markers for layout; refresh all
     // derived caches at this common post-edit boundary, including when
     // modification hooks are inhibited.  Only a character change moves a
-    // marker: a property-only change (font-lock's `put-text-property`, tens
-    // of thousands per fontification pass) leaves every position where it
-    // was, so it has no caches to refresh.
-    if kind == BufferChangeKind::Characters {
-        host.sync_window_positions(current_id);
-    }
-
-    // GNU `adjust_overlays_for_delete_in_buffer` queries only the deletion
-    // boundary after shifting the interval tree.  Do the category-resolving
-    // evaporation pass at that same boundary; enumerating the whole buffer
-    // here makes every localized deletion O(number of overlays).
-    if old_len.get() > 0 && buffer_has_overlays(host, current_id) {
-        evaporate_emptied_overlays_at(host, current_id, byte_range.start());
-    }
-
-    if kind == BufferChangeKind::Characters && treesit == AfterChangeTreeSitter::FinishPending {
-        finish_treesit_after_buffer_change(host, current_id, byte_range.start(), byte_range.end());
+    // marker, deletes characters that can evaporate overlays (GNU
+    // `adjust_overlays_for_delete_in_buffer`, `src/insdel.c`), or invalidates
+    // tree-sitter spans: a property-only change (`put-text-property`, tens of
+    // thousands per jit-lock pass) leaves every character position untouched.
+    match kind {
+        BufferChangeKind::Characters => {
+            host.sync_window_positions(current_id);
+            if old_len.get() > 0 && buffer_has_overlays(host, current_id) {
+                evaporate_emptied_overlays_at(host, current_id, byte_range.start());
+            }
+            if treesit == AfterChangeTreeSitter::FinishPending {
+                finish_treesit_after_buffer_change(
+                    host,
+                    current_id,
+                    byte_range.start(),
+                    byte_range.end(),
+                );
+            }
+        }
+        BufferChangeKind::PropertiesOnly => {}
     }
 
     if inhibit_modification_hooks(host) {
@@ -1433,14 +1431,69 @@ impl ProducedChars {
     }
 }
 
-/// In-place replacement text plus the logical character count.
+/// Unforgeable proof token minted only by
+/// [`ModificationLease::replace_coding_region`] on the `InPlaceWrite::Replace`
+/// path (where the target buffer still holds the source bytes intact).
 ///
-/// `text` is what the buffer stores. `produced` is `coding->produced_char`
-/// before post-read. Point in a unibyte buffer follows the stored byte
-/// length (coding.c:8232-8233), not `produced`.
+/// Requiring this token to construct [`CodingReplacement::in_place_identity`]
+/// makes requesting an in-place identity replacement after
+/// `InPlaceWrite::PreWriteDelete` unrepresentable at compile time.
+#[derive(Clone, Copy, Debug)]
+pub struct InPlaceIdentityToken(());
+
+/// Source input passed to the `produce` callback of
+/// [`ModificationLease::replace_coding_region`].
+#[derive(Clone, Copy, Debug)]
+pub enum CodingRegionSource {
+    /// Pre-copied rooted Lisp string (used by `InPlaceWrite::PreWriteDelete`,
+    /// where the source region was deleted before running pre-write hooks).
+    RootedString(Value),
+    /// Live post-prepare range in the target buffer (used by
+    /// `InPlaceWrite::Replace`, allowing zero-copy ASCII identity checks
+    /// without eagerly allocating a copy of the region).
+    PreparedRange {
+        range: crate::buffer::TextEditRange,
+        identity_token: InPlaceIdentityToken,
+    },
+}
+
+/// Replacement payload returned by the `produce` callback of
+/// [`ModificationLease::replace_coding_region`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum CodingReplacementPayload {
+    /// Converted heap string to replace the prepared region.
+    Text(Value),
+    /// The buffer's existing bytes in the prepared range are already the exact
+    /// converted output; apply all replacement side effects and clear text
+    /// properties without copying or rewriting the gap buffer.
+    InPlaceIdentity(InPlaceIdentityToken),
+}
+
+/// In-place replacement payload plus the logical character count.
+///
+/// `text` (or the intact buffer span for [`CodingReplacement::in_place_identity`])
+/// is what the buffer stores. `produced` is `coding->produced_char` before
+/// post-read. Point in a unibyte buffer follows the stored byte length
+/// (coding.c:8232-8233), not `produced`.
 pub struct CodingReplacement {
-    pub text: Value,
+    pub(crate) payload: CodingReplacementPayload,
     pub produced: ProducedChars,
+}
+
+impl CodingReplacement {
+    pub fn text(text: Value, produced: ProducedChars) -> Self {
+        Self {
+            payload: CodingReplacementPayload::Text(text),
+            produced,
+        }
+    }
+
+    pub fn in_place_identity(token: InPlaceIdentityToken, produced: ProducedChars) -> Self {
+        Self {
+            payload: CodingReplacementPayload::InPlaceIdentity(token),
+            produced,
+        }
+    }
 }
 
 /// How an in-place coding object writes the destination.
@@ -1838,7 +1891,7 @@ impl ModificationLease {
     ) -> Result<i64, Flow>
     where
         H: crate::emacs_core::edit_host::EditHost,
-        Produce: FnOnce(&mut H, Value) -> Result<CodingReplacement, Flow>,
+        Produce: FnOnce(&mut H, CodingRegionSource) -> Result<CodingReplacement, Flow>,
         After: FnOnce(&mut H, crate::buffer::TextPositionAnchor, i64) -> Result<i64, Flow>,
     {
         let edit = CodingObjectEdit::new(CodingSeat::InPlace, role);
@@ -1942,10 +1995,21 @@ impl ModificationLease {
                     CharLen::ZERO,
                 )?;
                 host.set_current_buffer_unrecorded(buffer_id)?;
-                let replacement = produce(host, host.specpdl_root_value(copied.slot()))?;
+                let replacement = produce(
+                    host,
+                    CodingRegionSource::RootedString(host.specpdl_root_value(copied.slot())),
+                )?;
                 let produced_chars = replacement.produced;
+                let replacement_text = match replacement.payload {
+                    CodingReplacementPayload::Text(text) => text,
+                    CodingReplacementPayload::InPlaceIdentity(_) => {
+                        unreachable!(
+                            "InPlaceIdentityToken is never minted on InPlaceWrite::PreWriteDelete"
+                        )
+                    }
+                };
                 let replacement_carried =
-                    HookCarried::pin(host.push_specpdl_root_slot(replacement.text));
+                    HookCarried::pin(host.push_specpdl_root_slot(replacement_text));
                 let stored_units = {
                     let rooted = host.specpdl_root_value(replacement_carried.slot());
                     let text = rooted.as_lisp_string().ok_or_else(|| {
@@ -1982,51 +2046,52 @@ impl ModificationLease {
                 )?;
                 (produced_chars, stored_units)
             } else {
-                // The substring's buffer borrow cannot overlap the root push,
-                // and `?` would keep that borrow live across the call. This
-                // word is copied into the specpdl slot before `produce` runs
-                // Lisp and is not read again: a later collection updates the
-                // slot.
-                let source = {
-                    let text = host
-                        .edit_and_vars()
-                        .0
-                        .buffers
-                        .get(buffer_id)
-                        .ok_or_else(|| {
-                            signal("error", vec![Value::string("Selecting deleted buffer")])
-                        })?
-                        .buffer_substring_lisp_string_range(EmacsByteRange::new(
-                            prepared.byte_start(),
-                            prepared.byte_end(),
-                        ));
-                    Value::heap_string(text)
-                };
-                let source_carried = HookCarried::pin(host.push_specpdl_root_slot(source));
-                let replacement = produce(host, host.specpdl_root_value(source_carried.slot()))?;
+                let replacement = produce(
+                    host,
+                    CodingRegionSource::PreparedRange {
+                        range: prepared,
+                        identity_token: InPlaceIdentityToken(()),
+                    },
+                )?;
                 let produced_chars = replacement.produced;
-                let replacement_carried =
-                    HookCarried::pin(host.push_specpdl_root_slot(replacement.text));
-                let stored_units = {
-                    let rooted = host.specpdl_root_value(replacement_carried.slot());
-                    let text = rooted.as_lisp_string().ok_or_else(|| {
-                        signal(
-                            LispCondition::WrongTypeArgument,
-                            vec![Value::symbol("stringp"), rooted],
-                        )
-                    })?;
-                    let stored_units = text.schars() as i64;
-                    let (edit, _vars) = host.edit_and_vars();
-                    session
-                        .lease(&mut edit.buffers)
-                        .ok_or_else(|| {
-                            signal("error", vec![Value::string("Selecting deleted buffer")])
-                        })?
-                        .replace(text)
-                        .ok_or_else(|| {
-                            signal("error", vec![Value::string("Selecting deleted buffer")])
+                let stored_units = match replacement.payload {
+                    CodingReplacementPayload::InPlaceIdentity(_) => {
+                        let stored_units = prepared.char_len().get() as i64;
+                        let (edit, _vars) = host.edit_and_vars();
+                        session
+                            .lease(&mut edit.buffers)
+                            .ok_or_else(|| {
+                                signal("error", vec![Value::string("Selecting deleted buffer")])
+                            })?
+                            .replace_identity()
+                            .ok_or_else(|| {
+                                signal("error", vec![Value::string("Selecting deleted buffer")])
+                            })?;
+                        stored_units
+                    }
+                    CodingReplacementPayload::Text(replacement_text) => {
+                        let replacement_carried =
+                            HookCarried::pin(host.push_specpdl_root_slot(replacement_text));
+                        let rooted = host.specpdl_root_value(replacement_carried.slot());
+                        let text = rooted.as_lisp_string().ok_or_else(|| {
+                            signal(
+                                LispCondition::WrongTypeArgument,
+                                vec![Value::symbol("stringp"), rooted],
+                            )
                         })?;
-                    stored_units
+                        let stored_units = text.schars() as i64;
+                        let (edit, _vars) = host.edit_and_vars();
+                        session
+                            .lease(&mut edit.buffers)
+                            .ok_or_else(|| {
+                                signal("error", vec![Value::string("Selecting deleted buffer")])
+                            })?
+                            .replace(text)
+                            .ok_or_else(|| {
+                                signal("error", vec![Value::string("Selecting deleted buffer")])
+                            })?;
+                        stored_units
+                    }
                 };
                 host.set_current_buffer_unrecorded(buffer_id)?;
                 // `insert_from_gap` leaves PT at the insertion position
@@ -2859,30 +2924,19 @@ pub fn builtin_delete_char<H: crate::emacs_core::edit_host::EditHost>(
 }
 
 /// `(delete-region START END)` — delete text in the accessible current buffer.
-#[doc(hidden)]
-pub fn builtin_delete_region<H: crate::emacs_core::edit_host::EditHost>(
-    host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    neovm_value::error::expect_args("delete-region", &args, 2)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_delete_region_2(host, arg(0), arg(1))
-}
+///
 /// `delete-region` as registered: fixed arity 2, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a2` case (absent optionals arrive as nil).
-/// The `Vec` entry point above serves Rust callers.
 #[doc(hidden)]
 pub fn builtin_delete_region_2<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
     start: Value,
     end: Value,
 ) -> EvalResult {
-    let args: [Value; 2] = [start, end];
-    expect_args("delete-region", &args, 2)?;
     let Some(byte_range) = current_buffer_accessible_char_region_in_buffers(
         &host.edit_and_vars().0.buffers,
-        &args[0],
-        &args[1],
+        &start,
+        &end,
     )?
     else {
         return Ok(Value::NIL);
@@ -2933,13 +2987,13 @@ pub fn builtin_delete_region_2<H: crate::emacs_core::edit_host::EditHost>(
 #[doc(hidden)]
 pub fn builtin_delete_and_extract_region<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
+    start: Value,
+    end: Value,
 ) -> EvalResult {
-    expect_args("delete-and-extract-region", &args, 2)?;
     let Some(byte_range) = current_buffer_accessible_char_region_in_buffers(
         &host.edit_and_vars().0.buffers,
-        &args[0],
-        &args[1],
+        &start,
+        &end,
     )?
     else {
         return Ok(Value::string(""));
@@ -2991,11 +3045,7 @@ pub fn builtin_delete_and_extract_region<H: crate::emacs_core::edit_host::EditHo
 
 /// `(erase-buffer)` — delete all text and remove any narrowing restriction.
 #[doc(hidden)]
-pub fn builtin_erase_buffer<H: crate::emacs_core::edit_host::EditHost>(
-    host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_args("erase-buffer", &args, 0)?;
+pub fn builtin_erase_buffer<H: crate::emacs_core::edit_host::EditHost>(host: &mut H) -> EvalResult {
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
         return Ok(Value::NIL);
     };
@@ -3039,7 +3089,7 @@ pub fn builtin_erase_buffer<H: crate::emacs_core::edit_host::EditHost>(
     // Edit phase: the read view and the edit runtime come from the one
     // disjoint-borrow pair; while `edit`/`vars` live, no host call runs.
     let (edit, vars) = host.edit_and_vars();
-    erase_buffer_impl(vars, &[], &mut edit.buffers, permit.as_ref(), vec![])?;
+    erase_buffer_impl(vars, &[], &mut edit.buffers, permit.as_ref(), &[])?;
     if let Some(delete_range) = deleted {
         signal_after_text_change(host, TextChange::deletion(delete_range))?;
     }
@@ -3052,7 +3102,7 @@ pub(crate) fn erase_buffer_impl<'a, Vars: EditVariableRead<'a>>(
     dynamic: &[OrderedRuntimeBindingMap],
     buffers: &mut BufferManager,
     permit: Option<&ModificationPermit>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("erase-buffer", &args, 0)?;
     let Some(current_id) = buffers.current_buffer_id() else {
@@ -3097,16 +3147,16 @@ pub(crate) fn erase_buffer_impl<'a, Vars: EditVariableRead<'a>>(
 #[doc(hidden)]
 pub fn builtin_buffer_substring_no_properties<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
+    start: Value,
+    end: Value,
 ) -> EvalResult {
-    expect_args("buffer-substring-no-properties", &args, 2)?;
     // No Lisp runs between resolving the region and copying it (the
     // fontify hook belongs to `buffer-substring`, not this one), so the
     // character count the resolver computed still describes the bytes.
     let Some((byte_range, chars)) = current_buffer_accessible_char_region_with_chars(
         &host.edit_and_vars().0.buffers,
-        &args[0],
-        &args[1],
+        &start,
+        &end,
     )?
     else {
         return Ok(Value::heap_string(
@@ -3129,16 +3179,6 @@ pub fn builtin_buffer_substring_no_properties<H: crate::emacs_core::edit_host::E
 }
 
 /// `(following-char)` — return character after point (0 if at end).
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_following_char<H: crate::emacs_core::edit_host::EditHost>(
-    host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_args("following-char", &args, 0)?;
-    following_char_value(&host.edit_and_vars().0.buffers)
-}
-
 #[doc(hidden)]
 pub fn builtin_following_char_0<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
@@ -3147,43 +3187,26 @@ pub fn builtin_following_char_0<H: crate::emacs_core::edit_host::EditHost>(
 }
 
 fn following_char_value(buffers: &BufferManager) -> EvalResult {
-    match buffers.current_buffer() {
-        Some(buf) => {
-            let accessible = buf.accessible_emacs_byte_region();
-            let point = buf.point_emacs_byte_pos();
-            match (point < accessible.end())
-                .then(|| buf.char_code_after_emacs_byte_pos(point))
-                .flatten()
-            {
-                Some(code) => Ok(Value::fixnum(code as i64)),
-                None => Ok(Value::fixnum(0)),
-            }
-        }
-        None => Ok(Value::fixnum(0)),
-    }
+    let code = buffers
+        .current_buffer()
+        .and_then(|buf| buf.char_code_after_point())
+        .unwrap_or(0);
+    Ok(Value::fixnum(i64::from(code)))
 }
 
 /// `(preceding-char)` — return character before point (0 if at beginning).
 #[doc(hidden)]
 pub fn builtin_preceding_char<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
 ) -> EvalResult {
-    expect_args("preceding-char", &args, 0)?;
-    match host.edit_and_vars().0.buffers.current_buffer() {
-        Some(buf) => {
-            let accessible = buf.accessible_emacs_byte_region();
-            let point = buf.point_emacs_byte_pos();
-            match (point > accessible.start())
-                .then(|| buf.char_code_before_emacs_byte_pos(point))
-                .flatten()
-            {
-                Some(code) => Ok(Value::fixnum(code as i64)),
-                None => Ok(Value::fixnum(0)),
-            }
-        }
-        None => Ok(Value::fixnum(0)),
-    }
+    let code = host
+        .edit_and_vars()
+        .0
+        .buffers
+        .current_buffer()
+        .and_then(|buf| buf.char_code_before_point())
+        .unwrap_or(0);
+    Ok(Value::fixnum(i64::from(code)))
 }
 
 // ---------------------------------------------------------------------------
@@ -3272,9 +3295,7 @@ fn cons_to_unsigned(value: Value, max: u64) -> Result<u64, Flow> {
 /// `(group-name GID)` — return the group name for numeric GID, or nil if unknown.
 /// Matches GNU `Fgroup_name` (`src/editfns.c:1175-1191`).
 #[doc(hidden)]
-pub fn builtin_group_name(args: Vec<Value>) -> EvalResult {
-    expect_args("group-name", &args, 1)?;
-    let arg = args[0];
+pub fn builtin_group_name(arg: Value) -> EvalResult {
     if !matches!(
         arg.kind(),
         ValueKind::Fixnum(_)
@@ -3299,9 +3320,8 @@ pub fn builtin_group_name(args: Vec<Value>) -> EvalResult {
 /// With USE-FLOATS non-nil, returns 3 floats.
 /// With USE-FLOATS nil/omitted, returns 3 integers scaled by 100.
 #[doc(hidden)]
-pub fn builtin_load_average(args: Vec<Value>) -> EvalResult {
-    expect_max_args("load-average", &args, 1)?;
-    let use_floats = args.first().is_some_and(|value| value.is_truthy());
+pub fn builtin_load_average(use_floats: Value) -> EvalResult {
+    let use_floats = use_floats.is_truthy();
     let loads = read_load_average().unwrap_or([0.0, 0.0, 0.0]);
     if use_floats {
         Ok(Value::list(vec![
@@ -3321,11 +3341,10 @@ pub fn builtin_load_average(args: Vec<Value>) -> EvalResult {
 /// `(logcount INTEGER)` — return the number of 1 bits for nonnegative integers,
 /// or the number of 0 bits in two's-complement form for negative integers.
 #[doc(hidden)]
-pub fn builtin_logcount(args: Vec<Value>) -> EvalResult {
-    expect_args("logcount", &args, 1)?;
-    match args[0].kind() {
+pub fn builtin_logcount(integer: Value) -> EvalResult {
+    match integer.kind() {
         ValueKind::Veclike(VecLikeType::Bignum) => {
-            let n = args[0].as_bignum().expect("bignum kind");
+            let n = integer.as_bignum().expect("bignum kind");
             let bits = if *n < 0 {
                 n.checked_count_zeros()
                     .expect("negative bignum has zero count")
@@ -3345,7 +3364,7 @@ pub fn builtin_logcount(args: Vec<Value>) -> EvalResult {
         }
         _ => Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("integerp"), args[0]],
+            vec![Value::symbol("integerp"), integer],
         )),
     }
 }
@@ -3495,7 +3514,9 @@ fn encode_translation_to(to: &Value, multibyte: bool) -> Vec<u8> {
 #[doc(hidden)]
 pub fn builtin_translate_region_internal<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
+    start: Value,
+    end: Value,
+    table_val: Value,
 ) -> EvalResult {
     use neovm_value::chartab::{builtin_char_table_subtype, ct_lookup_with_symbols, is_char_table};
     use neovm_value::emacs_char::{
@@ -3503,8 +3524,7 @@ pub fn builtin_translate_region_internal<H: crate::emacs_core::edit_host::EditHo
         string_char_advance,
     };
 
-    expect_args("translate-region-internal", &args, 3)?;
-    let table = &args[2];
+    let table = &table_val;
 
     // ----- Validate TABLE ----------------------------------------------------
     // The epoch-checked borrow is materialized to owned bytes up front: its
@@ -3522,7 +3542,7 @@ pub fn builtin_translate_region_internal<H: crate::emacs_core::edit_host::EditHo
         ));
     }
     if is_ct_table {
-        let purpose = builtin_char_table_subtype(vec![*table])?;
+        let purpose = builtin_char_table_subtype(*table)?;
         let translation_sym = Value::symbol("translation-table");
         if !neovm_value::value::eq_value_swp(
             &purpose,
@@ -3542,8 +3562,8 @@ pub fn builtin_translate_region_internal<H: crate::emacs_core::edit_host::EditHo
     // ----- Resolve region in the current buffer ------------------------------
     let (buffer_id, byte_range) = normalize_current_buffer_region_bounds_in_manager(
         &host.edit_and_vars().0.buffers,
-        &args[0],
-        &args[1],
+        &start,
+        &end,
     )?;
     if byte_range.is_empty() {
         return Ok(Value::fixnum(0));

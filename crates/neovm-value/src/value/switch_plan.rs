@@ -22,11 +22,10 @@
 //!   hashed lookup.
 //!
 //! The answer is, by construction, exactly [`HashTableStorage::lookup`]'s:
-//! the plan is compiled from the index's own [`HashKey`] snapshots, planned
-//! only while every key object still materializes to its snapshot (an
-//! `equal` lookup compares the live key object), and declines, to the hashed
-//! lookup, every key shape and table it cannot reproduce. A jump table's keys
-//! are byte-code constants; a key object mutated in place AFTER the plan is
+//! the plan is compiled directly from each live key `Value` in the table
+//! (declining any key whose live hash already diverged from its stored index
+//! hash, or whose shape the plan cannot reproduce). A jump table's keys are
+//! byte-code constants; a key object mutated in place AFTER the plan is
 //! built is the one case the plan does not follow. Debug builds check the
 //! answer on every dispatch.
 //!
@@ -39,9 +38,10 @@
 //! [`HashTableStorage::lookup`]: super::HashTableStorage::lookup
 use std::fmt;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
-use super::{HashKey, HashTableTest, LispHashTable, Value, ValueKind};
+use super::hash_index;
+use super::{HashTableTest, LispHashTable, Value, ValueKind, VecLikeType};
 use crate::tagged::value::{FIXNUM_SHIFT, TAG_CONS, TAG_FLOAT, TAG_MASK, TAG_STRING, TAG_SYMBOL};
 
 /// Keys a bit-identity scan may hold; larger all-immediate tables prefilter
@@ -96,9 +96,9 @@ impl fmt::Debug for TagSet {
     }
 }
 
-/// The per-table plan cache, a field of [`super::HashTableStorage`].
+/// Lazily allocated jump-table plan state behind [`SwitchPlanCache`].
 #[derive(Default)]
-pub(crate) struct SwitchPlanCache {
+struct SwitchPlanInner {
     slot: OnceLock<PlanSlot>,
     /// Set by the table's first dispatch. The plan is built on the SECOND,
     /// so a jump table dispatched once (a top-level `byte-code` form run at
@@ -107,6 +107,36 @@ pub(crate) struct SwitchPlanCache {
     /// How many built plans a mutation has dropped; at [`MAX_REBUILDS`] the
     /// table is planned as [`PlanSlot::Generic`].
     rebuilds: u8,
+}
+
+/// The per-table plan cache, an 8-byte pointer field on
+/// [`super::HashTableStorage`]. Ordinary tables never reach `Bswitch` and keep
+/// `inner` null (zero extra allocation, 8 bytes inline).
+pub(crate) struct SwitchPlanCache {
+    inner: AtomicPtr<SwitchPlanInner>,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<SwitchPlanCache>() == std::mem::size_of::<usize>());
+};
+
+impl Default for SwitchPlanCache {
+    #[inline(always)]
+    fn default() -> Self {
+        Self {
+            inner: AtomicPtr::new(std::ptr::null_mut()),
+        }
+    }
+}
+
+impl Drop for SwitchPlanCache {
+    fn drop(&mut self) {
+        let ptr = *self.inner.get_mut();
+        if !ptr.is_null() {
+            // SAFETY: `Drop` has exclusive ownership and `ptr` came from `Box::into_raw`.
+            unsafe { drop(Box::from_raw(ptr)) };
+        }
+    }
 }
 
 /// `copy-hash-table` starts cold: the copy is a different object, mutated
@@ -119,27 +149,78 @@ impl Clone for SwitchPlanCache {
 
 impl fmt::Debug for SwitchPlanCache {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (shape, rebuilds) = match self.get_inner() {
+            Some(inner) => (inner.slot.get().map(PlanSlot::shape), inner.rebuilds),
+            None => (None, 0),
+        };
         f.debug_struct("SwitchPlanCache")
-            .field("shape", &self.shape())
-            .field("rebuilds", &self.rebuilds)
+            .field("shape", &shape)
+            .field("rebuilds", &rebuilds)
             .finish()
     }
 }
 
 impl SwitchPlanCache {
+    #[inline(always)]
+    fn get_inner(&self) -> Option<&SwitchPlanInner> {
+        let ptr = self.inner.load(Ordering::Acquire);
+        if ptr.is_null() {
+            None
+        } else {
+            // SAFETY: non-null `inner` was published with `Release` and lives until `Drop`.
+            Some(unsafe { &*ptr })
+        }
+    }
+
+    #[inline(always)]
+    fn get_slot(&self) -> Option<&PlanSlot> {
+        self.get_inner()?.slot.get()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn get_or_alloc_inner(&self) -> &SwitchPlanInner {
+        let ptr = self.inner.load(Ordering::Acquire);
+        if !ptr.is_null() {
+            // SAFETY: non-null `inner` was published with `Release` and lives until `Drop`.
+            return unsafe { &*ptr };
+        }
+        let fresh = Box::into_raw(Box::new(SwitchPlanInner::default()));
+        match self.inner.compare_exchange(
+            std::ptr::null_mut(),
+            fresh,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            // SAFETY: `fresh` is now owned by `self` and lives until `Drop`.
+            Ok(_) => unsafe { &*fresh },
+            Err(existing) => {
+                // SAFETY: `fresh` was never published; we still own it exclusively.
+                unsafe { drop(Box::from_raw(fresh)) };
+                // SAFETY: `existing` was published by the winning thread and lives until `Drop`.
+                unsafe { &*existing }
+            }
+        }
+    }
+
     /// Drop the plan: the table is about to change. Called before every
-    /// mutation, so it costs one load when there is no plan (every table
-    /// that is not a jump table).
+    /// mutation, so it costs a single null check when there is no plan (every
+    /// table that is not a jump table).
     #[inline]
     pub(crate) fn invalidate(&mut self) {
-        if self.slot.take().is_some() {
-            self.rebuilds = self.rebuilds.saturating_add(1);
+        let ptr = *self.inner.get_mut();
+        if !ptr.is_null() {
+            // SAFETY: `&mut self` guarantees exclusive access; `ptr` came from `Box::into_raw`.
+            let inner = unsafe { &mut *ptr };
+            if inner.slot.take().is_some() {
+                inner.rebuilds = inner.rebuilds.saturating_add(1);
+            }
         }
     }
 
     /// The built plan's shape, or `None` before the table has been planned.
     pub(crate) fn shape(&self) -> Option<PlanShape> {
-        self.slot.get().map(PlanSlot::shape)
+        self.get_slot().map(PlanSlot::shape)
     }
 }
 
@@ -239,7 +320,7 @@ enum PlanKeys {
     },
 }
 
-/// One node of a key program: a pre-order walk of the key's `HashKey`.
+/// One node of a key program: a pre-order walk of the live key [`Value`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum KeyNode {
     /// `v.bits() == b`: nil, t, a fixnum or a bare symbol under any test, or
@@ -266,8 +347,8 @@ impl KeyNode {
     }
 }
 
-/// A copy of `HashKey::StringContent`: the bytes and SCHARS, which is what
-/// `equal` compares (text properties are ignored).
+/// A copy of a Lisp string's bytes and SCHARS, which is what `equal` compares
+/// (text properties are ignored).
 struct StringKey {
     schars: usize,
     bytes: Box<[u8]>,
@@ -297,7 +378,7 @@ impl LispHashTable {
     #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn planned_ranges_for_test(&self) -> Option<Vec<(usize, usize)>> {
-        let PlanSlot::Plan { body, .. } = self.data.switch_plan.slot.get()? else {
+        let PlanSlot::Plan { body, .. } = self.data.switch_plan.get_slot()? else {
             return None;
         };
         Some(
@@ -314,7 +395,7 @@ impl LispHashTable {
     #[inline(always)]
     #[doc(hidden)]
     pub fn switch_target(&self, value: Value, swp: bool) -> Option<Value> {
-        let answer = match self.data.switch_plan.slot.get() {
+        let answer = match self.data.switch_plan.get_slot() {
             Some(slot) => slot.lookup(self, value, swp),
             None => self.switch_target_unplanned(value, swp),
         };
@@ -351,19 +432,23 @@ impl LispHashTable {
     /// `equal` lookup from the live objects (the module doc's one exception).
     #[cfg(debug_assertions)]
     fn a_planned_key_was_mutated(&self) -> bool {
-        self.data.switch_plan.shape().is_some()
-            && self
-                .data
-                .index
-                .iter()
-                .filter_map(|entry| Some((entry, self.data.entry_at(entry.slot)?)))
-                .any(|(entry, stored)| {
-                    // A truncated key does not describe its key object, and
-                    // walking that object again is the very expansion the
-                    // budget exists to prevent.
-                    !entry.key.contains_truncation()
-                        && stored.key.to_hash_key(&self.test) != entry.key
-                })
+        let Some(slot) = self.data.switch_plan.get_slot() else {
+            return false;
+        };
+        self.data
+            .index
+            .iter()
+            .filter_map(|entry| Some((entry, self.data.slot_entry(entry.slot)?)))
+            .any(|(entry, stored)| {
+                if hash_index::value_hash_for_test(stored.key, self.test) != entry.hash {
+                    return true;
+                }
+                if let PlanSlot::Plan { body, .. } = slot {
+                    return body.lookup_plain(stored.key).map(Value::bits)
+                        != Some(stored.value.bits());
+                }
+                false
+            })
     }
 
     /// The table has no plan yet: the first dispatch only notes that it
@@ -371,16 +456,19 @@ impl LispHashTable {
     #[cold]
     #[inline(never)]
     fn switch_target_unplanned(&self, value: Value, swp: bool) -> Option<Value> {
-        let cache = &self.data.switch_plan;
         // A weak table is mutated by the GC's sweep, which does not drop a
         // plan; never cache one for it.
-        if self.weakness.is_none() && cache.seen.load(Ordering::Relaxed) {
-            let slot = cache
+        if self.weakness.is_some() {
+            return self.data.lookup(value, self.test, swp).copied();
+        }
+        let inner = self.data.switch_plan.get_or_alloc_inner();
+        if inner.seen.load(Ordering::Relaxed) {
+            let slot = inner
                 .slot
-                .get_or_init(|| PlanSlot::build(self, cache.rebuilds));
+                .get_or_init(|| PlanSlot::build(self, inner.rebuilds));
             return slot.lookup(self, value, swp);
         }
-        cache.seen.store(true, Ordering::Relaxed);
+        inner.seen.store(true, Ordering::Relaxed);
         self.data.lookup(value, self.test, swp).copied()
     }
 }
@@ -406,10 +494,10 @@ impl LispHashTable {
         if self.weakness.is_some() {
             return None;
         }
-        let cache = &self.data.switch_plan;
-        let slot = cache
+        let inner = self.data.switch_plan.get_or_alloc_inner();
+        let slot = inner
             .slot
-            .get_or_init(|| PlanSlot::build(self, cache.rebuilds));
+            .get_or_init(|| PlanSlot::build(self, inner.rebuilds));
         let PlanSlot::Plan { body, .. } = slot else {
             return None;
         };
@@ -521,8 +609,8 @@ impl PlanSlot {
         );
         if rebuilds >= MAX_REBUILDS
             || table.weakness.is_some()
-            || table.user_cmp_function.is_some()
-            || table.user_hash_function.is_some()
+            || table.user_cmp_function().is_some()
+            || table.user_hash_function().is_some()
         {
             return PlanSlot::Generic;
         }
@@ -531,11 +619,10 @@ impl PlanSlot {
         let mut keys: Vec<CompiledKey> = Vec::with_capacity(data.len());
         let mut nodes: Vec<KeyNode> = Vec::new();
         let mut strings: Vec<StringKey> = Vec::new();
-        // Compile the INDEX's key snapshots, not the key objects: the
-        // snapshots are what the hashed lookup compares against.
+        // Compile directly from each live key `Value`, verifying that its
+        // current hash still matches the index hash stored at insertion time.
         for index_entry in data.index.iter() {
-            let hash_key = &index_entry.key;
-            let Some(entry) = data.slots.get(index_entry.slot).and_then(Option::as_ref) else {
+            let Some(entry) = data.slot_entry(index_entry.slot) else {
                 return PlanSlot::Generic;
             };
             // Anything but a byte offset keeps each tier's own handling of
@@ -543,24 +630,15 @@ impl PlanSlot {
             if !entry.value.as_fixnum().is_some_and(|target| target >= 0) {
                 return PlanSlot::Generic;
             }
-            // Small `eq`/`eql` tables answer a fixnum or symbol by comparing
-            // the stored key OBJECT's bits (`small_identity_scan`), not the
-            // index key. The two agree only while the object is the one the
-            // index key was made from; a table whose key objects were swapped
-            // or positioned under `symbols-with-pos-enabled` is not planned.
-            //
-            // An `equal` table compares the LIVE key object (GNU
-            // `hash_find_with_hash`), so a key object mutated since it was
-            // stored no longer matches its snapshot either: not planned.
-            if hash_key.contains_truncation() {
-                return PlanSlot::Generic;
-            }
-            if entry.key.to_hash_key(&test) != *hash_key {
+            // If a key object was mutated in place since it was inserted, its
+            // hash may no longer match the index hash under which it is filed:
+            // decline to the hashed lookup.
+            if hash_index::value_hash_for_test(entry.key, test) != index_entry.hash {
                 return PlanSlot::Generic;
             }
             let start = nodes.len();
             let limit = start + MAX_KEY_NODES;
-            if flatten(hash_key, test, &mut nodes, &mut strings, 0, limit).is_none() {
+            if flatten_value(entry.key, test, &mut nodes, &mut strings, 0, limit).is_none() {
                 return PlanSlot::Generic;
             }
             keys.push(CompiledKey {
@@ -679,69 +757,63 @@ fn dense_fixnums(keys: &[CompiledKey], nodes: &[KeyNode]) -> Option<PlanBody> {
     })
 }
 
-/// Append `hash_key`'s program to `out`, or `None` for a key the plan cannot
+/// Append `value`'s key program to `out`, or `None` for a key the plan cannot
 /// reproduce exactly under `test` (the table then answers with the hashed
 /// lookup) or whose program would grow `out` past `limit` nodes.
 /// `car_depth` counts the conses whose CAR encloses this key.
-fn flatten(
-    hash_key: &HashKey,
+fn flatten_value(
+    value: Value,
     test: HashTableTest,
     out: &mut Vec<KeyNode>,
     strings: &mut Vec<StringKey>,
     car_depth: usize,
     limit: usize,
 ) -> Option<()> {
-    match (hash_key, test) {
-        (HashKey::Nil, _) => out.push(KeyNode::Bits(Value::NIL.bits())),
-        (HashKey::True, _) => out.push(KeyNode::Bits(Value::T.bits())),
-        (HashKey::Int(n), _) => {
-            let v = Value::fixnum(*n);
-            if v.as_fixnum() != Some(*n) {
-                return None;
-            }
-            out.push(KeyNode::Bits(v.bits()));
+    if out.len() >= limit {
+        return None;
+    }
+    match (value.kind(), test) {
+        (ValueKind::Nil | ValueKind::T | ValueKind::Fixnum(_) | ValueKind::Symbol(_), _) => {
+            out.push(KeyNode::Bits(value.bits()));
         }
-        (HashKey::Symbol(id), _) => {
-            // nil and t key as `Nil`/`True`; a `Symbol` naming either (or
-            // the unbound marker) is not a key any value materializes to.
-            let v = Value::from_sym_id(*id);
-            if !matches!(v.kind(), ValueKind::Symbol(_)) {
-                return None;
-            }
-            out.push(KeyNode::Bits(v.bits()));
+        // Positioned symbols unwrap under `symbols-with-pos-enabled`; decline
+        // so `lookup_swp` never disagrees with the hashed lookup.
+        (ValueKind::Veclike(VecLikeType::SymbolWithPos), _) => return None,
+        // Floats compare by IEEE bits under `eql` and `equal`, and by pointer
+        // identity under `eq`.
+        (ValueKind::Float, HashTableTest::Eql | HashTableTest::Equal) => {
+            out.push(KeyNode::Float(value.xfloat().to_bits()));
         }
-        // Identity keys only under `eq`/`eql`, where `compile` has checked
-        // that the slot's object keys this way. Under `equal` a `Ptr` may
-        // name an object `equal` keys structurally (a table whose test
-        // changed after insertion): bit identity would then hit where the
-        // hashed lookup misses.
-        (HashKey::Ptr(bits), HashTableTest::Eq | HashTableTest::Eql) => {
-            out.push(KeyNode::Bits(*bits))
+        // Bignums compare by numeric value under `eql` and `equal`; decline to
+        // the hashed lookup.
+        (ValueKind::Veclike(VecLikeType::Bignum), HashTableTest::Eql | HashTableTest::Equal) => {
+            return None;
         }
-        (HashKey::Float(bits), HashTableTest::Eql | HashTableTest::Equal) => {
-            out.push(KeyNode::Float(*bits))
+        // Any other heap object under `eq`/`eql` compares by pointer identity.
+        (_, HashTableTest::Eq | HashTableTest::Eql) => {
+            out.push(KeyNode::Bits(value.bits()));
         }
-        (HashKey::StringContent(content), HashTableTest::Equal) => {
+        (ValueKind::String, HashTableTest::Equal) => {
+            let string = value.as_lisp_string()?;
             let index = u32::try_from(strings.len()).ok()?;
             strings.push(StringKey {
-                schars: content.1,
-                bytes: content.0.clone(),
+                schars: string.schars(),
+                bytes: string.as_bytes().into(),
             });
             out.push(KeyNode::String(index));
         }
-        (HashKey::EqualCons(car, cdr), HashTableTest::Equal) => {
+        (ValueKind::Cons, HashTableTest::Equal) => {
             if car_depth + 1 >= MAX_CAR_DEPTH {
                 return None;
             }
             out.push(KeyNode::Cons);
-            flatten(car, test, out, strings, car_depth + 1, limit)?;
+            flatten_value(value.cons_car(), test, out, strings, car_depth + 1, limit)?;
             // A cdr takes its enclosing cons's place on the pending stack.
-            flatten(cdr, test, out, strings, car_depth, limit)?;
+            flatten_value(value.cons_cdr(), test, out, strings, car_depth, limit)?;
         }
-        // Bignum, EqualVec, Marker, Overlay, BoolVec, SymbolWithPos,
-        // ByteCode, Cycle, Text, Keyword, Char, Window, Frame, FloatEq, and
-        // an identity key under `equal`.
-        _ => return None,
+        // Vectors, records, markers, overlays, bool-vectors, closures, etc.
+        // under `equal`: decline to the hashed lookup.
+        (_, HashTableTest::Equal) => return None,
     }
     (out.len() <= limit).then_some(())
 }

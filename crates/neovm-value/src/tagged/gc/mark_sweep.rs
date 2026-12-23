@@ -500,28 +500,20 @@ impl TaggedHeap {
             // before any relink below rewrites it.
             unsafe {
                 let next = (*obj).next;
-                // A weak table must be re-evaluated every GC: mapped and
-                // permanent tables never trace, and a tenured runtime table
-                // is black during minors. One always-swept list covers all
-                // three; a freed runtime table is purged in `free_gc_object`.
-                // See `always_swept_weak_tables`.
-                if (*obj).kind == HeapObjectKind::VecLike {
-                    let vptr = obj as *mut VecLikeHeader;
-                    if (*vptr).type_tag == VecLikeType::HashTable {
-                        let ht_ptr = vptr as *mut HashTableObj;
-                        if self
-                            .collector_tables()
-                            .inspect(ht_ptr, |ht| ht.weakness.is_some())
-                            && !self.always_swept_weak_tables_set.contains(&ht_ptr)
-                        {
-                            self.always_swept_weak_tables_set.insert(ht_ptr);
-                            self.always_swept_weak_tables.push(ht_ptr);
-                        }
-                    }
-                }
                 match ImageResident::from_image_row(&*obj) {
                     Some(resident) => {
                         (*obj).make_permanent(&resident);
+                        // Only tables the main mark will never visit enter the
+                        // always-swept registry. Collectible runtime tables stay
+                        // out: their ephemeron registration happens when the
+                        // mark actually reaches them.
+                        if (*obj).kind == HeapObjectKind::VecLike {
+                            // SAFETY: `obj` is a live vec-like header in this
+                            // heap's promotion walk.
+                            unsafe {
+                                self.register_always_swept_weak_header(obj.cast::<VecLikeHeader>());
+                            }
+                        }
                         // Publish each proven image resident directly into
                         // the canonical list. A second head-only splice would
                         // sever the other residents before their edge scan.
@@ -562,29 +554,16 @@ impl TaggedHeap {
         // internal caches). Like tenured weak tables, they would never be
         // re-traced and their entries would be pinned forever; register them so
         // `mark_and_sweep_weak_tables` re-evaluates them every GC.
-        let mapped_weak: Vec<*mut HashTableObj> = self
+        let mapped_headers: Vec<*mut VecLikeHeader> = self
             .mapped_veclike_objects
             .iter()
-            .filter_map(|object| {
-                let header = object.header();
-                // SAFETY: `header` is a live mapped veclike for the dump's lifetime.
-                unsafe {
-                    if (*header).type_tag == VecLikeType::HashTable {
-                        let ht_ptr = header as *mut HashTableObj;
-                        if self
-                            .collector_tables()
-                            .inspect(ht_ptr, |ht| ht.weakness.is_some())
-                        {
-                            return Some(ht_ptr);
-                        }
-                    }
-                }
-                None
-            })
+            .map(|object| object.header())
             .collect();
-        for ht_ptr in mapped_weak {
-            if self.always_swept_weak_tables_set.insert(ht_ptr) {
-                self.always_swept_weak_tables.push(ht_ptr);
+        for header in mapped_headers {
+            // SAFETY: every header is a complete live mapped veclike for the
+            // dump's lifetime; non-hash-table and strong tables are ignored.
+            unsafe {
+                self.register_always_swept_weak_header(header);
             }
         }
         // 3. Remember every permanent/mapped/tenured owner that points at a
@@ -1621,8 +1600,8 @@ impl TaggedHeap {
             self.collector_tables().inspect(ht_ptr, |ht| {
                 (
                     ht.weakness.is_some(),
-                    ht.user_cmp_function,
-                    ht.user_hash_function,
+                    ht.user_cmp_function(),
+                    ht.user_hash_function(),
                 )
             })
         };
@@ -1686,7 +1665,6 @@ impl TaggedHeap {
                 VecLikeType::Font => {
                     let font = &(*(ptr as *const FontObj)).data;
                     sink.children(font.fields.iter().copied());
-                    sink.child(font.capability);
                 }
                 VecLikeType::CharTable => {
                     let o = &*(ptr as *const CharTableObj);
@@ -1712,11 +1690,9 @@ impl TaggedHeap {
                     tables.inspect(ptr.cast(), |ht| {
                         if let Some(pending) = ht.data.pending_entries() {
                             // Un-hydrated dump table (see `trace_veclike`).
-                            for (_, value, snapshot) in pending {
+                            for (key, value) in pending {
                                 sink.child(*value);
-                                if let Some(snapshot) = snapshot {
-                                    sink.child(*snapshot);
-                                }
+                                sink.child(*key);
                             }
                         }
                         sink.children(ht.data.values().copied());
@@ -1727,10 +1703,10 @@ impl TaggedHeap {
                         // trace (which uses this) and the dump-partition verifier both
                         // cover them — otherwise a dumped/tenured custom-test table's
                         // closures are swept while the table still calls them (UAF).
-                        if let Some(f) = ht.user_cmp_function {
+                        if let Some(f) = ht.user_cmp_function() {
                             sink.child(f);
                         }
-                        if let Some(f) = ht.user_hash_function {
+                        if let Some(f) = ht.user_hash_function() {
                             sink.child(f);
                         }
                     });
@@ -2170,6 +2146,38 @@ impl TaggedHeap {
         !self.doomed_finalizer_functions.is_empty()
     }
 
+    /// Register a weak hash table that the main mark will never visit: an
+    /// image-permanent or mapped pdump table. Such a table must be re-evaluated
+    /// every full GC because it can hold a live key or value whose other side
+    /// is collectible.
+    ///
+    /// Collectible runtime tables are deliberately excluded: weak tables are
+    /// ephemerons, so only a REACHABLE table may mark its entries. They enter
+    /// `weak_hash_tables` when the mark reaches them through `trace_veclike`
+    /// or a remembered-seed scan, never as unconditional GC roots.
+    ///
+    /// # Safety
+    /// `header` must point at a live, initialized vec-like object retained for
+    /// the lifetime of this heap.
+    unsafe fn register_always_swept_weak_header(&mut self, header: *mut VecLikeHeader) {
+        // SAFETY: caller guarantees `header` is live and initialized.
+        unsafe {
+            if (*header).type_tag != VecLikeType::HashTable {
+                return;
+            }
+            let ht_ptr = header as *mut HashTableObj;
+            if !self
+                .collector_tables()
+                .inspect(ht_ptr, |ht| ht.weakness.is_some())
+            {
+                return;
+            }
+            if self.always_swept_weak_tables_set.insert(ht_ptr) {
+                self.always_swept_weak_tables.push(ht_ptr);
+            }
+        }
+    }
+
     /// Resolve the weak hash tables discovered during this cycle's mark — GNU
     /// `mark_and_sweep_weak_table_contents` (alloc.c) + `sweep_weak_table`
     /// (fns.c). Runs at the stop-the-world `complete_collection` after the main
@@ -2178,13 +2186,12 @@ impl TaggedHeap {
     /// in one weak table may be a key in another — then non-surviving entries
     /// are removed.
     fn mark_and_sweep_weak_tables(&mut self, reclaim_lock: &crate::intern::SymbolReclaimLock) {
-        // Seed the always-swept weak-table registry into this cycle's worklist.
-        // It covers image-permanent and collectible runtime-tenured tables. The
-        // main mark can skip these owners, but their entries still need weak
-        // processing each cycle. Membership is not a root: sweep removes a
-        // collectible table from the registry before freeing its storage.
-        // Young tables join this cycle's worklist through `trace_veclike` /
-        // `register_weak_hash_table_for_sweep`.
+        // Seed the always-swept registry: ONLY image-permanent and mapped weak
+        // tables live there, because the main mark never visits those and so
+        // they cannot register themselves through `trace_veclike`. Collectible
+        // weak tables are ephemerons and must join `weak_hash_tables` only when
+        // the mark actually reaches them; seeding a dead collectible table
+        // here would let it retain values and even resurrect itself.
         //
         // A minor seeds none of them. Every minor survivor is promoted, so an
         // old table can gain a young key or value only through a store, and
@@ -2228,6 +2235,18 @@ impl TaggedHeap {
                 unsafe {
                     tables.inspect(tptr, |ht| {
                         let weakness = ht.weakness;
+                        // `KeyAndValue` (`:weakness t`) retains an entry only
+                        // when BOTH key and value are already marked, so it can
+                        // never mark a newly reachable object during the
+                        // fixpoint loop; it only needs the sweep pass below.
+                        match weakness {
+                            None | Some(HashTableWeakness::KeyAndValue) => return,
+                            Some(
+                                HashTableWeakness::Key
+                                | HashTableWeakness::Value
+                                | HashTableWeakness::KeyOrValue,
+                            ) => {}
+                        }
                         for entry in ht.data.entries_in_slot_order() {
                             #[cfg(any(test, feature = "test-support"))]
                             WEAK_ENTRY_VISITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

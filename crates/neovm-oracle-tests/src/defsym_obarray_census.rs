@@ -13,7 +13,6 @@
 //! symbol before `intern-soft` runs and would hide the bug.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// The generator's ledger, embedded from the workspace.
 const LEDGER: &str = include_str!("../../neovm-value/src/intern/gnu_defsyms.snapshot.tsv");
@@ -89,8 +88,6 @@ fn census_form() -> String {
 /// agrees the set has no gaps.
 #[test]
 fn oracle_prop_every_compiled_defsym_spelling_is_in_the_runtime_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The count is part of the pinned expectation; update it only together
     // with a regenerated ledger. It is host-keyed because the active set is
     // the build profile's `defsym_name[]`: 1811 Linux, 1703 macOS, 1855

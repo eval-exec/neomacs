@@ -3,8 +3,6 @@
 //! Tests escape sequences, control/meta modifiers, char-to-string roundtrips,
 //! character arithmetic, character class testing, and a char-based cipher.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_char_literal_all_escape_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test every named escape sequence and verify their integer values
     let form = r#"(list ?\n ?\t ?\r ?\0 ?\a ?\f ?\v ?\e ?\d ?\s
                         (= ?\n 10)
@@ -37,8 +33,6 @@ fn oracle_prop_char_literal_all_escape_sequences() {
 
 #[test]
 fn oracle_prop_char_literal_control_chars_full_alphabet() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // ?\C-a = 1, ?\C-b = 2, ..., ?\C-z = 26
     // Also verify the relationship: ?\C-x = (- ?x 96)
     let form = r#"(let ((ctrl-vals (list ?\C-a ?\C-b ?\C-c ?\C-d ?\C-e
@@ -74,8 +68,6 @@ fn oracle_prop_char_literal_control_chars_full_alphabet() {
 
 #[test]
 fn oracle_prop_char_literal_meta_and_combined_modifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Meta sets bit 27 (2^27 = 134217728), Control-Meta combines both
     let form = r#"(let ((meta-a ?\M-a)
                         (meta-z ?\M-z)
@@ -109,8 +101,6 @@ fn oracle_prop_char_literal_meta_and_combined_modifiers() {
 
 #[test]
 fn oracle_prop_char_literal_roundtrip_char_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Round-trip through char-to-string and string-to-char for various char types
     let form = r#"(let ((chars (list ?a ?Z ?0 ?! ?\n ?\t ?é ?日 ?😀 ?\s))
                         (results nil))
@@ -139,8 +129,6 @@ fn oracle_prop_char_literal_roundtrip_char_string() {
 
 #[test]
 fn oracle_prop_char_literal_arithmetic_and_ranges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Characters are integers: arithmetic, comparison, ranges
     let form = r#"(let ((digit-range (- ?9 ?0))
                         (upper-range (- ?Z ?A))
@@ -184,8 +172,6 @@ fn oracle_prop_char_literal_arithmetic_and_ranges() {
 
 #[test]
 fn oracle_prop_char_literal_character_class_testing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement character class predicates and classify a mixed string
     let form = r#"(let ((char-alpha-p
                          (lambda (c)
@@ -239,8 +225,6 @@ fn oracle_prop_char_literal_character_class_testing() {
 
 #[test]
 fn oracle_prop_char_literal_hex_and_octal_escapes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test hex (\x), unicode (\u, \U), and octal (\NNN) char escapes
     let form = r#"(list
                     ;; Hex escapes
@@ -271,8 +255,6 @@ fn oracle_prop_char_literal_hex_and_octal_escapes() {
 
 #[test]
 fn oracle_prop_char_literal_vigenere_cipher() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Vigenere cipher: polyalphabetic substitution using a keyword
     // Only encrypts letters; non-letters pass through unchanged
     let form = r#"(let ((vigenere-encrypt

@@ -345,7 +345,7 @@ impl TableRef<'_> {
         let table = self.guarded_table();
         TableDescription {
             test: table.test,
-            user_defined: table.user_cmp_function.is_some(),
+            user_defined: table.user_cmp_function().is_some(),
         }
     }
 

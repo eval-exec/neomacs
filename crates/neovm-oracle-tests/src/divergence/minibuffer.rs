@@ -7,11 +7,9 @@
 //! interactive readers (both error end-of-file under --batch + closed stdin).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_mb_format_prompt_text_no_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"Prompt: \"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -23,7 +21,6 @@ fn div_mb_format_prompt_text_no_default() {
 
 #[test]
 fn div_mb_format_prompt_text_with_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Prompt (default x): \" \"Prompt (default 42): \" \"Prompt: \")""#
     ]];
@@ -39,7 +36,6 @@ fn div_mb_format_prompt_text_with_default() {
 
 #[test]
 fn div_mb_format_prompt_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"Prompt (default d): \" nil 20)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -52,7 +48,6 @@ fn div_mb_format_prompt_text_properties() {
 
 #[test]
 fn div_mb_prompt_properties_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (read-only t face minibuffer-prompt)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -64,7 +59,6 @@ minibuffer-prompt-properties
 
 #[test]
 fn div_mb_minibuffer_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function minibuffer-depth-indicator-mode)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -76,7 +70,6 @@ fn div_mb_minibuffer_depth() {
 
 #[test]
 fn div_mb_minibuffer_window_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -91,7 +84,6 @@ fn div_mb_minibuffer_window_predicates() {
 
 #[test]
 fn div_mb_keymaps_exist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -107,7 +99,6 @@ fn div_mb_keymaps_exist() {
 
 #[test]
 fn div_mb_minibuffer_map_key_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (exit-minibuffer exit-minibuffer minibuffer-complete abort-minibuffers)""#
     ]];
@@ -124,7 +115,6 @@ fn div_mb_minibuffer_map_key_lookup() {
 
 #[test]
 fn div_mb_history_default_and_boundp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -138,7 +128,6 @@ fn div_mb_history_default_and_boundp() {
 
 #[test]
 fn div_mb_add_to_history_dedup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable h)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +144,6 @@ fn div_mb_add_to_history_dedup() {
 
 #[test]
 fn div_mb_history_length_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable h)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -169,7 +157,6 @@ fn div_mb_history_length_limit() {
 
 #[test]
 fn div_mb_completion_styles_config() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((basic partial-completion emacs22) (emacs21 emacs22 basic partial-completion substring flex initials shorthand))""#
     ]];
@@ -184,7 +171,6 @@ fn div_mb_completion_styles_config() {
 
 #[test]
 fn div_mb_completion_category_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((buffer (styles basic substring)) (unicode-name (styles basic substring)) (project-file (styles substring)) (xref-location (styles substring)) (info-menu (styles basic substring)) (symbol-help (styles basic shorthand substring)))""#
     ]];
@@ -198,7 +184,6 @@ completion-category-defaults
 
 #[test]
 fn div_mb_minibuffer_default_var() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -212,7 +197,6 @@ fn div_mb_minibuffer_default_var() {
 
 #[test]
 fn div_mb_read_from_minibuffer_eof() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"
 (list (condition-case e (read-from-minibuffer "P: " "def") (error (car e)))
@@ -224,7 +208,6 @@ fn div_mb_read_from_minibuffer_eof() {
 
 #[test]
 fn div_mb_completing_read_eof() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"
 (list (condition-case e (completing-read "P: " '("a" "b") nil t "b") (error (car e)))
@@ -235,7 +218,6 @@ fn div_mb_completing_read_eof() {
 
 #[test]
 fn div_mb_read_command_variable_filename_eof() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"
 (list (condition-case e (read-command "P: ") (error (car e)))
@@ -247,7 +229,6 @@ fn div_mb_read_command_variable_filename_eof() {
 
 #[test]
 fn div_mb_read_string_command_variable_default_on_empty_input() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (nil ((rs-list . \"On master: abc\") (rs-table-after \"x\" \"y\") (rs-str . \"only\") (rs-typed . \"typed\") (rs-nil . \"\") (rs-non-str . 42) (rs-cons-nil) (rfm-nil . \"\") (rcmd-sym . forward-char) (rcmd-list . forward-char) (rvar-sym . fill-column)))""#
     ]];

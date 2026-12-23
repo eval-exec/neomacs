@@ -128,31 +128,41 @@ pub struct ImageRenderState {
     renderer_phase: std::sync::atomic::AtomicU8,
     renderer_phase_lock: Mutex<()>,
     renderer_phase_changed: Condvar,
+    /// Out-of-band shutdown signal that never competes for bounded command
+    /// queue capacity.
+    shutdown_requested: std::sync::atomic::AtomicBool,
 }
 
 /// Lifecycle of the renderer that owns the image cache.
 ///
-/// A synchronous cache read must know whether there is a renderer that can
-/// retain images at all (before the GPU exists it cannot, and waiting for a
-/// publish would deadlock early init against first-frame readiness) and
-/// whether it has exited (a queued acknowledgement can never arrive).
+/// Monotonic state machine:
+/// `NotStarted -> PrimaryWindowMapped -> Ready -> Exited`.
+///
+/// Waiters inspect this to decide whether an image read can block on the
+/// renderer (before `Ready`, a synchronous cache-size publish would deadlock
+/// early init against first-frame readiness), whether the compositor has
+/// configured the primary window (`PrimaryWindowMapped`), and whether the
+/// renderer has exited (`Exited`, so no further acknowledgement can arrive).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum RendererPhase {
-    /// No GPU is installed: the renderer owns no image bytes yet, so a cache
-    /// read is answered from the catalog's own snapshot.
+    /// No primary window is mapped and no GPU is installed yet.
     NotStarted = 0,
+    /// The compositor has configured the primary native window (`create_window`
+    /// returned), while GPU startup is still finishing.
+    PrimaryWindowMapped = 1,
     /// The renderer can process image commands and publish cache usage.
-    Ready = 1,
+    Ready = 2,
     /// The renderer exited (or is exiting); no further acknowledgement will
     /// come.
-    Exited = 2,
+    Exited = 3,
 }
 
 impl RendererPhase {
     fn from_byte(byte: u8) -> Self {
         match byte {
             byte if byte == Self::NotStarted as u8 => Self::NotStarted,
+            byte if byte == Self::PrimaryWindowMapped as u8 => Self::PrimaryWindowMapped,
             byte if byte == Self::Ready as u8 => Self::Ready,
             byte if byte == Self::Exited as u8 => Self::Exited,
             other => {
@@ -162,6 +172,20 @@ impl RendererPhase {
                 Self::Exited
             }
         }
+    }
+
+    /// True once the compositor has mapped the primary window (or the renderer
+    /// has already reached `Ready` / `Exited`).
+    #[must_use]
+    pub const fn is_mapped_or_past(self) -> bool {
+        matches!(self, Self::PrimaryWindowMapped | Self::Ready | Self::Exited)
+    }
+
+    /// True once the renderer has finished startup (`Ready`) or terminated
+    /// (`Exited`).
+    #[must_use]
+    pub const fn is_ready_or_exited(self) -> bool {
+        matches!(self, Self::Ready | Self::Exited)
     }
 }
 
@@ -174,6 +198,7 @@ impl Default for ImageRenderState {
             renderer_phase: std::sync::atomic::AtomicU8::new(RendererPhase::NotStarted as u8),
             renderer_phase_lock: Mutex::new(()),
             renderer_phase_changed: Condvar::new(),
+            shutdown_requested: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
@@ -323,12 +348,13 @@ impl ImageRenderState {
             .renderer_phase_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let _ = self.renderer_phase.compare_exchange(
-            RendererPhase::NotStarted as u8,
-            RendererPhase::Ready as u8,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
+        if matches!(
+            self.renderer_phase(),
+            RendererPhase::NotStarted | RendererPhase::PrimaryWindowMapped
+        ) {
+            self.renderer_phase
+                .store(RendererPhase::Ready as u8, Ordering::Release);
+        }
         self.renderer_phase_changed.notify_all();
     }
 
@@ -345,13 +371,59 @@ impl ImageRenderState {
         self.renderer_phase_changed.notify_all();
     }
 
-    /// Wait until the renderer leaves `RendererPhase::NotStarted` (reaching
-    /// `Ready` or `Exited`) or `timeout` elapses.
+    /// Wait until the renderer reaches `Ready` or `Exited`, or `timeout`
+    /// elapses.
     #[must_use]
     pub fn wait_until_renderer_ready(&self, timeout: std::time::Duration) -> RendererPhase {
-        let phase = self.renderer_phase();
-        if phase != RendererPhase::NotStarted {
-            return phase;
+        self.wait_for_phase_change(timeout, || self.renderer_phase().is_ready_or_exited());
+        self.renderer_phase()
+    }
+
+    /// Record that the compositor configured the primary native window.
+    /// Monotonic: never regresses from `Ready` or `Exited`.
+    pub fn mark_primary_window_mapped(&self) {
+        let _guard = self
+            .renderer_phase_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _ = self.renderer_phase.compare_exchange(
+            RendererPhase::NotStarted as u8,
+            RendererPhase::PrimaryWindowMapped as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        self.renderer_phase_changed.notify_all();
+    }
+
+    /// [`Self::wait_until_renderer_ready`] for a window that may not be mapped
+    /// yet: give up after `map_timeout` unless the compositor has configured
+    /// the primary native window by then.
+    ///
+    /// A compositor may configure a new window only after Emacs acts on it.
+    /// EWM sends the first configure once Lisp has placed the frame, and Lisp
+    /// cannot place it while it waits here, so an unbounded wait for the GPU
+    /// would stall until `ready_timeout`. GNU's pgtk build bounds the wait for
+    /// a new frame's map by `pgtk-wait-for-event-timeout` the same way, and
+    /// treats a frame that has not mapped by then as invisible.
+    pub fn wait_until_renderer_ready_once_mapped(
+        &self,
+        map_timeout: std::time::Duration,
+        ready_timeout: std::time::Duration,
+    ) -> RendererPhase {
+        let start = std::time::Instant::now();
+        let mapped =
+            self.wait_for_phase_change(map_timeout, || self.renderer_phase().is_mapped_or_past());
+        if !mapped {
+            return self.renderer_phase();
+        }
+        self.wait_until_renderer_ready(ready_timeout.saturating_sub(start.elapsed()))
+    }
+
+    /// Wait on the phase condition variable until `done` holds or `timeout`
+    /// elapses. Returns whether `done` held.
+    fn wait_for_phase_change(&self, timeout: std::time::Duration, done: impl Fn() -> bool) -> bool {
+        if done() {
+            return true;
         }
         let deadline = std::time::Instant::now() + timeout;
         let mut guard = self
@@ -359,26 +431,36 @@ impl ImageRenderState {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         loop {
-            let phase = self.renderer_phase();
-            if phase != RendererPhase::NotStarted {
-                return phase;
+            if done() {
+                return true;
             }
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             if remaining.is_zero() {
-                return phase;
+                return false;
             }
-            match self.renderer_phase_changed.wait_timeout(guard, remaining) {
-                Ok((next, result)) => {
-                    guard = next;
-                    if result.timed_out() {
-                        return self.renderer_phase();
-                    }
-                }
-                Err(poisoned) => {
-                    guard = poisoned.into_inner().0;
-                }
-            }
+            guard = match self.renderer_phase_changed.wait_timeout(guard, remaining) {
+                Ok((next, _)) => next,
+                Err(poisoned) => poisoned.into_inner().0,
+            };
         }
+    }
+
+    /// Request render-thread shutdown out-of-band so a full command queue
+    /// cannot drop the stop signal.
+    pub fn request_shutdown(&self) {
+        self.shutdown_requested.store(true, Ordering::Release);
+    }
+
+    /// Whether an out-of-band shutdown request has been issued.
+    #[must_use]
+    pub fn shutdown_requested(&self) -> bool {
+        self.shutdown_requested.load(Ordering::Acquire)
+    }
+
+    /// Wait up to `timeout` for the renderer to reach `RendererPhase::Exited`.
+    #[must_use]
+    pub fn wait_until_renderer_exited(&self, timeout: std::time::Duration) -> bool {
+        self.wait_for_phase_change(timeout, || self.renderer_phase() == RendererPhase::Exited)
     }
 
     /// Whether the renderer has exited (or is exiting).
@@ -613,6 +695,9 @@ impl PointerCursorIntent {
 #[derive(Clone)]
 pub(super) struct WindowChrome {
     pub(super) decorations_enabled: bool,
+    pub(super) appearance: neomacs_display_protocol::NativeWindowAppearance,
+    /// Explicit `ns-transparent-titlebar` override (`None` keeps the platform default).
+    pub(super) transparent_titlebar: Option<bool>,
     pub(super) resize_edge: Option<winit::window::ResizeDirection>,
     pub(super) cursor_intent: PointerCursorIntent,
     pub(super) title: String,
@@ -631,6 +716,8 @@ impl Default for WindowChrome {
     fn default() -> Self {
         Self {
             decorations_enabled: true,
+            appearance: neomacs_display_protocol::NativeWindowAppearance::System,
+            transparent_titlebar: None,
             resize_edge: None,
             cursor_intent: PointerCursorIntent::Default,
             title: String::from("neomacs"),
@@ -1086,6 +1173,9 @@ pub(super) struct RenderApp {
 
     pub(super) gpu: Option<RenderGpuContext>,
     pub(super) gpu_startup: Option<super::gpu_startup::PendingGpuAttempt>,
+    /// The first window's backend stage and speculative device, opened
+    /// before the window existed. Taken by the first startup attempt.
+    pub(super) gpu_prelude: Option<super::gpu_prelude::GpuPrelude>,
     pub(super) startup_input: Option<super::gpu_startup::StartupInputReplay>,
     /// Last usable editor area for recreating a window during GPU startup.
     pub(super) pending_content_size: super::startup::InitialWindowSize,
@@ -1319,6 +1409,8 @@ impl RenderApp {
         frame_windows.set_primary_pending(GuiFrameWindowState {
             visibility: crate::thread_comm::WindowVisibility::Visible,
             pending_scale_factor: None,
+            input_focus: super::frame_windows::WindowInputFocus::RootFrame,
+            os_focused: false,
             lifecycle: FrameLifecycle::Pending {
                 width,
                 height,
@@ -1357,6 +1449,7 @@ impl RenderApp {
             wayland_private_primary: Default::default(),
             gpu: None,
             gpu_startup: None,
+            gpu_prelude: None,
             startup_input: None,
             pending_content_size: super::startup::InitialWindowSize { width, height },
             requested_content_size: None,

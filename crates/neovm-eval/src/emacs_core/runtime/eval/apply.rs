@@ -2559,6 +2559,9 @@ impl Context {
         frame: BytecodeBacktraceFrame,
         result: EvalResult,
     ) -> EvalResult {
+        // GNU `Fthrow` (`src/eval.c:1464-1481`) validates the throw target
+        // before unwinding the throwing frame or its dynamic bindings.
+        let result = result.map_err(|flow| self.validate_throw(flow));
         let result = self.dispatch_signal_result_if_needed(result);
         self.pop_bytecode_backtrace_token_fast_or_slow(frame, result)
     }
@@ -3431,6 +3434,7 @@ impl Context {
                     if let neovm_value::symbol::FunctionCellSnapshot::Bound(callee_val) =
                         ctx.obarray.function_cell_snapshot(spec.sym_id)
                         && callee_val.veclike_type() == Some(VecLikeType::ByteCode)
+                        && !callee_val.bytecode_constants_mutated()
                         && let Some(callee_bc) = callee_val.get_bytecode_data()
                         && let Some(cd) = reg
                             .probe_compiled_dispatch_lockfree(callee_bc)
@@ -3486,9 +3490,22 @@ impl Context {
         let refresh_after_transition =
             |ctx: &mut Context, reg: &NmjitCodeRegistry, rt_ref: &mut OwnerRuntimeV2| {
                 // Refresh caller's constants pointer from GC-rooted `bc_buf[saved_bc_buf]`
-                // so moving GC never leaves a stale `callee_constants_ptr` in native code.
-                if let Some(cur_bc) = ctx.bc_buf[saved_bc_buf].get_bytecode_data() {
-                    rt_ref.callee_constants_ptr = cur_bc.constants().as_ptr().cast::<u64>();
+                // so moving GC or a live constants-vector mutation never leaves a
+                // stale `callee_constants_ptr` in native code.
+                let cur_val = ctx.bc_buf[saved_bc_buf];
+                if let Some(cur_bc) = cur_val.get_bytecode_data() {
+                    let live_ptr = cur_val
+                        .bytecode_live_constants_vector()
+                        .and_then(|v| v.as_veclike_ptr())
+                        .and_then(|hdr| {
+                            let vec_obj = hdr as *const neovm_value::tagged::header::VectorObj;
+                            // SAFETY: `bytecode_live_constants_vector` proved a live `VectorObj`.
+                            let slice = unsafe { (*vec_obj).data.as_slice() };
+                            (slice.len() >= cur_bc.constants().len())
+                                .then_some(slice.as_ptr().cast::<u64>())
+                        });
+                    rt_ref.callee_constants_ptr =
+                        live_ptr.unwrap_or_else(|| cur_bc.constants().as_ptr().cast::<u64>());
                 }
                 // `B1`: If Lisp set `quit-flag` or bound `throw-on-input` inside
                 // a callee, `ctx.attention` is armed while `ASYNC_ATTENTION` is
@@ -4202,6 +4219,10 @@ impl Context {
         {
             let mut args = args;
             let mut func_value = func_value;
+            if func_value.bytecode_constants_mutated() {
+                let mut vm = super::super::bytecode::Vm::from_context(self);
+                return vm.execute_with_func_value(bc_data, args, func_value);
+            }
             if self.legacy_jit_withdrawn() {
                 let mut bc_data = bc_data;
                 if let Some(dispatch) = self.probe_nmjit_on_main(bc_data) {
@@ -4319,6 +4340,10 @@ impl Context {
         mut args: LispArgVec,
         mut func_value: Value,
     ) -> EvalResult {
+        if func_value.bytecode_constants_mutated() {
+            let mut vm = super::super::bytecode::Vm::from_context(self);
+            return vm.execute_with_func_value(bc_data, args, func_value);
+        }
         if self.legacy_jit_withdrawn() {
             let mut bc_data = bc_data;
             if let Some(dispatch) = self.probe_nmjit_on_main(bc_data) {
@@ -4745,6 +4770,12 @@ impl Context {
         mut arg0: Value,
         mut func_value: Value,
     ) -> EvalResult {
+        if func_value.bytecode_constants_mutated() {
+            let mut args = LispArgVec::new();
+            args.push(arg0);
+            let mut vm = super::super::bytecode::Vm::from_context(self);
+            return vm.execute_with_func_value(bc_data, args, func_value);
+        }
         if self.legacy_jit_withdrawn() {
             let mut bc_data = bc_data;
             if let Some(dispatch) = self.probe_nmjit_on_main(bc_data) {
@@ -4938,6 +4969,10 @@ impl Context {
         args: &[Value; 2],
         mut function: Value,
     ) -> EvalResult {
+        if function.bytecode_constants_mutated() {
+            let mut vm = super::super::bytecode::Vm::from_context(self);
+            return vm.execute_with_func_value(bc_data, LispArgVec::from_slice(args), function);
+        }
         if self.legacy_jit_withdrawn() {
             let mut bc_data = bc_data;
             let mut two = *args;
@@ -5052,6 +5087,9 @@ impl Context {
     ) -> BytecodeStackCallDispatch {
         #[cfg(feature = "jit")]
         {
+            if func_value.bytecode_constants_mutated() {
+                return BytecodeStackCallDispatch::Interpret;
+            }
             if self.legacy_jit_withdrawn() {
                 if nargs <= 4
                     && let Some(dispatch) = self.probe_nmjit_on_main(bc_data)
@@ -5074,7 +5112,6 @@ impl Context {
             }
             let func_value = *func_value;
             use crate::emacs_core::jit::{Plan, cache};
-            let ctx_ptr = self as *mut Context;
             // Direct entry first (slice C1): an armed slot means this function
             // already tiered up, so the heat dispatcher's threshold/deferral/cap
             // math is redundant — the slot check advances the heat itself. The
@@ -5084,46 +5121,115 @@ impl Context {
             if let Some((leaf, nonrest, has_rest)) =
                 cache::armed_leaf_for_stack_call(bc_data, nargs)
             {
+                // Pure, forward-only, allocation-free, call-free leaf for this
+                // `nargs`: cannot trigger GC, unwind, or observe
+                // `bytecode_stack_position` or scratch roots. Execute directly
+                // with zero root-stack traffic and zero arg copy on exact arity,
+                // falling through to `run_armed_leaf` on any non-OK status.
+                // SAFETY: `leaf` is pinned for the current leaf-slot epoch by
+                // `armed_leaf_for_stack_call`.
+                let leaf_ref = unsafe { &*leaf };
+                if leaf_ref.pure_nargs_mask.contains(nargs)
+                    && leaf_ref.entry_shape
+                        == crate::emacs_core::jit::compile::EntryShape::RawMemory
+                    && neovm_value::tagged::mutate::bytecode_constants_mutation_epoch() == 0
+                    && leaf_ref.frame_bytes != 0
+                    && self
+                        .bytecode_stack_position
+                        .checked_add(leaf_ref.frame_bytes)
+                        .is_some_and(|pos| {
+                            pos <= crate::emacs_core::bytecode::vm::BC_STACK_POSITION_LIMIT
+                        })
+                {
+                    let mut padded = [Value::NIL.bits() as i64; 8];
+                    let args_ptr: *const i64 = if nargs == nonrest {
+                        // SAFETY: `Value` is `#[repr(transparent)]` over `usize`
+                        // (`i64` width on 64-bit) and `bc_buf` is not mutated
+                        // before or during a pure leaf call.
+                        unsafe { self.bc_buf.as_ptr().add(args_start) as *const i64 }
+                    } else {
+                        for (slot, value) in padded[..nargs]
+                            .iter_mut()
+                            .zip(&self.bc_buf[args_start..args_start + nargs])
+                        {
+                            *slot = value.bits() as i64;
+                        }
+                        padded.as_ptr()
+                    };
+                    let mut out: i64 = 0;
+                    let ctx_ptr = std::ptr::from_mut(self);
+                    // SAFETY: `args_ptr` holds `leaf_ref.arity` live words and
+                    // `ctx_ptr` is derived after all `self` reads complete.
+                    let status = unsafe {
+                        leaf_ref.entry_call_raw_memory(
+                            ctx_ptr.cast::<u8>(),
+                            bc_data.jit_constant_base(),
+                            args_ptr,
+                            &mut out,
+                        )
+                    };
+                    if status == crate::emacs_core::jit::compile::STATUS_OK {
+                        crate::emacs_core::jit::stats::record_dispatch(true);
+                        crate::emacs_core::jit::stats::record_native_entry();
+                        #[cfg(any(test, debug_assertions, feature = "test-support"))]
+                        cache::NATIVE_OK_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        return BytecodeStackCallDispatch::Complete(Ok(unsafe {
+                            /* SAFETY: JIT return value is a valid tagged Value word */
+                            neovm_value::value::Value::from_bits(out as usize)
+                        }));
+                    }
+                }
                 crate::emacs_core::jit::stats::record_dispatch(true);
                 let saved_roots = save_scratch_gc_roots();
                 push_scratch_gc_root(func_value);
-                let nil = Value::NIL.bits() as i64;
-                let fixed = nargs.min(nonrest);
-                // Fill the leaf ABI slots directly: the common arities need
-                // no growable vector, and the fallback keeps larger formal
-                // lists working.
-                let slot_count = nonrest + usize::from(has_rest);
                 let mut stack_bits = [0i64; 9];
                 let mut heap_bits: smallvec::SmallVec<[i64; 8]>;
-                let bits: &mut [i64] = if slot_count <= stack_bits.len() {
-                    &mut stack_bits[..slot_count]
+                let args_ptr: *const i64 = if nargs == nonrest && !has_rest {
+                    // Exact-arity passthrough: leaf prologue reads all argument
+                    // words before any Lisp call or allocation can mutate `bc_buf`.
+                    // SAFETY: `bc_buf[args_start..args_start + nargs]` is live.
+                    unsafe { self.bc_buf.as_ptr().add(args_start) as *const i64 }
                 } else {
-                    heap_bits = std::iter::repeat_n(0i64, slot_count).collect();
-                    &mut heap_bits[..]
-                };
-                for (slot, value) in bits[..fixed]
-                    .iter_mut()
-                    .zip(&self.bc_buf[args_start..args_start + fixed])
-                {
-                    *slot = value.bits() as i64;
-                }
-                bits[fixed..nonrest].fill(nil);
-                if has_rest {
-                    // Consed after the fixed slots are read; nothing allocates
-                    // between here and the leaf's prologue, which roots it (the
-                    // operand-stack args stay rooted on bc_buf meanwhile).
-                    let rest = if nargs > nonrest {
-                        self.tagged_heap
-                            .list_from_slice(&self.bc_buf[args_start + nonrest..args_start + nargs])
+                    let nil = Value::NIL.bits() as i64;
+                    let fixed = nargs.min(nonrest);
+                    // Fill the leaf ABI slots directly: the common arities need
+                    // no growable vector, and the fallback keeps larger formal
+                    // lists working.
+                    let slot_count = nonrest + usize::from(has_rest);
+                    let bits: &mut [i64] = if slot_count <= stack_bits.len() {
+                        &mut stack_bits[..slot_count]
                     } else {
-                        Value::NIL
+                        heap_bits = std::iter::repeat_n(0i64, slot_count).collect();
+                        &mut heap_bits[..]
                     };
-                    bits[nonrest] = rest.bits() as i64;
-                }
-                // SAFETY: `ctx_ptr` is the live `Context`, `leaf` is pinned by the cache/slot, and `bits` holds rooted argument words matching the leaf arity.
-                let native = unsafe {
-                    cache::run_armed_leaf(ctx_ptr, bc_data, func_value, leaf, bits.as_ptr())
+                    for (slot, value) in bits[..fixed]
+                        .iter_mut()
+                        .zip(&self.bc_buf[args_start..args_start + fixed])
+                    {
+                        *slot = value.bits() as i64;
+                    }
+                    bits[fixed..nonrest].fill(nil);
+                    if has_rest {
+                        // Consed after the fixed slots are read; nothing allocates
+                        // between here and the leaf's prologue, which roots it (the
+                        // operand-stack args stay rooted on bc_buf meanwhile).
+                        let rest = if nargs > nonrest {
+                            self.tagged_heap.list_from_slice(
+                                &self.bc_buf[args_start + nonrest..args_start + nargs],
+                            )
+                        } else {
+                            Value::NIL
+                        };
+                        bits[nonrest] = rest.bits() as i64;
+                    }
+                    bits.as_ptr()
                 };
+                let ctx_ptr = std::ptr::from_mut(self);
+                // SAFETY: `ctx_ptr` is derived after all `self` accesses
+                // complete, `leaf` is pinned by the cache/slot, and `args_ptr`
+                // holds rooted argument words matching the leaf arity.
+                let native =
+                    unsafe { cache::run_armed_leaf(ctx_ptr, bc_data, func_value, leaf, args_ptr) };
                 restore_scratch_gc_roots(saved_roots);
                 return Self::stack_call_dispatch_from_native(native);
             }
@@ -5138,8 +5244,10 @@ impl Context {
                     let saved_roots = save_scratch_gc_roots();
                     push_scratch_gc_root(func_value);
                     let args = LispArgVec::from_slice(&self.bc_buf[args_start..args_start + nargs]);
-                    // SAFETY: `ctx_ptr` is this live `Context`; the call runs
-                    // in this thread under the dormant-Context contract.
+                    let ctx_ptr = std::ptr::from_mut(self);
+                    // SAFETY: `ctx_ptr` is derived after all `self` reads
+                    // complete; the call runs in this thread under the
+                    // dormant-Context contract.
                     let native = unsafe {
                         crate::emacs_core::jit::try_run_compiled(
                             ctx_ptr, bc_data, func_value, &args,
@@ -5573,13 +5681,6 @@ impl Context {
     ) -> EvalResult {
         match function {
             SubrFn::ManySlice(func) => self.call_many_slice_from_bc_stack(func, args_start, nargs),
-            SubrFn::Many(func) => {
-                let args = self.bc_buf[args_start..args_start + nargs].to_vec();
-                func(self, args)
-            }
-            SubrFn::ManyNoContext(func) => {
-                func(self.bc_buf[args_start..args_start + nargs].to_vec())
-            }
             fixed => self
                 .dispatch_fixed_subr_fn_from_bc_stack(fixed, args_start, nargs)
                 .expect("a fixed-arity subr function"),
@@ -5717,7 +5818,7 @@ impl Context {
                 );
                 Some(func(self, a0, a1, a2, a3, a4, a5, a6, a7))
             }
-            SubrFn::Many(_) | SubrFn::ManyNoContext(_) | SubrFn::ManySlice(_) => None,
+            SubrFn::ManySlice(_) => None,
         }
     }
 
@@ -5730,20 +5831,12 @@ impl Context {
         args: &[Value],
     ) -> EvalResult {
         match func {
-            SubrFn::Many(func) => func(self, subr_abi::padded_fixed_subr_args(args, max_args)),
-            SubrFn::ManyNoContext(func) => func(subr_abi::padded_fixed_subr_args(args, max_args)),
             SubrFn::ManySlice(func) => {
-                if let Some(width) = subr_abi::fixed_subr_width(max_args)
-                    && args.len() < width
-                {
-                    // Original operands remain rooted by the owning call.
-                    // The extra physical slots contain only NIL.
-                    let mut padded = [Value::NIL; 8];
-                    padded[..args.len()].copy_from_slice(args);
-                    func(self, &padded[..width])
-                } else {
-                    func(self, args)
-                }
+                debug_assert!(
+                    max_args.is_none(),
+                    "SubrFn::ManySlice is variadic-only; fixed-arity subrs must use SubrFn::A0..A8"
+                );
+                func(self, args)
             }
             crate::emacs_core::eval::subr_abi::SubrFn::A0(func) => func(self),
             crate::emacs_core::eval::subr_abi::SubrFn::A1(func) => {
@@ -5866,23 +5959,28 @@ impl Context {
         let compiler_overrides_active = self.compiler_function_overrides_active();
         let function_epoch = self.dispatch_projection().function_epoch();
         if !compiler_overrides_active {
-            // Fast path: a HashMap lookup that returns the cached target
-            // when the function epoch hasn't moved.  An epoch mismatch
-            // signals that some `defalias`/`fset`/autoload installation
-            // happened since the cached entry was recorded; in that case
-            // fall through and replace the entry below.
-            if let Some(entry) = self.named_call_cache.get(&sym_id)
-                && entry.function_epoch == function_epoch
-            {
-                return entry.target.clone();
+            // Fast path: direct-mapped slot lookup returning the cached target
+            // when the function epoch hasn't moved. An epoch mismatch signals
+            // that some `defalias`/`fset`/`fmakunbound`/autoload installation
+            // happened since the slot was recorded; fall through and overwrite
+            // the slot below.
+            if let Some(target) = self.named_call_cache.get(sym_id, function_epoch) {
+                return target;
             }
         }
 
-        let target = if let Some(func) =
+        if let Some(func) =
             compiler_function_override_in_obarray(self.variables(), sym_id, self.symbol_mode())
         {
-            NamedCallTarget::Obarray(func)
-        } else if let Some(func) = self.obarray.symbol_function_id(sym_id) {
+            // Never cache compiler-override targets in `named_call_cache`:
+            // they are rooted by `internal--compiler-function-overrides`, not
+            // by `sym_id`'s obarray function cell, so caching them in a
+            // non-rooted epoch cache would violate the GC soundness invariant
+            // (e.g., global override cons + buffer-local `nil` mirror).
+            return NamedCallTarget::Obarray(func);
+        }
+
+        let target = if let Some(func) = self.obarray.symbol_function_id(sym_id) {
             match func.kind() {
                 ValueKind::Nil => NamedCallTarget::Void,
                 // `(fset 'foo (symbol-function 'foo))` writes `#<subr foo>` into
@@ -5905,18 +6003,7 @@ impl Context {
         };
 
         if !compiler_overrides_active {
-            // Cap the cache to avoid unbounded growth on pathologic
-            // workloads.  Past the cap we just stop caching new entries
-            // — better to take an O(1) miss than to evict a hot entry.
-            if self.named_call_cache.len() < NAMED_CALL_CACHE_CAPACITY {
-                self.named_call_cache.insert(
-                    sym_id,
-                    NamedCallCacheEntry {
-                        function_epoch,
-                        target: target.clone(),
-                    },
-                );
-            }
+            self.named_call_cache.insert(sym_id, function_epoch, target);
         }
 
         target
@@ -5929,20 +6016,11 @@ impl Context {
         self.resolve_named_call_target_by_id(intern(name))
     }
 
+    #[cfg(test)]
     #[inline]
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    #[doc(hidden)]
     pub(crate) fn store_named_call_cache(&mut self, symbol: SymId, target: NamedCallTarget) {
         let function_epoch = self.dispatch_projection().function_epoch();
-        if self.named_call_cache.len() < NAMED_CALL_CACHE_CAPACITY {
-            self.named_call_cache.insert(
-                symbol,
-                NamedCallCacheEntry {
-                    function_epoch,
-                    target,
-                },
-            );
-        }
+        self.named_call_cache.insert(symbol, function_epoch, target);
     }
 
     #[inline]
@@ -6170,7 +6248,7 @@ impl Context {
     ) -> Result<NamedAutoloadCallStep, Flow> {
         let loaded = super::super::autoload::builtin_autoload_do_load(
             self,
-            vec![autoload_form, Value::from_sym_id(sym_id)],
+            &[autoload_form, Value::from_sym_id(sym_id)],
         )?;
 
         Ok(if loaded.is_nil() {

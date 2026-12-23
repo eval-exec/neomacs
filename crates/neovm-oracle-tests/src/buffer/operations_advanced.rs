@@ -5,8 +5,6 @@
 //! `erase-buffer` + re-insertion, multi-buffer text processing,
 //! and buffer-local variable simulation via alists.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_nested_with_temp_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Outer temp buffer inserts text, inner temp buffer processes it,
     // then outer buffer continues with its own state intact
     let form = r#"(with-temp-buffer
@@ -45,8 +41,6 @@ fn oracle_prop_nested_with_temp_buffer() {
 
 #[test]
 fn oracle_prop_get_buffer_create_and_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create named buffer, check its properties, kill it, verify buffer-live-p
     let form = r#"(let* ((buf (get-buffer-create " *neovm-test-buf-adv*"))
                          (name-before (buffer-name buf))
@@ -69,8 +63,6 @@ fn oracle_prop_get_buffer_create_and_predicates() {
 
 #[test]
 fn oracle_prop_rename_buffer_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create buffer, rename it, verify buffer-name changes,
     // also test that get-buffer finds it under the new name
     let form = r#"(let ((buf (get-buffer-create " *neovm-rename-test*")))
@@ -99,8 +91,6 @@ fn oracle_prop_rename_buffer_effects() {
 
 #[test]
 fn oracle_prop_set_buffer_current_buffer_switching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Switch between multiple buffers, track current-buffer identity
     let form = r#"(let ((buf-a (get-buffer-create " *neovm-switch-a*"))
                         (buf-b (get-buffer-create " *neovm-switch-b*")))
@@ -135,8 +125,6 @@ fn oracle_prop_set_buffer_current_buffer_switching() {
 
 #[test]
 fn oracle_prop_buffer_size_vs_point_max_vs_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // All three should agree in an unrestricted buffer.
     // With narrowing, point-max changes but buffer-size stays the same.
     let form = r#"(with-temp-buffer
@@ -171,8 +159,6 @@ fn oracle_prop_buffer_size_vs_point_max_vs_length() {
 
 #[test]
 fn oracle_prop_erase_buffer_then_reinsert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Erase buffer multiple times, reinserting different content each time,
     // verify buffer state is fully reset each time
     let form = r#"(with-temp-buffer
@@ -206,8 +192,6 @@ fn oracle_prop_erase_buffer_then_reinsert() {
 
 #[test]
 fn oracle_prop_multi_buffer_copy_processing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create source/dest buffers, extract lines matching a pattern from source,
     // transform them, insert into dest
     let form = r#"(let ((src (get-buffer-create " *neovm-src*"))
@@ -248,8 +232,6 @@ fn oracle_prop_multi_buffer_copy_processing() {
 
 #[test]
 fn oracle_prop_buffer_local_simulation_with_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate buffer-local variables using an alist keyed by buffer name.
     // Each "buffer" gets its own set of variable bindings.
     let form = r#"(let ((buffer-vars nil))

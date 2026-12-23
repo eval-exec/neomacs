@@ -142,7 +142,13 @@ fn a_live_plist_only_bypasses_the_safe_index_when_the_parse_can_reach_it() {
     let before = BACK_COMMENT_SAFE_REPARSES.with(Cell::get);
     let disjoint = backward_comment(&mut eval, endpoint, false);
     let after_disjoint = BACK_COMMENT_SAFE_REPARSES.with(Cell::get);
+    // Read-only `text-properties-at` without mutation keeps the safe index usable (#1130).
     eval.eval_str("(put-text-property 2 3 'face 'bold) (text-properties-at 2)")
+        .unwrap();
+    let unmutated = backward_comment(&mut eval, endpoint, false);
+    let after_unmutated = BACK_COMMENT_SAFE_REPARSES.with(Cell::get);
+    // An external mutation to an exposed plist inside the parse range bypasses the safe index.
+    eval.eval_str("(setcar (cdr (text-properties-at 2)) 'italic)")
         .unwrap();
     let overlapping = backward_comment(&mut eval, endpoint, false);
     let after_overlapping = BACK_COMMENT_SAFE_REPARSES.with(Cell::get);
@@ -150,9 +156,11 @@ fn a_live_plist_only_bypasses_the_safe_index_when_the_parse_can_reach_it() {
     MODE_OVERRIDE.with(|mode| mode.set(previous));
 
     assert_eq!(disjoint, bypassed);
+    assert_eq!(unmutated, bypassed);
     assert_eq!(overlapping, bypassed);
     assert!(after_disjoint > before);
-    assert_eq!(after_overlapping, after_disjoint);
+    assert!(after_unmutated > after_disjoint);
+    assert_eq!(after_overlapping, after_unmutated);
 }
 
 /// `replace-match` edits through the replace path, not insert/delete.
@@ -213,11 +221,8 @@ fn set_text(eval: &mut crate::emacs_core::eval::Context, text: &str) {
 }
 
 fn modify(eval: &mut crate::emacs_core::eval::Context, ch: char, descriptor: &str) {
-    builtin_modify_syntax_entry(
-        eval,
-        vec![Value::fixnum(ch as i64), Value::string(descriptor)],
-    )
-    .expect("modify-syntax-entry");
+    builtin_modify_syntax_entry(eval, &[Value::fixnum(ch as i64), Value::string(descriptor)])
+        .expect("modify-syntax-entry");
 }
 
 /// Five comment dialects the scanner treats differently.
@@ -287,7 +292,7 @@ fn backward_comment(
         buf.goto_emacs_byte_pos(byte);
     }
     BACK_COMMENT_SAFE_BYPASS.with(|b| b.set(bypass));
-    let out = builtin_forward_comment(eval, vec![Value::fixnum(-1)]).expect("forward-comment");
+    let out = builtin_forward_comment(eval, &[Value::fixnum(-1)]).expect("forward-comment");
     BACK_COMMENT_SAFE_BYPASS.with(|b| b.set(false));
     let point = eval
         .edit

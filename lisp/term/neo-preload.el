@@ -243,6 +243,8 @@ NS-only commands from GNU `ns-win.el' are all ported on `darwin':
 (when (eq system-type 'darwin)
   (make-non-key-event 'ns-power-off)
   (global-set-key [ns-power-off] #'save-buffers-kill-emacs)
+  (make-non-key-event 'ns-open-file)
+  (global-set-key [ns-open-file] #'ns-find-file)
   (make-non-key-event 'ns-toggle-toolbar)
   (defun ns-toggle-toolbar (&optional frame)
     "Switch the tool bar on and off in frame FRAME.
@@ -334,18 +336,21 @@ GNU selects its file-dialog backend at build time, so rebinding
 
 (defun x-file-dialog (prompt dir &optional default-filename
                              mustmatch only-dir-p)
-  "Read a file name; the Neomacs backend has no native file panel.
+  "Read a file name using a toolkit dialog when available.
 PROMPT, DIR, DEFAULT-FILENAME, MUSTMATCH and ONLY-DIR-P have the same
-meaning as in GNU's `x-file-dialog'; minibuffer completion stands in for
-the toolkit dialog, with `use-file-dialog' bound to nil around it so the
-call cannot re-enter this function.  The return contract follows the
-dialog backend GNU builds for this surface: the GTK arm treats MUSTMATCH
-as cosmetic and turns an empty or cancelled choice into a `quit' signal,
+meaning as in GNU's `x-file-dialog'.  On macOS (`ns' surface) with an
+active graphical window system, this delegates to `ns-read-file-name'
+(matching GNU `lisp/term/ns-win.el').  On surfaces without a native
+file panel, minibuffer completion stands in for the toolkit dialog,
+with `use-file-dialog' bound to nil around it so the call cannot
+re-enter this function.  The return contract follows the dialog
+backend GNU builds for this surface: the GTK arm treats MUSTMATCH as
+cosmetic and turns an empty or cancelled choice into a `quit' signal,
 the NS arm returns nil when the panel is cancelled, and the W32 arm
-enforces MUSTMATCH and quits on cancel.  A successful name is absolute,
-as every GNU backend's dialog returns it: the chosen name is expanded
-against DIR.  On a non-graphical frame (batch or -nw) this signals the
-same error GNU's backend for this surface signals."
+enforces MUSTMATCH and quits on cancel.  A successful name is
+absolute, as every GNU backend's dialog returns it: the chosen name is
+expanded against DIR.  On a non-graphical frame (batch or -nw) this
+signals the same error GNU's backend for this surface signals."
   (unless (display-graphic-p)
     ;; GNU's C bodies check the window system before any argument work, but
     ;; the message is backend-specific: the X DEFUN checks the selected frame
@@ -360,14 +365,26 @@ same error GNU's backend for this surface signals."
   (let ((use-file-dialog nil))
     (cond
      ((eq neomacs--x-file-dialog-surface 'ns)
-      ;; ns-read-file-name returns nil for a cancelled panel, and the
-      ;; minibuffer stand-in's cancel (C-g) is a `quit' signal; map it.
-      (let ((file (condition-case nil
-                      (read-file-name prompt dir default-filename mustmatch nil
-                                      (and only-dir-p #'file-directory-p))
-                    (quit nil))))
-        ;; [panel URL] -> [url path] is absolute (nsfns.m:177-186).
-        (and file (expand-file-name file dir))))
+      (if (and (fboundp 'ns-read-file-name)
+               (or (bound-and-true-p window-system)
+                   (bound-and-true-p initial-window-system)
+                   (frame-parameter nil 'window-system)))
+          ;; Match GNU `lisp/term/ns-win.el:464-467': note that
+          ;; `x-file-dialog' takes (PROMPT DIR DEFAULT-FILENAME MUSTMATCH
+          ;; ONLY-DIR-P) while `ns-read-file-name' takes (PROMPT DIR
+          ;; MUSTMATCH INIT DIR-ONLY-P).
+          (ns-read-file-name prompt dir mustmatch default-filename only-dir-p)
+        ;; Fallback stand-in when `ns-read-file-name' is unavailable (e.g.
+        ;; non-macOS host exercising the `'ns' contract or tests that mock
+        ;; `display-graphic-p' without an initialized window system).
+        ;; ns-read-file-name returns nil for a cancelled panel, and the
+        ;; minibuffer stand-in's cancel (C-g) is a `quit' signal; map it.
+        (let ((file (condition-case nil
+                        (read-file-name prompt dir default-filename mustmatch nil
+                                        (and only-dir-p #'file-directory-p))
+                      (quit nil))))
+          ;; [panel URL] -> [url path] is absolute (nsfns.m:177-186).
+          (and file (expand-file-name file dir)))))
      ((eq neomacs--x-file-dialog-surface 'w32)
       ;; The GetOpenFileName buffer is fully qualified (w32fns.c:8495-8507).
       (expand-file-name
@@ -386,5 +403,94 @@ same error GNU's backend for this surface signals."
         (if (equal file "")
             (signal 'quit nil)
           (expand-file-name file dir)))))))
+
+;; GNU's X-capable build defines the standard X cursor font shapes in
+;; term/x-win.el, which `loadup.el' preloads when `(featurep 'x)'.  Neomacs
+;; preloads term/neo-win instead, but X11 clients such as XELB's
+;; `xcb:cursor:load-cursor' read these constants by name to build a core-font
+;; cursor, and Lisp packages `defvar' some of them (dframe.el), leaving them
+;; bound to nil and unusable.  Define the same values here, in the dump, so
+;; every session sees them.  Values are the standard Xcursor font indices.
+;; GNU's NS dump loads term/ns-win.el instead of term/x-win.el, so these are
+;; unbound there; gate them like `x-gtk-use-system-tooltips' above.
+(unless (eq system-type 'darwin)
+  (defconst x-pointer-X-cursor 0)
+  (defconst x-pointer-arrow 2)
+  (defconst x-pointer-based-arrow-down 4)
+  (defconst x-pointer-based-arrow-up 6)
+  (defconst x-pointer-boat 8)
+  (defconst x-pointer-bogosity 10)
+  (defconst x-pointer-bottom-left-corner 12)
+  (defconst x-pointer-bottom-right-corner 14)
+  (defconst x-pointer-bottom-side 16)
+  (defconst x-pointer-bottom-tee 18)
+  (defconst x-pointer-box-spiral 20)
+  (defconst x-pointer-center-ptr 22)
+  (defconst x-pointer-circle 24)
+  (defconst x-pointer-clock 26)
+  (defconst x-pointer-coffee-mug 28)
+  (defconst x-pointer-cross 30)
+  (defconst x-pointer-cross-reverse 32)
+  (defconst x-pointer-crosshair 34)
+  (defconst x-pointer-diamond-cross 36)
+  (defconst x-pointer-dot 38)
+  (defconst x-pointer-dotbox 40)
+  (defconst x-pointer-double-arrow 42)
+  (defconst x-pointer-draft-large 44)
+  (defconst x-pointer-draft-small 46)
+  (defconst x-pointer-draped-box 48)
+  (defconst x-pointer-exchange 50)
+  (defconst x-pointer-fleur 52)
+  (defconst x-pointer-gobbler 54)
+  (defconst x-pointer-gumby 56)
+  (defconst x-pointer-hand1 58)
+  (defconst x-pointer-hand2 60)
+  (defconst x-pointer-heart 62)
+  (defconst x-pointer-icon 64)
+  (defconst x-pointer-iron-cross 66)
+  (defconst x-pointer-left-ptr 68)
+  (defconst x-pointer-left-side 70)
+  (defconst x-pointer-left-tee 72)
+  (defconst x-pointer-leftbutton 74)
+  (defconst x-pointer-ll-angle 76)
+  (defconst x-pointer-lr-angle 78)
+  (defconst x-pointer-man 80)
+  (defconst x-pointer-middlebutton 82)
+  (defconst x-pointer-mouse 84)
+  (defconst x-pointer-pencil 86)
+  (defconst x-pointer-pirate 88)
+  (defconst x-pointer-plus 90)
+  (defconst x-pointer-question-arrow 92)
+  (defconst x-pointer-right-ptr 94)
+  (defconst x-pointer-right-side 96)
+  (defconst x-pointer-right-tee 98)
+  (defconst x-pointer-rightbutton 100)
+  (defconst x-pointer-rtl-logo 102)
+  (defconst x-pointer-sailboat 104)
+  (defconst x-pointer-sb-down-arrow 106)
+  (defconst x-pointer-sb-h-double-arrow 108)
+  (defconst x-pointer-sb-left-arrow 110)
+  (defconst x-pointer-sb-right-arrow 112)
+  (defconst x-pointer-sb-up-arrow 114)
+  (defconst x-pointer-sb-v-double-arrow 116)
+  (defconst x-pointer-shuttle 118)
+  (defconst x-pointer-sizing 120)
+  (defconst x-pointer-spider 122)
+  (defconst x-pointer-spraycan 124)
+  (defconst x-pointer-star 126)
+  (defconst x-pointer-target 128)
+  (defconst x-pointer-tcross 130)
+  (defconst x-pointer-top-left-arrow 132)
+  (defconst x-pointer-top-left-corner 134)
+  (defconst x-pointer-top-right-corner 136)
+  (defconst x-pointer-top-side 138)
+  (defconst x-pointer-top-tee 140)
+  (defconst x-pointer-trek 142)
+  (defconst x-pointer-ul-angle 144)
+  (defconst x-pointer-umbrella 146)
+  (defconst x-pointer-ur-angle 148)
+  (defconst x-pointer-watch 150)
+  (defconst x-pointer-xterm 152)
+  (defconst x-pointer-invisible 65536)) ;larger than CARD16: not a valid cursor
 
 ;;; neo-preload.el ends here

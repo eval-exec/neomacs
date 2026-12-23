@@ -3,8 +3,6 @@
 //! finding (Edmonds-Karp), residual graph computation, maximum flow,
 //! and min-cut derivation from max-flow.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_network_flow_graph_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a capacity graph from edge list, query capacities and neighbors
     let form = r#"(progn
   ;; capacity key: "u->v" string
@@ -72,8 +68,6 @@ fn oracle_prop_network_flow_graph_construction() {
 
 #[test]
 fn oracle_prop_network_flow_bfs_augmenting_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // BFS that finds a path from source to sink in the residual graph
     let form = r#"(progn
   (fset 'neovm--nf-ek
@@ -137,8 +131,6 @@ fn oracle_prop_network_flow_bfs_augmenting_path() {
 
 #[test]
 fn oracle_prop_network_flow_edmonds_karp_simple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ek-key
     (lambda (u v) (concat (symbol-name u) "->" (symbol-name v))))
@@ -228,8 +220,6 @@ fn oracle_prop_network_flow_edmonds_karp_simple() {
 
 #[test]
 fn oracle_prop_network_flow_larger_network() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ek2-key
     (lambda (u v) (concat (symbol-name u) "->" (symbol-name v))))
@@ -309,8 +299,6 @@ fn oracle_prop_network_flow_larger_network() {
 
 #[test]
 fn oracle_prop_network_flow_residual_graph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--nfr-key
     (lambda (u v) (concat (symbol-name u) "->" (symbol-name v))))
@@ -414,8 +402,6 @@ fn oracle_prop_network_flow_residual_graph() {
 
 #[test]
 fn oracle_prop_network_flow_min_cut() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // After max-flow, the min-cut is: nodes reachable from source in residual graph
     // form the S-side. All edges from S-side to T-side are saturated (cut edges).
     let form = r#"(progn
@@ -526,8 +512,6 @@ fn oracle_prop_network_flow_min_cut() {
 
 #[test]
 fn oracle_prop_network_flow_multi_source_sink() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Reduce multi-source/multi-sink to single source/sink by adding
     // super-source and super-sink with infinite-ish capacity
     let form = r#"(progn
@@ -617,8 +601,6 @@ fn oracle_prop_network_flow_multi_source_sink() {
 
 #[test]
 fn oracle_prop_network_flow_bipartite_matching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Reduce bipartite matching to max-flow:
     // source -> left nodes (cap 1), left->right (cap 1 if edge exists), right -> sink (cap 1)
     let form = r#"(progn

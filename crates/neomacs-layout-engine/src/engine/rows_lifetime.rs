@@ -201,7 +201,7 @@ impl Producer {
         ) {
             return Err(Refusal::Scope);
         }
-        if engine.font_metrics.is_some() {
+        if engine.fonts.is_visible() {
             return Err(Refusal::FontServices);
         }
         let epoch = context.begin_static_rows_observation(frame)?;
@@ -224,7 +224,7 @@ impl Producer {
         ) {
             return Err(Refusal::Scope);
         }
-        if engine.font_metrics.is_some() {
+        if engine.fonts.is_visible() {
             return Err(Refusal::FontServices);
         }
         let epoch = context.begin_tty_rows_observation(frame, host)?;
@@ -361,7 +361,7 @@ impl Producer {
         {
             return Err(Refusal::DynamicOrRetry);
         }
-        if engine.font_metrics.is_some() {
+        if engine.fonts.is_visible() {
             return Err(Refusal::FontServices);
         }
         // Classify the actual producer seals before an incoherent capture

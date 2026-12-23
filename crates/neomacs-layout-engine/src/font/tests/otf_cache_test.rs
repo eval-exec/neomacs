@@ -68,7 +68,7 @@ fn counted(
     file: &str,
     face: u32,
     reads: &mut usize,
-) -> Option<OtfCapability> {
+) -> Option<std::sync::Arc<OtfCapability>> {
     cache.get_with(file, face, |path| {
         *reads += 1;
         std::fs::read(path)
@@ -78,18 +78,28 @@ fn counted(
 #[test]
 fn unchanged_font_reads_once_and_preserves_both_layout_tables() {
     let font = Fixture::new(&sfnt(0, b"liga"));
-    let expected = otf_capability(font.path(), 0).unwrap();
+    let expected = std::sync::Arc::new(otf_capability(font.path(), 0).unwrap());
     assert_eq!(expected.gsub[0].tag, "latn");
     assert_eq!(expected.gsub[0].lang_syses[0].features, ["liga"]);
     assert_eq!(expected.gpos[0].lang_syses[0].features, ["kern"]);
     let mut cache = OtfCapabilityCache::default();
     let mut reads = 0;
-    for _ in 0..30 {
-        assert_eq!(
-            counted(&mut cache, font.path(), 0, &mut reads),
-            Some(expected.clone())
+    let first = counted(&mut cache, font.path(), 0, &mut reads).unwrap();
+    assert_eq!(first, expected);
+    for _ in 0..29 {
+        let hit = counted(&mut cache, font.path(), 0, &mut reads).unwrap();
+        assert_eq!(hit, expected);
+        assert!(
+            std::sync::Arc::ptr_eq(&first, &hit),
+            "cache hits must share the same Arc without deep-cloning OTF tables"
         );
     }
+    let first_core = cache.get_core(font.path(), 0).unwrap();
+    let second_core = cache.get_core(font.path(), 0).unwrap();
+    assert!(
+        std::sync::Arc::ptr_eq(&first_core, &second_core),
+        "core OTF cache hits must share the same Arc without reconverting tables"
+    );
     assert_eq!(
         reads, 1,
         "same selected font must not be reread per navigation command"
@@ -121,7 +131,7 @@ fn collection_faces_keep_distinct_capabilities() {
     for _ in 0..3 {
         for (face, feature) in [(0, "liga"), (1, "calt")] {
             let caps = counted(&mut cache, font.path(), face, &mut reads).unwrap();
-            assert_eq!(caps, otf_capability_from_bytes(&bytes, face).unwrap());
+            assert_eq!(*caps, otf_capability_from_bytes(&bytes, face).unwrap());
             assert_eq!(caps.gsub[0].lang_syses[0].features, [feature]);
         }
     }
@@ -136,7 +146,9 @@ fn replacement_in_place_changes_and_failures_do_not_pin_stale_metadata() {
     let first = counted(&mut cache, font.path(), 0, &mut reads).unwrap();
     let original_time = std::fs::metadata(&font.path).unwrap().modified().unwrap();
     let replacement = Fixture::new(&sfnt(0, b"calt"));
-    std::fs::File::open(&replacement.path)
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&replacement.path)
         .unwrap()
         .set_times(std::fs::FileTimes::new().set_modified(original_time))
         .unwrap();
@@ -144,9 +156,11 @@ fn replacement_in_place_changes_and_failures_do_not_pin_stale_metadata() {
     let second = counted(&mut cache, font.path(), 0, &mut reads).unwrap();
     assert_ne!(first, second);
     assert_eq!(second.gsub[0].lang_syses[0].features, ["calt"]);
-    // Same inode, same length, and restored mtime: ctime still invalidates.
+    // Same inode/file-index, same length, and restored mtime: ctime / NTFS ChangeTime still invalidates.
     std::fs::write(&font.path, sfnt(0, b"liga")).unwrap();
-    std::fs::File::open(&font.path)
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&font.path)
         .unwrap()
         .set_times(std::fs::FileTimes::new().set_modified(original_time))
         .unwrap();

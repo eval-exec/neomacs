@@ -4,8 +4,6 @@
 //! closures/environments, tail-call optimization detection, and
 //! interpreter with continuations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_interp_adv_register_vm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A register-based VM with instructions that operate on numbered registers.
     // Instructions: (load-imm REG VAL), (add REG-DST REG-A REG-B),
     // (sub REG-DST REG-A REG-B), (mul REG-DST REG-A REG-B),
@@ -117,8 +113,6 @@ fn oracle_prop_interp_adv_register_vm() {
 
 #[test]
 fn oracle_prop_interp_adv_bytecode_compiler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compile S-expression arithmetic to bytecode (vector of opcodes),
     // then run on a VM. Bytecodes: 0=PUSH, 1=ADD, 2=SUB, 3=MUL, 4=DIV,
     // 5=NEG, 6=DUP
@@ -215,8 +209,6 @@ fn oracle_prop_interp_adv_bytecode_compiler() {
 
 #[test]
 fn oracle_prop_interp_adv_type_checking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An interpreter that carries type information and produces typed results
     // or type-error values. Types: int, str, bool, error.
     let form = r#"(progn
@@ -344,8 +336,6 @@ fn oracle_prop_interp_adv_type_checking() {
 
 #[test]
 fn oracle_prop_interp_adv_closures_env() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An interpreter where lambda captures its defining environment,
     // supporting closures, higher-order functions, and currying.
     let form = r#"(progn
@@ -464,8 +454,6 @@ fn oracle_prop_interp_adv_closures_env() {
 
 #[test]
 fn oracle_prop_interp_adv_tail_call_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Analyze AST nodes to detect which recursive calls are in tail position.
     // This is a static analysis pass (not actual TCO execution).
     // Nodes: (lit N), (ref X), (if COND THEN ELSE), (call F ARGS...),
@@ -563,8 +551,6 @@ fn oracle_prop_interp_adv_tail_call_detection() {
 
 #[test]
 fn oracle_prop_interp_adv_continuations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // CPS-transform simple expressions and evaluate them.
     // CPS representation: every function takes an extra continuation argument.
     // We simulate this by passing lambda continuations.

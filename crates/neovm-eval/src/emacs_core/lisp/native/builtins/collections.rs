@@ -1,24 +1,25 @@
 use super::*;
 use crate::emacs_core::eval::AllocationFailureContextExt;
 use crate::emacs_core::eval::LispArgVec;
-use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::subr::{FixedMin1, SubrSpec};
 #[doc(hidden)]
 pub use neovm_value::error::{
     expect_args, expect_args_range, expect_fixnum, expect_max_args, expect_min_args,
 };
-use neovm_value::hashtab::hash_key_to_visible_value;
 use neovm_value::tagged::header::HashTableObj;
 use neovm_value::tagged::value::SymbolMode;
-use neovm_value::value::{HashProbe, HashTableMakeKeyword, ValueKind, VecLikeType};
+use neovm_value::value::{HashProbe, HashSlot, HashTableMakeKeyword, ValueKind, VecLikeType};
 use std::sync::atomic::Ordering;
 
 /// Canonical production/unit descriptor; retain the original Core closure and metadata.
 #[doc(hidden)]
-pub static HASH_TABLE_COUNT_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
-    "hash-table-count",
-    NativeFn::ContextVec(|_ctx, args| builtin_hash_table_count(args)),
-    SubrArity::new(1, Some(1)),
-));
+pub static HASH_TABLE_COUNT_SUBR: SubrSpec =
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "hash-table-count",
+        |_ctx, table| builtin_hash_table_count_1(table),
+        FixedMin1::One,
+    ))
+    .leaf(&crate::emacs_core::builtins::leaves::HASH_TABLE_COUNT);
 
 // ===========================================================================
 // Vector operations
@@ -268,7 +269,7 @@ pub(crate) fn builtin_aset_args_in_vm_context_slot(
 #[doc(hidden)]
 pub fn builtin_make_vector_in_context(
     context: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     make_vector(args).map_err(|failure| failure.into_flow_in_context(context))
 }
@@ -276,13 +277,14 @@ pub fn builtin_make_vector_in_context(
 #[doc(hidden)]
 pub fn builtin_make_bool_vector_in_context(
     context: &mut super::eval::Context,
-    args: Vec<Value>,
+    length: Value,
+    init: Value,
 ) -> EvalResult {
-    neovm_value::boolvec::make_bool_vector(args)
+    neovm_value::boolvec::make_bool_vector(length, init)
         .map_err(|failure| failure.into_flow_in_context(context))
 }
 
-fn make_vector(args: Vec<Value>) -> Result<Value, neovm_value::alloc::AllocationFailure> {
+fn make_vector(args: &[Value]) -> Result<Value, neovm_value::alloc::AllocationFailure> {
     expect_args("make-vector", &args, 2)?;
     let len = expect_wholenump(&args[0])? as usize;
     // GNU alloc.c:3399-3400 rejects unrepresentable vector storage and
@@ -298,7 +300,7 @@ pub fn builtin_vector_slice(_eval: &mut super::eval::Context, args: &[Value]) ->
 }
 
 #[cfg(test)]
-pub(crate) fn builtin_aref(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_aref(args: &[Value]) -> EvalResult {
     expect_args("aref", &args, 2)?;
     builtin_aref_values(ArraySymbolSource::Bare, args[0], args[1])
 }
@@ -504,7 +506,7 @@ fn aset_string_replacement_in_vm_string_arm(
 /// (`dhrystone`: 370,708 clones and 305,131 `Vec::from_iter` calls).
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_aset(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_aset(args: &[Value]) -> EvalResult {
     builtin_aset_args(ArraySymbolSource::Bare, &args)
 }
 
@@ -588,7 +590,7 @@ pub(crate) fn builtin_aset_args(symbols: impl ArraySymbolPolicy, args: &[Value])
         VecLikeType::CharTable => {
             let ch = expect_char_table_index(&args[1])?;
             super::chartable::builtin_set_char_table_range_with_style(
-                vec![args[0], Value::fixnum(ch), args[2]],
+                &[args[0], Value::fixnum(ch), args[2]],
                 None,
                 symbols.mode(),
             )
@@ -597,14 +599,9 @@ pub(crate) fn builtin_aset_args(symbols: impl ArraySymbolPolicy, args: &[Value])
     }
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_vconcat(args: Vec<Value>) -> EvalResult {
-    builtin_vconcat_slice(&args)
-}
-
 #[doc(hidden)]
-pub fn builtin_vconcat_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_vconcat(args: &[Value]) -> EvalResult {
     let mut result = Vec::new();
     for arg in args {
         match arg.kind() {
@@ -732,23 +729,34 @@ pub(crate) fn parse_hash_table_test_plist_pair(
 }
 
 #[doc(hidden)]
-pub fn builtin_define_hash_table_test_in_state(
+pub fn builtin_define_hash_table_test_3(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    name: Value,
+    test: Value,
+    hash: Value,
 ) -> EvalResult {
-    expect_args("define-hash-table-test", &args, 3)?;
     // Match GNU Emacs 31.1 `Fdefine_hash_table_test` (`src/fns.c:5983-5986`):
     //   return Fput (name, Qhash_table_test, list2 (test, hash));
-    let pair = Value::list(vec![args[1], args[2]]);
-    super::symbols::builtin_put_3(eval, args[0], Value::symbol("hash-table-test"), pair)
+    let pair = Value::cons(test, Value::cons(hash, Value::NIL));
+    super::symbols::builtin_put_3(eval, name, hash_table_test_prop_sym(), pair)
+}
+
+#[doc(hidden)]
+pub fn builtin_define_hash_table_test_in_state(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_args("define-hash-table-test", &args, 3)?;
+    builtin_define_hash_table_test_3(eval, args[0], args[1], args[2])
+}
+
+#[inline]
+fn hash_table_test_prop_sym() -> Value {
+    Value::from_sym_id(neovm_value::value::hash_table_test_prop_sym_id())
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_make_hash_table(args: Vec<Value>) -> EvalResult {
-    builtin_make_hash_table_slice(&args)
-}
-
-pub(crate) fn builtin_make_hash_table_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_make_hash_table(args: &[Value]) -> EvalResult {
     make_hash_table_with_symbols(args, SymbolMode::Bare)
 }
 
@@ -786,7 +794,10 @@ fn make_hash_table_impl(
         let arg = mode.unwrap(args[i]);
         i -= 1;
         let kw = mode.unwrap(args[i]);
-        match HashTableMakeKeyword::from_symbol_value(&kw) {
+        match kw
+            .as_symbol_id(mode)
+            .and_then(HashTableMakeKeyword::from_sym_id)
+        {
             Some(HashTableMakeKeyword::Test) => test_arg = arg,
             Some(HashTableMakeKeyword::Weakness) => weakness_arg = arg,
             Some(HashTableMakeKeyword::Size) => size_arg = arg,
@@ -799,8 +810,8 @@ fn make_hash_table_impl(
         }
     }
 
-    let (test, test_name, user_cmp_function, user_hash_function) = match test_arg.kind() {
-        ValueKind::Nil => (HashTableTest::Eql, None, None, None),
+    let (test, test_name, user_test) = match test_arg.kind() {
+        ValueKind::Nil => (HashTableTest::Eql, None, None),
         _ => {
             let Some(sym_id) = test_arg.as_symbol_id(mode) else {
                 return Err(signal(
@@ -808,19 +819,15 @@ fn make_hash_table_impl(
                     vec![Value::symbol("symbolp"), test_arg],
                 ));
             };
-            if sym_id == intern("eq") {
-                (HashTableTest::Eq, Some(sym_id), None, None)
-            } else if sym_id == intern("eql") {
-                (HashTableTest::Eql, Some(sym_id), None, None)
-            } else if sym_id == intern("equal") {
-                (HashTableTest::Equal, Some(sym_id), None, None)
+            if let Some(std_test) = HashTableTest::from_sym_id(sym_id) {
+                (std_test, None, None)
             } else if let Some(eval) = eval {
                 let (_, prop) = super::symbols::symbol_property_get(
                     eval,
                     test_arg,
-                    Value::symbol("hash-table-test"),
+                    hash_table_test_prop_sym(),
                 )?;
-                let Some((storage_test, cmp_fn, hash_fn)) =
+                let Some((storage_test, cmp_function, hash_function)) =
                     parse_hash_table_test_plist_pair(prop.unwrap_or(Value::NIL), mode)
                 else {
                     return Err(signal(
@@ -828,7 +835,14 @@ fn make_hash_table_impl(
                         vec![Value::string("Invalid hash table test"), test_arg],
                     ));
                 };
-                (storage_test, Some(sym_id), Some(cmp_fn), Some(hash_fn))
+                (
+                    storage_test,
+                    Some(sym_id),
+                    Some(neovm_value::value::UserHashTableTest {
+                        cmp_function,
+                        hash_function,
+                    }),
+                )
             } else {
                 return Err(signal(
                     "error",
@@ -844,45 +858,32 @@ fn make_hash_table_impl(
         ValueKind::Nil => None,
         ValueKind::T => Some(HashTableWeakness::KeyAndValue),
         _ => {
-            let Some(name) = weakness_arg.as_symbol_name(mode) else {
+            let Some(weakness) = weakness_arg
+                .as_symbol_id(mode)
+                .and_then(HashTableWeakness::from_sym_id)
+            else {
                 return Err(signal(
                     "error",
                     vec![Value::string("Invalid hash table weakness"), weakness_arg],
                 ));
             };
-            match HashTableWeakness::from_symbol_name(name) {
-                Some(weakness) => Some(weakness),
-                None => {
-                    return Err(signal(
-                        "error",
-                        vec![Value::string("Invalid hash table weakness"), weakness_arg],
-                    ));
-                }
-            }
+            Some(weakness)
         }
     };
 
     let size = neovm_value::alloc::HashTableSize::try_from(size_hint)?;
-    let table = Value::try_hash_table_with_options(test, size, weakness)?;
-    if table.is_hash_table() {
-        let _ = table.with_hash_table_mut(|ht| {
-            ht.test_name = test_name;
-            ht.user_cmp_function = user_cmp_function;
-            ht.user_hash_function = user_hash_function;
-        });
-    }
-    Ok(table)
+    Value::try_make_hash_table(test, size, weakness, test_name, user_test)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[doc(hidden)]
-pub fn builtin_gethash(args: Vec<Value>) -> EvalResult {
+pub fn builtin_gethash(args: &[Value]) -> EvalResult {
     builtin_gethash_with_symbols(args, false)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_gethash_with_symbols(
-    args: Vec<Value>,
+    args: &[Value],
     symbols_with_pos_enabled: bool,
 ) -> EvalResult {
     expect_min_args("gethash", &args, 2)?;
@@ -904,7 +905,7 @@ pub fn builtin_gethash_3(
 }
 
 fn table_user_defined_test(table: &LispHashTable) -> Option<(Value, Value)> {
-    Some((table.user_cmp_function?, table.user_hash_function?))
+    table.user_test_pair()
 }
 
 /// Whether `table` is a hash table whose test runs Lisp (made with
@@ -992,32 +993,42 @@ fn hash_table_stored_user_hash(
     eval: &mut super::eval::Context,
     table: Value,
     hash_function: Value,
-    stored_key: &HashKey,
+    slot: HashSlot,
     candidate: Value,
 ) -> Result<Value, Flow> {
-    if let Some(cached) = table
-        .as_hash_table()
-        .and_then(|ht| ht.data.user_hash(stored_key))
-    {
+    if let Some(cached) = table.as_hash_table().and_then(|ht| {
+        ht.data
+            .slot_entry(slot)
+            .is_some_and(|entry| entry.key.bits() == candidate.bits())
+            .then(|| ht.data.user_hash(slot))
+            .flatten()
+    }) {
         return Ok(Value::fixnum(cached));
     }
     let hash = hash_table_user_hash(eval, table, hash_function, candidate)?;
     if let Some(bits) = hash.as_fixnum() {
-        let key = stored_key.clone();
-        let _ = table.with_hash_table_mut(|ht| ht.data.set_user_hash(key, bits));
+        let _ = table.with_hash_table_mut(|ht| {
+            if ht
+                .data
+                .slot_entry(slot)
+                .is_some_and(|entry| entry.key.bits() == candidate.bits())
+            {
+                ht.data.set_user_hash(slot, bits);
+            }
+        });
     }
     Ok(hash)
 }
 
-/// The stored keys whose remembered hash equals WANTED, or `None` when some
-/// live key has never been hashed.
+/// The stored keys whose remembered hash equals WANTED, paired with whether
+/// some live key has never been hashed.
 ///
 /// With every hash remembered, a lookup needs no snapshot of the table and no
 /// clone of it: the keys that could match are found by comparing integers, and
 /// only those few are handed to the user's equality function. The first
 /// lookup after a key is stored still takes the slow path below, which is what
 /// fills this in.
-fn user_test_candidates_by_hash(table: Value, wanted: i64) -> (Vec<(HashKey, Value)>, bool) {
+fn user_test_candidates_by_hash(table: Value, wanted: i64) -> (Vec<(HashSlot, Value)>, bool) {
     let Some(ht) = table.as_hash_table() else {
         return (Vec::new(), true);
     };
@@ -1026,16 +1037,15 @@ fn user_test_candidates_by_hash(table: Value, wanted: i64) -> (Vec<(HashKey, Val
     // walking the table, which is why its lookup is flat in the table size.
     // `user_candidates' is that bucket.
     //
-    // The `contains_key' filter is deliberate belt-and-braces: every removal
-    // path drops the memo, so a bucket should never name a dead key, but if
-    // one ever did this turns the bug into a slower answer rather than a
-    // wrong one.
+    // Filtering through `slot_entry' is deliberate belt-and-braces: every
+    // removal path drops the memo, so a bucket should never name a dead slot,
+    // but if one ever did this turns the bug into a slower answer rather than
+    // a wrong one.
     let candidates = ht
         .data
         .user_candidates(wanted)
         .iter()
-        .filter(|key| ht.data.contains_key(key))
-        .map(|key| (key.clone(), hash_key_to_visible_value(ht, key)))
+        .filter_map(|&slot| Some((slot, ht.data.slot_entry(slot)?.key)))
         .collect();
     (candidates, ht.data.user_hash_incomplete())
 }
@@ -1063,17 +1073,20 @@ fn builtin_gethash_user_defined(
         let (candidates, unknown) = user_test_candidates_by_hash(table, wanted_bits);
         if !candidates.is_empty() {
             let root_scope = eval.save_specpdl_roots();
-            for (_, candidate) in &candidates {
-                eval.push_specpdl_root(*candidate);
+            for &(_, candidate) in &candidates {
+                eval.push_specpdl_root(candidate);
             }
             let matched = (|| -> Result<Option<Value>, Flow> {
-                for (key, candidate) in &candidates {
-                    if hash_table_user_keys_equal(eval, table, cmp_function, key_value, *candidate)?
+                for &(slot, candidate) in &candidates {
+                    if hash_table_user_keys_equal(eval, table, cmp_function, key_value, candidate)?
                         .is_truthy()
                     {
-                        return Ok(table
-                            .as_hash_table()
-                            .and_then(|ht| ht.data.get(key).copied()));
+                        return Ok(table.as_hash_table().and_then(|ht| {
+                            ht.data
+                                .slot_entry(slot)
+                                .filter(|entry| entry.key.bits() == candidate.bits())
+                                .map(|entry| entry.value)
+                        }));
                     }
                 }
                 Ok(None)
@@ -1093,12 +1106,9 @@ fn builtin_gethash_user_defined(
     eval.push_specpdl_root(hash_snapshot_root_holder(&ht));
     let result = (|| -> Result<Option<Value>, Flow> {
         let wanted_hash = wanted;
-        for key in ht.live_hash_keys_in_slot_order() {
-            if !ht.data.contains_key(key) {
-                continue;
-            }
-            let candidate = hash_key_to_visible_value(&ht, key);
-            if hash_table_stored_user_hash(eval, table, hash_function, key, candidate)?
+        for (slot, entry) in ht.slotted_entries_in_slot_order() {
+            let candidate = entry.key;
+            if hash_table_stored_user_hash(eval, table, hash_function, slot, candidate)?
                 != wanted_hash
             {
                 continue;
@@ -1106,7 +1116,7 @@ fn builtin_gethash_user_defined(
             if hash_table_user_keys_equal(eval, table, cmp_function, key_value, candidate)?
                 .is_truthy()
             {
-                return Ok(Some(ht.data.get(key).copied().unwrap_or(default)));
+                return Ok(Some(entry.value));
             }
         }
         Ok(Some(default))
@@ -1122,13 +1132,8 @@ fn builtin_gethash_user_defined(
 /// unreachable and a GC would free them mid-iteration.
 fn hash_snapshot_root_holder(ht: &LispHashTable) -> Value {
     let mut holder = Value::NIL;
-    for key in ht.live_hash_keys_in_slot_order() {
-        if let Some(value) = ht.data.get(key) {
-            holder = Value::cons(
-                hash_key_to_visible_value(ht, key),
-                Value::cons(*value, holder),
-            );
-        }
+    for entry in ht.data.entries_in_slot_order() {
+        holder = Value::cons(entry.key, Value::cons(entry.value, holder));
     }
     holder
 }
@@ -1157,13 +1162,13 @@ pub(crate) fn builtin_gethash_values(
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[doc(hidden)]
-pub fn builtin_puthash(args: Vec<Value>) -> EvalResult {
+pub fn builtin_puthash(args: &[Value]) -> EvalResult {
     builtin_puthash_with_symbols(args, false)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_puthash_with_symbols(
-    args: Vec<Value>,
+    args: &[Value],
     symbols_with_pos_enabled: bool,
 ) -> EvalResult {
     expect_args("puthash", &args, 3)?;
@@ -1203,15 +1208,15 @@ fn builtin_puthash_user_defined(
     if let Some(wanted_bits) = wanted.as_fixnum() {
         let (candidates, unknown) = user_test_candidates_by_hash(table, wanted_bits);
         let root_scope = eval.save_specpdl_roots();
-        for (_, candidate) in &candidates {
-            eval.push_specpdl_root(*candidate);
+        for &(_, candidate) in &candidates {
+            eval.push_specpdl_root(candidate);
         }
-        let matched = (|| -> Result<Option<HashKey>, Flow> {
-            for (key, candidate) in &candidates {
-                if hash_table_user_keys_equal(eval, table, cmp_function, key_value, *candidate)?
+        let matched = (|| -> Result<Option<(HashSlot, Value)>, Flow> {
+            for &(slot, candidate) in &candidates {
+                if hash_table_user_keys_equal(eval, table, cmp_function, key_value, candidate)?
                     .is_truthy()
                 {
-                    return Ok(Some(key.clone()));
+                    return Ok(Some((slot, candidate)));
                 }
             }
             Ok(None)
@@ -1219,17 +1224,20 @@ fn builtin_puthash_user_defined(
         eval.restore_specpdl_roots(root_scope);
         let matched = matched?;
         if matched.is_some() || !unknown {
-            let storage_key = matched.unwrap_or_else(|| key_value.to_hash_key(&HashTableTest::Eq));
             let _ = table.with_hash_table_mut(|ht| {
-                if let Some(slot) = ht.data.get_mut(&storage_key) {
-                    *slot = value;
+                let slot = if let Some((existing_slot, candidate)) = matched
+                    && let Some(entry) = ht.data.slot_entry_mut(existing_slot)
+                    && entry.key.bits() == candidate.bits()
+                {
+                    entry.value = value;
+                    existing_slot
                 } else {
                     maybe_resize_hash_table_for_insert(ht, true);
-                    ht.insert(storage_key.clone(), key_value, value);
-                }
+                    ht.data.insert_user_entry(key_value, value)
+                };
                 // Remember the new key's hash, so a later lookup finds it
                 // without asking the user's function again.
-                ht.data.set_user_hash(storage_key, wanted_bits);
+                ht.data.set_user_hash(slot, wanted_bits);
             });
             return Ok(Some(()));
         }
@@ -1238,14 +1246,11 @@ fn builtin_puthash_user_defined(
     let ht_snapshot = table.as_hash_table().unwrap().clone();
     let root_scope = eval.save_specpdl_roots();
     eval.push_specpdl_root(hash_snapshot_root_holder(&ht_snapshot));
-    let existing_key = (|| -> Result<Option<HashKey>, Flow> {
+    let existing_slot = (|| -> Result<Option<(HashSlot, Value)>, Flow> {
         let wanted_hash = wanted;
-        for key in ht_snapshot.live_hash_keys_in_slot_order() {
-            if !ht_snapshot.data.contains_key(key) {
-                continue;
-            }
-            let candidate = hash_key_to_visible_value(&ht_snapshot, key);
-            if hash_table_stored_user_hash(eval, table, hash_function, key, candidate)?
+        for (slot, entry) in ht_snapshot.slotted_entries_in_slot_order() {
+            let candidate = entry.key;
+            if hash_table_stored_user_hash(eval, table, hash_function, slot, candidate)?
                 != wanted_hash
             {
                 continue;
@@ -1253,34 +1258,37 @@ fn builtin_puthash_user_defined(
             if hash_table_user_keys_equal(eval, table, cmp_function, key_value, candidate)?
                 .is_truthy()
             {
-                return Ok(Some(key.clone()));
+                return Ok(Some((slot, candidate)));
             }
         }
         Ok(None)
     })();
     eval.restore_specpdl_roots(root_scope);
-    let existing_key = existing_key?;
+    let existing_slot = existing_slot?;
 
-    let storage_key = existing_key.unwrap_or_else(|| key_value.to_hash_key(&HashTableTest::Eq));
     let _ = table.with_hash_table_mut(|ht| {
-        if let Some(slot) = ht.data.get_mut(&storage_key) {
-            *slot = value;
+        let slot = if let Some((existing, candidate)) = existing_slot
+            && let Some(entry) = ht.data.slot_entry_mut(existing)
+            && entry.key.bits() == candidate.bits()
+        {
+            entry.value = value;
+            existing
         } else {
             maybe_resize_hash_table_for_insert(ht, true);
-            ht.insert(storage_key.clone(), key_value, value);
-        }
+            ht.data.insert_user_entry(key_value, value)
+        };
         // Record here too, not only on the fast arm above. `unknown' is
         // derived from "every live key has a remembered hash", so a single
         // insert that skipped this would make every later lookup take the
         // full walk for the rest of the table's life.
         if let Some(wanted_bits) = wanted.as_fixnum() {
-            ht.data.set_user_hash(storage_key, wanted_bits);
+            ht.data.set_user_hash(slot, wanted_bits);
         }
     });
     Ok(Some(()))
 }
 
-fn builtin_puthash_values(
+pub(crate) fn builtin_puthash_values(
     key_value: Value,
     value: Value,
     table: Value,
@@ -1341,9 +1349,7 @@ fn builtin_puthash_values_concurrent(
                         }
                         HashProbe::Absent(hash) => {
                             maybe_resize_hash_table_for_insert(ht, true);
-                            let key =
-                                key_value.to_hash_key_for_insert(test, symbols_with_pos_enabled);
-                            ht.data.insert_absent(hash, key, key_value, value);
+                            ht.data.insert_absent(hash, key_value, value);
                         }
                     }
                     Ok(())
@@ -1360,13 +1366,13 @@ fn builtin_puthash_values_concurrent(
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[doc(hidden)]
-pub fn builtin_remhash(args: Vec<Value>) -> EvalResult {
+pub fn builtin_remhash(args: &[Value]) -> EvalResult {
     builtin_remhash_with_symbols(args, false)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_remhash_with_symbols(
-    args: Vec<Value>,
+    args: &[Value],
     symbols_with_pos_enabled: bool,
 ) -> EvalResult {
     expect_args("remhash", &args, 2)?;
@@ -1407,23 +1413,23 @@ fn builtin_remhash_user_defined(
     if let Some(wanted_bits) = wanted.as_fixnum() {
         let (candidates, unknown) = user_test_candidates_by_hash(table, wanted_bits);
         let root_scope = eval.save_specpdl_roots();
-        for (_, candidate) in &candidates {
-            eval.push_specpdl_root(*candidate);
+        for &(_, candidate) in &candidates {
+            eval.push_specpdl_root(candidate);
         }
-        let matched = (|| -> Result<Option<HashKey>, Flow> {
-            for (key, candidate) in &candidates {
-                if hash_table_user_keys_equal(eval, table, cmp_function, key_value, *candidate)?
+        let matched = (|| -> Result<Option<(HashSlot, Value)>, Flow> {
+            for &(slot, candidate) in &candidates {
+                if hash_table_user_keys_equal(eval, table, cmp_function, key_value, candidate)?
                     .is_truthy()
                 {
-                    return Ok(Some(key.clone()));
+                    return Ok(Some((slot, candidate)));
                 }
             }
             Ok(None)
         })();
         eval.restore_specpdl_roots(root_scope);
-        if let Some(storage_key) = matched? {
+        if let Some((slot, candidate)) = matched? {
             let _ = table.with_hash_table_mut(|ht| {
-                let _ = ht.data.remove(&storage_key);
+                let _ = ht.data.remove_user_slot(slot, candidate);
             });
             return Ok(Some(()));
         }
@@ -1435,15 +1441,12 @@ fn builtin_remhash_user_defined(
     let ht_snapshot = table.as_hash_table().unwrap().clone();
     let root_scope = eval.save_specpdl_roots();
     eval.push_specpdl_root(hash_snapshot_root_holder(&ht_snapshot));
-    let existing_key = (|| -> Result<Option<HashKey>, Flow> {
+    let existing_slot = (|| -> Result<Option<(HashSlot, Value)>, Flow> {
         let wanted_hash = wanted;
-        let mut existing_key = None;
-        for key in ht_snapshot.live_hash_keys_in_slot_order() {
-            if !ht_snapshot.data.contains_key(key) {
-                continue;
-            }
-            let candidate = hash_key_to_visible_value(&ht_snapshot, key);
-            if hash_table_stored_user_hash(eval, table, hash_function, key, candidate)?
+        let mut existing = None;
+        for (slot, entry) in ht_snapshot.slotted_entries_in_slot_order() {
+            let candidate = entry.key;
+            if hash_table_stored_user_hash(eval, table, hash_function, slot, candidate)?
                 != wanted_hash
             {
                 continue;
@@ -1451,18 +1454,18 @@ fn builtin_remhash_user_defined(
             if hash_table_user_keys_equal(eval, table, cmp_function, key_value, candidate)?
                 .is_truthy()
             {
-                existing_key = Some(key.clone());
+                existing = Some((slot, candidate));
                 break;
             }
         }
-        Ok(existing_key)
+        Ok(existing)
     })();
     eval.restore_specpdl_roots(root_scope);
-    let existing_key = existing_key?;
+    let existing_slot = existing_slot?;
 
-    if let Some(storage_key) = existing_key {
+    if let Some((slot, candidate)) = existing_slot {
         let _ = table.with_hash_table_mut(|ht| {
-            let _ = ht.data.remove(&storage_key);
+            let _ = ht.data.remove_user_slot(slot, candidate);
         });
     }
     Ok(Some(()))
@@ -1524,18 +1527,19 @@ fn builtin_remhash_values_concurrent(
     }
 }
 
+/// `(clrhash TABLE)` -- zero-allocation 1-arg entry point.
+#[inline]
 #[doc(hidden)]
-pub fn builtin_clrhash(args: Vec<Value>) -> EvalResult {
+pub fn builtin_clrhash_1(table: Value) -> EvalResult {
     if neovm_value::tagged::gc::concurrent_hash_mutation_active() {
-        return builtin_clrhash_concurrent(args);
+        return builtin_clrhash_1_concurrent(table);
     }
-    expect_args("clrhash", &args, 1)?;
-    match args[0].kind() {
+    match table.kind() {
         ValueKind::Veclike(VecLikeType::HashTable) => {
-            check_mutable_hash_table(args[0])?;
+            check_mutable_hash_table(table)?;
             // SAFETY: the entry rejected Tier-H; this path calls no Lisp or GC.
             let _ = unsafe {
-                args[0].with_hash_table_mut_inactive(
+                table.with_hash_table_mut_inactive(
                     #[inline(always)]
                     |ht| {
                         ht.data.clear();
@@ -1543,53 +1547,65 @@ pub fn builtin_clrhash(args: Vec<Value>) -> EvalResult {
                 )
             };
             // Be compatible with GNU Emacs (and XEmacs): return the table.
-            Ok(args[0])
+            Ok(table)
         }
         _ => Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("hash-table-p"), args[0]],
+            vec![Value::symbol("hash-table-p"), table],
         )),
     }
 }
 
 #[cold]
 #[inline(never)]
-fn builtin_clrhash_concurrent(args: Vec<Value>) -> EvalResult {
-    expect_args("clrhash", &args, 1)?;
-    match args[0].kind() {
+fn builtin_clrhash_1_concurrent(table: Value) -> EvalResult {
+    match table.kind() {
         ValueKind::Veclike(VecLikeType::HashTable) => {
-            check_mutable_hash_table(args[0])?;
-            let _ = args[0].with_hash_table_mut_concurrent(|ht| {
+            check_mutable_hash_table(table)?;
+            let _ = table.with_hash_table_mut_concurrent(|ht| {
                 ht.data.clear();
             });
             // Be compatible with GNU Emacs (and XEmacs): return the table.
-            Ok(args[0])
+            Ok(table)
         }
         _ => Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("hash-table-p"), args[0]],
+            vec![Value::symbol("hash-table-p"), table],
         )),
     }
 }
 
 #[doc(hidden)]
-pub fn builtin_hash_table_count(args: Vec<Value>) -> EvalResult {
-    expect_args("hash-table-count", &args, 1)?;
-    match args[0].kind() {
+pub fn builtin_clrhash(args: &[Value]) -> EvalResult {
+    expect_args("clrhash", &args, 1)?;
+    builtin_clrhash_1(args[0])
+}
+
+/// `(hash-table-count TABLE)` -- zero-allocation 1-arg entry point.
+#[inline]
+#[doc(hidden)]
+pub fn builtin_hash_table_count_1(table: Value) -> EvalResult {
+    match table.kind() {
         ValueKind::Veclike(VecLikeType::HashTable) => Ok(Value::fixnum(
-            args[0].as_hash_table().unwrap().data.len() as i64,
+            table.as_hash_table().unwrap().data.len() as i64,
         )),
         _ => Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("hash-table-p"), args[0]],
+            vec![Value::symbol("hash-table-p"), table],
         )),
     }
 }
 
 #[doc(hidden)]
-pub fn builtin_char_to_string(args: Vec<Value>) -> EvalResult {
-    expect_args("char-to-string", &args, 1)?;
-    let code = expect_character_code(&args[0])? as u32;
+pub fn builtin_hash_table_count(args: &[Value]) -> EvalResult {
+    expect_args("hash-table-count", &args, 1)?;
+    builtin_hash_table_count_1(args[0])
+}
+
+#[inline]
+#[doc(hidden)]
+pub fn builtin_char_to_string_1(val: Value) -> EvalResult {
+    let code = expect_character_code(&val)? as u32;
     if code <= 0x7f {
         // ASCII → unibyte
         Ok(Value::heap_string(
@@ -1597,7 +1613,7 @@ pub fn builtin_char_to_string(args: Vec<Value>) -> EvalResult {
         ))
     } else {
         // GNU Fchar_to_string uses CHAR_STRING followed by
-        // make_string_from_bytes.  Non-ASCII Unicode, extended Emacs
+        // make_string_from_bytes. Non-ASCII Unicode, extended Emacs
         // characters, and raw-byte characters therefore all produce
         // multibyte strings containing Emacs-internal bytes.
         let mut buf = [0u8; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH];
@@ -1609,12 +1625,18 @@ pub fn builtin_char_to_string(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_string_to_char(args: Vec<Value>) -> EvalResult {
-    expect_args("string-to-char", &args, 1)?;
-    let string = args[0].as_lisp_string().ok_or_else(|| {
+pub fn builtin_char_to_string(args: &[Value]) -> EvalResult {
+    expect_args("char-to-string", &args, 1)?;
+    builtin_char_to_string_1(args[0])
+}
+
+#[inline]
+#[doc(hidden)]
+pub fn builtin_string_to_char_1(val: Value) -> EvalResult {
+    let string = val.as_lisp_string().ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("stringp"), args[0]],
+            vec![Value::symbol("stringp"), val],
         )
     })?;
     // The first character only (GNU `Fstring_to_char': `STRING_CHAR' of the
@@ -1623,12 +1645,18 @@ pub fn builtin_string_to_char(args: Vec<Value>) -> EvalResult {
     Ok(Value::fixnum(first as i64))
 }
 
+#[doc(hidden)]
+pub fn builtin_string_to_char(args: &[Value]) -> EvalResult {
+    expect_args("string-to-char", &args, 1)?;
+    builtin_string_to_char_1(args[0])
+}
+
 // ===========================================================================
 // Property lists
 // ===========================================================================
 
 #[doc(hidden)]
-pub fn builtin_plist_get(args: Vec<Value>) -> EvalResult {
+pub fn builtin_plist_get(args: &[Value]) -> EvalResult {
     builtin_plist_get_eq_swp(args, false)
 }
 
@@ -1665,12 +1693,12 @@ pub fn builtin_plist_get_3(
                 .unwrap_or(Value::NIL),
         );
     }
-    builtin_plist_get_with_ctx(eval, vec![plist, prop, predicate])
+    builtin_plist_get_with_ctx(eval, &[plist, prop, predicate])
 }
 
 pub(crate) fn builtin_plist_get_with_ctx(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("plist-get", &args, 2)?;
     expect_max_args("plist-get", &args, 3)?;
@@ -1733,7 +1761,7 @@ pub(crate) fn builtin_plist_get_with_ctx(
     plist_result
 }
 
-fn builtin_plist_get_eq_swp(args: Vec<Value>, symbols_with_pos_enabled: bool) -> EvalResult {
+fn builtin_plist_get_eq_swp(args: &[Value], symbols_with_pos_enabled: bool) -> EvalResult {
     expect_min_args("plist-get", &args, 2)?;
     expect_max_args("plist-get", &args, 3)?;
     if args.get(2).is_some_and(|value| !value.is_nil()) {
@@ -1749,14 +1777,14 @@ fn builtin_plist_get_eq_swp(args: Vec<Value>, symbols_with_pos_enabled: bool) ->
 }
 
 #[doc(hidden)]
-pub fn builtin_plist_put(args: Vec<Value>) -> EvalResult {
-    builtin_plist_put_eq_swp(args, false)
+pub fn builtin_plist_put(args: &[Value]) -> EvalResult {
+    builtin_plist_put_eq_swp(&args, false)
 }
 
 #[doc(hidden)]
-pub fn builtin_plist_put_with_ctx(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    expect_min_args("plist-put", &args, 3)?;
-    expect_max_args("plist-put", &args, 4)?;
+pub fn builtin_plist_put_with_ctx(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    expect_min_args("plist-put", args, 3)?;
+    expect_max_args("plist-put", args, 4)?;
     if args.get(3).is_none_or(|value| value.is_nil()) {
         return builtin_plist_put_eq_swp(args, eval.symbols_with_pos_enabled);
     }
@@ -1847,9 +1875,9 @@ pub fn builtin_plist_put_with_ctx(eval: &mut super::eval::Context, args: Vec<Val
     plist_result
 }
 
-fn builtin_plist_put_eq_swp(args: Vec<Value>, symbols_with_pos_enabled: bool) -> EvalResult {
-    expect_min_args("plist-put", &args, 3)?;
-    expect_max_args("plist-put", &args, 4)?;
+fn builtin_plist_put_eq_swp(args: &[Value], symbols_with_pos_enabled: bool) -> EvalResult {
+    expect_min_args("plist-put", args, 3)?;
+    expect_max_args("plist-put", args, 4)?;
     if args.get(3).is_some_and(|value| !value.is_nil()) {
         return Err(signal(
             LispCondition::WrongTypeArgument,
@@ -1915,7 +1943,7 @@ fn builtin_plist_put_eq_swp(args: Vec<Value>, symbols_with_pos_enabled: bool) ->
 }
 
 #[doc(hidden)]
-pub fn builtin_plist_member(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_plist_member(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let predicate = args
         .get(2)
         .and_then(|value| if value.is_nil() { None } else { Some(*value) });
@@ -1923,7 +1951,7 @@ pub fn builtin_plist_member(eval: &mut super::eval::Context, args: Vec<Value>) -
         return plist_member_eq_swp(args, eval.symbols_with_pos_enabled);
     }
 
-    expect_args_range("plist-member", &args, 2, 3)?;
+    expect_args_range("plist-member", args, 2, 3)?;
     let plist = args[0];
     let prop = args[1];
 
@@ -2000,11 +2028,11 @@ pub fn builtin_plist_member(eval: &mut super::eval::Context, args: Vec<Value>) -
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn plist_member_eq(args: Vec<Value>) -> EvalResult {
-    plist_member_eq_swp(args, false)
+    plist_member_eq_swp(&args, false)
 }
 
-pub(crate) fn plist_member_eq_swp(args: Vec<Value>, symbols_with_pos_enabled: bool) -> EvalResult {
-    expect_args_range("plist-member", &args, 2, 3)?;
+pub(crate) fn plist_member_eq_swp(args: &[Value], symbols_with_pos_enabled: bool) -> EvalResult {
+    expect_args_range("plist-member", args, 2, 3)?;
     let plist = args[0];
     let prop = args[1];
     if args.get(2).is_some_and(|value| !value.is_nil()) {

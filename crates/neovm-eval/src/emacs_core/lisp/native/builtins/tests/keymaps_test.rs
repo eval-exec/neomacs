@@ -2,7 +2,7 @@ use super::*;
 
 fn key_description(vec: Vec<Value>) -> String {
     builtin_key_description(
-        vec![Value::vector(vec)],
+        &vec![Value::vector(vec)],
         neovm_value::tagged::SymbolMode::Bare,
     )
     .expect("key-description should succeed")
@@ -79,11 +79,89 @@ fn define_key_does_not_publish_a_definition_symbol() {
     let definition = Value::cons(Value::from_sym_id(canary), Value::NIL);
     builtin_define_key(
         &mut eval,
-        vec![keymap, Value::vector(vec![Value::fixnum(1)]), definition],
+        &[keymap, Value::vector(vec![Value::fixnum(1)]), definition],
     )
     .expect("define-key");
     assert!(
         !eval.obarray_view().is_global_member(canary),
         "a symbol reachable only from DEF must stay a non-member"
     );
+}
+
+#[test]
+fn key_description_preserves_gnu_multibyte_shapes() {
+    crate::test_utils::init_test_tracing();
+    use neovm_value::tagged::SymbolMode::Bare;
+    let is_multibyte = |value: Value| {
+        value
+            .as_lisp_string()
+            .map(|ls| ls.is_multibyte())
+            .expect("description is a string")
+    };
+    // GNU Fsingle_key_description: integer events are always multibyte;
+    // ASCII symbol events built with build_string are unibyte; string events
+    // copy the input string's flag.
+    assert_eq!(
+        is_multibyte(
+            builtin_single_key_description(&vec![Value::fixnum('a' as i64)], Bare).unwrap()
+        ),
+        true
+    );
+    assert_eq!(
+        is_multibyte(builtin_single_key_description(&vec![Value::symbol("tab")], Bare).unwrap()),
+        false
+    );
+    let raw = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
+        65, 200,
+    ]));
+    assert_eq!(
+        is_multibyte(builtin_single_key_description(&vec![raw], Bare).unwrap()),
+        false
+    );
+    // GNU Fkey_description: empty key sequence is empty_unibyte_string;
+    // joining unibyte components stays unibyte; integer components promote
+    // the Fconcat result to multibyte.
+    assert_eq!(
+        is_multibyte(builtin_key_description(&vec![Value::NIL], Bare).unwrap()),
+        false
+    );
+    assert_eq!(
+        is_multibyte(
+            builtin_key_description(&vec![Value::vector(vec![Value::symbol("tab")])], Bare)
+                .unwrap()
+        ),
+        false
+    );
+    assert_eq!(
+        is_multibyte(
+            builtin_key_description(&vec![Value::vector(vec![Value::fixnum('a' as i64)])], Bare)
+                .unwrap()
+        ),
+        true
+    );
+}
+
+#[test]
+fn text_char_description_preserves_gnu_shapes() {
+    crate::test_utils::init_test_tracing();
+    let desc = |code: i64| {
+        builtin_text_char_description(&[Value::fixnum(code)])
+            .expect("text-char-description")
+            .as_lisp_string()
+            .map(|s| (s.as_bytes().to_vec(), s.is_multibyte()))
+            .expect("string result")
+    };
+    assert_eq!(desc('a' as i64), (b"a".to_vec(), false));
+    assert_eq!(desc(0), (b"^@".to_vec(), false));
+    assert_eq!(desc(28), (b"^\\".to_vec(), false));
+    assert_eq!(desc(0x4E00), ("\u{4e00}".as_bytes().to_vec(), true));
+    let raw = desc(0x3FFF80);
+    assert!(raw.1, "raw byte character is multibyte");
+    assert_eq!(
+        raw.0,
+        neovm_value::emacs_char::EmacsChar::from_code(0x3FFF80)
+            .unwrap()
+            .to_emacs_bytes()
+    );
+    assert!(builtin_text_char_description(&[Value::fixnum(-1)]).is_err());
 }

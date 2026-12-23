@@ -130,6 +130,22 @@ impl<'a> BufferManagerMut<'a> {
         self.manager.create_buffer(name)
     }
 
+    /// [`BufferManager::acquire_minibuffer`]: GNU `get_minibuffer`.
+    #[inline]
+    pub fn acquire_minibuffer(
+        &mut self,
+        depth: super::MinibufferDepth,
+    ) -> super::MinibufferAcquisition {
+        self.manager.acquire_minibuffer(depth)
+    }
+
+    /// [`BufferManager::inactive_minibuffer`]: ` *Minibuf-0*` for a new
+    /// mini-window.
+    #[inline]
+    pub fn inactive_minibuffer(&mut self) -> super::PooledMinibuffer {
+        self.manager.inactive_minibuffer()
+    }
+
     #[inline]
     pub fn create_buffer_with_hook_inhibition(
         &mut self,

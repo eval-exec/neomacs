@@ -150,8 +150,22 @@ fn tty_rows_hit_ignores_live_plists_outside_the_measured_source() {
         assert!(initial.end().as_i64() < 240);
         context.eval_str("(text-properties-at 1000)").unwrap();
         let _ = hit(&mut context, &mut engine, frame, window);
+        // Mutating an exposed plist outside the covered source still hits.
+        context
+            .eval_str("(setcar (cdr (text-properties-at 1000)) nil)")
+            .unwrap();
+        let _ = hit(&mut context, &mut engine, frame, window);
+        // Read-only `text-properties-at` inside the covered source does not
+        // mutate the plist and must keep the certified rows cache warm (#1130).
         context
             .eval_str(&format!("(text-properties-at {covered})"))
+            .unwrap();
+        let _ = hit(&mut context, &mut engine, frame, window);
+        // Mutating the exposed plist inside the covered source forces a miss.
+        context
+            .eval_str(&format!(
+                "(setcar (cdr (text-properties-at {covered})) nil)"
+            ))
             .unwrap();
         let _ = miss(&mut context, &mut engine, frame, window, rows());
     }

@@ -6,12 +6,9 @@
 //! sequence compatibility instead of only range invariants.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_random_string_seed_exact_sequence_and_error_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  ;; String seeds must reset the generator to an exactly reproducible GNU

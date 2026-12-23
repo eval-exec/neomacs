@@ -148,7 +148,7 @@ fn legacy_rows_cache_declines_live_plists_only_within_its_covered_source() {
         scope,
         &query,
         reads.unwrap(),
-        Vec::new(),
+        crate::buffer_source::render_attempt::QueryTranslationProof::Inexact,
         QueryRowCoverage::Complete,
         false,
     );
@@ -165,7 +165,25 @@ fn legacy_rows_cache_declines_live_plists_only_within_its_covered_source() {
             .get(&eval, frame, window, scope)
             .is_some()
     );
+    eval.eval_str("(setcar (cdr (text-properties-at 2)) 'mutated-outside)")
+        .unwrap();
+    assert!(
+        engine
+            .query_cache
+            .get(&eval, frame, window, scope)
+            .is_some()
+    );
+    // Read-only `text-properties-at` within the covered source preserves cache
+    // reuse until an actual Lisp cons mutation occurs (#1130).
     eval.eval_str("(text-properties-at 8)").unwrap();
+    assert!(
+        engine
+            .query_cache
+            .get(&eval, frame, window, scope)
+            .is_some()
+    );
+    eval.eval_str("(setcar (cdr (text-properties-at 8)) 'mutated-inside)")
+        .unwrap();
     assert!(
         engine
             .query_cache

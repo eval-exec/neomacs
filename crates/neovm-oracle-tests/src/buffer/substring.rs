@@ -1,7 +1,5 @@
 //! Oracle parity tests for `buffer-substring`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{
@@ -10,8 +8,6 @@ use crate::common::{
 
 #[test]
 fn oracle_prop_buffer_substring_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"bcd\"""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (erase-buffer) (insert "abcdef") (buffer-substring 2 5))"#,
@@ -22,8 +18,6 @@ fn oracle_prop_buffer_substring_basics() {
 
 #[test]
 fn oracle_prop_buffer_substring_error_kinds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument integer-or-marker-p \"x\")""#]];
     let (type_oracle, type_neovm) =
         crate::common::eval_oracle_and_neovm_expect(r#"(buffer-substring "x" 1)"#, expect);
@@ -39,8 +33,6 @@ fn oracle_prop_buffer_substring_error_kinds() {
 
 #[test]
 fn oracle_prop_buffer_substring_bignum_start_saturates_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs buffer.c:validate_region uses fix_position for START/END,
     // so a huge bignum START is saturated before args-out-of-range is signaled.
     let form = r#"(progn
@@ -61,7 +53,6 @@ proptest! {
         start in 1usize..8usize,
         end in 1usize..8usize,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
         prop_assume!(start <= end);
 
         let form = format!(

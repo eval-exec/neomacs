@@ -1,12 +1,9 @@
 //! Divergence tests: print/read/circular/charset/char-table combo.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_print_read_roundtrip_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t t \"hello\" t \":keyword\" t \"42\" t \"\\\"str\\\"\" t)""#
     ]];
@@ -31,8 +28,6 @@ fn divergence_print_read_roundtrip_symbols() {
 
 #[test]
 fn divergence_print_read_nested_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -53,8 +48,6 @@ fn divergence_print_read_nested_structures() {
 
 #[test]
 fn divergence_circular_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -70,8 +63,6 @@ fn divergence_circular_print() {
 
 #[test]
 fn divergence_charset_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (t t t t t t t 65 t 65 t ascii t unicode-bmp nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -97,8 +88,6 @@ fn divergence_charset_functions() {
 
 #[test]
 fn divergence_char_table_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function char-table-type)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -123,8 +112,6 @@ fn divergence_char_table_operations() {
 
 #[test]
 fn divergence_print_with_text_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (\"#(\\\"Hello World\\\" 0 5 (face bold) 6 11 (face italic))\" nil bold t italic t 11 t \"Hello\" t)""##
     ]];
@@ -149,8 +136,6 @@ fn divergence_print_with_text_props() {
 
 #[test]
 fn divergence_read_special_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments equal 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -170,8 +155,6 @@ fn divergence_read_special_forms() {
 
 #[test]
 fn divergence_format_with_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"(a b c)\" t \"(a b c)\" t \"42\" t \"3.14\" t \"A\" t \"hello test-fwo-xxx world\" t)""#
     ]];
@@ -197,8 +180,6 @@ fn divergence_format_with_objects() {
 
 #[test]
 fn divergence_char_table_parent_and_extra() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t alpha t digit t override override t #^[nil nil category-table #^^[3 0 nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil digit nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil alpha nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] #^^[1 0 #^^[2 0 #^^[3 0 nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil digit nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil alpha nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] t nil t)""#
     ]];
@@ -227,8 +208,6 @@ fn divergence_char_table_parent_and_extra() {
 
 #[test]
 fn divergence_print_read_hash_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t val1 t val2 t 2 t equal t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -2,12 +2,9 @@
 //! Tests advising subrs (insert, delete-region, goto-char) with EIEIO objects.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_advice_insert_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -71,8 +68,6 @@ fn combo_eieio_advice_insert_tracking() {
 
 #[test]
 fn combo_eieio_advice_delete_region_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -134,8 +129,6 @@ fn combo_eieio_advice_delete_region_tracking() {
 
 #[test]
 fn combo_eieio_advice_goto_char_with_fields() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -199,8 +192,6 @@ fn combo_eieio_advice_goto_char_with_fields() {
 
 #[test]
 fn combo_eieio_advice_narrow_to_region_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -267,8 +258,6 @@ fn combo_eieio_advice_narrow_to_region_tracking() {
 
 #[test]
 fn combo_eieio_advice_buffer_substring_overlay_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

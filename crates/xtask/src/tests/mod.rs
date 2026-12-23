@@ -1,9 +1,10 @@
-//! Tests about the crate as a whole rather than one module.
-
-mod main_test;
-
-#[cfg(test)]
 mod aot_preload_test;
-
+mod bootstrap_invalidation_test;
 mod dump_recipe_test;
+mod fingerprint_process_and_unidata_test;
+mod motion_parity_test;
+mod options_and_plan_test;
+mod rebuild_check_and_compile_test;
+mod support;
 mod wave_stdio_test;
+mod workspace_contracts_test;

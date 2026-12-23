@@ -1,9 +1,9 @@
 //! Shared oracle helpers for Elisp unit tests.
 //!
 //! These helpers are intentionally test-only. The default snapshot mode only
-//! requires a fresh-built Neomacs runtime at `target/release-fast/neomacs` (or
-//! `NEOVM_BINARY_PATH`). Live oracle modes also require GNU Emacs on PATH (or
-//! via `NEOVM_FORCE_ORACLE_PATH`).
+//! requires a fresh-built Neomacs runtime at `target/release/neomacs` (or
+//! `NEOMACS_BIN`). Live oracle modes also require GNU Emacs on PATH (or
+//! via `GNU_EMACS_ORACLE_BIN`).
 
 use colored::Colorize;
 use neomacs_parity_reference::ReferenceUse;
@@ -69,18 +69,11 @@ fn neomacs_binary_mem_limit_bytes() -> Option<u64> {
 
 pub(crate) const ORACLE_PROP_CASES: u32 = 10;
 
-/// Whether a test that embeds a GNU expectation may run.
+/// Whether a live GNU-comparison test may run.
 ///
-/// Snapshot mode runs Neomacs only and needs no GNU.  Every other mode
-/// resolves the attested oracle here; a missing or mismatched oracle PANICS
-/// with the env var and the one-recipe build script.  There is deliberately no
-/// state in which this returns false.
-pub(crate) fn oracle_prop_enabled() -> bool {
-    OracleMode::from_env() == OracleMode::Snapshot || oracle_emacs_available()
-}
-
-/// Whether a GNU-comparison test may run.  Live modes resolve-or-panic for the
-/// same reason; the false branch is unreachable.
+/// Snapshot mode returns `false` without touching GNU.  Every other mode
+/// resolves the attested oracle here and panics if it is missing or
+/// mismatched, so live modes never return `false`.
 pub(crate) fn live_oracle_enabled() -> bool {
     OracleMode::from_env() != OracleMode::Snapshot && oracle_emacs_available()
 }
@@ -125,55 +118,10 @@ impl OracleMode {
     }
 }
 
-/// The skip diagnostic for
-/// [`return_if_neovm_enable_oracle_proptest_not_set!`], carried by one
-/// function instead of one `tracing::info!` per call site.
-///
-/// The guard is expanded in ~39k tests.  `tracing::info!` is not a cheap
-/// macro: each expansion lowers to a callsite static, a metadata block and a
-/// registration call (about 2.3 KiB of expanded source, measured on tracing
-/// 0.1.44), so repeating it per test site made the `oracle` test target's
-/// expansion ~85 MB of AST on top of the crate's own 54 MB of forms -- the
-/// single largest contributor to that rustc's 13 GB check peak.  `#[cold]`
-/// and non-generic: nothing is inlined into, or instantiated per, a test.
-///
-/// The guard's false branch is unreachable today (`oracle_prop_enabled` is
-/// always true: live modes resolve-or-panic), but its behaviour is kept
-/// exactly: the same module/line and the same message text.
-#[cold]
-#[inline(never)]
-pub(crate) fn report_unavailable_oracle_proptest(module_path: &'static str, line: u32) {
-    tracing::info!(
-        "skipping {}:{}: set NEOVM_FORCE_ORACLE_PATH=/path/to/emacs",
-        module_path,
-        line
-    );
-}
-
-// Historical call-site marker.  `oracle_prop_enabled` is always true now:
-// snapshot mode needs no GNU, and every live mode resolves the attested oracle
-// or panics.  The guard cannot skip a test.
-macro_rules! return_if_neovm_enable_oracle_proptest_not_set {
-    () => {
-        if !$crate::common::oracle_prop_enabled() {
-            $crate::common::report_unavailable_oracle_proptest(module_path!(), line!());
-            return;
-        }
-    };
-    ($ret:expr) => {
-        if !$crate::common::oracle_prop_enabled() {
-            $crate::common::report_unavailable_oracle_proptest(module_path!(), line!());
-            return $ret;
-        }
-    };
-}
-
-pub(crate) use return_if_neovm_enable_oracle_proptest_not_set;
-
 /// The attested GNU this process may run.
 ///
 /// Resolution and identity attestation are the workspace's one resolver,
-/// `neomacs_test_oracle::gnu`: `NEOVM_FORCE_ORACLE_PATH` when set, otherwise
+/// `neomacs_test_oracle::gnu`: `GNU_EMACS_ORACLE_BIN` when set, otherwise
 /// the pinned reference checked on the `emacs` found on `PATH`.  A missing or
 /// mismatched oracle PANICS with the env var and the one-recipe build script;
 /// a live oracle run must never skip.  Snapshot mode never reaches this
@@ -455,12 +403,9 @@ fn oracle_emacs_available() -> bool {
 }
 
 pub(crate) fn neomacs_binary_path() -> String {
-    let path = std::env::var("NEOVM_BINARY_PATH").unwrap_or_else(|_| {
-        oracle_sandbox::project_root()
-            .join("target/release-fast/neomacs")
-            .to_string_lossy()
-            .into_owned()
-    });
+    let path = neomacs_test_env::neomacs_binary_path(oracle_sandbox::project_root())
+        .to_string_lossy()
+        .into_owned();
     ensure_fresh_build_attested(&path);
     path
 }
@@ -1416,8 +1361,6 @@ fn run_neomacs_binary_eval_with_sandbox(
     let mut cmd = sandbox.pinned_command(&neomacs_bin);
     sandbox.configure(&mut cmd);
     cmd.env(OracleEngine::ENV, OracleEngine::Neomacs.as_env_value());
-    #[cfg(windows)]
-    cmd.env("NEOMACS_W32_ISOLATED_CLIPBOARD", "1");
     eval_program.configure_command(&mut cmd, WindowSystemIdentity::Neovm);
 
     let mem_limit = neomacs_binary_mem_limit_bytes();
@@ -1992,8 +1935,6 @@ fn batch_editor_command(
             apply_virtual_memory_limit(&mut cmd, oracle_mem_limit_bytes_for(sandbox));
         }
         OracleEngine::Neomacs => {
-            #[cfg(windows)]
-            cmd.env("NEOMACS_W32_ISOLATED_CLIPBOARD", "1");
             if let Some(mem_limit) = neomacs_binary_mem_limit_bytes() {
                 apply_virtual_memory_limit(&mut cmd, mem_limit);
             }
@@ -2261,7 +2202,7 @@ fn run_parity_under_envs(
 }
 
 /// Whether the AOT battery runs: `NEOVM_ORACLE_AOT=1`, set when the Neomacs
-/// binary under test (`NEOVM_BINARY_PATH`) was built with its dump-time
+/// binary under test (`NEOMACS_BIN`) was built with its dump-time
 /// preload (`cargo xtask fresh-build --aot-preload`). Without a preload there
 /// is nothing AOT could serve, so the battery would pass vacuously; it stays
 /// off unless asked for, and once asked for it refuses to be vacuous.

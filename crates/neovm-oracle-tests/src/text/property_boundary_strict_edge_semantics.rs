@@ -6,12 +6,9 @@
 //! variants do not share.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_text_property_plain_string_boundaries_and_limit_t() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((plain "abcdef")
        (s (copy-sequence plain)))

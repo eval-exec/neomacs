@@ -110,6 +110,12 @@ fn cohort_load_gate_refuses_high_load_and_stamps_local_untrusted_on_override() {
     );
     validate_cohort_load_policy(ScenarioId::ScrollingLongLines, &idle_policy, &idle_host)
         .expect("idle host below threshold passes cohort gate");
+    validate_cohort_load_policy(
+        ScenarioId::ScrollingLongLinesJitlock,
+        &idle_policy,
+        &idle_host,
+    )
+    .expect("idle host below threshold passes jitlock cohort gate");
 
     // Loaded host without --allow-local MUST refuse cohort-gated scenarios.
     let loaded_host =
@@ -135,6 +141,17 @@ fn cohort_load_gate_refuses_high_load_and_stamps_local_untrusted_on_override() {
         }
         other => panic!("expected HighLoadLocalRefused, got {other:?}"),
     }
+    assert!(matches!(
+        validate_cohort_load_policy(
+            ScenarioId::ScrollingLongLinesJitlock,
+            &idle_policy,
+            &loaded_host,
+        ),
+        Err(PerfError::HighLoadLocalRefused {
+            scenario: ScenarioId::ScrollingLongLinesJitlock,
+            ..
+        })
+    ));
 
     // Non-cohort scenarios are not blocked by the cohort load refusal gate.
     validate_cohort_load_policy(ScenarioId::Scrolling, &idle_policy, &loaded_host)

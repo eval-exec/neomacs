@@ -1,12 +1,9 @@
 //! Divergence tests: real window/frame behavioral differences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_window_sizes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((w (selected-window)))
@@ -23,8 +20,6 @@ fn divergence_window_sizes() {
 
 #[test]
 fn divergence_window_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((w (selected-window))
@@ -40,8 +35,6 @@ fn divergence_window_edges() {
 
 #[test]
 fn divergence_window_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((w (selected-window)))
@@ -55,8 +48,6 @@ fn divergence_window_buffer() {
 
 #[test]
 fn divergence_window_start_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -71,8 +62,6 @@ fn divergence_window_start_end() {
 
 #[test]
 fn divergence_frame_parameters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((f (selected-frame)))
@@ -87,8 +76,6 @@ fn divergence_frame_parameters() {
 
 #[test]
 fn divergence_window_configuration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((wc (current-window-configuration)))
@@ -101,8 +88,6 @@ fn divergence_window_configuration() {
 
 #[test]
 fn divergence_minibuffer_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((mw (minibuffer-window)))
@@ -116,8 +101,6 @@ fn divergence_minibuffer_window() {
 
 #[test]
 fn divergence_window_parent_child() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function window-children)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((root (frame-root-window))
@@ -132,8 +115,6 @@ fn divergence_window_parent_child() {
 
 #[test]
 fn divergence_split_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((w1 (selected-window))
@@ -149,8 +130,6 @@ fn divergence_split_window() {
 
 #[test]
 fn divergence_focused_frame() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((f (selected-frame)))

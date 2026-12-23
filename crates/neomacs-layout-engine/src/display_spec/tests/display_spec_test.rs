@@ -1,5 +1,5 @@
 use super::*;
-use neomacs_display_protocol::{ImageLayoutExtent, ImageReportedExtent};
+use neomacs_display_protocol::{ImageLayoutExtent, ImageNativeExtent};
 use neovm_core::emacs_core::image_catalog::{ImageDataSource, ImageResolveSource};
 
 fn image_spec(ascent: Option<Value>) -> Value {
@@ -109,16 +109,16 @@ fn image_scale_default_survives_parsing_until_frame_realization() {
     assert_eq!(
         request
             .realization
-            .layout_extent(ImageReportedExtent::new(24, 24))
+            .layout_extent(ImageNativeExtent::new(24, 24))
             .width(),
-        18
+        24
     );
     assert_eq!(
         request
             .realization
-            .raster_extent(ImageLayoutExtent::new(18, 18))
+            .raster_extent(ImageLayoutExtent::new(24, 24))
             .width(),
-        32
+        42
     );
 }
 

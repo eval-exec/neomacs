@@ -361,10 +361,10 @@ fn match_string_preserves_raw_unibyte_bytes_with_explicit_string() {
     let mut eval = crate::test_utils::new_context();
     let pattern = Value::heap_string(LispString::from_unibyte(vec![0xFF]));
     let haystack = Value::heap_string(LispString::from_unibyte(vec![0x80, 0xFF, 0x81]));
-    let matched = builtin_string_match(&mut eval, vec![pattern, haystack]).unwrap();
+    let matched = builtin_string_match(&mut eval, &[pattern, haystack]).unwrap();
     assert_int(matched, 1);
 
-    let slice = builtin_match_string(&mut eval, vec![Value::fixnum(0), haystack]).unwrap();
+    let slice = builtin_match_string(&mut eval, &[Value::fixnum(0), haystack]).unwrap();
     let string = slice
         .as_lisp_string()
         .expect("match-string should return string");
@@ -390,17 +390,17 @@ fn explicit_string_match_uses_public_register_positions_after_buffer_search() {
         .goto_buffer_emacs_byte_pos(buffer_id, neovm_edit::buffer::EmacsBytePos::new(0))
         .expect("rewind point");
 
-    builtin_re_search_forward(&mut eval, vec![Value::string("bc")]).expect("regexp should match");
+    builtin_re_search_forward(&mut eval, &[Value::string("bc")]).expect("regexp should match");
 
     assert_eq!(
-        builtin_match_string(&mut eval, vec![Value::fixnum(0), Value::string("abcdef")])
+        builtin_match_string(&mut eval, &[Value::fixnum(0), Value::string("abcdef")])
             .expect("match-string should succeed"),
         Value::string("cd")
     );
     assert_eq!(
         builtin_replace_match(
             &mut eval,
-            vec![
+            &[
                 Value::string("X"),
                 Value::NIL,
                 Value::NIL,
@@ -430,20 +430,20 @@ fn translated_buffer_match_data_expands_backrefs_in_explicit_string() {
         .goto_buffer_emacs_byte_pos(buffer_id, neovm_edit::buffer::EmacsBytePos::new(0))
         .expect("rewind point");
 
-    builtin_re_search_forward(&mut eval, vec![Value::string("\\(.\\)\\(.\\)")])
+    builtin_re_search_forward(&mut eval, &[Value::string("\\(.\\)\\(.\\)")])
         .expect("regexp should match");
-    builtin_match_data_translate(&mut eval, vec![Value::fixnum(-1)])
+    builtin_match_data_translate(&mut eval, &[Value::fixnum(-1)])
         .expect("match data translation should succeed");
 
     assert_eq!(
-        builtin_match_string(&mut eval, vec![Value::fixnum(0), Value::string("a1")])
+        builtin_match_string(&mut eval, &[Value::fixnum(0), Value::string("a1")])
             .expect("match-string should succeed"),
         Value::string("a1")
     );
     assert_eq!(
         builtin_replace_match(
             &mut eval,
-            vec![
+            &[
                 Value::string("[\\1\\2]"),
                 Value::NIL,
                 Value::NIL,
@@ -466,21 +466,21 @@ fn looking_at_accepts_raw_unibyte_regexp_pattern_in_buffer() {
 #[test]
 fn regexp_quote_specials() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_regexp_quote(vec![Value::string("foo.bar*baz+qux")]);
+    let result = builtin_regexp_quote(&[Value::string("foo.bar*baz+qux")]);
     assert_str(result.unwrap(), "foo\\.bar\\*baz\\+qux");
 }
 
 #[test]
 fn regexp_quote_no_specials() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_regexp_quote(vec![Value::string("hello")]);
+    let result = builtin_regexp_quote(&[Value::string("hello")]);
     assert_str(result.unwrap(), "hello");
 }
 
 #[test]
 fn regexp_quote_all_specials() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_regexp_quote(vec![Value::string(".*+?[]^$\\")]);
+    let result = builtin_regexp_quote(&[Value::string(".*+?[]^$\\")]);
     // GNU regexp-quote does NOT escape ']' — only '[' is special.
     assert_str(result.unwrap(), "\\.\\*\\+\\?\\[]\\^\\$\\\\");
 }
@@ -489,7 +489,7 @@ fn regexp_quote_all_specials() {
 fn regexp_quote_preserves_raw_unibyte_bytes() {
     crate::test_utils::init_test_tracing();
     let input = Value::heap_string(LispString::from_unibyte(vec![b'a', 0xFF, b'*', b'[', b'z']));
-    let result = builtin_regexp_quote(vec![input]).unwrap();
+    let result = builtin_regexp_quote(&[input]).unwrap();
     let string = result
         .as_lisp_string()
         .expect("regexp-quote should return string");
@@ -505,8 +505,8 @@ fn regexp_quote_preserves_raw_unibyte_bytes() {
 fn match_data_nil_without_match_data() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    builtin_set_match_data(&mut eval, vec![Value::NIL]).unwrap();
-    let result = builtin_match_data(&mut eval, vec![]);
+    builtin_set_match_data(&mut eval, &[Value::NIL]).unwrap();
+    let result = builtin_match_data(&mut eval, &[]);
     assert_nil(result.unwrap());
 }
 
@@ -516,12 +516,12 @@ fn set_match_data_nil_clears_state() {
     let mut eval = crate::test_utils::new_context();
     builtin_set_match_data(
         &mut eval,
-        vec![Value::list(vec![Value::fixnum(1), Value::fixnum(2)])],
+        &[Value::list(vec![Value::fixnum(1), Value::fixnum(2)])],
     )
     .unwrap();
-    let result = builtin_set_match_data(&mut eval, vec![Value::NIL]);
+    let result = builtin_set_match_data(&mut eval, &[Value::NIL]);
     assert_nil(result.unwrap());
-    let md = builtin_match_data(&mut eval, vec![]).unwrap();
+    let md = builtin_match_data(&mut eval, &[]).unwrap();
     assert_nil(md);
 }
 
@@ -531,7 +531,7 @@ fn set_match_data_round_trip() {
     let mut eval = crate::test_utils::new_context();
     builtin_set_match_data(
         &mut eval,
-        vec![Value::list(vec![
+        &[Value::list(vec![
             Value::fixnum(1),
             Value::fixnum(2),
             Value::NIL,
@@ -541,7 +541,7 @@ fn set_match_data_round_trip() {
         ])],
     )
     .unwrap();
-    let md = builtin_match_data(&mut eval, vec![]).unwrap();
+    let md = builtin_match_data(&mut eval, &[]).unwrap();
     assert_eq!(
         md,
         Value::list(vec![
@@ -569,11 +569,11 @@ fn killed_buffer_match_data_uses_detached_markers_and_restores_zero() {
         .buffers
         .goto_buffer_emacs_byte_pos(buffer_id, neovm_edit::buffer::EmacsBytePos::ZERO)
         .expect("rewind point");
-    builtin_re_search_forward(&mut eval, vec![Value::string("\\(abc\\)")])
+    builtin_re_search_forward(&mut eval, &[Value::string("\\(abc\\)")])
         .expect("seed buffer match data");
     assert!(eval.edit.buffers.kill_buffer(buffer_id));
 
-    let saved = builtin_match_data(&mut eval, vec![]).expect("materialize dead-buffer match data");
+    let saved = builtin_match_data(&mut eval, &[]).expect("materialize dead-buffer match data");
     let items = list_to_vec(&saved).expect("match-data returns a proper list");
     assert_eq!(items.len(), 4);
     for marker in &items {
@@ -585,8 +585,8 @@ fn killed_buffer_match_data_uses_detached_markers_and_restores_zero() {
         assert!(!data.last_position_valid());
     }
 
-    builtin_set_match_data(&mut eval, vec![saved]).expect("detached markers coerce to zero");
-    let restored = builtin_match_data(&mut eval, vec![Value::T]).expect("read restored registers");
+    builtin_set_match_data(&mut eval, &[saved]).expect("detached markers coerce to zero");
+    let restored = builtin_match_data(&mut eval, &[Value::T]).expect("read restored registers");
     assert_eq!(
         list_to_vec(&restored),
         Some(vec![
@@ -613,14 +613,14 @@ fn set_match_data_reseat_detaches_buffer_markers() {
         .goto_buffer_emacs_byte_pos(buffer_id, neovm_edit::buffer::EmacsBytePos::new(0))
         .expect("rewind point");
 
-    assert_true(builtin_looking_at(&mut eval, vec![Value::string("alpha")]).unwrap());
-    let saved = builtin_match_data(&mut eval, vec![]).unwrap();
+    assert_true(builtin_looking_at(&mut eval, &[Value::string("alpha")]).unwrap());
+    let saved = builtin_match_data(&mut eval, &[]).unwrap();
     let start_marker = saved.cons_car();
     let end_marker = saved.cons_cdr().cons_car();
     assert!(start_marker.as_marker_data().unwrap().buffer_id().is_some());
     assert!(end_marker.as_marker_data().unwrap().buffer_id().is_some());
 
-    builtin_set_match_data(&mut eval, vec![saved, Value::T]).unwrap();
+    builtin_set_match_data(&mut eval, &[saved, Value::T]).unwrap();
 
     assert!(start_marker.as_marker_data().unwrap().buffer_id().is_none());
     assert!(end_marker.as_marker_data().unwrap().buffer_id().is_none());
@@ -645,7 +645,7 @@ fn match_data_destructively_fills_reuse_list_like_gnu() {
         .goto_buffer_emacs_byte_pos(buffer_id, neovm_edit::buffer::EmacsBytePos::new(0))
         .expect("rewind point");
 
-    builtin_re_search_forward(&mut eval, vec![Value::string("\\(a\\)b")])
+    builtin_re_search_forward(&mut eval, &[Value::string("\\(a\\)b")])
         .expect("regexp should match");
     let reuse = Value::list(vec![
         Value::symbol("a"),
@@ -655,7 +655,7 @@ fn match_data_destructively_fills_reuse_list_like_gnu() {
         Value::symbol("e"),
     ]);
 
-    let result = builtin_match_data(&mut eval, vec![Value::T, reuse]).unwrap();
+    let result = builtin_match_data(&mut eval, &[Value::T, reuse]).unwrap();
 
     assert_eq!(result, reuse);
     assert_eq!(
@@ -685,7 +685,7 @@ fn match_data_reseat_reuse_markers_before_refill_like_gnu() {
         .goto_buffer_emacs_byte_pos(buffer_id, neovm_edit::buffer::EmacsBytePos::new(0))
         .expect("rewind point");
 
-    builtin_re_search_forward(&mut eval, vec![Value::string("b")]).expect("regexp should match");
+    builtin_re_search_forward(&mut eval, &[Value::string("b")]).expect("regexp should match");
     let first_marker = marker::make_registered_buffer_marker(
         &mut eval.edit.buffers,
         buffer_id,
@@ -720,7 +720,7 @@ fn match_data_reseat_reuse_markers_before_refill_like_gnu() {
         ),
     ]);
 
-    let result = builtin_match_data(&mut eval, vec![Value::T, reuse, Value::T]).unwrap();
+    let result = builtin_match_data(&mut eval, &[Value::T, reuse, Value::T]).unwrap();
 
     assert_eq!(result, reuse);
     assert!(first_marker.as_marker_data().unwrap().buffer_id().is_none());
@@ -925,14 +925,14 @@ fn regexp_quote_parens_not_escaped() {
     crate::test_utils::init_test_tracing();
     // In Emacs regex, literal ( ) are NOT special, so regexp-quote
     // should NOT escape them.
-    let result = builtin_regexp_quote(vec![Value::string("(foo)")]);
+    let result = builtin_regexp_quote(&[Value::string("(foo)")]);
     assert_str(result.unwrap(), "(foo)");
 }
 
 #[test]
 fn regexp_quote_right_bracket_not_escaped() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_regexp_quote(vec![Value::string("]")]);
+    let result = builtin_regexp_quote(&[Value::string("]")]);
     assert_str(result.unwrap(), "]");
 }
 
@@ -942,7 +942,7 @@ fn regexp_quote_preserves_raw_unibyte_bytes_compact_case() {
     let raw = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         b'a', 0xFF, b'[', b'.',
     ]));
-    let result = builtin_regexp_quote(vec![raw]).unwrap();
+    let result = builtin_regexp_quote(&[raw]).unwrap();
     assert_lisp_string_bytes(result, &[b'a', 0xFF, b'\\', b'[', b'\\', b'.'], false);
 }
 
@@ -1140,7 +1140,7 @@ fn search_test_ctx<R>(f: impl FnOnce(&mut crate::emacs_core::eval::Context) -> R
 }
 
 fn call_string_match(args: Vec<Value>) -> EvalResult {
-    search_test_ctx(|ctx| builtin_string_match(ctx, args))
+    search_test_ctx(|ctx| builtin_string_match(ctx, &args))
 }
 
 fn call_replace_regexp_in_string(args: Vec<Value>) -> EvalResult {
@@ -1163,7 +1163,7 @@ fn call_looking_at_in_buffer(pattern: Value, buffer_text: &str) -> EvalResult {
             buf.insert(buffer_text);
             buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
         }
-        builtin_looking_at(ctx, vec![pattern])
+        builtin_looking_at(ctx, &[pattern])
     })
 }
 

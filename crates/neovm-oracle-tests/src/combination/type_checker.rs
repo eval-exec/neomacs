@@ -4,8 +4,6 @@
 //! type rules, if-expression checking, let-binding checking, function
 //! application checking, and polymorphic type variables with unification.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_typechk_env_and_literals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Type representations:
   ;;   int, bool, string              -- base types (symbols)
@@ -103,8 +99,6 @@ fn oracle_prop_typechk_env_and_literals() {
 
 #[test]
 fn oracle_prop_typechk_binary_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--tcb-env-extend
     (lambda (env name type) (cons (cons name type) env)))
@@ -222,8 +216,6 @@ fn oracle_prop_typechk_binary_operations() {
 
 #[test]
 fn oracle_prop_typechk_if_and_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--tcil-env-lookup
     (lambda (env name)
@@ -338,8 +330,6 @@ fn oracle_prop_typechk_if_and_let() {
 
 #[test]
 fn oracle_prop_typechk_function_application() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--tcfa-env-lookup
     (lambda (env name)
@@ -456,8 +446,6 @@ fn oracle_prop_typechk_function_application() {
 
 #[test]
 fn oracle_prop_typechk_program_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--tcp-env-lookup
     (lambda (env name)
@@ -599,8 +587,6 @@ fn oracle_prop_typechk_program_sequences() {
 
 #[test]
 fn oracle_prop_typechk_polymorphic_unification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Type variable counter
   (defvar neovm--tcu-counter 0)

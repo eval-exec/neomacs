@@ -309,11 +309,20 @@ fn command_error_function_reads_the_buffer_local_binding_like_gnu() {
         crate::emacs_core::value::Value::symbol("error"),
         crate::emacs_core::value::Value::string("boom"),
     ]);
-    let _ = eval.report_command_error(data, "");
+    let _ = eval.report_command_error(
+        data,
+        "",
+        neovm_eval::emacs_core::eval::CommandErrorQuitPolicy::ResetTopLevel,
+    );
     assert_eq!(
         format_eval_result(&eval.eval_str("l196-ce-ran")),
         "OK t",
         "GNU calls Vcommand_error_function, which the swap-in made the local one"
+    );
+    assert_eq!(
+        format_eval_result(&eval.eval_str("inhibit-quit")),
+        "OK nil",
+        "top-level command error recovery resets inhibit-quit to nil"
     );
 }
 

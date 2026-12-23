@@ -166,6 +166,7 @@ fn every_page_header_and_box_link_records_a_fully_constructed_birth() {
         &prototype,
         vec![TaggedValue::fixnum(12)].into(),
         TaggedValue::NIL,
+        TaggedValue::NIL,
     ));
     keep!(phase.alloc_record(vec![TaggedValue::fixnum(13)]));
     keep!(phase.alloc_window_configuration(vec![TaggedValue::fixnum(14)]));
@@ -342,15 +343,10 @@ fn born_black_weak_table_registers_before_weak_decisions() {
     let value = roots.keep(heap.alloc_cons(TaggedValue::fixnum(19), TaggedValue::NIL));
     let mut phase = BirthPhase::new(&mut heap, true);
     phase.gray_queue.clear();
-    let mut table = LispHashTable::new_with_options(
-        HashTableTest::Eq,
-        4,
-        Some(HashTableWeakness::Key),
-        1.5,
-        0.8,
-    );
-    table.user_cmp_function = Some(strong);
-    table.insert(key.to_hash_key(&HashTableTest::Eq), key, value);
+    let mut table =
+        LispHashTable::new_with_options(HashTableTest::Eq, 4, Some(HashTableWeakness::Key));
+    table.set_user_cmp_function(Some(strong));
+    table.insert_value_unchecked(key, value);
     let owner = roots.keep(phase.alloc_hash_table(table));
     phase.stop();
     // SAFETY: serial fixture; the stimulus is the helper alone, as before.

@@ -6,11 +6,9 @@
 //! interactive lambda specs, function alias-p.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx449_fill_region_paragraph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"This is a long line that should be filled at the specified column\\nboundary for testing purposes\"""#
     ]];
@@ -26,7 +24,6 @@ fn div_cx449_fill_region_paragraph() {
 
 #[test]
 fn div_cx449_string_to_multibyte_idempotent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function string-multibyte-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s "cafe世界"))
@@ -39,7 +36,6 @@ fn div_cx449_string_to_multibyte_idempotent() {
 
 #[test]
 fn div_cx449_fillarray_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ([0 0 0] \"xxx\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((v (vector 1 2 3))
@@ -53,7 +49,6 @@ fn div_cx449_fillarray_ops() {
 
 #[test]
 fn div_cx449_copy_alist_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (99 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((al '((a . 1) (b (c d) . e))))
@@ -66,7 +61,6 @@ fn div_cx449_copy_alist_nested() {
 
 #[test]
 fn div_cx449_copy_tree_vectors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (99 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((tree '(a [1 2] (b . c))))
@@ -79,7 +73,6 @@ fn div_cx449_copy_tree_vectors() {
 
 #[test]
 fn div_cx449_with_demoted_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (with-demoted-errors "DEMO: %S" (car 1 2))
@@ -90,7 +83,6 @@ fn div_cx449_with_demoted_errors() {
 
 #[test]
 fn div_cx449_dash_underscore_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 16""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((st (make-syntax-table)))
@@ -106,7 +98,6 @@ fn div_cx449_dash_underscore_syntax() {
 
 #[test]
 fn div_cx449_char_table_range_large() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (wrong-number-of-arguments set-char-table-range 4)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -119,7 +110,6 @@ fn div_cx449_char_table_range_large() {
 
 #[test]
 fn div_cx449_string_lessp_greaterp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-lessp "abc" "def")
@@ -132,7 +122,6 @@ fn div_cx449_string_lessp_greaterp() {
 
 #[test]
 fn div_cx449_file_absolute_relative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"test.el\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (file-name-absolute-p "/tmp/test.el")
@@ -143,7 +132,6 @@ fn div_cx449_file_absolute_relative() {
 
 #[test]
 fn div_cx449_encode_decoded_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2024 6 16)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -156,7 +144,6 @@ fn div_cx449_encode_decoded_time() {
 
 #[test]
 fn div_cx449_string_trim_clean() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello\" \"hello\" \"hello\" 0 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-trim "  hello  ")
@@ -170,7 +157,6 @@ fn div_cx449_string_trim_clean() {
 
 #[test]
 fn div_cx449_format_S_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function obarray-default)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((obs (obarray-default)))
@@ -181,7 +167,6 @@ fn div_cx449_format_S_obarray() {
 
 #[test]
 fn div_cx449_interactive_lambda_specs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (interactive \"P\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (lambda (x) (interactive "P") x)))
@@ -192,7 +177,6 @@ fn div_cx449_interactive_lambda_specs() {
 
 #[test]
 fn div_cx449_function_alias_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t forward-char #<subr forward-char>)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((sym (make-symbol "neo-cx449-fa")))

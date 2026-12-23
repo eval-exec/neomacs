@@ -8,25 +8,24 @@ use neovm_value::heap_types::LispString;
 fn make_category_table_matches_gnu_shape() {
     crate::test_utils::init_test_tracing();
     reset_category_thread_locals();
-    let table = builtin_make_category_table(vec![]).unwrap();
-    assert!(builtin_category_table_p(vec![table]).unwrap().is_truthy());
+    let table = builtin_make_category_table(&[]).unwrap();
+    assert!(builtin_category_table_p(&[table]).unwrap().is_truthy());
 
     let default =
-        super::super::chartable::builtin_char_table_range(vec![table, Value::NIL], None).unwrap();
+        super::super::chartable::builtin_char_table_range(&[table, Value::NIL], None).unwrap();
     assert!(
-        super::super::chartable::builtin_bool_vector_p(vec![default])
+        super::super::chartable::builtin_bool_vector_p(default)
             .unwrap()
             .is_truthy()
     );
     let docs =
-        super::super::chartable::builtin_char_table_extra_slot(vec![table, Value::fixnum(0)])
-            .unwrap();
+        super::super::chartable::builtin_char_table_extra_slot(&[table, Value::fixnum(0)]).unwrap();
     if !docs.is_vector() {
         panic!("expected docstring vector");
     };
     assert_eq!(docs.as_vector_data().unwrap().len(), 95);
     assert!(
-        super::super::chartable::builtin_char_table_extra_slot(vec![table, Value::fixnum(1)])
+        super::super::chartable::builtin_char_table_extra_slot(&[table, Value::fixnum(1)])
             .unwrap()
             .is_nil()
     );
@@ -35,7 +34,7 @@ fn make_category_table_matches_gnu_shape() {
 #[test]
 fn make_category_set_sets_bits_for_valid_categories() {
     crate::test_utils::init_test_tracing();
-    let set = builtin_make_category_set(vec![Value::string("al")]).unwrap();
+    let set = builtin_make_category_set(&[Value::string("al")]).unwrap();
     assert!(category_set_bit(&set, 'a' as usize));
     assert!(category_set_bit(&set, 'l' as usize));
     assert!(!category_set_bit(&set, 'b' as usize));
@@ -48,7 +47,7 @@ fn make_category_set_rejects_control_char() {
     // character (0x01) is outside `0x20..=0x7E`, so it signals
     // `(wrong-type-argument categoryp 1)`.
     let set = Value::heap_string(LispString::from_unibyte(vec![0x01]));
-    let err = builtin_make_category_set(vec![set]).unwrap_err();
+    let err = builtin_make_category_set(&[set]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -64,7 +63,7 @@ fn make_category_set_rejects_multibyte_string() {
     // GNU signals `(error "Multibyte string in `make-category-set'")`.
     let multibyte = Value::heap_string(LispString::from_utf8("中"));
     assert!(multibyte.as_lisp_string().unwrap().is_multibyte());
-    let err = builtin_make_category_set(vec![multibyte]).unwrap_err();
+    let err = builtin_make_category_set(&[multibyte]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -80,7 +79,7 @@ fn make_category_set_rejects_multibyte_string() {
 #[test]
 fn make_category_set_rejects_non_string() {
     crate::test_utils::init_test_tracing();
-    let err = builtin_make_category_set(vec![Value::fixnum(0x20)]).unwrap_err();
+    let err = builtin_make_category_set(&[Value::fixnum(0x20)]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");

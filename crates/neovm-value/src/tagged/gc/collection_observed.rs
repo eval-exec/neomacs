@@ -16,8 +16,8 @@
 
 use super::cons_block_trailer::{CONS_BLOCK_BYTES, ConsBlockTrailer};
 use crate::tagged::header::{ConsCell, GcHeader, StringObj};
-use crate::tagged::value::{TAG_CONS, TAG_FLOAT, TAG_MASK, TAG_STRING, TAG_VECLIKE};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use crate::tagged::value::{TAG_CONS, TAG_FLOAT, TAG_MASK, TAG_STRING, TAG_VECLIKE, TaggedValue};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 #[path = "observation_radix.rs"]
 mod observation_radix;
@@ -41,6 +41,176 @@ const _: () = {
 // cannot reinstall a Context while the empty-observation guard still is false.
 static HAS_CONS_MARKS: AtomicBool = AtomicBool::new(false);
 static HAS_NONCONS_MARKS: AtomicBool = AtomicBool::new(false);
+static HAS_EXPOSED_PLIST_MARKS: AtomicBool = AtomicBool::new(false);
+
+/// Monotonic epoch incremented after any external Lisp `setcar`/`setcdr`
+/// mutates a cons cell belonging to an exposed text-property interval plist.
+///
+/// Interval plists exposed via `text-properties-at` or `object-intervals`
+/// remain semantically unmutated (preserving cached table facts and layout
+/// snapshot reuse) as long as this epoch has not advanced since exposure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct ExposedPlistMutationEpoch(u64);
+
+static EXPOSED_PLIST_MUTATION_EPOCH: AtomicU64 = AtomicU64::new(0);
+static EXPOSED_PLIST_SPAN_LO: AtomicUsize = AtomicUsize::new(usize::MAX);
+static EXPOSED_PLIST_SPAN_HI: AtomicUsize = AtomicUsize::new(0);
+
+#[inline(always)]
+pub(crate) fn current_exposed_plist_mutation_epoch() -> ExposedPlistMutationEpoch {
+    ExposedPlistMutationEpoch(EXPOSED_PLIST_MUTATION_EPOCH.load(Ordering::Acquire))
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn bump_exposed_plist_mutation_epoch() {
+    EXPOSED_PLIST_MUTATION_EPOCH.fetch_add(1, Ordering::Release);
+}
+
+#[inline]
+pub(crate) fn exposed_plist_barrier_window() -> super::BarrierWindow {
+    if !HAS_EXPOSED_PLIST_MARKS.load(Ordering::Acquire) {
+        return super::BarrierWindow::NONE;
+    }
+    let lo = EXPOSED_PLIST_SPAN_LO.load(Ordering::Acquire);
+    let hi = EXPOSED_PLIST_SPAN_HI.load(Ordering::Acquire);
+    super::BarrierWindow::span(lo, hi)
+}
+
+#[inline]
+fn extend_exposed_plist_span(address: usize) -> bool {
+    let end = address.saturating_add(std::mem::size_of::<ConsCell>());
+    let old_lo = EXPOSED_PLIST_SPAN_LO.fetch_min(address, Ordering::AcqRel);
+    let old_hi = EXPOSED_PLIST_SPAN_HI.fetch_max(end, Ordering::AcqRel);
+    address < old_lo || end > old_hi
+}
+
+#[inline]
+fn mark_cons_exposed_plist_cell(address: usize) -> (bool, bool) {
+    let (_, index, mask) = cons_address_bit(address);
+    let word = &observation_radix::lookup_or_register(address).exposed_plist[index];
+    if word.load(Ordering::Acquire) & mask != 0 {
+        return (false, false);
+    }
+    publish_has_marks(&HAS_EXPOSED_PLIST_MARKS);
+    let newly_marked = word.fetch_or(mask, Ordering::Release) & mask == 0;
+    let span_expanded = if newly_marked {
+        extend_exposed_plist_span(address)
+    } else {
+        false
+    };
+    (newly_marked, span_expanded)
+}
+
+/// Mark every cons cell along an exposed interval plist spine (cycle-safe) and
+/// publish the JIT barrier window if the exposed address hull expanded.
+///
+/// Uses unobserved raw cons links because publication metadata must never
+/// pollute an active `collection_reads` capture.
+pub(crate) fn mark_exposed_plist_spine(plist: TaggedValue) {
+    if !plist.is_cons() {
+        return;
+    }
+    let mut expanded = false;
+    let mut tail = plist;
+    let mut slow = plist;
+    let mut step = false;
+    while tail.is_cons() {
+        let address = tail.bits() & !TAG_MASK;
+        let (_, cell_expanded) = mark_cons_exposed_plist_cell(address);
+        expanded |= cell_expanded;
+        tail = tail.cons_cdr_unobserved();
+        if step {
+            slow = slow.cons_cdr_unobserved();
+            if tail.is_cons() && tail.bits() == slow.bits() {
+                break;
+            }
+        }
+        step = !step;
+    }
+    if expanded {
+        super::barrier_window::publish_exposed_plist_barrier_window();
+    }
+}
+
+/// Mark any unmarked leading cells of an already-exposed plist (e.g. after
+/// `put-text-property` prepends a new `(key val)` pair). Stops at the first
+/// already-marked cell so repeat calls on an unchanged head are O(1).
+pub(crate) fn mark_exposed_plist_prefix(plist: TaggedValue) {
+    if !plist.is_cons() {
+        return;
+    }
+    let mut expanded = false;
+    let mut tail = plist;
+    let mut slow = plist;
+    let mut step = false;
+    while tail.is_cons() {
+        let address = tail.bits() & !TAG_MASK;
+        let (newly_marked, cell_expanded) = mark_cons_exposed_plist_cell(address);
+        if !newly_marked {
+            break;
+        }
+        expanded |= cell_expanded;
+        tail = tail.cons_cdr_unobserved();
+        if step {
+            slow = slow.cons_cdr_unobserved();
+            if tail.is_cons() && tail.bits() == slow.bits() {
+                break;
+            }
+        }
+        step = !step;
+    }
+    if expanded {
+        super::barrier_window::publish_exposed_plist_barrier_window();
+    }
+}
+
+/// Mark a newly constructed 2-cell `(key . (val . _))` plist pair attached to
+/// an already-exposed interval spine.
+#[inline]
+pub(crate) fn mark_exposed_plist_pair(pair: TaggedValue) {
+    if !pair.is_cons() {
+        return;
+    }
+    let (_, mut expanded) = mark_cons_exposed_plist_cell(pair.bits() & !TAG_MASK);
+    let val_cell = pair.cons_cdr_unobserved();
+    if val_cell.is_cons() {
+        expanded |= mark_cons_exposed_plist_cell(val_cell.bits() & !TAG_MASK).1;
+    }
+    if expanded {
+        super::barrier_window::publish_exposed_plist_barrier_window();
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn cons_exposed_plist(address: usize) -> bool {
+    let (_, word, mask) = cons_address_bit(address);
+    observation_radix::lookup(address)
+        .is_some_and(|bitmap| bitmap.exposed_plist[word].load(Ordering::Acquire) & mask != 0)
+}
+
+#[inline(always)]
+pub(crate) fn cons_is_exposed_plist(cell: TaggedValue) -> bool {
+    if !cell.is_cons() || !HAS_EXPOSED_PLIST_MARKS.load(Ordering::Relaxed) {
+        return false;
+    }
+    cons_exposed_plist(cell.bits() & !TAG_MASK)
+}
+
+#[inline(always)]
+pub(crate) fn external_cons_write_touches_exposed_plist(cell: TaggedValue) -> bool {
+    if !HAS_EXPOSED_PLIST_MARKS.load(Ordering::Relaxed) {
+        return false;
+    }
+    external_cons_write_touches_exposed_plist_slow(cell)
+}
+
+#[cold]
+#[inline(never)]
+fn external_cons_write_touches_exposed_plist_slow(cell: TaggedValue) -> bool {
+    cons_exposed_plist(cell.bits() & !TAG_MASK)
+}
 
 // A scalar, not a Lisp identity cache. Release advancement follows metadata
 // clearing and precedes allocation-slot reuse or mutator resumption. Readers
@@ -304,7 +474,7 @@ pub(super) fn clear_cons_observed_dead(
         "clear_cons_observed_dead cell count {cells} exceeds CONS_BLOCK_SIZE ({})",
         super::cons_block_trailer::CONS_BLOCK_SIZE
     );
-    if HAS_CONS_MARKS.load(Ordering::Acquire) {
+    if HAS_CONS_MARKS.load(Ordering::Acquire) || HAS_EXPOSED_PLIST_MARKS.load(Ordering::Acquire) {
         clear_cons_observed_dead_slow(base, trailer, cells, generational);
     }
 }
@@ -322,9 +492,12 @@ fn clear_cons_observed_dead_slow(
     };
     let mut cleared = 0u64;
     let cells_per_side_word = u64::BITS as usize / OWNED_CELL_ADDRESS_STRIDE;
-    for (word, observed) in bitmap.cons.iter().enumerate() {
-        let current = observed.load(Ordering::Acquire);
-        if current == 0 {
+    for word in 0..CONS_OBSERVED_WORDS {
+        let observed = &bitmap.cons[word];
+        let exposed = &bitmap.exposed_plist[word];
+        let current_observed = observed.load(Ordering::Acquire);
+        let current_exposed = exposed.load(Ordering::Acquire);
+        if current_observed == 0 && current_exposed == 0 {
             continue;
         }
         let first = word * cells_per_side_word;
@@ -337,9 +510,12 @@ fn clear_cons_observed_dead_slow(
             let valid = u32::MAX >> (u32::BITS as usize - remaining);
             spread_live_bits(live & valid)
         };
-        if current & !keep != 0 {
+        if current_observed & !keep != 0 {
             let previous = observed.fetch_and(keep, Ordering::Release);
             cleared += u64::from((previous & !keep).count_ones());
+        }
+        if current_exposed & !keep != 0 {
+            let _ = exposed.fetch_and(keep, Ordering::Release);
         }
     }
     if cleared != 0 {
@@ -362,7 +538,7 @@ fn spread_live_bits(live: u32) -> u64 {
 /// first allocation. No live external object may occupy this allocation.
 #[inline]
 pub(super) fn clear_cons_observed_block(base: usize) {
-    if HAS_CONS_MARKS.load(Ordering::Acquire) {
+    if HAS_CONS_MARKS.load(Ordering::Acquire) || HAS_EXPOSED_PLIST_MARKS.load(Ordering::Acquire) {
         clear_cons_observed_block_slow(base);
     }
 }
@@ -378,6 +554,11 @@ fn clear_cons_observed_block_slow(base: usize) {
                 // Whole-granule ownership excludes concurrent new marks.
                 word.store(0, Ordering::Release);
                 cleared += u64::from(current.count_ones());
+            }
+        }
+        for word in &bitmap.exposed_plist {
+            if word.load(Ordering::Acquire) != 0 {
+                word.store(0, Ordering::Release);
             }
         }
         if cleared != 0 {

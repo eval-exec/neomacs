@@ -1,11 +1,11 @@
 use super::*;
 use neovm_eval::emacs_core::eval::Context;
-use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use neovm_eval::emacs_core::subr::{FixedMin4, SubrSpec};
 use neovm_value::intern::intern;
 
 #[test]
 fn menu_property_roots_form_across_inhibit_redisplay_watcher_gc() {
-    fn gc_watcher(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn gc_watcher(ctx: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("let")) {
             ctx.gc_collect_exact();
             for i in 0..128 {
@@ -20,14 +20,14 @@ fn menu_property_roots_form_across_inhibit_redisplay_watcher_gc() {
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
     ctx.setup_thread_locals();
     let inhibit = intern("inhibit-redisplay");
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed4(
         "menu-gc-watcher",
-        NativeFn::ContextVec(gc_watcher),
-        SubrArity::new(4, Some(4)),
+        |ctx, a0, a1, a2, a3| gc_watcher(ctx, &[a0, a1, a2, a3]),
+        FixedMin4::Four,
     ));
     neovm_eval::emacs_core::advice::builtin_add_variable_watcher(
         &mut ctx,
-        vec![
+        &[
             Value::from_sym_id(inhibit),
             Value::symbol("menu-gc-watcher"),
         ],

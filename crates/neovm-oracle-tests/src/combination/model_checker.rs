@@ -6,7 +6,6 @@
 //! checking, and counterexample generation.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// Returns the Elisp preamble defining the model checker infrastructure.
 /// A Kripke structure is represented as:
@@ -236,8 +235,6 @@ fn model_checker_cleanup() -> &'static str {
 
 #[test]
 fn oracle_prop_mc_kripke_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -273,8 +270,6 @@ fn oracle_prop_mc_kripke_construction() {
 
 #[test]
 fn oracle_prop_mc_ex_ax_operators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -313,8 +308,6 @@ fn oracle_prop_mc_ex_ax_operators() {
 
 #[test]
 fn oracle_prop_mc_ef_af_operators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Linear chain: s0 -> s1 -> s2 -> s3 (s3 is terminal/self-loop)
     let form = format!(
         r#"(progn
@@ -347,8 +340,6 @@ fn oracle_prop_mc_ef_af_operators() {
 
 #[test]
 fn oracle_prop_mc_eg_ag_operators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Diamond with cycle: s0 -> s1, s0 -> s2, s1 -> s3, s2 -> s3, s3 -> s3
     let form = format!(
         r#"(progn
@@ -388,8 +379,6 @@ fn oracle_prop_mc_eg_ag_operators() {
 
 #[test]
 fn oracle_prop_mc_eu_operator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Traffic light: green -> yellow -> red -> green (cycle)
     let form = format!(
         r#"(progn
@@ -432,8 +421,6 @@ fn oracle_prop_mc_eu_operator() {
 
 #[test]
 fn oracle_prop_mc_reachability_and_safety() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // System with safe and unsafe states
     // s0 (init) -> s1 (safe) -> s2 (safe) -> s3 (unsafe!)
     //                                    \-> s4 (safe, terminal)
@@ -491,8 +478,6 @@ fn oracle_prop_mc_reachability_and_safety() {
 
 #[test]
 fn oracle_prop_mc_liveness_and_counterexample() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -551,8 +536,6 @@ fn oracle_prop_mc_liveness_and_counterexample() {
 
 #[test]
 fn oracle_prop_mc_mutual_exclusion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Model a simple two-process mutual exclusion protocol
     // States encode (process1_state, process2_state) where each can be:
     // idle, trying, critical
@@ -614,8 +597,6 @@ fn oracle_prop_mc_mutual_exclusion() {
 
 #[test]
 fn oracle_prop_mc_complex_ctl_formulas() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compose CTL operators: AG(EF done), EF(AG safe), etc.
     let form = format!(
         r#"(progn

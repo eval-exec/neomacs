@@ -1859,3 +1859,185 @@ fn bounded_overlay_view_does_not_certify_source_line_estimate_below_floor() {
         "lower-bound query must also have latched layout_overlay_view_start_underflow"
     );
 }
+
+/// Regression test for Issue #702 RC1: under `OverlaySourceMode::Live`,
+/// category-plist capture is bounded to the window's expected span. When a
+/// large invisible fold pushes the walk past that initial span to a visible
+/// overlay carrying an uncaptured `category` symbol, `CategoryCaptureMissed`
+/// must discard the first attempt, retry with whole-buffer category capture,
+/// and render the category's `before-string` identically.
+#[test]
+fn live_bounded_category_capture_retries_to_render_category_past_invisible_fold() {
+    let mut text = String::from("head\n");
+    let fold_start_1 = text.len() + 1;
+    for i in 0..1500 {
+        text.push_str(&format!("hidden-{i:04}-012345678901234567890123456789\n"));
+    }
+    let fold_end_1 = text.len() + 1;
+    let tail_start_1 = fold_end_1;
+    text.push_str("tail");
+    let tail_end_1 = text.len() + 1;
+    text.push('\n');
+    let tail2_start_1 = text.len() + 1;
+    text.push_str("tail2\n");
+    let tail2_end_1 = text.len() + 1;
+
+    let (mut eval, frame_id, _buf, _win) =
+        crate::engine::tests::incr_editing_frame(&text, 640, 384);
+    eval.eval_str(&format!(
+        r##"(progn
+             (put 'far-tail-cat 'display "CAT_VISIBLE:")
+             (put 'far-str-cat 'face '(:foreground "#112233"))
+             (let ((fold (make-overlay {fold_start_1} {fold_end_1})))
+               (overlay-put fold 'invisible t))
+             (let ((tail (make-overlay {tail_start_1} {tail_end_1})))
+               (overlay-put tail 'category 'far-tail-cat))
+             (let ((tail2 (make-overlay {tail2_start_1} {tail2_end_1})))
+               (overlay-put tail2 'before-string
+                            (propertize "S" 'category 'far-str-cat)))
+             (goto-char (point-min)))"##
+    ))
+    .unwrap();
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let trace = crate::engine::tests::selected_window_layout_trace(&eval, &engine, frame_id);
+    assert!(
+        trace
+            .display_string_glyphs
+            .iter()
+            .any(|entry| entry.4.as_deref() == Some("CAT_VISIBLE:")),
+        "bounded live category capture must retry with full coverage and render overlay category display past fold; got display_string_glyphs={:?}",
+        trace.display_string_glyphs
+    );
+    let expected_fg = format!(
+        "{:?}",
+        neomacs_display_protocol::Color::from_pixel(0x112233)
+    );
+    let has_far_str_cat_fg = trace.matrix_rows.iter().any(|row| {
+        row.glyph_areas[1]
+            .iter()
+            .any(|glyph| glyph.face.contains(&expected_fg))
+    });
+    assert!(
+        has_far_str_cat_fg,
+        "bounded live category capture must retry with full coverage and resolve nested before-string category face past fold (expected {expected_fg})"
+    );
+    assert_eq!(
+        engine.last_layout_stats().category_capture_retries,
+        1,
+        "initial bounded live snapshot should retry once on CategoryCaptureMissed"
+    );
+}
+
+/// Regression test: bounded live snapshots defer eager `display` /
+/// `line-prefix` / `wrap-prefix` text-property scans to avoid walking dense
+/// non-string display specs (such as `tabulated-list-mode`'s `(space :align-to N)`).
+/// Verify that:
+/// 1. A bounded `LayoutBufferSnapshot` defers capturing `display`-string
+///    categories and signals `CategoryCaptureMissed` if queried directly.
+/// 2. Live frame layout still renders the `display` string and its category
+///    foreground on the `"REPLACED"` glyphs without leaking onto `" world"`.
+#[test]
+fn live_bounded_category_capture_renders_buffer_display_string_category() {
+    // Buffer must exceed `overlay_view_char_span_for` (~20k chars on a 640x384
+    // frame) so the initial live snapshot actually uses a bounded `category_span`
+    // rather than collapsing `first == 0 && end >= total` to `None`.
+    let mut text = String::from("hello world\n");
+    for i in 0..1000 {
+        text.push_str(&format!(
+            "filler-line-{i:04}-012345678901234567890123456789\n"
+        ));
+    }
+    let (mut eval, frame_id, _buf, _win) =
+        crate::engine::tests::incr_editing_frame(&text, 640, 384);
+    eval.eval_str(
+        r##"(progn
+             (put 'disp-str-cat 'face '(:foreground "#445566"))
+             (put-text-property 1 6 'display
+                                (propertize "REPLACED" 'category 'disp-str-cat))
+             (goto-char (point-min)))"##,
+    )
+    .unwrap();
+
+    // Verify the initial bounded snapshot genuinely defers scanning buffer
+    // `display` properties and signals `CategoryCaptureMissed` on lookup.
+    let bounded_snapshot = {
+        let buffer = eval.buffer_manager().current_buffer().unwrap();
+        crate::neovm_bridge::LayoutBufferSnapshot::from_buffer_for_window_with_symbols(
+            buffer,
+            eval.variables(),
+            Some((0, 6)),
+            Some((0, 6)),
+            crate::display_property::DisplayPropertyTarget::Terminal,
+            eval.symbol_mode(),
+            &eval.owned_root_retainer(),
+        )
+    };
+    assert!(
+        crate::neovm_bridge::LayoutBufferView::layout_category_symbol_property(
+            &bounded_snapshot,
+            neovm_core::emacs_core::Value::symbol("disp-str-cat"),
+            neovm_core::emacs_core::Value::symbol("face"),
+        )
+        .is_none(),
+        "bounded snapshot should defer buffer display-string category capture"
+    );
+    assert_eq!(
+        crate::neovm_bridge::LayoutBufferView::layout_overlay_view_unusable(
+            &bounded_snapshot,
+            neovm_core::buffer::CharPos0::new(6),
+        ),
+        Some(crate::neovm_bridge::OverlayViewUnusable::CategoryCaptureMissed),
+        "looking up an uncaptured display-string category on a bounded snapshot must signal CategoryCaptureMissed"
+    );
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let trace = crate::engine::tests::selected_window_layout_trace(&eval, &engine, frame_id);
+    assert!(
+        trace
+            .display_string_glyphs
+            .iter()
+            .any(|entry| entry.4.as_deref() == Some("REPLACED")),
+        "bounded live category capture must render buffer display string; got display_string_glyphs={:?}",
+        trace.display_string_glyphs
+    );
+    let expected_fg = format!(
+        "{:?}",
+        neomacs_display_protocol::Color::from_pixel(0x445566)
+    );
+    let row0_glyphs = &trace.matrix_rows[0].glyph_areas[1];
+    let rendered_chars: Vec<(char, bool)> = row0_glyphs
+        .iter()
+        .filter_map(|glyph| match glyph.kind {
+            crate::engine::tests::GlyphKindTrace::Char(ch) => {
+                Some((ch, glyph.face.contains(&expected_fg)))
+            }
+            _ => None,
+        })
+        .collect();
+    let rendered_text: String = rendered_chars.iter().map(|(ch, _)| *ch).collect();
+    assert!(
+        rendered_text.starts_with("REPLACED world"),
+        "expected row 0 to start with 'REPLACED world', got {:?}",
+        rendered_text
+    );
+    assert!(
+        rendered_chars[..8].iter().all(|(_, has_fg)| *has_fg),
+        "every glyph of 'REPLACED' must carry the category foreground {expected_fg}: {:?}",
+        &rendered_chars[..8]
+    );
+    assert!(
+        rendered_chars[8..14].iter().all(|(_, has_fg)| !*has_fg),
+        "ordinary ' world' glyphs must not carry the display-string category foreground: {:?}",
+        &rendered_chars[8..14]
+    );
+    assert_eq!(
+        engine.last_layout_stats().category_capture_retries,
+        0,
+        "display-string face categories resolve via obarray on the live path without retrying"
+    );
+}

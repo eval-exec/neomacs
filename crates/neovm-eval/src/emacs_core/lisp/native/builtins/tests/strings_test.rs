@@ -176,7 +176,7 @@ fn substring_preserves_raw_unibyte_storage_semantics() {
     crate::test_utils::init_test_tracing();
 
     let source = Value::heap_string(LispString::from_unibyte(vec![0xff, b'a', b'b']));
-    let result = builtin_substring_slice(&[source, Value::fixnum(1), Value::fixnum(3)])
+    let result = builtin_substring(&[source, Value::fixnum(1), Value::fixnum(3)])
         .expect("substring should accept raw unibyte storage");
     let string = result
         .as_lisp_string()
@@ -191,7 +191,7 @@ fn substring_can_return_raw_non_utf8_unibyte_bytes() {
     crate::test_utils::init_test_tracing();
 
     let source = Value::heap_string(LispString::from_unibyte(vec![0xff, 0xfe, b'x']));
-    let result = builtin_substring_slice(&[source, Value::fixnum(0), Value::fixnum(2)])
+    let result = builtin_substring(&[source, Value::fixnum(0), Value::fixnum(2)])
         .expect("substring should slice raw unibyte bytes");
     let string = result
         .as_lisp_string()
@@ -235,7 +235,7 @@ fn concat_preserves_multibyte_text_properties_as_char_intervals() {
     );
     neovm_value::value::set_string_text_properties_table_for_value(source, table);
 
-    let result = builtin_concat(vec![Value::string("x"), source, Value::string("z")])
+    let result = builtin_concat(&[Value::string("x"), source, Value::string("z")])
         .expect("concat should preserve string properties");
     let props = neovm_value::value::get_string_text_properties_table_for_value(result)
         .expect("result should carry text properties");
@@ -291,7 +291,7 @@ fn concat_builds_many_disjoint_property_runs_without_incremental_tree_balancing(
         .collect::<Vec<_>>();
 
     neovm_value::test_support::authority::reset_interval_balance_calls_for_test();
-    let result = builtin_concat(sources).expect("concat should preserve all property runs");
+    let result = builtin_concat(&sources).expect("concat should preserve all property runs");
     let balance_calls = neovm_edit::buffer::text_props::interval_balance_calls_for_test();
 
     assert_eq!(
@@ -312,7 +312,7 @@ fn concat_promotes_unibyte_high_bytes_when_result_is_multibyte_like_gnu() {
     crate::test_utils::init_test_tracing();
 
     let raw = Value::heap_string(LispString::from_unibyte(vec![0xff]));
-    let result = builtin_concat(vec![Value::string("é"), raw])
+    let result = builtin_concat(&[Value::string("é"), raw])
         .expect("concat should promote raw unibyte bytes");
     let string = result.as_lisp_string().expect("concat returns a string");
 
@@ -338,7 +338,7 @@ fn concat_all_unibyte_strings_with_properties_stays_unibyte_like_gnu() {
     );
     neovm_value::value::set_string_text_properties_table_for_value(raw, table);
 
-    let result = builtin_concat(vec![raw, suffix]).expect("concat should preserve unibyte storage");
+    let result = builtin_concat(&[raw, suffix]).expect("concat should preserve unibyte storage");
     let string = result.as_lisp_string().expect("concat returns a string");
     let props = neovm_value::value::get_string_text_properties_table_for_value(result)
         .expect("result should carry text properties");
@@ -784,10 +784,10 @@ fn format_maps_format_string_properties_across_conversion_fields_like_gnu() {
 #[test]
 fn format_and_format_message_root_args_across_watcher_gc() {
     use crate::emacs_core::eval::Context;
-    use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use crate::emacs_core::subr::{FixedMin4, SubrSpec};
     use neovm_value::intern::intern;
 
-    fn gc_watcher(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn gc_watcher(ctx: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("let")) {
             ctx.gc_collect_exact();
             for i in 0..128 {
@@ -802,14 +802,14 @@ fn format_and_format_message_root_args_across_watcher_gc() {
     ctx.setup_thread_locals();
     let escape = intern("print-escape-nonascii");
     ctx.obarray.set_symbol_value_id(escape, Value::NIL);
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed4(
         "format-gc-watcher",
-        NativeFn::ContextVec(gc_watcher),
-        SubrArity::new(4, Some(4)),
+        |ctx, a0, a1, a2, a3| gc_watcher(ctx, &[a0, a1, a2, a3]),
+        FixedMin4::Four,
     ));
     crate::emacs_core::advice::builtin_add_variable_watcher(
         &mut ctx,
-        vec![
+        &[
             Value::from_sym_id(escape),
             Value::symbol("format-gc-watcher"),
         ],
@@ -823,7 +823,7 @@ fn format_and_format_message_root_args_across_watcher_gc() {
         Value::string("fresh-arg1"),
         Value::string("fresh-arg2"),
     ];
-    let res = builtin_format_slice(&mut ctx, &fmt_args).unwrap();
+    let res = builtin_format(&mut ctx, &fmt_args).unwrap();
     assert_eq!(
         res.as_lisp_string().unwrap().as_bytes(),
         br#""fresh-arg1" fresh-arg2"#
@@ -831,7 +831,7 @@ fn format_and_format_message_root_args_across_watcher_gc() {
 
     // Exact "%S" path reads args[0] text properties after format_object_in_state.
     let exact_s_args = [Value::string("%S"), Value::string("fresh-exact-S")];
-    let exact_res = builtin_format_slice(&mut ctx, &exact_s_args).unwrap();
+    let exact_res = builtin_format(&mut ctx, &exact_s_args).unwrap();
     assert_eq!(
         exact_res.as_lisp_string().unwrap().as_bytes(),
         br#""fresh-exact-S""#

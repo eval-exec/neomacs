@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_todo_dependency_blockers_and_noblocking_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t ok t ok nil ok \"* TODO Parent\\n** TODO Child A\\n** TODO Child B\\n* TODO Ordered\\n:PROPERTIES:\\n:ORDERED: t\\n:END:\\n** TODO First\\n** DONE Second\\n:PROPERTIES:\\n:NOBLOCKING: t\\n:END:\\n\")""#
     ]];
@@ -58,8 +55,6 @@ fn org_todo_dependency_blockers_and_noblocking_combo() {
 
 #[test]
 fn org_checkbox_dependency_statistics_cookie_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t ok \"* TODO Checklist [3/3] [100%]\\n- [X] Done item\\n- [X] Open item\\n- [X] Partial item\\n  - [X] Nested done\\n  - [X] Nested open\\n\" nil ok \"* DONE Checklist [3/3] [100%]\\n- [X] Done item\\n- [X] Open item\\n- [X] Partial item\\n  - [X] Nested done\\n  - [X] Nested open\\n\")""#
     ]];
@@ -108,8 +103,6 @@ fn org_checkbox_dependency_statistics_cookie_combo() {
 
 #[test]
 fn org_todo_state_tag_triggers_statistics_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"* Project [0/2]\\n** WAIT Alpha                                                       :waiting:\\n** TODO Beta :active:\\n\" (\"waiting\") \"* Project [1/2]\\n** DONE Alpha                                                          :done:\\n** TODO Beta :active:\\n\" (\"done\") ((nil \"Project [2/2]\" nil) (\"DONE\" \"Alpha\" (\"done\")) (\"CANCELED\" \"Beta\" (\"canceled\"))) \"* Project [2/2]\\n** DONE Alpha                                                          :done:\\n** CANCELED Beta                                                   :canceled:\\n\")""#
     ]];
@@ -161,8 +154,6 @@ fn org_todo_state_tag_triggers_statistics_combo() {
 
 #[test]
 fn org_todo_planning_tags_fold_cookie_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (user-error \"Before first headline at position 1 in buffer  *temp*\")""#
     ]];
@@ -335,8 +326,6 @@ fn org_todo_planning_tags_fold_cookie_combo() {
 
 #[test]
 fn org_ordered_region_statistics_hook_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable events)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -481,8 +470,6 @@ fn org_ordered_region_statistics_hook_combo() {
 
 #[test]
 fn org_todo_state_transition_log_drawer_deep_state_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"* TODO Alpha\\n** NEXT Sub A\\n** WAIT Sub B\\n* DONE Beta\\n\" ((headline \"Alpha\" \"TODO\") (headline \"Sub A\" \"NEXT\") (headline \"Sub B\" \"WAIT\") (headline \"Beta\" \"DONE\"))) (\"* TODO Alpha\\n** WAIT Sub A\\n** WAIT Sub B\\n* DONE Beta\\n\" ((headline \"Alpha\" \"TODO\") (headline \"Sub A\" \"WAIT\") (headline \"Sub B\" \"WAIT\") (headline \"Beta\" \"DONE\"))) (\"* TODO Alpha\\n** WAIT Sub A\\n** DONE Sub B\\nCLOSED: [2026-06-15 Mon 12:00]\\n* DONE Beta\\n\" ((headline \"Alpha\" \"TODO\") (headline \"Sub A\" \"WAIT\") (headline \"Sub B\" \"DONE\") (planning nil nil) (headline \"Beta\" \"DONE\"))) (\"* CANCELED Alpha\\nCLOSED: [2026-06-15 Mon 12:00]\\n** WAIT Sub A\\n** DONE Sub B\\nCLOSED: [2026-06-15 Mon 12:00]\\n* DONE Beta\\n\" ((headline \"Alpha\" \"CANCELED\") (planning nil nil) (headline \"Sub A\" \"WAIT\") (headline \"Sub B\" \"DONE\") (planning nil nil) (headline \"Beta\" \"DONE\"))) nil)""#
     ]];

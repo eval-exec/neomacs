@@ -5,8 +5,6 @@
 //! encode-coding-string/decode-coding-string roundtrips,
 //! UTF-8, Latin-1, ASCII, ISO-8859-* systems.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_coding_system_comprehensive_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Valid coding systems
   (coding-system-p 'utf-8)
@@ -47,8 +43,6 @@ fn oracle_prop_coding_system_comprehensive_predicate() {
 
 #[test]
 fn oracle_prop_coding_system_comprehensive_check_valid() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; check-coding-system returns the coding system if valid
   (check-coding-system 'utf-8)
@@ -67,8 +61,6 @@ fn oracle_prop_coding_system_comprehensive_check_valid() {
 
 #[test]
 fn oracle_prop_coding_system_comprehensive_check_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; check-coding-system signals error for invalid inputs
   (condition-case err
@@ -96,8 +88,6 @@ fn oracle_prop_coding_system_comprehensive_check_errors() {
 
 #[test]
 fn oracle_prop_coding_system_comprehensive_base() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Unix/DOS/Mac variants all have the same base
   (coding-system-base 'utf-8)
@@ -131,8 +121,6 @@ fn oracle_prop_coding_system_comprehensive_base() {
 
 #[test]
 fn oracle_prop_coding_system_comprehensive_eol_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; EOL type: 0=unix(LF), 1=dos(CRLF), 2=mac(CR)
   ;; -unix variants
@@ -164,8 +152,6 @@ fn oracle_prop_coding_system_comprehensive_eol_type() {
 
 #[test]
 fn oracle_prop_coding_system_comprehensive_aliases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; coding-system-aliases returns a list of aliases
   (listp (coding-system-aliases 'utf-8))
@@ -200,8 +186,6 @@ fn oracle_prop_coding_system_comprehensive_aliases() {
 
 #[test]
 fn oracle_prop_coding_system_comprehensive_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; coding-system-plist returns a plist
   (listp (coding-system-plist 'utf-8))
@@ -230,8 +214,6 @@ fn oracle_prop_coding_system_comprehensive_plist() {
 
 #[test]
 fn oracle_prop_coding_system_comprehensive_priority_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; coding-system-priority-list returns a list of coding systems
   (listp (coding-system-priority-list))
@@ -258,8 +240,6 @@ fn oracle_prop_coding_system_comprehensive_priority_list() {
 
 #[test]
 fn oracle_prop_coding_system_comprehensive_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; UTF-8 roundtrip: ASCII
   (let* ((s "Hello, World!")
@@ -324,8 +304,6 @@ fn oracle_prop_coding_system_comprehensive_roundtrip() {
 
 #[test]
 fn oracle_prop_coding_system_comprehensive_byte_counts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--csc-byte-info
     (lambda (s coding)
@@ -366,8 +344,6 @@ fn oracle_prop_coding_system_comprehensive_byte_counts() {
 
 #[test]
 fn oracle_prop_coding_system_comprehensive_metadata() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--csc-describe
     (lambda (cs)
@@ -417,8 +393,6 @@ fn oracle_prop_coding_system_comprehensive_metadata() {
 
 #[test]
 fn oracle_prop_coding_system_comprehensive_string_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; multibyte-string-p on encoded strings
   (multibyte-string-p "hello")

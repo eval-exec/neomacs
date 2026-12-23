@@ -1,4 +1,5 @@
 use super::*;
+use crate::font::frame_fonts::FrameFonts;
 use tracing::debug;
 
 #[path = "empty_catalog_test.rs"]
@@ -2084,6 +2085,7 @@ fn shaping_first_realization_publishes_the_native_face_metrics() {
         assert_eq!(
             via_face.font.glyph_advance,
             resolved_font_advance(
+                via_face.font.identity.backend,
                 neomacs_display_protocol::font::FixedFontSpacing::MonospaceOrCharacterCell,
                 Some(handle_metrics),
                 &via_face.font.replay,
@@ -3448,7 +3450,11 @@ fn resolved_font_for_face_yields_an_exact_replayable_identity() {
             );
             assert_eq!(
                 font.identity.stable_key,
-                format!("{}#{}", asset.path(), asset.face_index())
+                format!(
+                    "{}#{}",
+                    neomacs_display_protocol::font::FontFileKey::of(asset.path()),
+                    asset.face_index()
+                )
             );
         }
         FontOutlineAsset::Memory(asset) => {
@@ -3759,7 +3765,7 @@ fn realize_frame_fonts_publishes_face_identity_and_table() {
         .as_ref()
         .expect("GUI font service")
         .font_catalog_generation();
-    realize_frame_fonts(&mut state, &mut service);
+    realize_frame_fonts(&mut state, FrameFonts::of_optional(&mut service));
     assert_eq!(state.font_catalog_generation, generation);
 
     for face_id in [FaceId::new(0), FaceId::new(21)] {
@@ -3785,7 +3791,7 @@ fn realize_frame_fonts_publishes_face_identity_and_table() {
         .faces
         .insert(FaceId::new(0), Face::new(FaceId::new(0)));
     let mut no_service: Option<FontMetricsService> = None;
-    realize_frame_fonts(&mut tty_state, &mut no_service);
+    realize_frame_fonts(&mut tty_state, FrameFonts::of_optional(&mut no_service));
     assert!(tty_state.fonts.is_empty());
     assert_eq!(
         tty_state.faces[&FaceId::new(0)].default_resolved_font_id,
@@ -3826,7 +3832,7 @@ fn realize_frame_fonts_resolves_an_installed_symbols_only_primary_face() {
     state.faces.insert(face_id, face);
 
     let mut service = Some(catalog.metrics_service());
-    realize_frame_fonts(&mut state, &mut service);
+    realize_frame_fonts(&mut state, FrameFonts::of_optional(&mut service));
 
     let resolved_id = state.faces[&face_id]
         .default_resolved_font_id
@@ -3869,7 +3875,7 @@ fn realize_frame_fonts_steady_state_cost_probe() {
     // Cold pass: pays the one-time probe-shape per unique attr combo.
     let cold_start = std::time::Instant::now();
     let mut state = build_state();
-    realize_frame_fonts(&mut state, &mut service);
+    realize_frame_fonts(&mut state, FrameFonts::of_optional(&mut service));
     let cold = cold_start.elapsed();
     assert!(
         state
@@ -3883,7 +3889,7 @@ fn realize_frame_fonts_steady_state_cost_probe() {
     let warm_start = std::time::Instant::now();
     for _ in 0..FRAMES {
         let mut state = build_state();
-        realize_frame_fonts(&mut state, &mut service);
+        realize_frame_fonts(&mut state, FrameFonts::of_optional(&mut service));
     }
     let warm = warm_start.elapsed();
     // Subtract the state-construction baseline so the printed number is the
@@ -3934,7 +3940,7 @@ fn realize_frame_char_fonts_stamps_cjk_fallback() {
     });
 
     let mut service = Some(make_svc());
-    realize_frame_fonts(&mut state, &mut service);
+    realize_frame_fonts(&mut state, FrameFonts::of_optional(&mut service));
 
     // Every visible scalar carries its exact font/glyph answer. This makes
     // renderer replay a pure lookup for both primary ASCII and fallback CJK.
@@ -4126,7 +4132,7 @@ fn realize_frame_fonts_publishes_shaped_clusters_for_composites() {
     });
 
     let mut service = Some(make_svc());
-    realize_frame_fonts(&mut state, &mut service);
+    realize_frame_fonts(&mut state, FrameFonts::of_optional(&mut service));
 
     let glyphs = state
         .shaped_clusters
@@ -4818,7 +4824,7 @@ fn two_faces_in_one_frame_publish_different_fallback_fonts() {
         selected: true,
     });
     let mut service = Some(svc);
-    realize_frame_fonts(&mut state, &mut service);
+    realize_frame_fonts(&mut state, FrameFonts::of_optional(&mut service));
     let family = |face: u32| {
         let fonts = state
             .char_fonts
@@ -5657,40 +5663,166 @@ fn monospace_cluster_preserves_rtl_pen_order() {
 
 #[test]
 fn proportional_cluster_preserves_fractional_and_negative_mark_offsets() {
+    // CoreText (`ResolvedFontAdvance::IntegerPerGlyph`) always follows GNU
+    // `macfont_shape` (`src/macfont.m:3223-3229`), rounding both glyph advances
+    // (`lround(7.392) = 7`) and horizontal offsets (`lround(0.9) = 1`,
+    // `lround(-7.2) = -7`), placing glyphs at `[0 + 1, 7 + (-7), 14 + 0] = [1, 0, 14]`.
+    {
+        let (mut svc, family, font_id) =
+            dual_width_fixed_pitch_service(FontBackendKind::CoreText, 90);
+        let positions = [(0.0, 0.9), (7.0, -7.2), (14.0, 0.0)];
+        svc.shaper = Box::new(PositionedClusterShaper(
+            positions
+                .into_iter()
+                .enumerate()
+                .map(|(index, (pen_x, offset_x))| ShapedGlyph {
+                    font_id,
+                    glyph_id: 1,
+                    x: cosmic_text::SubpixelBin::new(pen_x + offset_x).0 as f32,
+                    position: ShapedGlyphPosition { pen_x, offset_x },
+                    y: 0.0,
+                    x_advance: 7.392,
+                    cluster_start: index,
+                    cluster_end: index + 1,
+                })
+                .collect(),
+        ));
+        let (glyphs, fonts) = svc
+            .resolved_glyphs_for_cluster("abc", &family, 400, false, 14.0)
+            .unwrap();
+        assert_eq!(fonts[0].glyph_advance, ResolvedFontAdvance::IntegerPerGlyph);
+        assert_eq!(
+            glyphs.iter().map(|glyph| glyph.x).collect::<Vec<_>>(),
+            vec![1.0, 0.0, 14.0]
+        );
+        assert_eq!(
+            glyphs
+                .iter()
+                .map(|glyph| glyph.x_advance)
+                .collect::<Vec<_>>(),
+            vec![7.0, 7.0, 7.0]
+        );
+    }
+
+    // Fontconfig (`ResolvedFontAdvance::PerGlyph`) preserves subpixel offsets
+    // on non-macOS hosts.
+    if !cfg!(target_os = "macos") {
+        let (mut svc, family, font_id) =
+            dual_width_fixed_pitch_service(FontBackendKind::Fontconfig, 90);
+        let positions = [(0.0, 0.9), (7.0, -7.2), (14.0, 0.0)];
+        svc.shaper = Box::new(PositionedClusterShaper(
+            positions
+                .into_iter()
+                .enumerate()
+                .map(|(index, (pen_x, offset_x))| ShapedGlyph {
+                    font_id,
+                    glyph_id: 1,
+                    x: cosmic_text::SubpixelBin::new(pen_x + offset_x).0 as f32,
+                    position: ShapedGlyphPosition { pen_x, offset_x },
+                    y: 0.0,
+                    x_advance: 7.392,
+                    cluster_start: index,
+                    cluster_end: index + 1,
+                })
+                .collect(),
+        ));
+        let (glyphs, fonts) = svc
+            .resolved_glyphs_for_cluster("abc", &family, 400, false, 14.0)
+            .unwrap();
+        assert_eq!(fonts[0].glyph_advance, ResolvedFontAdvance::PerGlyph);
+        assert_eq!(
+            glyphs.iter().map(|glyph| glyph.x).collect::<Vec<_>>(),
+            vec![1.0, -1.0, 14.0]
+        );
+    }
+}
+
+/// Issue #1140: a CoreText Nerd Font / variable monospace font with
+/// `post.isFixedPitch = 0` (`spacing = 90`, `ProportionalOrDual`) and a
+/// fractional advance (e.g. `FiraCode Nerd Font` at 12pt = 7.38px, 11pt = 6.765px,
+/// 13pt = 7.995px) must publish `ResolvedFontAdvance::IntegerPerGlyph` so
+/// `frame-char-width`, ASCII widths, simple-copy advances, and shaped 100-char
+/// runs all agree on the GNU `lround` integer grid (`7 * 100 = 700px`, not `738px`).
+#[test]
+fn issue_1140_coretext_fractional_advance_font_matches_frame_char_width() {
     let (mut svc, family, font_id) = dual_width_fixed_pitch_service(FontBackendKind::CoreText, 90);
-    let positions = [(0.0, 0.9), (7.0, -7.2), (14.0, 0.0)];
-    svc.shaper = Box::new(PositionedClusterShaper(
-        positions
-            .into_iter()
-            .enumerate()
-            .map(|(index, (pen_x, offset_x))| ShapedGlyph {
-                font_id,
-                glyph_id: 1,
-                x: cosmic_text::SubpixelBin::new(pen_x + offset_x).0 as f32,
-                position: ShapedGlyphPosition { pen_x, offset_x },
-                y: 0.0,
-                x_advance: 7.392,
-                cluster_start: index,
-                cluster_end: index + 1,
-            })
-            .collect(),
-    ));
-    let (glyphs, _) = svc
-        .resolved_glyphs_for_cluster("abc", &family, 400, false, 14.0)
-        .unwrap();
-    // On macOS GNU `macfont_shape` (`src/macfont.m:3223-3229`) rounds both
-    // glyph advances (`lround(7.392) = 7`) and horizontal offsets
-    // (`lround(0.9) = 1`, `lround(-7.2) = -7`), placing glyphs at the running
-    // integer pen sum plus `xoff`: `[0 + 1, 7 + (-7), 14 + 0] = [1, 0, 14]`.
-    let expected = if cfg!(target_os = "macos") {
-        vec![1.0, 0.0, 14.0]
-    } else {
-        vec![1.0, -1.0, 14.0]
-    };
-    assert_eq!(
-        glyphs.iter().map(|glyph| glyph.x).collect::<Vec<_>>(),
-        expected
-    );
+    // Test across sizes whose raw swash advances are fractional: 11pt, 12pt, 13pt.
+    for size in [11.0_f32, 12.0, 13.0] {
+        let selection = RealizedFaceFontSelection::new(&family, 400, false, size);
+        let materialized = svc
+            .materialized_font_for_realized_face_char('x', selection)
+            .expect("CoreText dual-width font materializes");
+        assert_eq!(
+            materialized.font.glyph_advance,
+            ResolvedFontAdvance::IntegerPerGlyph,
+            "CoreText non-fixed-pitch font must publish IntegerPerGlyph at {size}pt"
+        );
+        let frame_metrics = svc.font_metrics_for_selection(selection);
+        assert_eq!(
+            frame_metrics.char_width,
+            frame_metrics.char_width.round(),
+            "frame-char-width must be integer at {size}pt"
+        );
+        let ascii_widths = svc.fill_ascii_widths(&family, 400, false, size);
+        for byte in 0usize..128 {
+            assert_eq!(
+                ascii_widths[byte],
+                ascii_widths[byte].round(),
+                "ASCII width for byte {byte} must be integer at {size}pt"
+            );
+        }
+        let x_width = svc.char_width_for_realized_face('x', selection);
+        assert_eq!(
+            x_width,
+            x_width.round(),
+            "char_width('x') must be integer at {size}pt"
+        );
+        let (_, simple_copy_x) = svc
+            .simple_copy_glyph_for_char(&materialized, 'x')
+            .expect("simple copy glyph");
+        assert_eq!(simple_copy_x, x_width);
+
+        // Simulate a 100-char shaped run with FiraCode-like fractional advances
+        // (`7.38` at 12pt, `6.765` at 11pt, `7.995` at 13pt).
+        let raw_adv = match size as u32 {
+            11 => 6.765_f32,
+            12 => 7.38_f32,
+            _ => 7.995_f32,
+        };
+        let expected_cell = raw_adv.round();
+        svc.shaper = Box::new(PositionedClusterShaper(
+            (0..100)
+                .map(|i| ShapedGlyph {
+                    font_id,
+                    glyph_id: 1,
+                    x: (i as f32 * raw_adv).floor(),
+                    position: ShapedGlyphPosition {
+                        pen_x: i as f32 * raw_adv,
+                        offset_x: 0.0,
+                    },
+                    y: 0.0,
+                    x_advance: raw_adv,
+                    cluster_start: i,
+                    cluster_end: i + 1,
+                })
+                .collect(),
+        ));
+        let hundred_x = "x".repeat(100);
+        let shaped = svc.shape_run_for_realized_face(&hundred_x, selection);
+        let total_advance: f32 = shaped.iter().map(|g| g.x_advance).sum();
+        assert_eq!(
+            total_advance,
+            expected_cell * 100.0,
+            "100-char shaped run must advance by 100 * lround({raw_adv}) = {} (not {})",
+            expected_cell * 100.0,
+            raw_adv * 100.0,
+        );
+        assert_eq!(
+            shaped.last().expect("last glyph").x,
+            expected_cell * 99.0,
+            "final glyph x must sit on exact integer grid at {size}pt"
+        );
+    }
 }
 
 #[test]
@@ -6602,7 +6734,7 @@ fn engine_default_cell_geometry_preserves_face_foundry() {
     )
     .expect("configure default face");
     let mut engine = crate::LayoutEngine::new_without_font_metrics();
-    engine.font_metrics = Some(make_two_foundry_distinct_metrics_svc());
+    engine.install_font_metrics(make_two_foundry_distinct_metrics_svc());
     engine.layout_frame_rust(&mut eval, frame);
     let f = eval.frame_manager().get(frame).unwrap();
     assert_eq!(
@@ -6652,7 +6784,7 @@ fn line_number_gutter_width_preserves_face_foundry() {
     )
     .expect("configure line-number faces");
     let mut engine = crate::LayoutEngine::new_without_font_metrics();
-    engine.font_metrics = Some(make_two_foundry_distinct_metrics_svc());
+    engine.install_font_metrics(make_two_foundry_distinct_metrics_svc());
     engine.layout_frame_rust(&mut eval, frame);
     let state = engine.last_frame_display_state.as_ref().unwrap();
     let wm = state
@@ -6726,7 +6858,7 @@ fn row_break_newline_font_metrics_preserves_face_foundry() {
     )
     .expect("configure intercepted display-property newline face");
     let mut engine = crate::LayoutEngine::new_without_font_metrics();
-    engine.font_metrics = Some(make_two_foundry_distinct_metrics_svc());
+    engine.install_font_metrics(make_two_foundry_distinct_metrics_svc());
     engine.layout_frame_rust(&mut eval, frame);
     let state = engine.last_frame_display_state.as_ref().unwrap();
     let row0 = state
@@ -7379,7 +7511,7 @@ fn realize_frame_fonts_caches_steady_state_char_glyphs_without_re_encoding() {
 
     // Frame 1 (cold): resolves each distinct (face, char) once.
     let mut frame1 = build_frame();
-    realize_frame_fonts(&mut frame1, &mut service);
+    realize_frame_fonts(&mut frame1, FrameFonts::of_optional(&mut service));
     let cold_misses = service.as_ref().unwrap().realized_char_glyph_misses();
     assert!(
         cold_misses >= 35,
@@ -7391,7 +7523,7 @@ fn realize_frame_fonts_caches_steady_state_char_glyphs_without_re_encoding() {
     // Frames 2..=10 (steady state): ZERO misses and identical published tables.
     for iter in 2..=10 {
         let mut frame = build_frame();
-        realize_frame_fonts(&mut frame, &mut service);
+        realize_frame_fonts(&mut frame, FrameFonts::of_optional(&mut service));
         assert_eq!(
             service.as_ref().unwrap().realized_char_glyph_misses(),
             cold_misses,
@@ -7421,7 +7553,10 @@ fn realize_frame_fonts_caches_steady_state_char_glyphs_without_re_encoding() {
     // repopulate identically on the next frame.
     service.as_mut().unwrap().clear_caches();
     let mut frame_after_clear = build_frame();
-    realize_frame_fonts(&mut frame_after_clear, &mut service);
+    realize_frame_fonts(
+        &mut frame_after_clear,
+        FrameFonts::of_optional(&mut service),
+    );
     let misses_after_clear = service.as_ref().unwrap().realized_char_glyph_misses();
     assert_eq!(
         misses_after_clear,
@@ -7557,4 +7692,146 @@ fn with_query_context_restores_device_scale_and_rescale_rules() {
     assert_eq!(observed.1, custom_rules);
     assert_eq!(svc.device_scale, base_scale);
     assert_eq!(svc.rescale_rules, base_rules);
+}
+
+#[test]
+fn resolved_face_printable_ascii_advances_reuses_advances_and_refreshes_vertical() {
+    use crate::display_row::builder::PrintableAsciiAdvances;
+    use crate::display_row::face_state::DisplayRowMeasurementMode;
+    use crate::glyph_advance::GlyphAdvanceQuantization;
+
+    let mut svc = make_svc();
+    let selection = RealizedFaceFontSelection::new("Monospace", 400, false, 14.0);
+    let key = svc
+        .cache_key(
+            selection.family,
+            selection.weight,
+            selection.italic,
+            selection.font_size(),
+        )
+        .with_face_style(selection.foundry, selection.slant, selection.width);
+
+    // Pre-seed `ascii_cache` without populating `resolved_face_font_cache`
+    // (mirrors a rescaled face whose opened size key differs from the
+    // requested-size MRU key, or a face before primary materialization).
+    svc.ascii_cache.insert(key.clone(), [8.0; 128]);
+    svc.resolved_face_font_cache.remove(&key);
+    svc.face_metrics_mru.clear();
+
+    let advance_key = PrintableAsciiAdvanceKey::new(
+        8.0,
+        8.0,
+        DisplayRowMeasurementMode::LogicalCells,
+        GlyphAdvanceQuantization::PreserveLogicalPixels,
+    );
+
+    let mut compute_calls = 0usize;
+    let (_, first_vertical) =
+        svc.resolved_face_printable_ascii_advances(selection, advance_key, |widths| {
+            compute_calls += 1;
+            PrintableAsciiAdvances::Uniform(widths[b'a' as usize])
+        });
+    assert_eq!(compute_calls, 1);
+    assert_eq!(
+        first_vertical,
+        CachedAsciiVerticalMetrics::Unresolved,
+        "initial vertical state must be unresolved when font cache lacks key"
+    );
+
+    // Repeating the same request while vertical metrics remain unresolved
+    // must reuse the cached advances without recomputing all 95 entries,
+    // and must NOT freeze vertical metrics as a resolved miss.
+    let (_, second_vertical) =
+        svc.resolved_face_printable_ascii_advances(selection, advance_key, |widths| {
+            compute_calls += 1;
+            PrintableAsciiAdvances::Uniform(widths[b'a' as usize])
+        });
+    assert_eq!(
+        compute_calls, 1,
+        "cached printable-ASCII advances must be reused while vertical metrics are unresolved"
+    );
+    assert_eq!(
+        second_vertical,
+        CachedAsciiVerticalMetrics::Unresolved,
+        "unresolved vertical state must stay unresolved until font cache is populated"
+    );
+
+    // Once `resolved_face_font_cache` is populated for `key`, the next lookup
+    // must pick up the resolved vertical metrics AND still reuse advances.
+    let handle = svc
+        .materialized_font_for_realized_face_char('a', selection)
+        .expect("Monospace primary font handle");
+    let expected_vertical = FontVerticalMetrics::from_layout_font_handle(&handle);
+    // Simulate a late font-cache population that did not update MRU directly.
+    svc.face_metrics_mru
+        .iter_mut()
+        .find(|slot| slot.key == key)
+        .expect("MRU slot present")
+        .ascii_vertical = CachedAsciiVerticalMetrics::Unresolved;
+    svc.resolved_face_font_cache
+        .insert(key.clone(), Some(handle));
+
+    let (_, third_vertical) =
+        svc.resolved_face_printable_ascii_advances(selection, advance_key, |widths| {
+            compute_calls += 1;
+            PrintableAsciiAdvances::Uniform(widths[b'a' as usize])
+        });
+    assert_eq!(
+        compute_calls, 1,
+        "refreshing vertical metrics must not recompute cached printable-ASCII advances"
+    );
+    assert_eq!(
+        third_vertical,
+        CachedAsciiVerticalMetrics::Resolved(Some(expected_vertical))
+    );
+
+    // A confirmed missing-font cache entry (`None` in `resolved_face_font_cache`)
+    // must transition `Unresolved` -> `Resolved(None)` without recomputing advances.
+    let missing_sel =
+        RealizedFaceFontSelection::new("NoSuchFontForAsciiCacheTest", 400, false, 14.0);
+    let missing_key = svc
+        .cache_key(
+            missing_sel.family,
+            missing_sel.weight,
+            missing_sel.italic,
+            missing_sel.font_size(),
+        )
+        .with_face_style(missing_sel.foundry, missing_sel.slant, missing_sel.width);
+    svc.ascii_cache.insert(missing_key.clone(), [8.0; 128]);
+    svc.resolved_face_font_cache.remove(&missing_key);
+    let mut missing_compute_calls = 0usize;
+    let (_, missing_first) =
+        svc.resolved_face_printable_ascii_advances(missing_sel, advance_key, |widths| {
+            missing_compute_calls += 1;
+            PrintableAsciiAdvances::Uniform(widths[b'a' as usize])
+        });
+    assert_eq!(missing_compute_calls, 1);
+    assert_eq!(missing_first, CachedAsciiVerticalMetrics::Unresolved);
+
+    svc.resolved_face_font_cache.insert(missing_key, None);
+    let (_, missing_second) =
+        svc.resolved_face_printable_ascii_advances(missing_sel, advance_key, |widths| {
+            missing_compute_calls += 1;
+            PrintableAsciiAdvances::Uniform(widths[b'a' as usize])
+        });
+    assert_eq!(missing_compute_calls, 1);
+    assert_eq!(missing_second, CachedAsciiVerticalMetrics::Resolved(None));
+
+    // A different `advance_key` must invalidate and recompute advances.
+    let other_key = PrintableAsciiAdvanceKey::new(
+        9.0,
+        9.0,
+        DisplayRowMeasurementMode::ConcreteFont,
+        GlyphAdvanceQuantization::PreserveLogicalPixels,
+    );
+    let (_, fourth_vertical) =
+        svc.resolved_face_printable_ascii_advances(selection, other_key, |widths| {
+            compute_calls += 1;
+            PrintableAsciiAdvances::Uniform(widths[b'a' as usize])
+        });
+    assert_eq!(compute_calls, 2);
+    assert_eq!(
+        fourth_vertical,
+        CachedAsciiVerticalMetrics::Resolved(Some(expected_vertical))
+    );
 }

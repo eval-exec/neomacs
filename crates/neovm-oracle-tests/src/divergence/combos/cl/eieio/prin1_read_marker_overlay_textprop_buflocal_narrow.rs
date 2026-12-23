@@ -2,12 +2,9 @@
 //! Tests serialization/deserialization of data structures containing EIEIO objects via prin1/read.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_prin1_read_roundtrip_alists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -63,8 +60,6 @@ fn combo_eieio_prin1_read_roundtrip_alists() {
 
 #[test]
 fn combo_eieio_prin1_nested_data_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -123,8 +118,6 @@ fn combo_eieio_prin1_nested_data_roundtrip() {
 
 #[test]
 fn combo_eieio_prin1_vector_hash_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"Recursive load\" \"[ORACLE-LOAD-ROOT]/emacs-lisp/bytecomp.elc\" \"[ORACLE-LOAD-ROOT]/emacs-lisp/icons.elc\" \"[ORACLE-LOAD-ROOT]/emacs-lisp/warnings.elc\" \"[ORACLE-LOAD-ROOT]/emacs-lisp/bytecomp.elc\" \"[ORACLE-LOAD-ROOT]/emacs-lisp/icons.elc\" \"[ORACLE-LOAD-ROOT]/emacs-lisp/warnings.elc\" \"[ORACLE-LOAD-ROOT]/emacs-lisp/bytecomp.elc\" \"[ORACLE-LOAD-ROOT]/emacs-lisp/icons.elc\" \"[ORACLE-LOAD-ROOT]/emacs-lisp/warnings.elc\" \"[ORACLE-LOAD-ROOT]/emacs-lisp/bytecomp.elc\" \"[ORACLE-LOAD-ROOT]/emacs-lisp/bytecomp.elc\")""#
     ]];
@@ -178,8 +171,6 @@ fn combo_eieio_prin1_vector_hash_roundtrip() {
 
 #[test]
 fn combo_eieio_prin1_plist_roundtrip_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -236,8 +227,6 @@ fn combo_eieio_prin1_plist_roundtrip_narrow() {
 
 #[test]
 fn combo_eieio_prin1_string_escape_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

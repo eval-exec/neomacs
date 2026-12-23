@@ -148,77 +148,77 @@ fn cl_list_nth(list: &Value, index: usize) -> EvalResult {
 
 /// `(cl-first LIST)` -- return the first element of LIST.
 #[cfg(test)]
-pub(crate) fn builtin_cl_first(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_first(args: &[Value]) -> EvalResult {
     expect_args("cl-first", &args, 1)?;
     cl_list_nth(&args[0], 0)
 }
 
 /// `(cl-second LIST)` -- return the second element of LIST.
 #[cfg(test)]
-pub(crate) fn builtin_cl_second(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_second(args: &[Value]) -> EvalResult {
     expect_args("cl-second", &args, 1)?;
     cl_list_nth(&args[0], 1)
 }
 
 /// `(cl-third LIST)` -- return the third element of LIST.
 #[cfg(test)]
-pub(crate) fn builtin_cl_third(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_third(args: &[Value]) -> EvalResult {
     expect_args("cl-third", &args, 1)?;
     cl_list_nth(&args[0], 2)
 }
 
 /// `(cl-fourth LIST)` -- return the fourth element of LIST.
 #[cfg(test)]
-pub(crate) fn builtin_cl_fourth(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_fourth(args: &[Value]) -> EvalResult {
     expect_args("cl-fourth", &args, 1)?;
     cl_list_nth(&args[0], 3)
 }
 
 /// `(cl-fifth LIST)` -- return the fifth element of LIST.
 #[cfg(test)]
-pub(crate) fn builtin_cl_fifth(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_fifth(args: &[Value]) -> EvalResult {
     expect_args("cl-fifth", &args, 1)?;
     cl_list_nth(&args[0], 4)
 }
 
 /// `(cl-sixth LIST)` -- return the sixth element of LIST.
 #[cfg(test)]
-pub(crate) fn builtin_cl_sixth(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_sixth(args: &[Value]) -> EvalResult {
     expect_args("cl-sixth", &args, 1)?;
     cl_list_nth(&args[0], 5)
 }
 
 /// `(cl-seventh LIST)` -- return the seventh element of LIST.
 #[cfg(test)]
-pub(crate) fn builtin_cl_seventh(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_seventh(args: &[Value]) -> EvalResult {
     expect_args("cl-seventh", &args, 1)?;
     cl_list_nth(&args[0], 6)
 }
 
 /// `(cl-eighth LIST)` -- return the eighth element of LIST.
 #[cfg(test)]
-pub(crate) fn builtin_cl_eighth(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_eighth(args: &[Value]) -> EvalResult {
     expect_args("cl-eighth", &args, 1)?;
     cl_list_nth(&args[0], 7)
 }
 
 /// `(cl-ninth LIST)` -- return the ninth element of LIST.
 #[cfg(test)]
-pub(crate) fn builtin_cl_ninth(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_ninth(args: &[Value]) -> EvalResult {
     expect_args("cl-ninth", &args, 1)?;
     cl_list_nth(&args[0], 8)
 }
 
 /// `(cl-tenth LIST)` -- return the tenth element of LIST.
 #[cfg(test)]
-pub(crate) fn builtin_cl_tenth(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_tenth(args: &[Value]) -> EvalResult {
     expect_args("cl-tenth", &args, 1)?;
     cl_list_nth(&args[0], 9)
 }
 
 /// `(cl-rest LIST)` -- return the tail (cdr) of LIST.
 #[cfg(test)]
-pub(crate) fn builtin_cl_rest(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_rest(args: &[Value]) -> EvalResult {
     expect_args("cl-rest", &args, 1)?;
     match args[0].kind() {
         ValueKind::Nil => Ok(Value::NIL),
@@ -232,7 +232,7 @@ pub(crate) fn builtin_cl_rest(args: Vec<Value>) -> EvalResult {
 
 /// `(cl-evenp N)` -- return t if N is even.
 #[cfg(test)]
-pub(crate) fn builtin_cl_evenp(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_evenp(args: &[Value]) -> EvalResult {
     expect_args("cl-evenp", &args, 1)?;
     let n = expect_int(&args[0])?;
     Ok(Value::bool_val(n % 2 == 0))
@@ -240,7 +240,7 @@ pub(crate) fn builtin_cl_evenp(args: Vec<Value>) -> EvalResult {
 
 /// `(cl-oddp N)` -- return t if N is odd.
 #[cfg(test)]
-pub(crate) fn builtin_cl_oddp(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_oddp(args: &[Value]) -> EvalResult {
     expect_args("cl-oddp", &args, 1)?;
     let n = expect_int(&args[0])?;
     Ok(Value::bool_val(n % 2 != 0))
@@ -248,7 +248,7 @@ pub(crate) fn builtin_cl_oddp(args: Vec<Value>) -> EvalResult {
 
 /// `(cl-plusp N)` -- return t if N is strictly positive.
 #[cfg(test)]
-pub(crate) fn builtin_cl_plusp(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_plusp(args: &[Value]) -> EvalResult {
     expect_args("cl-plusp", &args, 1)?;
     let n = expect_number_or_marker(&args[0])?;
     Ok(Value::bool_val(n > 0.0))
@@ -256,7 +256,7 @@ pub(crate) fn builtin_cl_plusp(args: Vec<Value>) -> EvalResult {
 
 /// `(cl-minusp N)` -- return t if N is strictly negative.
 #[cfg(test)]
-pub(crate) fn builtin_cl_minusp(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_minusp(args: &[Value]) -> EvalResult {
     expect_args("cl-minusp", &args, 1)?;
     let n = expect_number_or_marker(&args[0])?;
     Ok(Value::bool_val(n < 0.0))
@@ -264,24 +264,24 @@ pub(crate) fn builtin_cl_minusp(args: Vec<Value>) -> EvalResult {
 
 /// `(cl-member ITEM LIST)` -- CL alias for `member`.
 #[cfg(test)]
-pub(crate) fn builtin_cl_member(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_member(args: &[Value]) -> EvalResult {
     super::builtins::builtin_member(args)
 }
 
 /// `(cl-coerce OBJECT TYPE)` -- coerce a sequence to TYPE.
 #[cfg(test)]
-pub(crate) fn builtin_cl_coerce(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_coerce(args: &[Value]) -> EvalResult {
     expect_args("cl-coerce", &args, 2)?;
-    builtin_seq_concatenate(vec![args[1], args[0]])
+    builtin_seq_concatenate(&[args[1], args[0]])
 }
 
 /// `(cl-adjoin ITEM LIST)` -- add ITEM to LIST if not already present.
 #[cfg(test)]
-pub(crate) fn builtin_cl_adjoin(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_adjoin(args: &[Value]) -> EvalResult {
     expect_args("cl-adjoin", &args, 2)?;
     let item = args[0];
     let list = args[1];
-    let found = super::builtins::builtin_member(vec![item, list])?;
+    let found = super::builtins::builtin_member(&[item, list])?;
     if found.is_truthy() {
         Ok(list)
     } else {
@@ -291,7 +291,7 @@ pub(crate) fn builtin_cl_adjoin(args: Vec<Value>) -> EvalResult {
 
 /// `(cl-remove ITEM LIST)` -- CL alias for `remove`.
 #[cfg(test)]
-pub(crate) fn builtin_cl_remove(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_remove(args: &[Value]) -> EvalResult {
     super::builtins_extra::remove_list_equal(args)
 }
 
@@ -386,7 +386,7 @@ fn seq_collect_concat_arg(arg: &Value) -> Result<Vec<Value>, Flow> {
 
 /// `(seq-reverse SEQ)` — reverse a sequence.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_seq_reverse(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_seq_reverse(args: &[Value]) -> EvalResult {
     expect_args("seq-reverse", &args, 1)?;
     let mut elems = seq_position_elements(&args[0])?;
     elems.reverse();
@@ -414,7 +414,7 @@ pub(crate) fn builtin_seq_reverse(args: Vec<Value>) -> EvalResult {
 
 /// `(seq-drop SEQ N)` — drop first n elements.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_seq_drop(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_seq_drop(args: &[Value]) -> EvalResult {
     expect_args("seq-drop", &args, 2)?;
     let n = expect_int(&args[1])?;
 
@@ -473,7 +473,7 @@ pub(crate) fn builtin_seq_drop(args: Vec<Value>) -> EvalResult {
 
 /// `(seq-take SEQ N)` — take first n elements.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_seq_take(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_seq_take(args: &[Value]) -> EvalResult {
     expect_args("seq-take", &args, 2)?;
     let n = expect_int(&args[1])?;
 
@@ -555,7 +555,7 @@ fn builtin_seq_subseq_legacy(args: &[Value]) -> EvalResult {
 
 /// `(seq-subseq SEQ START &optional END)` — subsequence.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_seq_subseq(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_seq_subseq(args: &[Value]) -> EvalResult {
     expect_min_args("seq-subseq", &args, 2)?;
     let start = expect_int(&args[1])?;
     let end = if args.len() > 2 && !args[2].is_nil() {
@@ -575,10 +575,10 @@ pub(crate) fn builtin_seq_subseq(args: Vec<Value>) -> EvalResult {
         | ValueKind::Cons
         | ValueKind::Veclike(VecLikeType::Vector)
         | ValueKind::String => {
-            let dropped = builtin_seq_drop(vec![args[0], Value::fixnum(start)])?;
+            let dropped = builtin_seq_drop(&[args[0], Value::fixnum(start)])?;
             if let Some(end_idx) = end {
                 let span = end_idx - start;
-                builtin_seq_take(vec![dropped, Value::fixnum(span)])
+                builtin_seq_take(&[dropped, Value::fixnum(span)])
             } else {
                 Ok(dropped)
             }
@@ -595,7 +595,7 @@ pub(crate) fn builtin_seq_subseq(args: Vec<Value>) -> EvalResult {
 
 /// `(seq-concatenate TYPE &rest SEQS)` — concatenate sequences into target type.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_seq_concatenate(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_seq_concatenate(args: &[Value]) -> EvalResult {
     expect_min_args("seq-concatenate", &args, 1)?;
     let target = match args[0].kind() {
         ValueKind::Symbol(id) => resolve_sym(id),
@@ -644,7 +644,7 @@ pub(crate) fn builtin_seq_concatenate(args: Vec<Value>) -> EvalResult {
 
 /// `(seq-empty-p SEQ)` — is sequence empty?
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_seq_empty_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_seq_empty_p(args: &[Value]) -> EvalResult {
     expect_args("seq-empty-p", &args, 1)?;
     match args[0].kind() {
         ValueKind::Nil => Ok(Value::T),
@@ -670,7 +670,7 @@ pub(crate) fn builtin_seq_empty_p(args: Vec<Value>) -> EvalResult {
 
 /// `(seq-min SEQ)` — minimum element (numeric).
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_seq_min(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_seq_min(args: &[Value]) -> EvalResult {
     expect_args("seq-min", &args, 1)?;
     let elems = seq_position_elements(&args[0])?;
     if elems.is_empty() {
@@ -696,7 +696,7 @@ pub(crate) fn builtin_seq_min(args: Vec<Value>) -> EvalResult {
 
 /// `(seq-max SEQ)` — maximum element (numeric).
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_seq_max(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_seq_max(args: &[Value]) -> EvalResult {
     expect_args("seq-max", &args, 1)?;
     let elems = seq_position_elements(&args[0])?;
     if elems.is_empty() {
@@ -726,10 +726,7 @@ pub(crate) fn builtin_seq_max(args: Vec<Value>) -> EvalResult {
 
 /// `(seq-position SEQ ELT &optional TESTFN)` — return first matching index.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_seq_position(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_seq_position(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("seq-position", &args, 2)?;
     let seq = &args[0];
     if matches!(
@@ -773,7 +770,7 @@ pub(crate) fn builtin_seq_position(
 
 /// `(cl-position ITEM SEQ &optional TESTFN)` -- CL argument order wrapper.
 #[cfg(test)]
-pub(crate) fn builtin_cl_position(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_position(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("cl-position", &args, 2)?;
     expect_max_args("cl-position", &args, 3)?;
 
@@ -784,26 +781,26 @@ pub(crate) fn builtin_cl_position(eval: &mut super::eval::Context, args: Vec<Val
         forwarded.push(args[2]);
     }
 
-    builtin_seq_position(eval, forwarded)
+    builtin_seq_position(eval, &forwarded)
 }
 
 /// `(cl-notany PREDICATE SEQ)` -- true when no element satisfies PREDICATE.
 #[cfg(test)]
-pub(crate) fn builtin_cl_notany(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_notany(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let found = builtin_seq_some(eval, args)?;
     Ok(Value::bool_val(found.is_nil()))
 }
 
 /// `(cl-notevery PREDICATE SEQ)` -- true when not all elements satisfy PREDICATE.
 #[cfg(test)]
-pub(crate) fn builtin_cl_notevery(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_notevery(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let every = builtin_seq_every_p(eval, args)?;
     Ok(Value::bool_val(!every.is_truthy()))
 }
 
 /// `(cl-gensym &optional PREFIX)` -- generate an uninterned-style symbol name.
 #[cfg(test)]
-pub(crate) fn builtin_cl_gensym(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_gensym(args: &[Value]) -> EvalResult {
     expect_max_args("cl-gensym", &args, 1)?;
     let (prefix, n) = match args.first() {
         None => (
@@ -835,7 +832,7 @@ pub(crate) fn builtin_cl_gensym(args: Vec<Value>) -> EvalResult {
 
 /// `(cl-find ITEM SEQ)` -- return first element in SEQ equal to ITEM.
 #[cfg(test)]
-pub(crate) fn builtin_cl_find(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_find(args: &[Value]) -> EvalResult {
     expect_args("cl-find", &args, 2)?;
     let target = &args[0];
     let elements = seq_position_elements(&args[1])?;
@@ -849,7 +846,7 @@ pub(crate) fn builtin_cl_find(args: Vec<Value>) -> EvalResult {
 
 /// `(cl-find-if PREDICATE SEQ)` -- return first element satisfying PREDICATE.
 #[cfg(test)]
-pub(crate) fn builtin_cl_find_if(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_find_if(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("cl-find-if", &args, 2)?;
     let pred = args[0];
     let elements = seq_position_elements(&args[1])?;
@@ -873,7 +870,7 @@ pub(crate) fn builtin_cl_find_if(eval: &mut super::eval::Context, args: Vec<Valu
 
 /// `(cl-subsetp LIST1 LIST2)` -- return t if every element of LIST1 appears in LIST2.
 #[cfg(test)]
-pub(crate) fn builtin_cl_subsetp(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_subsetp(args: &[Value]) -> EvalResult {
     expect_args("cl-subsetp", &args, 2)?;
     let left = seq_position_elements(&args[0])?;
     let right = seq_position_elements(&args[1])?;
@@ -891,7 +888,7 @@ pub(crate) fn builtin_cl_subsetp(args: Vec<Value>) -> EvalResult {
 
 /// `(cl-intersection LIST1 LIST2)` -- set-style intersection preserving LIST1 order.
 #[cfg(test)]
-pub(crate) fn builtin_cl_intersection(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_intersection(args: &[Value]) -> EvalResult {
     expect_args("cl-intersection", &args, 2)?;
     let left = seq_position_elements(&args[0])?;
     let right = seq_position_elements(&args[1])?;
@@ -911,7 +908,7 @@ pub(crate) fn builtin_cl_intersection(args: Vec<Value>) -> EvalResult {
 
 /// `(cl-set-difference LIST1 LIST2)` -- set-style difference preserving LIST1 order.
 #[cfg(test)]
-pub(crate) fn builtin_cl_set_difference(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_set_difference(args: &[Value]) -> EvalResult {
     expect_args("cl-set-difference", &args, 2)?;
     let left = seq_position_elements(&args[0])?;
     let right = seq_position_elements(&args[1])?;
@@ -931,7 +928,7 @@ pub(crate) fn builtin_cl_set_difference(args: Vec<Value>) -> EvalResult {
 
 /// `(cl-union LIST1 LIST2)` -- set-style union preserving left-to-right discovery order.
 #[cfg(test)]
-pub(crate) fn builtin_cl_union(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_union(args: &[Value]) -> EvalResult {
     expect_args("cl-union", &args, 2)?;
     let left = seq_position_elements(&args[0])?;
     let right = seq_position_elements(&args[1])?;
@@ -948,7 +945,7 @@ pub(crate) fn builtin_cl_union(args: Vec<Value>) -> EvalResult {
 
 /// `(cl-substitute NEW OLD SEQ)` -- replace OLD with NEW across SEQ.
 #[cfg(test)]
-pub(crate) fn builtin_cl_substitute(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_substitute(args: &[Value]) -> EvalResult {
     expect_args("cl-substitute", &args, 3)?;
     let new_value = args[0];
     let old_value = &args[1];
@@ -969,25 +966,22 @@ pub(crate) fn builtin_cl_substitute(args: Vec<Value>) -> EvalResult {
 
 /// `(cl-sort SEQ PREDICATE)` -- CL alias for `sort`.
 #[cfg(test)]
-pub(crate) fn builtin_cl_sort(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    super::builtins::builtin_sort(eval, args)
+pub(crate) fn builtin_cl_sort(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    super::builtins::builtin_sort(eval, &args)
 }
 
 /// `(cl-stable-sort SEQ PREDICATE)` -- CL alias for stable `sort`.
 #[cfg(test)]
 pub(crate) fn builtin_cl_stable_sort(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    super::builtins::builtin_sort(eval, args)
+    super::builtins::builtin_sort(eval, &args)
 }
 
 /// `(cl-remove-if PREDICATE SEQ)` -- remove elements satisfying PREDICATE.
 #[cfg(test)]
-pub(crate) fn builtin_cl_remove_if(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_cl_remove_if(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("cl-remove-if", &args, 2)?;
     let pred = args[0];
     let elements = seq_position_elements(&args[1])?;
@@ -1014,7 +1008,7 @@ pub(crate) fn builtin_cl_remove_if(
 #[cfg(test)]
 pub(crate) fn builtin_cl_remove_if_not(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("cl-remove-if-not", &args, 2)?;
     let pred = args[0];
@@ -1063,16 +1057,10 @@ impl ClMapResultType {
 
 /// `(cl-map RESULT-TYPE FUNCTION SEQ...)` -- CL map with explicit result type.
 #[cfg(test)]
-pub(crate) fn builtin_cl_map(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_cl_map(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("cl-map", &args, 3)?;
     let result_type = args[0];
-    let func = args[1];
-    let seqs = args[2..].to_vec();
-
-    let mut forwarded = Vec::with_capacity(1 + seqs.len());
-    forwarded.push(func);
-    forwarded.extend(seqs);
-    let mapped = builtin_seq_mapn(eval, forwarded)?;
+    let mapped = builtin_seq_mapn(eval, &args[1..])?;
 
     match ClMapResultType::from_lisp_value(&result_type) {
         Some(ClMapResultType::List) => Ok(mapped),
@@ -1115,7 +1103,7 @@ pub(crate) fn builtin_cl_map(eval: &mut super::eval::Context, args: Vec<Value>) 
 
 /// `(seq-mapn FN &rest SEQS)` — map over multiple sequences.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_seq_mapn(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_seq_mapn(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("seq-mapn", &args, 2)?;
     let func = args[0];
     let seqs: Vec<Vec<Value>> = args[1..].iter().map(collect_sequence).collect();
@@ -1146,7 +1134,7 @@ pub(crate) fn builtin_seq_mapn(eval: &mut super::eval::Context, args: Vec<Value>
 
 /// `(seq-count PRED SEQ)` — count elements matching predicate.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_seq_count(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_seq_count(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("seq-count", &args, 2)?;
     let pred = args[0];
     let elems = collect_sequence(&args[1]);
@@ -1171,7 +1159,7 @@ pub(crate) fn builtin_seq_count(eval: &mut super::eval::Context, args: Vec<Value
 
 /// `(seq-reduce FN SEQ INITIAL)` — reduce with initial value.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_seq_reduce(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_seq_reduce(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("seq-reduce", &args, 3)?;
     let func = args[0];
     let elems = collect_sequence(&args[1]);
@@ -1195,7 +1183,7 @@ pub(crate) fn builtin_seq_reduce(eval: &mut super::eval::Context, args: Vec<Valu
 
 /// `(seq-some PRED SEQ)` — some element matches predicate.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_seq_some(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_seq_some(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("seq-some", &args, 2)?;
     let pred = args[0];
     let elems = collect_sequence(&args[1]);
@@ -1219,7 +1207,7 @@ pub(crate) fn builtin_seq_some(eval: &mut super::eval::Context, args: Vec<Value>
 
 /// `(seq-every-p PRED SEQ)` — all elements match predicate.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_seq_every_p(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_seq_every_p(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("seq-every-p", &args, 2)?;
     let pred = args[0];
     let elems = collect_sequence(&args[1]);

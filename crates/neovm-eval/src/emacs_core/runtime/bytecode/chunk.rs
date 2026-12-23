@@ -360,15 +360,20 @@ impl ByteCodeFunctionExt for ByteCodeFunction {
                 self.lexical() || matches!(self.arglist().kind(), ValueKind::Fixnum(_))
             }
         };
-        let range = if !shape.rest().is_present()
-            && (nonrest == 0 || params_on_stack)
-            && nonrest <= self.max_stack().get()
+        let entry_depth = shape.entry_depth().ok();
+        let range = if let Some(entry_depth) = entry_depth
+            && (entry_depth == 0 || params_on_stack)
+            && entry_depth <= self.max_stack().get()
             && self.max_stack() <= StackDepth::ITERATIVE_FRAME_LIMIT
             && self.executes_sealed_ops()
             && self.executes_verified_ops()
         {
-            // Both counts fit because nonrest <= max_stack <= u16::MAX,
+            // Both counts fit because nonrest <= entry_depth <= max_stack <= u16::MAX,
             // and this call already proved required <= nargs <= nonrest.
+            // For `&rest` functions called with `required <= nargs <= nonrest`,
+            // the `&rest` slot is simply nil-filled (`nargs..entry_depth`) with
+            // zero cons allocation; calls with `nargs > nonrest` miss this range
+            // and fall back to the recursive `&rest`-consing frame path.
             Some(IterativeArgRange::new(required as u16, nonrest as u16))
         } else {
             None
@@ -376,9 +381,10 @@ impl ByteCodeFunctionExt for ByteCodeFunction {
         // Clones share the same immutable source contract. Concurrent
         // classifiers therefore publish the same range/refusal; a losing
         // set need not retry or wait before using its own identical answer.
-        // SAFETY: the branch above proved sealed + verified ops, no rest
-        // param, and nonrest <= max_stack <= ITERATIVE_FRAME_LIMIT for
-        // this source; None (refusal) is always allowed.
+        // SAFETY: the branch above proved sealed + verified ops and
+        // entry_depth <= max_stack <= ITERATIVE_FRAME_LIMIT for this source
+        // (and when `rest` is present, `nargs <= nonrest` guarantees an empty
+        // nil `&rest` slot); None (refusal) is always allowed.
         unsafe { lazy.init_iterative_admission(range) };
         range.is_some()
     }
@@ -463,7 +469,7 @@ impl ByteCodeFunctionExt for ByteCodeFunction {
     /// The verified driver reaches this only when the live shape still
     /// matches the proof. The checked driver does not use this target; it
     /// keeps its own operand checks.
-    #[inline(never)]
+    #[inline]
     fn verified_switch_pc(&self, fallthrough_pc: usize, raw: i64) -> Option<Option<usize>> {
         let lazy = self.lazy_gnu_code().as_ref()?;
         let decoded = lazy.decoded_ready()?;

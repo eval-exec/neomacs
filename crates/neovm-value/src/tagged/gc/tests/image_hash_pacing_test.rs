@@ -1,9 +1,9 @@
 //! Runtime-owned hash backing remains in GNU's census even for dump objects.
 use super::*;
-use crate::value::{HashKey, HashTableTest, LispHashTable};
+use crate::value::{HashTableTest, LispHashTable};
 
 fn table(entries: i64) -> LispHashTable {
-    let mut table = LispHashTable::new_with_options(HashTableTest::Eq, 0, None, 1.5, 0.8125);
+    let mut table = LispHashTable::new_with_options(HashTableTest::Eq, 0, None);
     insert(&mut table, 0, entries);
     table
 }
@@ -11,7 +11,7 @@ fn table(entries: i64) -> LispHashTable {
 fn insert(table: &mut LispHashTable, start: i64, end: i64) {
     for key in start..end {
         let value = TaggedValue::fixnum(key);
-        table.insert(HashKey::Int(key), value, value);
+        table.insert_value_unchecked(value, value);
     }
 }
 
@@ -185,7 +185,7 @@ fn image_hash_pacing_lazy_hydration_is_charged_once() {
             (0..256)
                 .map(|key| {
                     let value = TaggedValue::fixnum(key);
-                    (HashKey::Int(key), value, Some(value))
+                    (value, value)
                 })
                 .collect(),
         );
@@ -228,10 +228,10 @@ fn image_hash_pacing_lazy_hydration_is_charged_once() {
 #[test]
 #[cfg(target_pointer_width = "64")]
 fn image_hash_pacing_pending_replacement_keeps_one_net_charge_on_unwind() {
-    // A size-3 table owns three 40-byte index entries and three 24-byte
-    // Option<HashTableEntry> slots on the supported 64-bit layout. This
-    // expected extent is independent of the pacing calculation under test.
-    const REPLACEMENT_BYTES: usize = 3 * (40 + 24);
+    // A size-3 table owns three 16-byte index entries and three 16-byte
+    // HashTableSlot entries on the supported 64-bit layout. This expected
+    // extent is independent of the pacing calculation under test.
+    const REPLACEMENT_BYTES: usize = 3 * (16 + 16);
     for inactive_entry in [false, true] {
         for unwind in [false, true] {
             let mut heap = TestHeap::new();
@@ -240,7 +240,7 @@ fn image_hash_pacing_pending_replacement_keeps_one_net_charge_on_unwind() {
                 (0..1024)
                     .map(|key| {
                         let value = TaggedValue::fixnum(key);
-                        (HashKey::Int(key), value, Some(value))
+                        (value, value)
                     })
                     .collect(),
             );
@@ -252,8 +252,7 @@ fn image_hash_pacing_pending_replacement_keeps_one_net_charge_on_unwind() {
                 let replace = |data: &mut LispHashTable| {
                     assert!(data.data.pending_entries().is_none());
                     assert_eq!(data.data.len(), 1024, "the callback sees hydration");
-                    *data =
-                        LispHashTable::new_with_options(HashTableTest::Eq, 3, None, 1.5, 0.8125);
+                    *data = LispHashTable::new_with_options(HashTableTest::Eq, 3, None);
                     if unwind {
                         panic!("after replacing hydrated backing with a smaller table");
                     }
@@ -294,7 +293,7 @@ fn image_hash_pacing_minor_first_excludes_stamped_header_and_pending() {
                 (0..256)
                     .map(|key| {
                         let value = TaggedValue::fixnum(key);
-                        (HashKey::Int(key), value, Some(value))
+                        (value, value)
                     })
                     .collect(),
             );
@@ -364,4 +363,42 @@ fn image_hash_pacing_minor_census_visits_only_registered_tables() {
     // the two unrooted stamped tables and must unregister them before reuse.
     full(&mut heap, &roots[2..]);
     assert_eq!(heap.image_hash_census_visited_for_test(), 0);
+}
+
+#[test]
+fn image_hash_pacing_extra_box_is_charged_once_when_first_allocated() {
+    let mut heap = TestHeap::new();
+    let restored = heap.alloc_hash_table(table(0));
+    heap.reset_bytes_since_gc();
+
+    let custom_test = crate::intern::intern("image-hash-pacing-custom-test");
+    restored
+        .with_hash_table_mut(|ht| {
+            ht.set_test_name(Some(custom_test));
+            ht.set_pending_dump_entries(vec![(TaggedValue::fixnum(1), TaggedValue::fixnum(2))]);
+        })
+        .unwrap();
+    assert_eq!(
+        heap.bytes_since_gc_exact(),
+        std::mem::size_of::<crate::value::HashTableExtra>(),
+        "first runtime HashTableExtra allocation inside with_hash_table_mut must be charged once"
+    );
+
+    // Updating the already-allocated extra box must not charge it again.
+    heap.reset_bytes_since_gc();
+    restored
+        .with_hash_table_mut(|ht| {
+            ht.set_test_name(Some(crate::intern::intern(
+                "image-hash-pacing-custom-test-2",
+            )));
+        })
+        .unwrap();
+    // Note: hydration materialized the 1 parked entry (index + slots), not a second extra box.
+    let expected_hydrated = restored
+        .as_hash_table()
+        .unwrap()
+        .data
+        .materialized_storage_bytes()
+        - std::mem::size_of::<crate::value::HashTableExtra>();
+    assert_eq!(heap.bytes_since_gc_exact(), expected_hydrated);
 }

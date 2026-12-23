@@ -1,6 +1,6 @@
 use super::*;
-use crate::emacs_core::eval::{AllocationFailureContextExt, Context};
-use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::eval::AllocationFailureContextExt;
+use crate::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin3, SubrSpec};
 use malachite::base::num::arithmetic::traits::Abs;
 use malachite::base::num::basic::traits::Zero;
 use malachite::base::num::conversion::traits::{FromStringBase, RoundingFrom, ToStringBase};
@@ -19,31 +19,33 @@ use neovm_value::value::{
 };
 use std::sync::LazyLock;
 
-/// Canonical production/unit descriptor; retain the original Core closure and metadata.
+/// Canonical production/unit descriptor (zero-allocation fixed 1-arg).
 #[doc(hidden)]
 pub static STRING_TO_MULTIBYTE_SUBR: SubrSpec =
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "string-to-multibyte",
-        NativeFn::ContextVec(|_ctx, args| {
-            crate::emacs_core::misc::builtin_string_to_multibyte(args)
-        }),
-        SubrArity::new(1, Some(1)),
+        |_ctx, value| neovm_value::strings_core::builtin_string_to_multibyte(value),
+        FixedMin1::One,
     ));
 
-/// Canonical production/unit descriptor; retain the original Core closure and metadata.
+/// Canonical production/unit descriptor (zero-allocation fixed 1-arg).
 #[doc(hidden)]
-pub static NUMBER_TO_STRING_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
-    "number-to-string",
-    NativeFn::ContextVec(|ctx, args| builtin_number_to_string(ctx, args)),
-    SubrArity::new(1, Some(1)),
-));
+pub static NUMBER_TO_STRING_SUBR: SubrSpec =
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "number-to-string",
+        |ctx, value| builtin_number_to_string_1(ctx, value),
+        FixedMin1::One,
+    ));
 
 /// The production `substring` descriptor, shared by core and the unit runtime.
 #[doc(hidden)]
-pub static SUBSTRING_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static SUBSTRING_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
     "substring",
-    NativeFn::ContextSlice(|_ctx, args| builtin_substring_slice(args)),
-    SubrArity::new(1, Some(3)),
+    |_ctx, a0, a1, a2| {
+        let args = &[a0, a1, a2][..];
+        builtin_substring(args)
+    },
+    FixedMin3::One
 ));
 
 // ===========================================================================
@@ -53,16 +55,13 @@ pub static SUBSTRING_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrS
 /// The production and unit registrars share this descriptor and entrypoint.
 #[doc(hidden)]
 pub static BASE64_ENCODE_STRING_SUBR: SubrSpec =
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "base64-encode-string",
-        NativeFn::ContextVec(base64_encode_string_entry),
-        SubrArity::new(1, Some(2)),
+        |_ctx, string, no_line_break| {
+            crate::emacs_core::fns::builtin_base64_encode_string_2(string, no_line_break)
+        },
+        FixedMin2::One,
     ));
-
-#[inline]
-fn base64_encode_string_entry(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    crate::emacs_core::fns::builtin_base64_encode_string(args)
-}
 
 // substring/concat cores live below the evaluator now (stage-3 C12):
 // `neovm_value::strings_core::{substring_impl, concat_impl}` in neovm-value. The
@@ -230,36 +229,27 @@ mod tests;
 
 /// Argument-vector adapter for the one-home substring core.  Test-only:
 /// the production callers hold their arguments on the stack and call
-/// `builtin_substring_slice`; the moved core builtins test imports this
+/// `builtin_substring`; the moved core builtins test imports this
 /// adapter (VIS-EVAL row `builtins::strings::builtin_substring`).
-#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_substring(args: Vec<Value>) -> EvalResult {
-    builtin_substring_slice(&args)
-}
-
 #[inline(never)]
 #[doc(hidden)]
-pub(crate) fn builtin_substring_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_substring(args: &[Value]) -> EvalResult {
     crate::emacs_core::eval::perf::time_op(crate::emacs_core::eval::perf::PerfOp::Substring, || {
         neovm_value::strings_core::substring_impl("substring", args, true)
     })
 }
 
 #[doc(hidden)]
-pub fn builtin_substring_no_properties(args: Vec<Value>) -> EvalResult {
+pub fn builtin_substring_no_properties(args: &[Value]) -> EvalResult {
     crate::emacs_core::eval::perf::time_op(crate::emacs_core::eval::perf::PerfOp::Substring, || {
         neovm_value::strings_core::substring_impl("substring-no-properties", &args, false)
     })
 }
 
-pub(crate) fn builtin_concat(args: Vec<Value>) -> EvalResult {
-    builtin_concat_slice(&args)
-}
-
 #[inline(never)]
 #[doc(hidden)]
-pub fn builtin_concat_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_concat(args: &[Value]) -> EvalResult {
     crate::emacs_core::eval::perf::time_op(crate::emacs_core::eval::perf::PerfOp::Concat, || {
         neovm_value::strings_core::concat_impl(args)
     })
@@ -452,28 +442,35 @@ pub fn builtin_string_to_number(
 /// `(number-to-string NUMBER)` — mirrors GNU `Fnumber_to_string`
 /// (`src/data.c`). Bignums format via `malachite::Integer`'s Display.
 #[doc(hidden)]
-pub fn builtin_number_to_string(
+pub fn builtin_number_to_string_1(
     ctx: &crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    value: Value,
 ) -> EvalResult {
-    expect_args("number-to-string", &args, 1)?;
-    match args[0].kind() {
+    match value.kind() {
         ValueKind::Fixnum(n) => Ok(Value::string(n.to_string())),
         ValueKind::Float => Ok(Value::string(
             super::print::format_float_with_output_format(
-                args[0].xfloat(),
+                value.xfloat(),
                 ctx.builtin_var_value_by_name("float-output-format")
                     .filter(|v| v.is_string()),
             ),
         )),
         ValueKind::Veclike(VecLikeType::Bignum) => {
-            Ok(Value::string(args[0].as_bignum().unwrap().to_string()))
+            Ok(Value::string(value.as_bignum().unwrap().to_string()))
         }
         _other => Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("numberp"), args[0]],
+            vec![Value::symbol("numberp"), value],
         )),
     }
+}
+
+pub fn builtin_number_to_string(
+    ctx: &crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_args("number-to-string", &args, 1)?;
+    builtin_number_to_string_1(ctx, args[0])
 }
 
 /// `upcase` as registered: fixed arity 1, called straight off the bytecode
@@ -633,7 +630,7 @@ fn downcase_with_word_pred(
 /// Pure form (tests + internal callers such as font-name normalization, where
 /// the Greek final-sigma word context does not apply); ignores final sigma.
 #[doc(hidden)]
-pub fn builtin_downcase(args: Vec<Value>) -> EvalResult {
+pub fn builtin_downcase(args: &[Value]) -> EvalResult {
     downcase_with_word_pred(
         &args,
         |_| false,
@@ -694,7 +691,7 @@ fn preserve_emacs_downcase_string_payload(code: i64) -> bool {
 }
 
 #[doc(hidden)]
-pub fn builtin_ngettext(args: Vec<Value>) -> EvalResult {
+pub fn builtin_ngettext(args: &[Value]) -> EvalResult {
     expect_args("ngettext", &args, 3)?;
     let singular = expect_string_lossy(&args[0])?;
     let plural = expect_string_lossy(&args[1])?;
@@ -706,15 +703,8 @@ pub fn builtin_ngettext(args: Vec<Value>) -> EvalResult {
     }
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_format(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    // With specbind, dynamic let-bindings are written directly to the obarray,
-    // so print_options_from_state correctly resolves print-* variables.
-    builtin_format_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub fn builtin_format_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_format(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     // With specbind, dynamic let-bindings are written directly to the obarray,
     // so print_options_from_state correctly resolves print-* variables.
     builtin_format_wrapper_strict_slice(eval, args)
@@ -3351,8 +3341,7 @@ pub fn builtin_format_message_slice(ctx: &mut super::eval::Context, args: &[Valu
         if let Some(result) = exact_percent_s_string_result(args) {
             return Ok(result);
         }
-        let quoting_style =
-            neovm_text::emacs_core::coding::builtin_text_quoting_style(ctx, vec![])?;
+        let quoting_style = neovm_text::emacs_core::coding::builtin_text_quoting_style(ctx, &[])?;
         let quoting_style = TextQuotingStyle::from_symbol_value(quoting_style, ctx.symbol_mode())
             .map(FormatMessageQuotingStyle::from_text_quoting_style)
             .expect("text-quoting-style builtin returns a GNU quoting style symbol");
@@ -3401,7 +3390,7 @@ pub fn builtin_format_message_slice(ctx: &mut super::eval::Context, args: &[Valu
 #[doc(hidden)]
 pub fn builtin_make_string_in_context(
     context: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     make_string(args).map_err(|failure| failure.into_flow_in_context(context))
 }
@@ -3424,7 +3413,7 @@ impl StringByteLength {
     }
 }
 
-fn make_string(args: Vec<Value>) -> Result<Value, neovm_value::alloc::AllocationFailure> {
+fn make_string(args: &[Value]) -> Result<Value, neovm_value::alloc::AllocationFailure> {
     expect_min_args("make-string", &args, 2)?;
     expect_max_args("make-string", &args, 3)?;
     let count = expect_wholenump(&args[0])? as usize;
@@ -3538,7 +3527,7 @@ pub fn builtin_string_slice(args: &[Value]) -> EvalResult {
 
 /// `(unibyte-string &rest BYTES)` -> unibyte storage string.
 #[doc(hidden)]
-pub fn builtin_unibyte_string(args: Vec<Value>) -> EvalResult {
+pub fn builtin_unibyte_string(args: &[Value]) -> EvalResult {
     let mut bytes = Vec::with_capacity(args.len());
     for arg in args {
         let n = match arg.kind() {
@@ -3546,7 +3535,7 @@ pub fn builtin_unibyte_string(args: Vec<Value>) -> EvalResult {
             _other => {
                 return Err(signal(
                     LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("integerp"), arg],
+                    vec![Value::symbol("integerp"), *arg],
                 ));
             }
         };
@@ -3564,7 +3553,7 @@ pub fn builtin_unibyte_string(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_byte_to_string(args: Vec<Value>) -> EvalResult {
+pub fn builtin_byte_to_string(args: &[Value]) -> EvalResult {
     expect_args("byte-to-string", &args, 1)?;
     let byte = expect_fixnum(&args[0])?;
     if !(0..=255).contains(&byte) {
@@ -3622,7 +3611,7 @@ pub fn bitmap_spec_p(object: Value) -> bool {
 }
 
 #[doc(hidden)]
-pub fn builtin_bitmap_spec_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_bitmap_spec_p(args: &[Value]) -> EvalResult {
     expect_args("bitmap-spec-p", &args, 1)?;
     Ok(Value::bool_val(bitmap_spec_p(args[0])))
 }
@@ -3651,7 +3640,7 @@ pub fn builtin_bitmap_spec_p(args: Vec<Value>) -> EvalResult {
 /// counterpart here, so it is accepted and ignored as GNU accepts it on a
 /// terminal frame.
 #[doc(hidden)]
-pub fn builtin_clear_face_cache(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_clear_face_cache(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_max_args("clear-face-cache", &args, 1)?;
     let thoroughly = args.first().copied().is_some_and(Value::is_truthy);
     ctx.face_change_count += 1;
@@ -3662,7 +3651,7 @@ pub fn builtin_clear_face_cache(ctx: &mut super::eval::Context, args: Vec<Value>
 #[doc(hidden)]
 pub fn builtin_clear_buffer_auto_save_failure(
     ctx: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("clear-buffer-auto-save-failure", &args, 0)?;
     // GNU `fileio.c:6537`: `current_buffer->auto_save_failure_time = 0`.
@@ -3681,7 +3670,7 @@ pub fn builtin_clear_buffer_auto_save_failure(
 }
 
 #[doc(hidden)]
-pub fn builtin_string_width(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_string_width(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("string-width", &args, 1)?;
     expect_max_args("string-width", &args, 3)?;
     let ls = ctx.lisp_string(args[0]).ok_or_else(|| {

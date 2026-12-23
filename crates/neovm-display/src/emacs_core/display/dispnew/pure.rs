@@ -83,7 +83,7 @@ fn resolve_internal_show_cursor_window_id(
 #[doc(hidden)]
 pub fn builtin_redraw_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("redraw-frame", &args, 0, 1)?;
     if let Some(frame) = args.first()
@@ -109,9 +109,9 @@ pub fn builtin_redraw_frame(
 /// (redraw-display) -> nil
 pub(crate) fn builtin_redraw_display(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    expect_args("redraw-display", &args, 0)?;
+    expect_args("redraw-display", args, 0)?;
     eval.request_menu_bar_rebuild(
         neovm_eval::emacs_core::eval::MenuBarRebuildReason::FullFrameRedraw,
     );
@@ -125,7 +125,7 @@ pub(crate) fn builtin_redraw_display(
 #[doc(hidden)]
 pub fn builtin_redraw_display_in_context(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let result = builtin_redraw_display(eval, args)?;
     crate::emacs_core::window_cmds::ensure_selected_frame_id(eval);
@@ -204,7 +204,7 @@ pub(crate) fn publish_gnu_frame_redraw(
 ///
 /// NeoVM does not support terminal script logging.
 #[doc(hidden)]
-pub fn builtin_open_termscript(args: Vec<Value>) -> EvalResult {
+pub fn builtin_open_termscript(args: &[Value]) -> EvalResult {
     expect_args("open-termscript", &args, 1)?;
     Err(signal(
         "error",
@@ -214,7 +214,7 @@ pub fn builtin_open_termscript(args: Vec<Value>) -> EvalResult {
 
 /// (ding &optional ARG) -> nil
 #[doc(hidden)]
-pub fn builtin_ding(args: Vec<Value>) -> EvalResult {
+pub fn builtin_ding(args: &[Value]) -> EvalResult {
     expect_args_range("ding", &args, 0, 1)?;
     Ok(Value::NIL)
 }
@@ -225,7 +225,7 @@ pub fn builtin_ding(args: Vec<Value>) -> EvalResult {
 #[doc(hidden)]
 pub fn builtin_send_string_to_terminal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("send-string-to-terminal", &args, 1, 2)?;
     // GNU writes SBYTES raw, "without alteration" -- internal encoding bytes,
@@ -264,7 +264,7 @@ pub fn builtin_send_string_to_terminal(
 #[doc(hidden)]
 pub fn builtin_internal_show_cursor(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("internal-show-cursor", &args, 2)?;
     expect_window_designator_eval(eval, &args[0])?;
@@ -282,7 +282,7 @@ pub fn builtin_internal_show_cursor(
 #[doc(hidden)]
 pub fn builtin_internal_show_cursor_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("internal-show-cursor-p", &args, 0, 1)?;
     if let Some(window) = args.first() {
@@ -302,7 +302,7 @@ pub fn builtin_internal_show_cursor_p(
 /// Internal frame sorting predicate.  In NeoVM all frames have equal
 /// z-order so this always returns nil.
 #[doc(hidden)]
-pub fn builtin_frame_z_order_lessp(args: Vec<Value>) -> EvalResult {
+pub fn builtin_frame_z_order_lessp(args: &[Value]) -> EvalResult {
     expect_args("frame--z-order-lessp", &args, 2)?;
     Ok(Value::NIL)
 }

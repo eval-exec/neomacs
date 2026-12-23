@@ -213,13 +213,65 @@ fn pentry_inventory_generator_rejects_subr_struct_literal_bypass() {
     );
 }
 
+/// A test runtime may re-register production names (neovm-eval's
+/// `src/test_utils.rs` and the `upper_subrs.generated.rs` it `include!`s).
+/// Files reached only from test-gated code are not production registrations;
+/// the same files behind a production `cfg` are.
+#[test]
+fn pentry_inventory_generator_skips_files_reached_only_from_test_gated_code() {
+    let fixture = Fixture::new(
+        "fn register(ctx: &mut Context) {\n\
+           ctx.register_subr(world_subr!(SubrSpec::fixed0(\"pentry-shared\", no_op)));\n\
+         }\n",
+    );
+    let src = fixture.manifest.join("src");
+    let write = |path: &str, text: &str| {
+        fs::write(src.join(path), text).expect("write test-gated fixture module")
+    };
+    let lib = |gate: &str| format!("#[cfg({gate})]\npub mod test_utils;\n");
+    write("lib.rs", &lib("any(test, feature = \"test-support\")"));
+    write(
+        "test_utils.rs",
+        "fn test_runtime(ctx: &mut Context) {\n\
+           ctx.register_subr(world_subr!(SubrSpec::fixed0(\"pentry-shared\", no_op)));\n\
+         }\n\
+         mod generated {\n    include!(\"test_utils_generated.rs\");\n}\n",
+    );
+    write(
+        "test_utils_generated.rs",
+        "fn generated(ctx: &mut Context) {\n\
+           ctx.register_subr(world_subr!(SubrSpec::fixed0(\"pentry-shared\", no_op)));\n\
+         }\n",
+    );
+    fixture
+        .generate()
+        .expect("test-gated re-registrations are not production registrations");
+    let sources: Vec<_> = fixture
+        .entries()
+        .into_iter()
+        .filter(|entry| entry["name"] == "pentry-shared")
+        .map(|entry| entry["source"].as_str().expect("source").to_string())
+        .collect();
+    assert_eq!(sources, ["src/fixture.rs"]);
+
+    // Control: a production gate puts both files back in the scan.
+    write("lib.rs", &lib("all(not(test), feature = \"optional\")"));
+    let error = fixture
+        .generate()
+        .expect_err("a production-gated module's registrations are scanned");
+    assert!(
+        error.contains("duplicate registration: pentry-shared"),
+        "{error}"
+    );
+}
+
 #[test]
 fn pentry_inventory_generator_rejects_marker_mentioned_outside_macro_constructor() {
     let fixture = Fixture::new(
         "macro_rules! register_pure_subr {\n\
            ($ctx:expr, $name:expr, $func:expr, $min:expr, $max:expr) => {\n\
              let _ = stringify!(world_subr);\n\
-             $ctx.register_subr(SubrSpec::new($name, NativeFn::ContextVec($func), SubrArity::new($min, $max)));\n\
+             $ctx.register_subr(SubrSpec::variadic($name, $func, $min));\n\
            };\n\
          }\n\
          fn register(ctx: &mut Context) { register_pure_subr!(ctx, \"pentry-template\", no_op, 0, Some(0)); }\n",

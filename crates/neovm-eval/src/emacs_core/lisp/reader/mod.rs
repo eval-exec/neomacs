@@ -105,11 +105,16 @@ pub fn initialize_unbound_minibuffer_history(
     Ok(())
 }
 
-fn minibuffer_history_limit(vars: VariableView<'_>, history_name: SymId) -> Option<usize> {
+fn minibuffer_history_limit(
+    vars: VariableView<'_>,
+    buf: Option<&neovm_edit::buffer::Buffer>,
+    history_name: SymId,
+) -> Option<usize> {
     let obarray = vars.obarray();
     let configured = obarray
         .get_property_id(history_name, intern("history-length"))
-        .or_else(|| vars.value_by_name("history-length"));
+        .filter(|value| !value.is_nil())
+        .or_else(|| vars.value_in_buffer(buf, intern("history-length")));
 
     match configured {
         Some(value) if value == Value::T => None,
@@ -127,31 +132,37 @@ fn minibuffer_history_limit(vars: VariableView<'_>, history_name: SymId) -> Opti
 }
 
 fn add_to_minibuffer_history_variable(
-    vars: &mut crate::emacs_core::eval::VariableStore<'_>,
+    eval: &mut super::eval::Context,
     history_name: SymId,
     value: &neovm_value::heap_types::LispString,
-) {
+) -> Result<(), Flow> {
     if value.as_bytes().is_empty() {
-        return;
+        return Ok(());
     }
 
     let new_value = Value::heap_string(value.clone());
-    let current = vars.view().value_or_nil(history_name);
+    let current = eval
+        .variables()
+        .value_in_buffer(eval.edit.buffers.current_buffer(), history_name)
+        .unwrap_or(Value::NIL);
     let mut history_items = if current.is_nil() {
         Vec::new()
     } else if let Some(items) = list_to_vec(&current) {
         items
     } else {
-        return;
+        return Ok(());
     };
 
     if history_items.first().copied() == Some(new_value) {
-        return;
+        return Ok(());
     }
 
-    if vars
-        .view()
-        .value_by_name("history-delete-duplicates")
+    if eval
+        .variables()
+        .value_in_buffer(
+            eval.edit.buffers.current_buffer(),
+            intern("history-delete-duplicates"),
+        )
         .is_some_and(|value| value.is_truthy())
     {
         history_items.retain(|entry| *entry != new_value);
@@ -159,18 +170,30 @@ fn add_to_minibuffer_history_variable(
 
     history_items.insert(0, new_value);
 
-    match minibuffer_history_limit(vars.view(), history_name) {
+    match minibuffer_history_limit(
+        eval.variables(),
+        eval.edit.buffers.current_buffer(),
+        history_name,
+    ) {
         Some(0) => history_items.clear(),
         Some(max) if history_items.len() > max => history_items.truncate(max),
         _ => {}
     }
 
-    vars.store(history_name, Value::list(history_items));
+    super::builtins::symbols::builtin_set_2(
+        eval,
+        Value::from_sym_id(history_name),
+        Value::list(history_items),
+    )?;
+    Ok(())
 }
 
 #[doc(hidden)]
-pub fn history_add_new_input_enabled(vars: VariableView<'_>) -> bool {
-    vars.value_by_name("history-add-new-input")
+pub fn history_add_new_input_enabled(
+    vars: VariableView<'_>,
+    buf: Option<&neovm_edit::buffer::Buffer>,
+) -> bool {
+    vars.value_in_buffer(buf, intern("history-add-new-input"))
         .is_none_or(|value| value.is_truthy())
 }
 
@@ -214,20 +237,16 @@ pub fn add_minibuffer_history_after_unwind(
     } else {
         // Interactive reads cannot normally precede subr.el, but retain a
         // bootstrap-safe fallback for deliberately minimal test contexts.
-        // SAFETY: the bootstrap helper only reads/stores the history value;
-        // it does not call Lisp, alter dispatch metadata, or replace storage.
-        let owner = &mut eval.owner;
-        unsafe {
-            eval.obarray.with_legacy_value_write(|obarray| {
-                let mut vars = crate::emacs_core::eval::VariableStore::new(obarray, Some(owner));
-                add_to_minibuffer_history_variable(&mut vars, history_name, entry);
-            });
-        }
+        add_to_minibuffer_history_variable(eval, history_name, entry)?;
     }
 
     if !entry.as_bytes().is_empty() {
-        let max_length =
-            minibuffer_history_limit(eval.variables(), history_name).unwrap_or(usize::MAX);
+        let max_length = minibuffer_history_limit(
+            eval.variables(),
+            eval.edit.buffers.current_buffer(),
+            history_name,
+        )
+        .unwrap_or(usize::MAX);
         eval.minibuffers
             .add_to_history_lisp(history_name, entry.clone(), max_length);
     }
@@ -617,48 +636,95 @@ pub fn read_from_active_load_cursor(
     ctx: &mut crate::emacs_core::eval::Context,
     symbol_position_mode: SymbolPositionMode,
 ) -> EvalResult {
-    let Some(cursor) = ctx.load_read_cursors.last() else {
+    let Some(cursor_idx) = ctx.load_read_cursors.len().checked_sub(1) else {
         // `standard-input` names the load stream but no load is active: treat
         // as a spent stream (EOF) rather than crashing.
         return Err(ReadSourceObject::Anonymous.end_of_file_error());
     };
-    let source = cursor.source;
-    let eof_source = cursor.eof_source;
-    let pos = cursor.pos;
-    let shorthands = match &cursor.shorthands {
-        super::eval::LoadReadShorthands::Snapshot(snapshot) => snapshot.clone(),
-        super::eval::LoadReadShorthands::CurrentBinding => current_read_symbol_shorthands(ctx),
+    let eof_source = ctx.load_read_cursors[cursor_idx].eof_source;
+    let pos = ctx.load_read_cursors[cursor_idx].pos;
+    let shorthands = match &ctx.load_read_cursors[cursor_idx].shorthands {
+        super::eval::LoadReadShorthands::Snapshot(snapshot) => Some(snapshot.clone()),
+        super::eval::LoadReadShorthands::CurrentBinding => None,
+    };
+    let live_shorthands = match &shorthands {
+        Some(snapshot) => super::value_reader::LiveShorthands::FileSnapshot(snapshot.as_ref()),
+        None => super::value_reader::LiveShorthands::Live,
     };
 
-    let lisp_str = ctx.lisp_string(source).ok_or_else(|| {
-        signal(
-            "error",
-            vec![Value::string("load-read stream source is not a string")],
-        )
-    })?;
-    let read_source = super::value_reader::LispReadSource::new(lisp_str);
-    let end = read_source.logical_len();
-    if pos >= end {
-        return Err(end_of_file_error_for_source(eof_source));
-    }
-    let read_result = read_source
-        .read_one_range_with_locate_syms_with_symbols(
-            pos,
-            end,
-            symbol_position_mode,
-            ctx.variables(),
-            shorthands.as_ref(),
-            ctx.symbol_mode(),
-        )
-        .map_err(|error| {
-            reset_obarray_after_reader_error(ctx, &error);
-            signal_reader_error_from_string(error)
-        })?;
-    let Some((value, next_pos)) = read_result else {
-        return Err(end_of_file_error_for_source(eof_source));
+    let (value, next_pos) = match &mut ctx.load_read_cursors[cursor_idx].source {
+        super::eval::LoadReadCursorSource::LispString(source) => {
+            let content = std::rc::Rc::clone(source);
+            let read_source = super::value_reader::LispReadSource::new(&content);
+            let end = read_source.logical_len();
+            if pos >= end {
+                return Err(end_of_file_error_for_source(eof_source));
+            }
+            let read_result = read_source
+                .read_one_range_with_locate_syms_live(
+                    ctx,
+                    pos,
+                    end,
+                    symbol_position_mode,
+                    live_shorthands,
+                    super::value_reader::LiveStreamSync::ActiveLoadCursor,
+                )
+                .map_err(|error| match error {
+                    super::value_reader::LiveReadError::Read(error) => {
+                        if let Some(cursor) = ctx.load_read_cursors.get_mut(cursor_idx) {
+                            cursor.pos = error.position.min(end);
+                        }
+                        reset_obarray_after_reader_error(ctx, &error);
+                        signal_reader_error_from_string(error)
+                    }
+                    super::value_reader::LiveReadError::CallbackFlow { flow, .. } => flow,
+                })?;
+            read_result.ok_or_else(|| end_of_file_error_for_source(eof_source))?
+        }
+        super::eval::LoadReadCursorSource::EncodedFileBytes {
+            bytes,
+            content_start,
+            saved_doc_blocks,
+        } => {
+            let bytes = std::rc::Rc::clone(bytes);
+            let content_start = *content_start;
+            if pos >= bytes.len() {
+                return Err(end_of_file_error_for_source(eof_source));
+            }
+            let mut local_doc_blocks =
+                std::mem::replace(saved_doc_blocks, super::value_reader::SavedDocBlocks::new());
+            let read_result = super::value_reader::read_one_from_encoded_file_bytes_live(
+                ctx,
+                &bytes,
+                pos,
+                content_start,
+                &mut local_doc_blocks,
+                live_shorthands,
+                symbol_position_mode,
+                super::value_reader::LiveStreamSync::ActiveLoadCursor,
+            );
+            if let Some(cursor) = ctx.load_read_cursors.get_mut(cursor_idx)
+                && let super::eval::LoadReadCursorSource::EncodedFileBytes {
+                    saved_doc_blocks, ..
+                } = &mut cursor.source
+            {
+                *saved_doc_blocks = local_doc_blocks;
+            }
+            let parsed = read_result.map_err(|error| match error {
+                super::value_reader::LiveReadError::Read(error) => {
+                    if let Some(cursor) = ctx.load_read_cursors.get_mut(cursor_idx) {
+                        cursor.pos = error.position.min(bytes.len());
+                    }
+                    reset_obarray_after_reader_error(ctx, &error);
+                    signal_reader_error_from_string(error)
+                }
+                super::value_reader::LiveReadError::CallbackFlow { flow, .. } => flow,
+            })?;
+            parsed.ok_or_else(|| end_of_file_error_for_source(eof_source))?
+        }
     };
     // Advance the shared cursor so the readevalloop resumes after this form.
-    if let Some(cursor) = ctx.load_read_cursors.last_mut() {
+    if let Some(cursor) = ctx.load_read_cursors.get_mut(cursor_idx) {
         cursor.pos = next_pos;
     }
     publish_read_symbols(ctx, value);
@@ -777,7 +843,7 @@ pub fn current_read_symbol_shorthands(
 }
 
 #[doc(hidden)]
-pub fn builtin_read_from_string(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_read_from_string(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let shorthands = current_read_symbol_shorthands(ctx);
     let result = read_from_string_impl_inner(
         ctx,
@@ -796,16 +862,16 @@ pub(crate) fn read_from_string_impl(
     ctx: &mut super::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    read_from_string_impl_inner(ctx, args, SymbolPositionMode::Bare, None, SymbolMode::Bare)
+    read_from_string_impl_inner(ctx, &args, SymbolPositionMode::Bare, None, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
 pub fn read_from_string_impl_inner(
     ctx: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
     symbol_position_mode: SymbolPositionMode,
-    shorthands: Option<&super::value_reader::ReadSymbolShorthands>,
-    mode: SymbolMode,
+    _shorthands: Option<&super::value_reader::ReadSymbolShorthands>,
+    _mode: SymbolMode,
 ) -> EvalResult {
     expect_min_args("read-from-string", &args, 1)?;
     if args.len() > 3 {
@@ -818,19 +884,19 @@ pub fn read_from_string_impl_inner(
         ));
     }
 
-    let full_string = expect_lisp_string(&args[0])?;
-    let read_source = super::value_reader::LispReadSource::new(&full_string);
-
-    // GNU Emacs `Fread_from_string` (`src/lread.c:2514`) treats START and
-    // END as character indices into STRING (validated via
-    // `validate_subarray` against `SCHARS (string)`), translates them to
-    // START's byte offset through `string_char_to_byte`, keeps END logical,
-    // and reports
-    // FINAL-STRING-INDEX as a *character* index too. Indexing by raw
-    // UTF-8 byte length here was a long-standing bug (audit §11.6) that
-    // would either panic on multibyte input (slicing mid-codepoint) or
-    // return a byte offset where elisp expected a character count.
-    let char_count = full_string.schars();
+    // GNU Emacs `Fread_from_string` (`src/lread.c:2514`) reads directly from
+    // STRING rather than an owned copy, treats START and END as character
+    // indices, translates START through `string_char_to_byte`, keeps END
+    // logical, and reports FINAL-STRING-INDEX as a character index.
+    let char_count = args[0]
+        .as_lisp_string()
+        .ok_or_else(|| {
+            signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("stringp"), args[0]],
+            )
+        })?
+        .schars();
 
     let start_arg = args.get(1).cloned().unwrap_or(Value::NIL);
     let end_arg = args.get(2).cloned().unwrap_or(Value::NIL);
@@ -869,8 +935,6 @@ pub fn read_from_string_impl_inner(
         neovm_edit::buffer::CharPos0::new(start_char),
         neovm_edit::buffer::CharLen::new(end_char - start_char),
     );
-    // The parsing snapshot is an owned copy. Cache against the original
-    // source object's payload so repeated START conversions retain identity.
     let actual_source = args[0].as_lisp_string().ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
@@ -887,22 +951,31 @@ pub fn read_from_string_impl_inner(
             reset_obarray_after_reader_error(ctx, &error);
             signal_reader_error_from_string(error)
         })?;
-    let read_result = read_source.read_one_character_range_with_locate_syms_with_symbols(
+    let source_roots = ctx.save_specpdl_roots();
+    ctx.push_specpdl_root(args[0]);
+    let read_result = super::value_reader::read_one_from_live_lisp_string(
+        ctx,
+        args[0],
         range,
         symbol_position_mode,
-        ctx.variables(),
-        shorthands.into(),
-        mode,
+        super::value_reader::LiveShorthands::Live,
     );
-    let (value, end_position) = read_result
-        .map_err(|error| {
+    let parsed = match read_result {
+        Ok(Some((value, end_position))) => {
+            ctx.push_specpdl_root(value);
+            publish_read_symbols(ctx, value);
+            let absolute_end_char = end_position.get();
+            Ok(Value::cons(value, Value::fixnum(absolute_end_char as i64)))
+        }
+        Ok(None) => Err(signal(LispCondition::EndOfFile, vec![])),
+        Err(super::value_reader::LiveReadError::Read(error)) => {
             reset_obarray_after_reader_error(ctx, &error);
-            signal_reader_error_from_string(error)
-        })?
-        .ok_or_else(|| signal(LispCondition::EndOfFile, vec![]))?;
-    let absolute_end_char = end_position.get();
-
-    Ok(Value::cons(value, Value::fixnum(absolute_end_char as i64)))
+            Err(signal_reader_error_from_string(error))
+        }
+        Err(super::value_reader::LiveReadError::CallbackFlow { flow, .. }) => Err(flow),
+    };
+    ctx.restore_specpdl_roots(source_roots);
+    parsed
 }
 
 // ---------------------------------------------------------------------------
@@ -1089,6 +1162,16 @@ impl ObarrayReadSymbolsExt for Obarray {
 /// structural `==`.
 pub(crate) fn walk_member_symbols(value: Value, mut on_symbol: impl FnMut(Value)) {
     let mut seen = rustc_hash::FxHashSet::default();
+    walk_member_symbols_with_seen(value, &mut seen, &mut on_symbol);
+}
+
+/// Visit every canonical symbol reachable from VALUE, reusing `seen` across
+/// multiple roots so shared nested sub-objects are walked at most once.
+pub(crate) fn walk_member_symbols_with_seen(
+    value: Value,
+    seen: &mut rustc_hash::FxHashSet<usize>,
+    on_symbol: &mut impl FnMut(Value),
+) {
     let mut stack = vec![value];
     while let Some(value) = stack.pop() {
         match value.kind() {
@@ -1199,6 +1282,30 @@ pub fn publish_read_symbols(eval: &mut super::eval::Context, value: Value) {
     let current = current_lisp_obarray_value(eval);
     if current.is_nil() || is_global_obarray_proxy(eval, &current) {
         eval.obarray_mut().intern_member_symbols_in(value);
+    }
+}
+
+/// Publish canonical symbols across multiple read values into the global
+/// obarray using a single shared visited set so shared nested sub-objects are
+/// traversed at most once.
+pub fn publish_read_symbols_many(
+    eval: &mut super::eval::Context,
+    values: impl IntoIterator<Item = Value>,
+) {
+    use crate::emacs_core::builtins::symbols::{
+        current_lisp_obarray_value, is_global_obarray_proxy,
+    };
+    let current = current_lisp_obarray_value(eval);
+    if current.is_nil() || is_global_obarray_proxy(eval, &current) {
+        let mut obarray = eval.obarray_mut();
+        let mut seen = rustc_hash::FxHashSet::default();
+        for value in values {
+            walk_member_symbols_with_seen(value, &mut seen, &mut |symbol| {
+                if let Some(id) = symbol.as_symbol_id(SymbolMode::Bare) {
+                    obarray.ensure_interned_global_id(id);
+                }
+            });
+        }
     }
 }
 

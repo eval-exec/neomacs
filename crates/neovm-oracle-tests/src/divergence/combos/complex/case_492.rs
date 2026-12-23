@@ -1,10 +1,8 @@
 /// Batch 492: display-buffer fallback, window state deep, frame state deep.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx492_display_buffer_fallback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((display-buffer-fallback-action
@@ -21,7 +19,6 @@ fn div_cx492_display_buffer_fallback() {
 
 #[test]
 fn div_cx492_window_state_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((state (window-state-get (selected-window) t)))
@@ -33,7 +30,6 @@ fn div_cx492_window_state_deep() {
 
 #[test]
 fn div_cx492_frame_state_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((state (window-state-get (selected-window) t)))
@@ -45,7 +41,6 @@ fn div_cx492_frame_state_deep() {
 
 #[test]
 fn div_cx492_window_parameter_get_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (val-1 val-2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((w (selected-window)))
@@ -59,7 +54,6 @@ fn div_cx492_window_parameter_get_all() {
 
 #[test]
 fn div_cx492_window_dedicated() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((w (selected-window)))
@@ -72,7 +66,6 @@ fn div_cx492_window_dedicated() {
 
 #[test]
 fn div_cx492_window_prefer_h_split() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((w (selected-window))
@@ -85,7 +78,6 @@ fn div_cx492_window_prefer_h_split() {
 
 #[test]
 fn div_cx492_window_side() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function window-side)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((w (selected-window)))
@@ -97,7 +89,6 @@ fn div_cx492_window_side() {
 
 #[test]
 fn div_cx492_window_atom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function window-atom)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((w (selected-window)))
@@ -109,7 +100,6 @@ fn div_cx492_window_atom() {
 
 #[test]
 fn div_cx492_window_nest() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function window-nest)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((w (selected-window)))
@@ -121,7 +111,6 @@ fn div_cx492_window_nest() {
 
 #[test]
 fn div_cx492_window_factor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function window-factor)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((w (selected-window)))
@@ -133,7 +122,6 @@ fn div_cx492_window_factor() {
 
 #[test]
 fn div_cx492_window_combination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((w (selected-window)))
@@ -145,7 +133,6 @@ fn div_cx492_window_combination() {
 
 #[test]
 fn div_cx492_window_valid() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((w (selected-window)))
@@ -157,7 +144,6 @@ fn div_cx492_window_valid() {
 
 #[test]
 fn div_cx492_window_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((w (selected-window)))
@@ -169,7 +155,6 @@ fn div_cx492_window_cycle() {
 
 #[test]
 fn div_cx492_window_scroll_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 0 t nil 0 t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((w (selected-window)))
@@ -182,7 +167,6 @@ fn div_cx492_window_scroll_functions() {
 
 #[test]
 fn div_cx492_window_display_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((w (selected-window)))

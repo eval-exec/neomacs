@@ -5,8 +5,6 @@
 //! (recently accessed elements move to root), delete, in-order
 //! traversal, and sequential access pattern optimization.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_splay_tree_insert_and_splay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Node: (key left right) or nil
     // Splay brings accessed key to root via zig/zig-zig/zig-zag
     let form = r#"(progn
@@ -186,8 +182,6 @@ fn oracle_prop_splay_tree_insert_and_splay() {
 
 #[test]
 fn oracle_prop_splay_tree_search_moves_to_root() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--st-key (lambda (n) (car n)))
   (fset 'neovm--st-left (lambda (n) (cadr n)))
@@ -307,8 +301,6 @@ fn oracle_prop_splay_tree_search_moves_to_root() {
 
 #[test]
 fn oracle_prop_splay_tree_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--st-key (lambda (n) (car n)))
   (fset 'neovm--st-left (lambda (n) (cadr n)))
@@ -433,8 +425,6 @@ fn oracle_prop_splay_tree_delete() {
 
 #[test]
 fn oracle_prop_splay_tree_inorder_after_mixed_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--st-key (lambda (n) (car n)))
   (fset 'neovm--st-left (lambda (n) (cadr n)))
@@ -549,8 +539,6 @@ fn oracle_prop_splay_tree_inorder_after_mixed_ops() {
 
 #[test]
 fn oracle_prop_splay_tree_sequential_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // After accessing elements sequentially, verify the tree structure
     // reflects the temporal locality property
     let form = r#"(progn
@@ -654,8 +642,6 @@ fn oracle_prop_splay_tree_sequential_access() {
 
 #[test]
 fn oracle_prop_splay_tree_duplicates_and_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--st-key (lambda (n) (car n)))
   (fset 'neovm--st-left (lambda (n) (cadr n)))
@@ -757,8 +743,6 @@ fn oracle_prop_splay_tree_duplicates_and_size() {
 
 #[test]
 fn oracle_prop_splay_tree_small_trees() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--st-key (lambda (n) (car n)))
   (fset 'neovm--st-left (lambda (n) (cadr n)))

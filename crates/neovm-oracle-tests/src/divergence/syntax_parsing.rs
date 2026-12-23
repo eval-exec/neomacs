@@ -5,11 +5,9 @@
 //! scan-lists, scan-sexps, and forward-sexp/list/up-list/down-list navigation.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_sp_parse_partial_basic_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 2 nil nil nil 0 nil nil (1) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_sp_parse_partial_basic_depth() {
 
 #[test]
 fn div_sp_parse_partial_into_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 2 34 nil nil 0 nil 9 (1) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -39,7 +36,6 @@ fn div_sp_parse_partial_into_string() {
 
 #[test]
 fn div_sp_parse_partial_into_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 nil nil nil t nil 0 nil 1 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -54,7 +50,6 @@ fn div_sp_parse_partial_into_comment() {
 
 #[test]
 fn div_sp_parse_partial_nested_parens() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 3 4 nil nil nil 0 nil nil (1 2 3) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -69,7 +64,6 @@ fn div_sp_parse_partial_nested_parens() {
 
 #[test]
 fn div_sp_parse_partial_escaped_quote_in_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 nil nil 34 nil nil 0 nil 1 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -84,7 +78,6 @@ fn div_sp_parse_partial_escaped_quote_in_string() {
 
 #[test]
 fn div_sp_parse_partial_semicolon_in_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 nil nil 34 nil nil 0 nil 1 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -99,7 +92,6 @@ fn div_sp_parse_partial_semicolon_in_string() {
 
 #[test]
 fn div_sp_scan_lists_forward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments scan-lists 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -114,7 +106,6 @@ fn div_sp_scan_lists_forward() {
 
 #[test]
 fn div_sp_scan_lists_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments scan-lists 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -129,7 +120,6 @@ fn div_sp_scan_lists_backward() {
 
 #[test]
 fn div_sp_scan_sexps_forward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 4""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -144,7 +134,6 @@ fn div_sp_scan_sexps_forward() {
 
 #[test]
 fn div_sp_forward_sexp_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -161,7 +150,6 @@ fn div_sp_forward_sexp_list() {
 
 #[test]
 fn div_sp_forward_list_up_down() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (12 1 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -179,7 +167,6 @@ fn div_sp_forward_list_up_down() {
 
 #[test]
 fn div_sp_up_list_from_inner() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 9""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -195,7 +182,6 @@ fn div_sp_up_list_from_inner() {
 
 #[test]
 fn div_sp_parse_partial_quoted_paren() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 nil nil nil nil t 0 nil nil nil 9)""#]];
     // "\(a\)": every paren is escaped (Sescape quotes the next char), so neither
     // "(" nor ")" is a delimiter.  The trailing escape skips to EOB and GNU's
@@ -216,7 +202,6 @@ fn div_sp_parse_partial_quoted_paren() {
 
 #[test]
 fn div_sp_parse_partial_escaped_paren_mid_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 nil 1 nil nil nil 0 nil nil nil nil)""#]];
     // "(a \( b)": the escaped "(" in the middle is NOT an open paren, so the
     // outer list stays balanced and closes; element 2 (last complete sexp) is
@@ -235,7 +220,6 @@ fn div_sp_parse_partial_escaped_paren_mid_list() {
 
 #[test]
 fn div_sp_parse_partial_char_literal_paren() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 nil nil nil nil 0 nil nil (2) nil)""#]];
     // "?(": parse-partial-sexp uses the SYNTAX TABLE, not reader semantics, so
     // "?" is an expression-prefix and "(" still opens a list -> depth 1, with
@@ -254,7 +238,6 @@ fn div_sp_parse_partial_char_literal_paren() {
 
 #[test]
 fn div_sp_parse_partial_escaped_paren_in_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 nil nil 34 nil nil 0 nil 1 nil nil)""#]];
     // Escape inside a string: "\"a\\(b\"" is the 5 chars  " a \ ( b  with no
     // closing quote scanned, so element 3 reports the string terminator (34 =
@@ -273,7 +256,6 @@ fn div_sp_parse_partial_escaped_paren_in_string() {
 
 #[test]
 fn div_sp_parse_partial_lone_trailing_escape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 nil nil nil nil t 0 nil nil nil 9)""#]];
     // "a\": a symbol char then a trailing escape at EOB.  Like \(a\), the
     // trailing escape forces `endquoted', so the symbol is NOT registered as a
@@ -292,7 +274,6 @@ fn div_sp_parse_partial_lone_trailing_escape() {
 
 #[test]
 fn div_sp_parse_partial_escaped_symbol_completes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 nil 1 nil nil nil 0 nil nil nil nil)""#]];
     // "a\(b\)c" scanned fully: the escapes are part of one symbol run; a normal
     // symbol char ends the run via `symdone', so element 2 (last complete sexp)
@@ -311,7 +292,6 @@ fn div_sp_parse_partial_escaped_symbol_completes() {
 
 #[test]
 fn div_sp_parse_partial_box_quotes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 2 nil nil nil 0 nil nil (1) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -326,7 +306,6 @@ fn div_sp_parse_partial_box_quotes() {
 
 #[test]
 fn div_sp_parse_partial_oldstate_continue() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 1 2 34 nil nil 0 nil 4 (1) nil) (1 1 nil nil nil nil 1 nil nil (1) nil))""#
     ]];
@@ -345,7 +324,6 @@ fn div_sp_parse_partial_oldstate_continue() {
 
 #[test]
 fn div_sp_unbalanced_paren_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK wrong-number-of-arguments""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -370,7 +348,6 @@ fn div_sp_unbalanced_paren_error() {
 
 #[test]
 fn div_sp_ignore_comments_forward_sexp_line_comment_stray_paren() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 22""#]];
     // emacs-lisp-mode has parse-sexp-ignore-comments t by default; the stray
     // "(" inside the ";; oops (" comment must not be treated as an open paren,
@@ -390,7 +367,6 @@ fn div_sp_ignore_comments_forward_sexp_line_comment_stray_paren() {
 
 #[test]
 fn div_sp_ignore_comments_forward_sexp_c_block_comment_parens() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 16""#]];
     // The C block comment "/* ) ( */" holds an unbalanced close+open; with
     // parse-sexp-ignore-comments t forward-sexp skips the comment body and the
@@ -411,7 +387,6 @@ fn div_sp_ignore_comments_forward_sexp_c_block_comment_parens() {
 
 #[test]
 fn div_sp_ignore_comments_backward_sexp_line_comment_stray_paren() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     // backward-sexp 2 from end skips "(bar)" then the "; c (" comment with its
     // stray "(" and lands at the start of "(foo)" -> 1.
@@ -430,7 +405,6 @@ fn div_sp_ignore_comments_backward_sexp_line_comment_stray_paren() {
 
 #[test]
 fn div_sp_ignore_comments_backward_sexp_nested_c_block_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 29""#]];
     // c-mode treats /* */ as nestable here; backward-sexp from end skips the
     // "(b)" then must skip the whole nested "/* outer /* inner */ */" comment,
@@ -451,7 +425,6 @@ fn div_sp_ignore_comments_backward_sexp_nested_c_block_comment() {
 
 #[test]
 fn div_sp_ignore_comments_scan_sexps_unbalanced_paren_in_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 21""#]];
     // The #118 case: the unmatched "(" lives inside the ";  unmatched (" line
     // comment, so scan-sexps over the "(a ... b)" list finds the real closing
@@ -469,7 +442,6 @@ fn div_sp_ignore_comments_scan_sexps_unbalanced_paren_in_comment() {
 
 #[test]
 fn div_sp_ignore_comments_forward_sexp_two_block_comments_in_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 24""#]];
     // Two separate block comments inside a single list; forward-sexp must skip
     // both and the whole list "(a /* c */ b /* d */ e)" -> 24.
@@ -489,7 +461,6 @@ fn div_sp_ignore_comments_forward_sexp_two_block_comments_in_list() {
 
 #[test]
 fn div_sp_ignore_comments_scan_lists_backward_over_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 13""#]];
     // scan-lists backward over a comment containing a stray close paren must
     // skip the comment body and land before "(b)" -> 13.
@@ -507,7 +478,6 @@ fn div_sp_ignore_comments_scan_lists_backward_over_comment() {
 
 #[test]
 fn div_sp_ignore_comments_eof_unterminated_c_block_signals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (scan-error)""#]];
     // An unterminated C block comment runs to EOF; GNU signals scan-error
     // because the enclosing list never closes.  Lock the signal class.
@@ -529,7 +499,6 @@ fn div_sp_ignore_comments_eof_unterminated_c_block_signals() {
 
 #[test]
 fn div_sp_ignore_comments_eof_unterminated_line_signals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (scan-error)""#]];
     // An unterminated line comment swallows the rest of the buffer; the
     // enclosing list "(a ; ..." never closes -> scan-error.
@@ -550,7 +519,6 @@ fn div_sp_ignore_comments_eof_unterminated_line_signals() {
 
 #[test]
 fn div_sp_ignore_comments_disabled_line_comment_stops_in_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 8""#]];
     // With parse-sexp-ignore-comments nil the comment is NOT skipped: ";" is a
     // comment-starter but not a sexp boundary, so forward-sexp over ";; oops "
@@ -573,7 +541,6 @@ fn div_sp_ignore_comments_disabled_line_comment_stops_in_comment() {
 
 #[test]
 fn div_sp_ignore_comments_disabled_scan_sexps_sees_comment_paren() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (scan-error)""#]];
     // With parse-sexp-ignore-comments nil the stray "(" inside the comment is
     // counted as a real open paren, leaving the list unbalanced -> scan-error.
@@ -594,7 +561,6 @@ fn div_sp_ignore_comments_disabled_scan_sexps_sees_comment_paren() {
 
 #[test]
 fn div_sp_ignore_comments_string_beats_block_comment_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 41""#]];
     // The first "/* ... */" appears inside a string and must not be treated as
     // a comment opener.  Only the later real C block comment is skipped, so the
@@ -616,7 +582,6 @@ fn div_sp_ignore_comments_string_beats_block_comment_syntax() {
 
 #[test]
 fn div_sp_ignore_comments_respects_narrowing_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (8 22 21 21)""#]];
     // Comment skipping must operate inside the accessible region only and
     // preserve GNU's absolute point values while narrowed.
@@ -639,7 +604,6 @@ fn div_sp_ignore_comments_respects_narrowing_boundaries() {
 
 #[test]
 fn div_sp_ignore_comments_forward_and_backward_multicount_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (34 1)""#]];
     // Multi-count sexp motion repeats the skip logic across line comments in
     // both directions.  The stray open paren and close paren in comments are
@@ -662,7 +626,6 @@ fn div_sp_ignore_comments_forward_and_backward_multicount_combo() {
 
 #[test]
 fn div_sp_ignore_comments_motion_from_inside_line_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (14 22)""#]];
     // Starting inside a comment body is a distinct path from starting before
     // the comment opener.  GNU skips to the next real sexp when moving forward
@@ -685,7 +648,6 @@ fn div_sp_ignore_comments_motion_from_inside_line_comment() {
 
 #[test]
 fn div_sp_ignore_comments_forward_list_down_up_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (33 1 2 32 33)""#]];
     // Exercise list wrappers around scan-lists in one path: forward-list,
     // backward-list, down-list, forward-sexp with a comment before the nested
@@ -710,7 +672,6 @@ fn div_sp_ignore_comments_forward_list_down_up_combo() {
 
 #[test]
 fn div_sp_ignore_comments_scan_lists_depth_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (20 1 (scan-error \"Unbalanced parentheses\" 4 22))""#]];
     // scan-lists with a nonzero depth takes different exits than scan-sexps.
@@ -735,7 +696,6 @@ fn div_sp_ignore_comments_scan_lists_depth_combo() {
 
 #[test]
 fn div_sp_ignore_comments_comment_fence_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 31 31)""#]];
     // Scomment_fence is another comment representation used by syntax tables.
     // Treat "!" as a fence comment delimiter; the unmatched parens inside the
@@ -758,7 +718,6 @@ fn div_sp_ignore_comments_comment_fence_combo() {
 
 #[test]
 fn div_sp_ignore_comments_syntax_property_comment_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 19 (1 1 6 nil nil nil 0 nil nil (1) nil))""#]];
     // The syntax-table text property can dynamically turn a span into a
     // comment.  This covers the honor-properties path combined with
@@ -784,7 +743,6 @@ fn div_sp_ignore_comments_syntax_property_comment_combo() {
 
 #[test]
 fn div_sp_ignore_comments_backward_over_strings_and_comments_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (42 1 1)""#]];
     // Mixed strings and comments in both directions: delimiters embedded in
     // strings are inert, the real block comment is skipped, and backward sexp

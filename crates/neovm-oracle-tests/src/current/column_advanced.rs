@@ -4,8 +4,6 @@
 //! move-to-column basic movement, FORCE parameter, past end of line,
 //! and column-based text alignment.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_current_column_various_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Walk through a buffer and record current-column at every character
     // position on a given line. Verify column increments correctly.
     let form = r#"(with-temp-buffer
@@ -52,8 +48,6 @@ fn oracle_prop_current_column_various_positions() {
 
 #[test]
 fn oracle_prop_current_column_tabs_custom_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tabs expand to the next tab stop. With default tab-width=8,
     // a tab at column 0 goes to column 8, at column 1 goes to column 8, etc.
     // Also test with tab-width=4.
@@ -117,8 +111,6 @@ fn oracle_prop_current_column_tabs_custom_width() {
 
 #[test]
 fn oracle_prop_move_to_column_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // move-to-column returns the column actually reached. Without FORCE,
     // it stops at the closest column without modifying the buffer.
     let form = r#"(with-temp-buffer
@@ -159,8 +151,6 @@ fn oracle_prop_move_to_column_basic() {
 
 #[test]
 fn oracle_prop_move_to_column_force_detailed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // With FORCE non-nil:
     // - If column is past EOL, spaces are inserted to reach it
     // - If column falls inside a tab, the tab is split into spaces
@@ -215,8 +205,6 @@ fn oracle_prop_move_to_column_force_detailed() {
 
 #[test]
 fn oracle_prop_move_to_column_past_eol_no_force() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Without FORCE, move-to-column stops at end of line and returns the
     // column it reached (not the target column). Buffer is NOT modified.
     let form = r#"(with-temp-buffer
@@ -263,8 +251,6 @@ fn oracle_prop_move_to_column_past_eol_no_force() {
 
 #[test]
 fn oracle_prop_column_alignment_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a function that takes rows of data and formats them into
     // aligned columns by computing the max width of each column, then
     // padding each field to align. Uses move-to-column with FORCE.
@@ -328,8 +314,6 @@ fn oracle_prop_column_alignment_complex() {
 
 #[test]
 fn oracle_prop_current_column_control_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Control characters like ^A (char 1) display as "^A" (2 columns)
     // in Emacs. Verify current-column accounts for this display width.
     // Also test backspace (char 8) behavior.
@@ -361,9 +345,54 @@ fn oracle_prop_current_column_control_chars() {
     crate::common::assert_oracle_parity_expect(form, expect);
 }
 
+// ---------------------------------------------------------------------------
+// current-column's simple scan on plain buffers (GNU src/indent.c:352-357):
+// no intervals, no overlays, Z == Z_BYTE.  Lines longer than one 64-byte scan
+// block, with TAB, control characters, CR and DEL inside blocks, under
+// tab-width/ctl-arrow variants, a restriction that starts mid-line, and a
+// unibyte buffer holding raw bytes >= 0x80.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn oracle_prop_current_column_plain_buffer_long_lines() {
+    let form = r#"(let ((line (concat (make-string 70 ?a) "\t" (make-string 61 ?b)
+                               (string 1) "x" (string 127) "\r" "\t\t"
+                               (make-string 130 ?c) "\tend"))
+                    (probes '(1 50 70 71 72 100 133 134 135 136 137 138 139 140 141 200 270 274 275)))
+                (list
+                 (with-temp-buffer
+                   (insert "first line\n" line "\nlast")
+                   (let ((bol 12) out)
+                     (dolist (tab '(1 3 8))
+                       (dolist (ctl '(t nil))
+                         (setq-local tab-width tab ctl-arrow ctl)
+                         (push (list tab ctl
+                                     (mapcar (lambda (off)
+                                               (goto-char (+ bol off))
+                                               (current-column))
+                                             probes))
+                               out)))
+                     (nreverse out)))
+                 (with-temp-buffer
+                   (insert "first line\n" line "\nlast")
+                   (narrow-to-region 50 260)
+                   (mapcar (lambda (pos) (goto-char pos) (current-column))
+                           '(50 60 120 150 200 259)))
+                 (with-temp-buffer
+                   (set-buffer-multibyte nil)
+                   (insert (make-string 80 ?a) (unibyte-string 200 255 128) "\t"
+                           (make-string 10 ?z))
+                   (list (= (buffer-size) (string-bytes (buffer-string)))
+                         (mapcar (lambda (pos) (goto-char pos) (current-column))
+                                 '(81 82 83 84 85 90 95))))))"#;
+    let expect = expect_test::expect![[
+        r#""OK (((1 t (1 50 70 71 72 100 134 135 137 139 140 141 142 143 144 203 273 1 2)) (1 nil (1 50 70 71 72 100 136 137 141 145 146 147 148 149 150 209 279 1 2)) (3 t (1 50 70 72 73 101 135 136 138 140 141 144 145 146 147 206 277 1 2)) (3 nil (1 50 70 72 73 101 137 138 142 146 147 150 151 152 153 212 283 1 2)) (8 t (1 50 70 72 73 101 135 136 138 140 144 152 153 154 155 214 289 1 2)) (8 nil (1 50 70 72 73 101 137 138 142 146 152 160 161 162 163 222 297 1 2))) (0 10 77 120 170 229) (t (80 84 88 92 96 101 106)))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
 #[test]
 fn current_column_cache_invalidation_after_tab_width_and_restrictions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU Emacs 31.1 (`src/indent.c:323-342`, `src/buffer.c:2333-2351`,
     // `src/editfns.c:2941,3001,3126`): `last_known_column` stays valid across
     // bare `tab-width` changes, same-buffer `set-buffer`, batch `redisplay`,
@@ -410,7 +439,6 @@ fn current_column_cache_invalidation_after_tab_width_and_restrictions() {
 
 #[test]
 fn current_column_cache_invalidation_across_threads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((buf (generate-new-buffer "*cc-mt*")))
                     (unwind-protect
                         (with-current-buffer buf
@@ -437,7 +465,6 @@ fn current_column_cache_invalidation_across_threads() {
 
 #[test]
 fn redisplay_skip_initial_frame_controls_batch_hooks_and_pre_redisplay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU Emacs 31.1 (`src/xdisp.c:17375-17378`, `39295-39301`): on the
     // initial batch frame, `redisplay-skip-initial-frame` defaults to t and
     // skips `redisplay_internal` before window-change hooks and
@@ -491,7 +518,6 @@ fn redisplay_skip_initial_frame_controls_batch_hooks_and_pre_redisplay() {
 
 #[test]
 fn call_debugger_during_redisplay_binds_may_continue_nil_and_aborts_on_nested_redisplay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU Emacs 31.1 (`src/eval.c:303-332`, `src/xdisp.c:3127-3138, 17399`):
     // entering `call_debugger` while redisplaying binds `debugger-may-continue`
     // to nil, resets `redisplaying_p`, and aborts to `top-level` if a nested
@@ -554,7 +580,6 @@ fn call_debugger_during_redisplay_binds_may_continue_nil_and_aborts_on_nested_re
 
 #[test]
 fn window_state_change_safe_calln_continues_while_pre_redisplay_dsafe_aborts_on_nested_redisplay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU Emacs 31.1:
     // - `window-state-change-functions` runs via `safe_calln` (`src/window.c:4018`,
     //   `src/eval.c:3229-3242`), which binds `inhibit-redisplay` and catches signals
@@ -611,7 +636,6 @@ fn window_state_change_safe_calln_continues_while_pre_redisplay_dsafe_aborts_on_
 
 #[test]
 fn dsafe_f2_f3_f4_when_signal_abort_inhibit_eval_and_clear_message() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU Emacs 31.1 (`src/xdisp.c:3113-3173, 6162, 13647, 14258`):
     // - F2: `(when FORM . SPEC)` runs via `dsafe_eval` (`dsafe__call`), so a
     //   nested redisplay followed by an error signal still aborts to `top-level`

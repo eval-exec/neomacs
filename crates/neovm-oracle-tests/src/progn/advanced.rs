@@ -5,8 +5,6 @@
 //! state building through sequential mutations,
 //! and progn in macro expansion context.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_progn_side_effects_and_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((trace nil)
                         (counter 0))
   ;; progn evaluates all forms for side effects, returns the last
@@ -42,8 +38,6 @@ fn oracle_prop_progn_side_effects_and_return() {
 
 #[test]
 fn oracle_prop_progn_nested_in_let_if_cond() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((log nil))
   ;; progn inside let binding
   (let ((a (progn
@@ -87,8 +81,6 @@ fn oracle_prop_progn_nested_in_let_if_cond() {
 
 #[test]
 fn oracle_prop_progn_prog1_prog2_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((effects nil))
   ;; All three evaluate all forms for side effects;
   ;; they differ only in which value they return
@@ -126,8 +118,6 @@ fn oracle_prop_progn_prog1_prog2_comparison() {
 
 #[test]
 fn oracle_prop_progn_with_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((log nil))
   ;; condition-case around a progn that errors partway through
   (let ((result
@@ -156,8 +146,6 @@ fn oracle_prop_progn_with_condition_case() {
 
 #[test]
 fn oracle_prop_progn_build_state_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((state (make-hash-table :test 'equal)))
   ;; Build up a state machine through sequential progn mutations
   (progn
@@ -204,8 +192,6 @@ fn oracle_prop_progn_build_state_pipeline() {
 
 #[test]
 fn oracle_prop_progn_in_macro_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Define a macro that expands to a progn with logging
   (defmacro neovm--test-with-trace (name &rest body)
@@ -236,8 +222,6 @@ fn oracle_prop_progn_in_macro_expansion() {
 
 #[test]
 fn oracle_prop_progn_implicit_body_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((trace nil)
                         (i 0)
                         (sum 0))
@@ -278,8 +262,6 @@ fn oracle_prop_progn_implicit_body_forms() {
 
 #[test]
 fn oracle_prop_progn_deeply_nested_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((log nil))
   ;; progn used as argument to functions, deeply nested
   (let ((result
@@ -315,7 +297,6 @@ fn oracle_prop_progn_deeply_nested_return() {
 /// a final atom tail must not be rejected.  Expected output is GNU 31.1's.
 #[test]
 fn oracle_prop_progn_saved_continuation_detach_and_improper_tail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((keep-tail-no-gc nil (value old-next)) (detach-tail-no-gc nil (value old-next)) (keep-tail-gc nil (value old-next)) (detach-tail-gc nil (value old-next)) (mutate-final-tail-to-atom-no-gc nil (value old-next)) (keep-tail-no-gc t (value old-next)) (detach-tail-no-gc t (value old-next)) (keep-tail-gc t (value old-next)) (detach-tail-gc t (value old-next)) (mutate-final-tail-to-atom-no-gc t (value old-next)))""#
     ]];

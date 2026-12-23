@@ -25,12 +25,8 @@ pub(super) fn pane_frame() -> FrameGlyphBuffer {
     root
 }
 fn pane_specs(render: &mut GuiFrameRenderState) {
-    render.compositor.pane_motion = crate::render_thread::render_quality::WindowAnimationSpecs {
-        resize: linear_second(),
-        movement: linear_second(),
-        open: linear_second(),
-        close: linear_second(),
-    };
+    render.compositor.pane_motion =
+        crate::render_thread::render_quality::LayoutMotionSpec::new(linear_second());
 }
 pub(super) fn install_pane_change(
     render: &mut GuiFrameRenderState,
@@ -73,6 +69,41 @@ pub(super) fn install_pane_change(
     );
     assert!(!render.compositor.transitions.has_active());
     (before, after)
+}
+
+/// The opening card of a kind-0 split, snapped the way the layout pass snaps.
+///
+/// The left window shrinks from the full 96px row to 48 on a one-second
+/// linear clock. The new window grows in the ground to the right of that
+/// moving edge. Its card is the largest scale from half to full that fits
+/// in that gap, flush with the seam and centered on the other axis.
+fn expected_split_card(millis: u64) -> Rect {
+    let t = Duration::from_millis(millis).as_secs_f32();
+    let seam = 96.0 + (48.0 - 96.0) * t;
+    let gap_height = 48.0;
+    let gap_width = 96.0 - seam;
+    let fit_x = gap_width / 48.0;
+    let fit_y = gap_height / 48.0;
+    let scale = (0.5 + 0.5 * t).min(fit_x).min(fit_y);
+    let width = if scale >= fit_x {
+        gap_width
+    } else {
+        48.0 * scale
+    };
+    let height = if scale >= fit_y {
+        gap_height
+    } else {
+        48.0 * scale
+    };
+    let y = (gap_height - height) * 0.5;
+    let x = seam.round();
+    let top = y.round();
+    Rect::new(
+        x,
+        top,
+        (seam + width).round() - x,
+        (y + height).round() - top,
+    )
 }
 
 #[test]
@@ -128,6 +159,8 @@ fn fractional_outgoing_panes_use_final_native_conversion_and_settle_direct() {
                 destination,
                 (W as f32, H as f32),
                 &composition.blits,
+                after.background,
+                after.background_alpha,
             );
             if let Some(native) = &native {
                 renderer.place_native_content_with_opacity(
@@ -151,13 +184,102 @@ fn fractional_outgoing_panes_use_final_native_conversion_and_settle_direct() {
                 px(&data, 20, 40)[3].abs_diff(expected_alpha) <= 2,
                 "actual complementary picture weight {weight}"
             );
+            // Kind 0 is the split that opens a card. Its interior has to be
+            // the card we predict, not whichever rect the blit happened to
+            // use: a card that sits in the wrong place inside its slot used
+            // to be skipped with the rest of the slot.
+            let opening = (kind == 0).then(|| expected_split_card(millis));
+            if let Some(card) = opening {
+                let drawn = composition
+                    .blits
+                    .iter()
+                    .find(|blit| {
+                        blit.mat.is_some()
+                            && blit.source == neomacs_renderer_wgpu::PaneSource::Destination
+                    })
+                    .expect("the split opens a card");
+                assert!(
+                    (drawn.bounds.x - card.x).abs() < 0.51
+                        && (drawn.bounds.y - card.y).abs() < 0.51
+                        && (drawn.bounds.width - card.width).abs() < 0.51
+                        && (drawn.bounds.height - card.height).abs() < 0.51,
+                    "kind{kind} {millis}: card {:?} must be the gap-fitted pop-in {card:?}",
+                    drawn.bounds
+                );
+            }
+            let mut saw_card_interior = false;
             for x in 2..W - 2 {
                 let bg = px(&data, x, 40);
+                // The shadow fills the slot and shows through the translucent
+                // card, so the interior stays green and opaque but darker
+                // than the paper. The border is the 1.5px rim. A pixel is
+                // interior only when its whole square sits inside that rim.
+                // Shadow outside the card, and the rim itself, are not this
+                // green row. The interior is compared, so a card that missed
+                // the span above fails here.
+                let cx = x as f32 + 0.5;
+                let cy = 40.5;
+                const BORDER_PX: f32 = 1.5;
+                let card_interior = opening.is_some_and(|card| {
+                    let left = card.x + BORDER_PX;
+                    let top = card.y + BORDER_PX;
+                    let right = card.x + card.width - BORDER_PX;
+                    let bottom = card.y + card.height - BORDER_PX;
+                    (cx - 0.5) >= left
+                        && (cx + 0.5) <= right
+                        && (cy - 0.5) >= top
+                        && (cy + 0.5) <= bottom
+                });
+                if card_interior {
+                    saw_card_interior = true;
+                    assert!(
+                        bg[0] == 0 && bg[2] == 0 && bg[3] == 255 && (200..255).contains(&bg[1]),
+                        "opening card kind{kind} {millis} x{x} should be opaque green darkened by its shadow: {bg:?}"
+                    );
+                    continue;
+                }
+                let decorated = composition.blits.iter().any(|blit| {
+                    let Some(mat) = blit.mat else {
+                        return false;
+                    };
+                    let in_slot = cx >= mat.x
+                        && cx < mat.x + mat.width
+                        && cy >= mat.y
+                        && cy < mat.y + mat.height;
+                    if !in_slot {
+                        return false;
+                    }
+                    let bounds = blit.bounds;
+                    let outside_card = cx < bounds.x
+                        || cx >= bounds.x + bounds.width
+                        || cy < bounds.y
+                        || cy >= bounds.y + bounds.height;
+                    if outside_card {
+                        return true;
+                    }
+                    let left = bounds.x + BORDER_PX;
+                    let top = bounds.y + BORDER_PX;
+                    let right = bounds.x + bounds.width - BORDER_PX;
+                    let bottom = bounds.y + bounds.height - BORDER_PX;
+                    (cx - 0.5) < left
+                        || (cx + 0.5) > right
+                        || (cy - 0.5) < top
+                        || (cy + 0.5) > bottom
+                });
+                if decorated {
+                    continue;
+                }
                 witnessed_fractional |= bg[3] < 250;
                 assert!(
                     bg[1].abs_diff(bg[3]) <= 2,
                     "native pane kind{kind} {millis} x{x}: {bg:?}; conversion={}",
                     native.is_some()
+                );
+            }
+            if kind == 0 && millis == 794 {
+                assert!(
+                    saw_card_interior,
+                    "the opening card must cross this row, or a misscaled card would pass"
                 );
             }
             assert_eq!(
@@ -273,6 +395,8 @@ fn pane_conversion_refuses_before_motion_and_recovers_under_held_pressure() {
                 native.view(),
                 (W as f32, H as f32),
                 &composition.blits,
+                after.background,
+                after.background_alpha,
             );
             drop(new);
             drop(native);

@@ -5,12 +5,9 @@
 //! new name ends in a slash, and renames symbolic links as links.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_rename_file_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((dir (make-temp-file "neomacs-oracle-rename-file-" t))
        (src (expand-file-name "src.txt" dir))

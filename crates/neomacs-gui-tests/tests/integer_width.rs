@@ -2,7 +2,7 @@ use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan,
     ProcessGuiCommandRunner,
 };
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 #[test]
 fn integer_width_overflow_returns_to_interactive_evaluation() {
@@ -14,9 +14,7 @@ fn integer_width_overflow_returns_to_interactive_evaluation() {
         _ => panic!("set NEOMACS_GUI_TEST_BACKEND"),
     };
     let root = neomacs_infra::crate_root!().join("../..");
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-integer-width")
         .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)

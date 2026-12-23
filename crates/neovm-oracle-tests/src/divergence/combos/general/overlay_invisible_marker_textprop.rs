@@ -2,12 +2,9 @@
 //! Tests overlay display properties (invisible) with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_overlay_invisible_marker_textprop_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -40,8 +37,6 @@ fn combo_overlay_invisible_marker_textprop_narrow() {
 
 #[test]
 fn combo_overlay_invisible_undo_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -78,8 +73,6 @@ fn combo_overlay_invisible_undo_marker() {
 
 #[test]
 fn combo_overlay_priority_invisible_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -116,8 +109,6 @@ fn combo_overlay_priority_invisible_textprop() {
 
 #[test]
 fn combo_overlay_invisible_clone_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -151,8 +142,6 @@ fn combo_overlay_invisible_clone_narrow() {
 
 #[test]
 fn combo_overlay_invisible_textprop_undo_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

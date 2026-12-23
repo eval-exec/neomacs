@@ -3,11 +3,9 @@
 //! hash-table/alist/plist.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx376_map_keys_values_length_across_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function map-keys)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -31,7 +29,6 @@ fn div_cx376_map_keys_values_length_across_types() {
 
 #[test]
 fn div_cx376_map_merge_with_collision_fn() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function map-merge)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -49,7 +46,6 @@ fn div_cx376_map_merge_with_collision_fn() {
 
 #[test]
 fn div_cx376_map_merge_with_collision_resolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function map-merge-with)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -66,7 +62,6 @@ fn div_cx376_map_merge_with_collision_resolution() {
 
 #[test]
 fn div_cx376_map_do_and_apply_across_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function map-do)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -86,7 +81,6 @@ fn div_cx376_map_do_and_apply_across_types() {
 
 #[test]
 fn div_cx376_map_elt_with_default_and_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function map-elt)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -103,7 +97,6 @@ fn div_cx376_map_elt_with_default_and_nested() {
 
 #[test]
 fn div_cx376_map_put_set_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -119,7 +112,6 @@ fn div_cx376_map_put_set_value() {
 
 #[test]
 fn div_cx376_map_contains_p_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function map-contains-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -134,7 +126,6 @@ fn div_cx376_map_contains_p_predicate() {
 
 #[test]
 fn div_cx376_map_copy_with_merge_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function map-merge)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -150,7 +141,6 @@ fn div_cx376_map_copy_with_merge_plist() {
 
 #[test]
 fn div_cx376_map_into_different_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function map-into)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -164,7 +154,6 @@ fn div_cx376_map_into_different_types() {
 
 #[test]
 fn div_cx376_map_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function map-keys)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

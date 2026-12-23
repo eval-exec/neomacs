@@ -35,7 +35,7 @@ pub(crate) fn frame_face_class(frame: &crate::window::Frame) -> Option<FrameFace
     if frame.effective_window_system().is_some() {
         return Some(FrameFaceClass::WindowSystem);
     }
-    live_terminal_output_method_for_id(frame.terminal_id).map(|method| match method {
+    live_terminal_output_method_for_id(frame.terminal_id()).map(|method| match method {
         TerminalOutputMethod::Initial => FrameFaceClass::Initial,
         TerminalOutputMethod::Termcap => FrameFaceClass::Termcap,
         TerminalOutputMethod::WindowSystem => FrameFaceClass::WindowSystem,
@@ -166,7 +166,7 @@ impl FrameFaceRealizationCacheInternalExt for FrameFaceRealizationCache {
         self.root_lease = None;
         self.dirty_definitions.clear();
         self.definitions_all_dirty = false;
-        self.opened_font_objects.clear();
+        self.clear_face_font_query_cache();
     }
 }
 
@@ -187,7 +187,7 @@ impl FrameFaceRealizationCacheExt for FrameFaceRealizationCache {
         self.default_lface = None;
         self.default_predecessor = None;
         self.default_lookup_position = DefaultLookupPosition::Shadowed;
-        self.opened_font_objects.clear();
+        self.clear_face_font_query_cache();
     }
 
     /// Test-only raw replacement fault seam; unavailable in production.
@@ -310,7 +310,7 @@ impl FrameFaceRealizationCacheExt for FrameFaceRealizationCache {
         self.default_lface = None;
         self.root_lease = None;
         self.definitions_all_dirty = true;
-        self.opened_font_objects.clear();
+        self.clear_face_font_query_cache();
     }
 
     /// Carry an unchanged source through a frame-local global-counter bump.

@@ -5,10 +5,31 @@ frame scheduler drives interactive animation up to the display rate while allowi
 effects to declare a lower cadence; cursor color cycling defaults to 24 Hz when enabled.
 Everything is configurable from Elisp — see [Configuration](#configuration).
 
-By default only cursor motion, cursor blink and the cursor color cycle animate.
-Window and child-frame animations, buffer and scroll transitions, cursor size
-transitions and the decorative gallery all start off, so a stock configuration
-gets GNU's instant layout changes.
+By default cursor motion, cursor blink, and the cursor color cycle run.
+A layout change is instant until `neomacs-window-animations-mode` is on.
+The motion then is one spring: the boxes move, a window that stays keeps
+its picture clipped and opaque, and a window that opens scales on both
+axes.  The card starts at half the finished window, or smaller when the
+ground its neighbour has given up is narrower than half, and it meets that
+moving edge.  With no retreating neighbour the card stays centered on its
+slot.  A window that closes does the same scale and fade in reverse,
+under those windows, so it shows only in the ground they have not
+reached.  A border and shadow show only while it is not yet full
+size.  A buffer switch is instant until `neomacs-buffer-transition-mode`
+is on; the effect then turns a page.
+Window-layout animations, child-frame animations, buffer transitions,
+scroll transitions, cursor-size transitions, and the decorative gallery
+start off.
+
+`neomacs-visual-effects-mode` is a global minor mode and defaults to on, so
+each effect keeps its own option. Turn it off and no Neomacs-only animation
+or decorative effect is allowed. Cursor motion, the color cycle, the gallery,
+transitions, window and child-frame animation, a buffer-local
+`neomacs-cursor-effect`, and an installed frame shader all stop.
+The individual options keep their values and apply again when the mode is
+turned back on. Cursor blink still follows `blink-cursor-mode`. Per-face
+`:box` border styles and an image spec's own `:animation` property are left
+alone. The mode variable is the boolean; there is no separate option.
 
 ## Cursor
 
@@ -42,9 +63,20 @@ ahead and trailing corners stretch behind, controlled by a `trail-size` paramete
 
 ## Buffer Switch
 
-Buffer switches are not animated by default; set
-`neomacs-buffer-transition-enabled` to use the catalog below.  Effect,
-orientation, and direction are independent typed settings:
+A buffer switch is instant until `neomacs-buffer-transition-enabled` is on.
+The effect then is a page turn (`page-curl`).  The outgoing buffer peels
+from a corner and the incoming buffer is already underneath.  `auto` is
+horizontal; `forward` picks up the bottom-right corner and carries it off
+the left side, and `backward` peels the bottom-left corner the other way.
+The turn takes 0.2 seconds.  The back of the peeled sheet, its edge, and
+the shadow along the crease are shades of the frame background (the default
+face): light paper darkens and dark paper lightens.
+
+`neomacs-buffer-transition-mode` and `neomacs-buffer-transition-enabled`
+ship off.  Turn the mode on, or set the option to t, for a page turn.
+Effect, duration, easing, axis, and direction are the feel.
+The catalog in the scroll section is the same list.  Effect, orientation,
+and direction are independent typed settings:
 
 - `crossfade` and `scale-zoom` have no direction.
 - `slide`, `parallax`, and `card-flip` support either axis. `auto` chooses the
@@ -69,7 +101,7 @@ to use one.  **21 scroll animation effects** organized into categories:
 | 4 | `cascade` | 2D | Lines drop in with stagger delay |
 | 5 | `parallax` | 2D | Layers scroll at different speeds |
 | 6 | `tilt` | 3D | Subtle 3D perspective tilt |
-| 7 | `page-curl` | 3D | Page turning effect |
+| 7 | `page-curl` | 3D | Page peels from a corner, like a book |
 | 8 | `card-flip` | 3D | Card flips around X-axis |
 | 9 | `cylinder-roll` | 3D | Content wraps around cylinder |
 | 10 | `wobbly` | Deformation | Jelly-like deformation |
@@ -103,15 +135,20 @@ is no group named `neomacs-effects`.  The groups under it are
 `neomacs-window-animation`, `neomacs-child-frame`, `neomacs-cursor`,
 `neomacs-transitions`, and `neomacs-effects-gallery`.
 
-`neomacs-window-animations-off` also drops the offscreen texture ring (two
-full-frame textures and one extra blit per frame).  Clearing one slot's
-enabled flag does not, because the other slots still need the previous
-picture.  `neomacs-child-frame-animations-off` is the same kind of switch for
-popups.
+`neomacs-window-animations-enabled` ships nil, so a layout change is instant
+and the offscreen texture ring is not kept.  Setting it to t animates the
+change and keeps that ring (two full-frame textures and one extra blit per
+frame).  `neomacs-child-frame-animations-enabled` is the same kind of switch
+for popups, and it ships nil.  `neomacs-window-animations-mode` and
+`neomacs-child-frame-animations-mode` toggle those options.
+`neomacs-buffer-transition-mode` toggles `neomacs-buffer-transition-enabled`.
 
-`neomacs-window-animations-slowdown` and
-`neomacs-child-frame-animations-slowdown` multiply every animation in that
-family.  `1.0` is normal speed.  The renderer clamps the value to 0.05–20.
+`neomacs-window-animations-stiffness` (default 800) and
+`neomacs-window-animations-damping-ratio` (default 1.0, critically damped)
+are the layout spring.  `neomacs-window-animations-slowdown` and
+`neomacs-child-frame-animations-slowdown` multiply the length of that
+family so it can be watched.  `1.0` is normal speed.  The renderer clamps
+the multiplier to 0.05–20.  Slowdown is not a fourth feel control.
 
 Cursor blink follows `blink-cursor-mode`.  `(blink-cursor-mode -1)` turns it
 off.  `neomacs-cursor-blink-enabled` overrides that mirror until
@@ -122,13 +159,21 @@ renderer rejects a bad value, and the setter drops that error, so `setopt`
 does not signal.
 
 ```elisp
-;; Window animations are off by default.  Clearing the master switch enables
-;; the four slots at their own defaults (open, resize and movement on; close
-;; off).
-(setopt neomacs-window-animations-off nil)
+;; One mode for every Neomacs-only animation and decorative effect.
+;; On by default. Off disallows them without forgetting the options below.
+(neomacs-visual-effects-mode -1)
 
-;; Child-frame (popup) animations are off by default too.
-(setopt neomacs-child-frame-animations-off nil)
+;; Window animations ship off.  This opts in.  One spring moves the boxes.
+;; A window that stays keeps an opaque picture clipped by the moving edges.
+;; A window that opens fades in, and a window that closes fades out.
+;; `neomacs-window-animations-mode' is the same switch.
+(setopt neomacs-window-animations-enabled t
+        neomacs-window-animations-stiffness 800
+        neomacs-window-animations-damping-ratio 1.0)
+
+;; Child-frame (popup) animations ship off.  This opts in.
+;; `neomacs-child-frame-animations-mode' is the same switch.
+(setopt neomacs-child-frame-animations-enabled t)
 
 ;; Cursor motion is on by default; tune it here.
 (setopt neomacs-cursor-motion-speed 15.0
@@ -139,7 +184,8 @@ does not signal.
 ;; Cursor color cycling is on by default; turn it off with:
 (customize-set-variable 'neomacs-effect-cursor-color-cycle '(:enabled nil))
 
-;; Buffer and scroll transitions are off by default; opt in here.
+;; Buffer switches ship off.  This opts in and changes the effect to a
+;; slide.  Scroll transitions stay off; opt in here.
 (setopt neomacs-buffer-transition-enabled t
         neomacs-buffer-transition-effect 'slide
         neomacs-buffer-transition-duration 0.2)

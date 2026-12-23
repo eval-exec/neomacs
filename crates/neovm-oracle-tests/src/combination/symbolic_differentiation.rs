@@ -4,8 +4,6 @@
 //! simplification of derivative expressions, partial derivatives,
 //! and gradient computation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_symbolic_diff_core_rules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement d/dx for: constants, variables, +, *, ^, sin, cos, ln, exp
     // with chain rule applied automatically.
     let form = r#"(progn
@@ -122,8 +118,6 @@ fn oracle_prop_symbolic_diff_core_rules() {
 
 #[test]
 fn oracle_prop_symbolic_diff_simplification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simplify symbolic expressions produced by differentiation
     let form = r#"(progn
   (fset 'neovm--sd-simplify
@@ -255,8 +249,6 @@ fn oracle_prop_symbolic_diff_simplification() {
 
 #[test]
 fn oracle_prop_symbolic_diff_chain_rule() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test chain rule on complex composed expressions
     let form = r#"(progn
   (fset 'neovm--sd-d
@@ -322,8 +314,6 @@ fn oracle_prop_symbolic_diff_chain_rule() {
 
 #[test]
 fn oracle_prop_symbolic_diff_partial_derivatives() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute partial derivatives of multi-variable expressions
     let form = r#"(progn
   (fset 'neovm--sd-d
@@ -432,8 +422,6 @@ fn oracle_prop_symbolic_diff_partial_derivatives() {
 
 #[test]
 fn oracle_prop_symbolic_diff_gradient() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute the gradient (vector of all partial derivatives) of a
     // scalar function, and compute directional derivatives.
     let form = r#"(progn
@@ -547,8 +535,6 @@ fn oracle_prop_symbolic_diff_gradient() {
 
 #[test]
 fn oracle_prop_symbolic_diff_quotient_and_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test quotient rule and more complex expression differentiation
     let form = r#"(progn
   (fset 'neovm--sd-d

@@ -1,12 +1,9 @@
 //! Divergence tests: text property + search + undo deep combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_intangible_prop_search_point_movement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 11 23 t \"visible-INVISIBLE-text\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -26,8 +23,6 @@ fn divergence_intangible_prop_search_point_movement() {
 
 #[test]
 fn divergence_propertize_insert_regex_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"123\" 0 3 (face bold category task)) bold task 11 15 #(\"TODO: fix #123\" 0 14 (face bold category task)))""#
     ]];
@@ -48,8 +43,6 @@ fn divergence_propertize_insert_regex_match() {
 
 #[test]
 fn divergence_modification_hooks_with_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 0 \"AB123CDEFGHIJ\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -75,8 +68,6 @@ fn divergence_modification_hooks_with_undo() {
 
 #[test]
 fn divergence_overlapping_props_remove_middle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold nil underline underline)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -98,8 +89,6 @@ fn divergence_overlapping_props_remove_middle() {
 
 #[test]
 fn divergence_textprop_next_property_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((1 a 4) (4 nil 5) (5 b 9) (9 nil 10) (10 c 14) (14 nil 15) (15 d 18) (18 nil nil))""#
     ]];
@@ -123,8 +112,6 @@ fn divergence_textprop_next_property_change() {
 
 #[test]
 fn divergence_field_property_search_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 f1) (2 f1) (3 f1) (4 f1) (5 f1) (6 f1) (7 f1) (9 f2) (10 f2) (11 f2) (12 f2) (13 f2) (14 f2) (15 f2) (16 f2) (18 f3) (19 f3) (20 f3) (21 f3) (22 f3) (23 f3) (24 f3) (25 f3)) 1 8 9 17)""#
     ]];
@@ -148,8 +135,6 @@ fn divergence_field_property_search_boundary() {
 
 #[test]
 fn divergence_invisible_property_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"before\" 1 7) (#(\"HIDDEN\" 0 6 (invisible t)) 8 14) (\"middle\" 15 21) (#(\"AFTER\" 0 5 (invisible t)) 22 27) (\"end\" 28 31))""#
     ]];
@@ -169,8 +154,6 @@ fn divergence_invisible_property_search() {
 
 #[test]
 fn divergence_textprops_after_multiple_replaces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (4 #(\"bar-X-bar-Y-bar-Z-bar\" 3 6 (track original) 9 12 (track original) 15 18 (track original)) nil original nil)""#
     ]];
@@ -193,8 +176,6 @@ fn divergence_textprops_after_multiple_replaces() {
 
 #[test]
 fn divergence_propertize_buffer_substring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 nil nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -217,8 +198,6 @@ fn divergence_propertize_buffer_substring() {
 
 #[test]
 fn divergence_add_face_text_property_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold bold italic underline 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

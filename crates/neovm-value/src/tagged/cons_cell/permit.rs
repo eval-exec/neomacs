@@ -425,6 +425,53 @@ impl Drop for ConsWritePermit<'_> {
 /// zero-permit inline fast path with one `Relaxed` load + branch, avoiding any
 /// `ConsWritePermit` stack materialization or `Drop` glue so callers such as
 /// `Vm::run_loop` and `builtin_setcar_values` inline the entire store.
+/// Post-store drop guard for cons mutations that could alter a syntax-table
+/// entry `(CODE+FLAGS . MATCHING-CHAR)` in place (`setcar` / `setcdr`),
+/// matching `CategoryWatchedBumpGuard`'s post-store publication discipline.
+struct SyntaxConsBumpGuard(bool);
+
+impl Drop for SyntaxConsBumpGuard {
+    #[inline(always)]
+    fn drop(&mut self) {
+        if self.0 {
+            crate::value::bump_syntax_cons_write_tick();
+        }
+    }
+}
+
+/// Post-store drop guard for external Lisp cons mutations (`setcar`/`setcdr`)
+/// targeting a cons cell belonging to an exposed text-property interval plist.
+/// Advances the exposed-plist mutation epoch AFTER the store completes so any
+/// reader seeing the new epoch also observes the written value.
+struct ExposedPlistWriteGuard(bool);
+
+impl Drop for ExposedPlistWriteGuard {
+    #[inline(always)]
+    fn drop(&mut self) {
+        if self.0 {
+            crate::tagged::gc::bump_exposed_plist_mutation_epoch();
+        }
+    }
+}
+
+/// Who issued a cons store, as the exposed-interval-plist epoch sees it.
+///
+/// Crate-private: only `TextPropertyTable`'s typed plist edits may claim
+/// [`ConsWriteOrigin::TextPropertyTable`]; every public store is
+/// [`ConsWriteOrigin::External`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConsWriteOrigin {
+    /// Lisp `setcar`/`setcdr`, the VM, or any Rust code outside the
+    /// text-property table. A store into an exposed interval plist advances
+    /// the exposed-plist mutation epoch.
+    External,
+    /// `TextPropertyTable`'s own plist edit (`put-text-property`,
+    /// `remove-text-properties`, ...). It already advances `property_names`,
+    /// `props_modified_tick` and `PlistRevisions::writes`, so it must not also
+    /// advance the external epoch.
+    TextPropertyTable,
+}
+
 #[inline(always)]
 pub fn store_cons_slot<'a>(
     store: &'a StoreState,
@@ -433,9 +480,44 @@ pub fn store_cons_slot<'a>(
     value: TaggedValue,
     journal: ConsJournalPolicy<'a>,
 ) -> Result<(), ConsWriteError> {
+    store_cons_slot_from(store, cell, slot, value, journal, ConsWriteOrigin::External)
+}
+
+#[inline(always)]
+pub(crate) fn store_cons_slot_from<'a>(
+    store: &'a StoreState,
+    cell: TaggedValue,
+    slot: ConsSlot,
+    value: TaggedValue,
+    journal: ConsJournalPolicy<'a>,
+    origin: ConsWriteOrigin,
+) -> Result<(), ConsWriteError> {
     if !cell.is_cons() {
         return reject_non_cons_store(store, cell);
     }
+    let owner = (cell.bits() & !TAG_MASK) as *const ConsCell;
+    // SAFETY: `cell.is_cons()` was verified above on this mutator thread.
+    // A syntax-table entry is `(FIXNUM . FIXNUM_OR_NIL)`, so:
+    // - `setcar` can alter a syntax class/flags only when old or new `car` is a fixnum.
+    // - `setcdr` can alter a matching char only when `car` is a fixnum and old or new
+    //   `cdr` is a fixnum (proper-list `setcdr` never touches fixnum cdrs).
+    let touches_syntax_cons = unsafe {
+        match slot {
+            ConsSlot::Car => (*owner).car.get().is_fixnum() || value.is_fixnum(),
+            ConsSlot::Cdr => {
+                (*owner).car.get().is_fixnum()
+                    && ((*owner).cdr_or_next.get().is_fixnum() || value.is_fixnum())
+            }
+        }
+    };
+    let _syntax_bump = SyntaxConsBumpGuard(touches_syntax_cons);
+    let touches_exposed_plist = match origin {
+        ConsWriteOrigin::External => {
+            crate::tagged::gc::external_cons_write_touches_exposed_plist(cell)
+        }
+        ConsWriteOrigin::TextPropertyTable => false,
+    };
+    let _exposed_plist_bump = ExposedPlistWriteGuard(touches_exposed_plist);
     match journal {
         ConsJournalPolicy::Record => {
             let _ = record_projected_write_in_store(store, cell, WriteProjection::Cons);
@@ -452,7 +534,6 @@ pub fn store_cons_slot<'a>(
             ConsSlot::Cdr => (HeapWriteKind::ConsCdr, 1usize),
         };
         let hit_real_window = note_heap_slot_write_in_store(store, cell, kind, slot_idx, value);
-        let owner = (cell.bits() & !TAG_MASK) as *const ConsCell;
         // SAFETY: `cell.is_cons()` was verified above; `ENGAGED_ITU_HEAPS == 0`
         // guarantees zero heaps in the process have active ITU cons watches.
         unsafe {

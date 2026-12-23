@@ -10,17 +10,17 @@ fn focused_listing_explicit_zero_dpi_preserves_zero_point_conversion() {
         (
             Value::fixnum(0),
             None,
-            Some(FontOpeningSize::SmallestUsable),
+            Some(FontOpeningSize::DriverChosen(NonPositivePixelSize::ZERO)),
         ),
         (
             Value::make_float(0.0),
             None,
-            Some(FontOpeningSize::SmallestUsable),
+            Some(FontOpeningSize::DriverChosen(NonPositivePixelSize::ZERO)),
         ),
         (
             Value::make_float(50.0),
             Some(0),
-            Some(FontOpeningSize::SmallestUsable),
+            Some(FontOpeningSize::DriverChosen(NonPositivePixelSize::ZERO)),
         ),
         (
             Value::fixnum(50),
@@ -47,7 +47,7 @@ fn focused_listing_explicit_zero_dpi_preserves_zero_point_conversion() {
         if let Some(dpi) = dpi {
             arguments.extend([Value::keyword("dpi"), Value::fixnum(dpi)]);
         }
-        let spec = font_spec(arguments).unwrap();
+        let spec = font_spec(&arguments).unwrap();
         let query = font_list_query(&mut eval, &spec, frame).unwrap();
         assert_eq!(query.size, expected);
         assert_eq!(query.dpi, dpi.map(|dpi| dpi as u32));
@@ -70,33 +70,40 @@ fn focused_listing_unknown_width_does_not_leave_a_synthetic_legacy_zero() {
         width: Some(FontWidth::Normal),
         spacing: Some(100),
         postscript_name: None,
+        size: None,
     };
     let entity = listed_font_entity(&neovm_eval::emacs_core::eval::ListedFontEntity {
-        font: font.clone(),
-        pixel_size: Some(16),
+        font: ResolvedFontSpecMatch {
+            size: Some(neovm_eval::emacs_core::eval::EntityPixelSize::Fixed(
+                std::num::NonZeroU32::new(16).unwrap(),
+            )),
+            ..font.clone()
+        },
         average_width: None,
     });
     assert!(
-        font_get(vec![entity, Value::keyword("avgwidth")])
+        font_get(&[entity, Value::keyword("avgwidth")])
             .unwrap()
             .is_nil()
     );
     assert!(
-        font_get(vec![entity, Value::keyword("avg-width")])
+        font_get(&[entity, Value::keyword("avg-width")])
             .unwrap()
             .is_nil()
     );
     let known = listed_font_entity(&neovm_eval::emacs_core::eval::ListedFontEntity {
-        font,
-        pixel_size: Some(0),
+        font: ResolvedFontSpecMatch {
+            size: Some(neovm_eval::emacs_core::eval::EntityPixelSize::Scalable),
+            ..font
+        },
         average_width: Some(0),
     });
     assert_eq!(
-        font_get(vec![known, Value::keyword("avgwidth")]).unwrap(),
+        font_get(&[known, Value::keyword("avgwidth")]).unwrap(),
         Value::fixnum(0)
     );
     // The similarly spelled unknown property remains an independent extra.
-    let spec = font_spec(vec![
+    let spec = font_spec(&[
         Value::keyword("avgwidth"),
         Value::fixnum(0),
         Value::keyword("avg-width"),
@@ -104,7 +111,7 @@ fn focused_listing_unknown_width_does_not_leave_a_synthetic_legacy_zero() {
     ])
     .unwrap();
     assert_eq!(
-        font_get(vec![spec, Value::keyword("avg-width")]).unwrap(),
+        font_get(&[spec, Value::keyword("avg-width")]).unwrap(),
         Value::fixnum(120)
     );
 }
@@ -135,7 +142,7 @@ fn focused_listing_face_metrics_follow_current_buffer_remapping_and_restore() {
     let frame = ensure_selected_gui_frame(&mut eval);
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("height"),
             Value::fixnum(130),
@@ -148,7 +155,7 @@ fn focused_listing_face_metrics_follow_current_buffer_remapping_and_restore() {
     let query = |eval: &mut Context, face| {
         x_list_fonts(
             eval,
-            vec![Value::string("Hack-13"), face, Value::NIL, Value::fixnum(1)],
+            &[Value::string("Hack-13"), face, Value::NIL, Value::fixnum(1)],
         )
         .unwrap()
     };

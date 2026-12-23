@@ -8,12 +8,9 @@
 //! value rather than a lexical binding.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_add_to_list_default_uses_equal_membership() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((xs nil)
       (first (copy-sequence "same"))
@@ -35,8 +32,6 @@ fn oracle_add_to_list_default_uses_equal_membership() {
 
 #[test]
 fn oracle_add_to_list_append_adds_at_end_only_when_absent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((xs '(a b)))
   (list
@@ -54,8 +49,6 @@ fn oracle_add_to_list_append_adds_at_end_only_when_absent() {
 
 #[test]
 fn oracle_add_to_list_compare_function_selects_membership_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((eq-xs nil)
       (eql-xs nil)
@@ -81,8 +74,6 @@ fn oracle_add_to_list_compare_function_selects_membership_semantics() {
 
 #[test]
 fn oracle_add_to_list_custom_compare_argument_order_and_short_circuit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((xs '((a . 1) (b . 2) (c . 3)))
       (calls nil))
@@ -114,8 +105,6 @@ fn oracle_add_to_list_custom_compare_argument_order_and_short_circuit() {
 
 #[test]
 fn oracle_add_to_list_resolves_symbol_value_not_lexical_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err

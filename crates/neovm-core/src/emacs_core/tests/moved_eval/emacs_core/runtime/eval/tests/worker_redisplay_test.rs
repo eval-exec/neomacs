@@ -149,7 +149,7 @@ fn a_worker_redisplay_returns_before_its_hooks_while_main_prepares() {
 // R4 r2 rows (review #17388).
 
 use crate::emacs_core::eval::RedisplayOutcome;
-use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::subr::{FixedMin1, SubrSpec};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 static ENGINE_HELD: AtomicBool = AtomicBool::new(false);
@@ -163,10 +163,10 @@ static PAINTS: AtomicUsize = AtomicUsize::new(0);
 #[test]
 fn a_busy_pass_is_not_recorded_and_the_next_redisplay_paints() {
     let mut main = started_green(|main| {
-        main.register_subr(SubrSpec::new(
+        main.register_subr(SubrSpec::fixed1(
             "r4-hold-engine",
-            NativeFn::ContextVec(hold_engine),
-            SubrArity::new(1, Some(1)),
+            |ctx, a0| hold_engine(ctx, &[a0]),
+            FixedMin1::One,
         ));
     });
     main.install_frontend_redisplay(|_| {
@@ -209,7 +209,7 @@ fn a_busy_pass_is_not_recorded_and_the_next_redisplay_paints() {
     );
 }
 
-fn hold_engine(_context: &mut Context, args: Vec<Value>) -> crate::emacs_core::error::EvalResult {
+fn hold_engine(_context: &mut Context, args: &[Value]) -> crate::emacs_core::error::EvalResult {
     ENGINE_HELD.store(!args[0].is_nil(), Ordering::SeqCst);
     Ok(Value::T)
 }
@@ -307,11 +307,9 @@ fn a_worker_redisplay_runs_its_hooks_under_the_gnu_policy() {
 #[test]
 fn the_debugger_releases_the_redisplay_marker() {
     let mut main = started_green(|main| {
-        main.register_subr(SubrSpec::new(
-            "r4-enter-debugger",
-            NativeFn::ContextVec(enter_debugger),
-            SubrArity::new(0, Some(0)),
-        ));
+        main.register_subr(SubrSpec::fixed0("r4-enter-debugger", |ctx| {
+            enter_debugger(ctx, &[])
+        }));
     });
     main.install_frontend_redisplay_painting(|_| record_frontend_pass());
     main.eval_str(
@@ -355,16 +353,13 @@ fn the_debugger_releases_the_redisplay_marker() {
     assert_eq!(print_value(&main.eval_str("r4-debugged").unwrap()), "t");
 }
 
-fn enter_debugger(
-    context: &mut Context,
-    _args: Vec<Value>,
-) -> crate::emacs_core::error::EvalResult {
+fn enter_debugger(context: &mut Context, _args: &[Value]) -> crate::emacs_core::error::EvalResult {
     context.call_debugger(vec![Value::symbol("debug")])
 }
 
 fn redisplay_transaction_active_p(
     context: &mut Context,
-    _args: Vec<Value>,
+    _args: &[Value],
 ) -> crate::emacs_core::error::EvalResult {
     Ok(Value::bool_val(context.gnu_redisplay_transaction_active()))
 }
@@ -379,16 +374,12 @@ fn redisplay_transaction_active_p(
 #[test]
 fn main_debugger_abort_does_not_clear_parked_workers_active_transaction() {
     let mut main = started_green(|main| {
-        main.register_subr(SubrSpec::new(
-            "r4-enter-debugger",
-            NativeFn::ContextVec(enter_debugger),
-            SubrArity::new(0, Some(0)),
-        ));
-        main.register_subr(SubrSpec::new(
-            "r4-tx-active-p",
-            NativeFn::ContextVec(redisplay_transaction_active_p),
-            SubrArity::new(0, Some(0)),
-        ));
+        main.register_subr(SubrSpec::fixed0("r4-enter-debugger", |ctx| {
+            enter_debugger(ctx, &[])
+        }));
+        main.register_subr(SubrSpec::fixed0("r4-tx-active-p", |ctx| {
+            redisplay_transaction_active_p(ctx, &[])
+        }));
     });
     main.install_frontend_redisplay_painting(|_| record_frontend_pass());
     let form = r#"(progn

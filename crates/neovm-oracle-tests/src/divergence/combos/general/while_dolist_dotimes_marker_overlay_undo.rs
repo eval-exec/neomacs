@@ -7,12 +7,9 @@
 //! state that must interact correctly with the buffer's edit pipeline.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_while_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -54,8 +51,6 @@ fn combo_while_marker_overlay_undo() {
 
 #[test]
 fn combo_dolist_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -95,8 +90,6 @@ fn combo_dolist_marker_overlay_undo() {
 
 #[test]
 fn combo_dotimes_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -136,8 +129,6 @@ fn combo_dotimes_marker_overlay_undo() {
 
 #[test]
 fn combo_narrow_while_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -187,8 +178,6 @@ fn combo_narrow_while_marker_overlay_undo() {
 
 #[test]
 fn combo_buffer_local_loop_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

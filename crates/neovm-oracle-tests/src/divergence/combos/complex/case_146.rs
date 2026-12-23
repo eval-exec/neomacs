@@ -2,11 +2,9 @@
 //! deferred loading, `package-autoload-file`, `package-user-dir` queries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx146_package_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -27,7 +25,6 @@ fn div_cx146_package_availability() {
 
 #[test]
 fn div_cx146_melpa_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t (\"melpa\" . \"https://melpa.org/packages/\") (\"gnu\" . \"https://elpa.gnu.org/packages/\"))""#
     ]];
@@ -48,7 +45,6 @@ fn div_cx146_melpa_availability() {
 
 #[test]
 fn div_cx146_use_package_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -67,7 +63,6 @@ fn div_cx146_use_package_availability() {
 
 #[test]
 fn div_cx146_package_desc_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -85,7 +80,6 @@ fn div_cx146_package_desc_format() {
 
 #[test]
 fn div_cx146_package_version_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -103,7 +97,6 @@ fn div_cx146_package_version_format() {
 
 #[test]
 fn div_cx146_use_package_expand_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -124,7 +117,6 @@ fn div_cx146_use_package_expand_form() {
 
 #[test]
 fn div_cx146_package_installed_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -141,7 +133,6 @@ fn div_cx146_package_installed_p() {
 
 #[test]
 fn div_cx146_elpa_archive_url_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-variable)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -157,7 +148,6 @@ fn div_cx146_elpa_archive_url_format() {
 
 #[test]
 fn div_cx146_package_activated_list_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -173,7 +163,6 @@ fn div_cx146_package_activated_list_query() {
 
 #[test]
 fn div_cx146_package_import_with_existing_directory() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -189,7 +178,6 @@ fn div_cx146_package_import_with_existing_directory() {
 
 #[test]
 fn div_cx146_use_package_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

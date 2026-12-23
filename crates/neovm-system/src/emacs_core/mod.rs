@@ -4,6 +4,8 @@
 pub mod c_features;
 #[path = "system/callproc/mod.rs"]
 pub mod callproc;
+#[path = "system/cloexec_pipe.rs"]
+pub(crate) mod cloexec_pipe;
 #[path = "system/platform/cus_start_platform_vars/mod.rs"]
 pub mod cus_start_platform_vars;
 #[path = "system/dbusbind/mod.rs"]
@@ -18,6 +20,9 @@ pub mod errno;
 pub mod fileio;
 #[path = "system/filelock/mod.rs"]
 pub mod filelock;
+#[cfg(unix)]
+#[path = "system/foreign_fn.rs"]
+pub(crate) mod foreign_fn;
 #[path = "system/host_input.rs"]
 pub mod host_input;
 #[path = "system/os_signal/mod.rs"]

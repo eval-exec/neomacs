@@ -1768,7 +1768,7 @@ fn continue_bignum_logop(rest: &[Value], mut acc: Integer, op: BignumLogop) -> E
 
 /// `(lognot NUMBER)` — mirrors GNU `Flognot` (`src/data.c:3648`).
 #[doc(hidden)]
-pub fn builtin_lognot(args: Vec<Value>) -> EvalResult {
+pub fn builtin_lognot(args: &[Value]) -> EvalResult {
     expect_args("lognot", &args, 1)?;
     if let Some(big) = args[0].as_bignum() {
         return make_integer_checked(!big.clone());
@@ -2515,7 +2515,7 @@ pub fn builtin_acos_1(_eval: &mut super::eval::Context, arg: Value) -> EvalResul
 }
 
 #[doc(hidden)]
-pub fn builtin_atan(args: Vec<Value>) -> EvalResult {
+pub fn builtin_atan(args: &[Value]) -> EvalResult {
     expect_min_args("atan", &args, 1)?;
     // GNU floatfns.c:110-122 validates Y before inspecting optional X.
     let y = expect_number(&args[0])?;
@@ -2532,7 +2532,7 @@ pub fn builtin_exp_1(_eval: &mut super::eval::Context, arg: Value) -> EvalResult
 }
 
 #[doc(hidden)]
-pub fn builtin_log(args: Vec<Value>) -> EvalResult {
+pub fn builtin_log(args: &[Value]) -> EvalResult {
     expect_min_args("log", &args, 1)?;
     let val = expect_number(&args[0])?;
     // GNU floatfns.c:239-256 treats nil BASE as the unary form, after ARG.
@@ -2558,7 +2558,7 @@ pub fn builtin_log(args: Vec<Value>) -> EvalResult {
 /// promote on overflow. The headline audit case is `(expt 2 100)`
 /// which used to return 0 because `2_i64.wrapping_pow(100)` wraps.
 #[doc(hidden)]
-pub fn builtin_expt(args: Vec<Value>) -> EvalResult {
+pub fn builtin_expt(args: &[Value]) -> EvalResult {
     expect_args("expt", &args, 2)?;
     // GNU `Fexpt` (data.c) does CHECK_NUMBER on both args first, so any
     // non-numeric argument must signal `numberp`, not the more specific
@@ -2656,7 +2656,7 @@ pub fn builtin_expt(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_random(args: Vec<Value>) -> EvalResult {
+pub fn builtin_random(args: &[Value]) -> EvalResult {
     expect_max_args("random", &args, 1)?;
 
     if let Some(limit) = args.first() {
@@ -2766,7 +2766,7 @@ fn emacs_get_random_bignum(limit: PositiveRandomLimit<'_>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_isnan(args: Vec<Value>) -> EvalResult {
+pub fn builtin_isnan(args: &[Value]) -> EvalResult {
     expect_args("isnan", &args, 1)?;
     match args[0].kind() {
         ValueKind::Float => Ok(Value::bool_val(args[0].xfloat().is_nan())),

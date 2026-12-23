@@ -3,8 +3,6 @@
 //! nested alists, merge, difference, record patterns, schema
 //! migration, and serialization roundtrips.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_copy_alist_deep_vs_shallow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // copy-alist copies the top-level cons cells but shares the cdr values.
     // Mutating the cdr of the copy's cell does NOT affect original (new cell).
     // But if the cdr is itself a cons, the inner structure IS shared.
@@ -41,8 +37,6 @@ fn oracle_prop_copy_alist_deep_vs_shallow() {
 
 #[test]
 fn oracle_prop_copy_alist_modification_independence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // setcdr on the copied cell replaces the binding in the copy only.
     // The original alist retains its original values.
     let form = r#"(let* ((orig (list (cons 'x 10) (cons 'y 20) (cons 'z 30)))
@@ -70,8 +64,6 @@ fn oracle_prop_copy_alist_modification_independence() {
 
 #[test]
 fn oracle_prop_copy_alist_nested_alist_of_alists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An alist where values are themselves alists.
     // copy-alist copies the outer cells but inner alists are shared.
     let form = r#"(let* ((orig (list (cons 'user (list (cons 'name "Alice")
@@ -102,8 +94,6 @@ fn oracle_prop_copy_alist_nested_alist_of_alists() {
 
 #[test]
 fn oracle_prop_copy_alist_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Merge two alists: entries from `updates` overwrite those in `base`.
     // Non-overlapping entries from both are preserved.
     let form = r#"(let ((base '((a . 1) (b . 2) (c . 3) (d . 4)))
@@ -140,8 +130,6 @@ fn oracle_prop_copy_alist_merge() {
 
 #[test]
 fn oracle_prop_copy_alist_difference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find entries in alist-a that have no matching key in alist-b,
     // and entries in alist-b not in alist-a.
     let form = r#"(let ((alist-a '((x . 1) (y . 2) (z . 3) (w . 4)))
@@ -172,8 +160,6 @@ fn oracle_prop_copy_alist_difference() {
 
 #[test]
 fn oracle_prop_copy_alist_computed_record() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use alists as records with derived/computed fields.
     let form = r#"(let ((make-rect
                          (lambda (w h)
@@ -216,8 +202,6 @@ fn oracle_prop_copy_alist_computed_record() {
 
 #[test]
 fn oracle_prop_copy_alist_schema_migration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate database schema migration on alist "rows":
     // v1 -> v2: rename 'name -> 'full-name, add 'active field, remove 'legacy
     let form = r#"(let ((v1-rows (list
@@ -265,8 +249,6 @@ fn oracle_prop_copy_alist_schema_migration() {
 
 #[test]
 fn oracle_prop_copy_alist_serialization_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Serialize an alist to a flat "key=value" string list,
     // then deserialize back, and verify roundtrip fidelity.
     let form = r#"(let ((serialize

@@ -302,7 +302,7 @@ fn source_resolution_active_minibuffer_keeps_live_source_despite_message() {
 fn f2_synchronous_layout_query_resolves_cold_image_outside_layout_while_unpinned() {
     use neomacs_display_protocol::{
         ImageEmbeddedMetadata, ImageId, ImageLayoutExtent, ImageLoadAttempt, ImageLoadToken,
-        ImageMaskKind, ImageReportedExtent,
+        ImageMaskKind,
     };
     use neovm_core::emacs_core::image_catalog::{
         ImageSyncResolution, PendingImage, ReadyImage, ResolvedImageMetadata,
@@ -399,7 +399,6 @@ fn f2_synchronous_layout_query_resolves_cold_image_outside_layout_while_unpinned
                 load,
                 metadata: ResolvedImageMetadata {
                     layout: extent,
-                    reported: ImageReportedExtent::new(48, 29),
                     background: 0,
                     background_transparent: true,
                     mask: ImageMaskKind::None,
@@ -534,7 +533,7 @@ fn f2_synchronous_layout_query_resolves_cold_image_outside_layout_while_unpinned
 fn f2_synchronous_position_query_cold_image_evaluates_lisp_callbacks_once() {
     use neomacs_display_protocol::{
         ImageEmbeddedMetadata, ImageId, ImageLayoutExtent, ImageLoadAttempt, ImageLoadToken,
-        ImageMaskKind, ImageReportedExtent,
+        ImageMaskKind,
     };
     use neovm_core::emacs_core::image_catalog::{
         ImageSyncResolution, PendingImage, ReadyImage, ResolvedImageMetadata,
@@ -597,7 +596,6 @@ fn f2_synchronous_position_query_cold_image_evaluates_lisp_callbacks_once() {
                 load,
                 metadata: ResolvedImageMetadata {
                     layout: extent,
-                    reported: ImageReportedExtent::new(self.catalog.width, self.catalog.height),
                     background: 0,
                     background_transparent: true,
                     mask: ImageMaskKind::None,
@@ -816,7 +814,7 @@ fn f2_synchronous_position_query_cold_image_evaluates_lisp_callbacks_once() {
 fn f2_synchronous_query_cold_tall_image_does_not_over_fontify_or_refontify() {
     use neomacs_display_protocol::{
         ImageEmbeddedMetadata, ImageId, ImageLayoutExtent, ImageLoadAttempt, ImageLoadToken,
-        ImageMaskKind, ImageReportedExtent,
+        ImageMaskKind,
     };
     use neovm_core::emacs_core::image_catalog::{
         ImageSyncResolution, PendingImage, ReadyImage, ResolvedImageMetadata,
@@ -878,7 +876,6 @@ fn f2_synchronous_query_cold_tall_image_does_not_over_fontify_or_refontify() {
                 load,
                 metadata: ResolvedImageMetadata {
                     layout: extent,
-                    reported: ImageReportedExtent::new(self.catalog.width, self.catalog.height),
                     background: 0,
                     background_transparent: true,
                     mask: ImageMaskKind::None,
@@ -1196,7 +1193,7 @@ fn f2_synchronous_query_cold_tall_image_does_not_over_fontify_or_refontify() {
 fn f2_synchronous_query_skips_query_cache_on_surviving_pending_timeout_and_cap() {
     use neomacs_display_protocol::{
         ImageEmbeddedMetadata, ImageId, ImageLayoutExtent, ImageLoadAttempt, ImageLoadToken,
-        ImageMaskKind, ImageReportedExtent,
+        ImageMaskKind,
     };
     use neovm_core::emacs_core::image_catalog::{
         ImageSyncResolution, PendingImage, ReadyImage, ResolvedImageMetadata,
@@ -1263,7 +1260,6 @@ fn f2_synchronous_query_skips_query_cache_on_surviving_pending_timeout_and_cap()
                 load,
                 metadata: ResolvedImageMetadata {
                     layout: extent,
-                    reported: ImageReportedExtent::new(48, 120),
                     background: 0,
                     background_transparent: true,
                     mask: ImageMaskKind::None,
@@ -1437,7 +1433,7 @@ fn f2_synchronous_viewport_query_gc_between_passes_preserves_replayed_chrome() {
     use crate::display_row::measured_state::WindowChromeKind;
     use neomacs_display_protocol::{
         ImageEmbeddedMetadata, ImageId, ImageLayoutExtent, ImageLoadAttempt, ImageLoadToken,
-        ImageMaskKind, ImageReportedExtent, types::DisplayWindowId,
+        ImageMaskKind, types::DisplayWindowId,
     };
     use neovm_core::emacs_core::image_catalog::{
         ImageSyncResolution, PendingImage, ReadyImage, ResolvedImageMetadata,
@@ -1496,7 +1492,6 @@ fn f2_synchronous_viewport_query_gc_between_passes_preserves_replayed_chrome() {
                 load,
                 metadata: ResolvedImageMetadata {
                     layout: extent,
-                    reported: ImageReportedExtent::new(48, 29),
                     background: 0,
                     background_transparent: true,
                     mask: ImageMaskKind::None,
@@ -1549,6 +1544,7 @@ fn f2_synchronous_viewport_query_gc_between_passes_preserves_replayed_chrome() {
             &crate::engine::rows_face_services::NoopFaceServiceFactory,
             None,
             Some(&mut ledger),
+            None,
         );
         let display_win = DisplayWindowId::new(window.0 as i64);
         let captured_val = ledger
@@ -1590,6 +1586,7 @@ fn f2_synchronous_viewport_query_gc_between_passes_preserves_replayed_chrome() {
             &crate::engine::rows_face_services::NoopFaceServiceFactory,
             None,
             Some(&mut ledger),
+            None,
         );
         assert_eq!(
             eval.eval_str("g6-gc-ml-n").expect("read g6-gc-ml-n"),

@@ -3,11 +3,9 @@
 //! with function substitution, `match-data` save/restore/set.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx288_string_comparison_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil t nil t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_cx288_string_comparison_matrix() {
 
 #[test]
 fn div_cx288_char_comparison_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function char-lessp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -45,7 +42,6 @@ fn div_cx288_char_comparison_matrix() {
 
 #[test]
 fn div_cx288_compare_buffer_substrings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 -1 0 -1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -62,7 +58,6 @@ fn div_cx288_compare_buffer_substrings() {
 
 #[test]
 fn div_cx288_replace_regexp_in_string_with_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"abc # def #\" \"HELLO WORLD\" \"beta alpha\" \"a_b_c\" \"*lph*b*t\")""#
     ]];
@@ -80,7 +75,6 @@ fn div_cx288_replace_regexp_in_string_with_function() {
 
 #[test]
 fn div_cx288_match_data_save_set_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<killed buffer> 0 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -102,7 +96,6 @@ fn div_cx288_match_data_save_set_restore() {
 
 #[test]
 fn div_cx288_looking_back_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -120,7 +113,6 @@ fn div_cx288_looking_back_predicate() {
 
 #[test]
 fn div_cx288_skip_syntax_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 15 16 19 \"hello_world\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -142,7 +134,6 @@ fn div_cx288_skip_syntax_variants() {
 
 #[test]
 fn div_cx288_char_before_following_preceding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (67 68 67 68)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -160,7 +151,6 @@ fn div_cx288_char_before_following_preceding() {
 
 #[test]
 fn div_cx288_bolp_eolp_bobp_eobp_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -179,7 +169,6 @@ fn div_cx288_bolp_eolp_bobp_eobp_predicates() {
 
 #[test]
 fn div_cx288_string_ops_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

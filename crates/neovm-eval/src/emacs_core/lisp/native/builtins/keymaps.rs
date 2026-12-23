@@ -8,11 +8,12 @@ use neovm_value::tagged::SymbolMode;
 // Keymap builtins
 // ===========================================================================
 use super::keymap::{
-    KeyEvent, KeymapMarker, MAX_KEYMAP_SPINE_STEPS, collect_minor_mode_maps_in_state,
-    current_active_maps_for_position, expand_meta_prefix_char_events_in_obarray,
-    get_keymap_in_obarray, get_keymap_in_runtime, is_list_keymap, key_event_to_emacs_event,
-    list_keymap_accessible, list_keymap_copy, list_keymap_define_seq_runtime_ex,
-    list_keymap_inherits_from_in_obarray, list_keymap_parent_in_runtime, list_keymap_set_parent,
+    KeyEvent, KeymapLookupEnv, KeymapMarker, MAX_KEYMAP_SPINE_STEPS, OverridingMapPolicy,
+    collect_minor_mode_maps_in_state, current_active_maps_for_position,
+    expand_meta_prefix_char_events_in_obarray, get_keymap_in_obarray, get_keymap_in_runtime,
+    is_list_keymap, key_event_to_emacs_event, list_keymap_accessible, list_keymap_copy,
+    list_keymap_define_seq_runtime_ex, list_keymap_inherits_from_in_obarray,
+    list_keymap_parent_in_runtime, list_keymap_set_parent,
     lookup_key_in_keymaps_in_obarray_runtime, make_list_keymap, make_sparse_list_keymap,
     maybe_keymap_in_runtime, resolve_keymap_or_autoload,
 };
@@ -217,17 +218,17 @@ fn expect_key_description(value: &Value) -> Result<Vec<KeyEvent>, Flow> {
 
 /// `(accessible-keymaps KEYMAP &optional PREFIXES)` -> list of accessible keymaps.
 #[doc(hidden)]
-pub fn builtin_accessible_keymaps(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_accessible_keymaps(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
-    builtin_accessible_keymaps_impl(eval.variables(), &args, symbol_mode)
+    builtin_accessible_keymaps_impl(KeymapLookupEnv::for_context(eval), &args, symbol_mode)
 }
 
 pub(crate) fn builtin_accessible_keymaps_impl(
-    vars: crate::emacs_core::eval::VariableView<'_>,
+    env: KeymapLookupEnv<'_>,
     args: &[Value],
     symbol_mode: SymbolMode,
 ) -> EvalResult {
-    let obarray = vars.obarray();
+    let obarray = env.vars.obarray();
     use neovm_value::value::{ValueKind, VecLikeType};
 
     expect_min_args("accessible-keymaps", args, 1)?;
@@ -261,20 +262,14 @@ pub(crate) fn builtin_accessible_keymaps_impl(
     };
 
     let mut all_out = Vec::new();
-    list_keymap_accessible(
-        keymap,
-        &prefix_events,
-        Some(vars),
-        &mut all_out,
-        symbol_mode,
-    )?;
+    list_keymap_accessible(keymap, &prefix_events, Some(env), &mut all_out, symbol_mode)?;
 
     Ok(Value::list(all_out))
 }
 
 /// (make-keymap) -> keymap
 #[doc(hidden)]
-pub fn builtin_make_keymap(_eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_make_keymap(_eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     builtin_make_keymap_pure(&args)
 }
 
@@ -294,14 +289,12 @@ pub(crate) fn builtin_make_keymap_pure(args: &[Value]) -> EvalResult {
 
 /// (make-sparse-keymap &optional NAME) -> keymap
 #[doc(hidden)]
-pub fn builtin_make_sparse_keymap(
-    _eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_make_sparse_keymap(_eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_max_args("make-sparse-keymap", &args, 1)?;
-    // GNU keymap.c: (make-sparse-keymap "prompt") → (keymap "prompt")
+    // GNU `Fmake_sparse_keymap` (`src/keymap.c:110-125`): any non-nil STRING
+    // argument is stored in the keymap's cdr, not only strings.
     if let Some(prompt) = args.first()
-        && prompt.is_string()
+        && !prompt.is_nil()
     {
         return Ok(Value::cons(
             KeymapMarker::Keymap.symbol_value(),
@@ -313,7 +306,7 @@ pub fn builtin_make_sparse_keymap(
 
 /// `(copy-keymap KEYMAP)` -> keymap copy.
 #[doc(hidden)]
-pub fn builtin_copy_keymap(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_copy_keymap(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     builtin_copy_keymap_impl(eval.obarray(), &args, symbol_mode)
 }
@@ -330,12 +323,12 @@ pub(crate) fn builtin_copy_keymap_impl(
 
 /// (define-key KEYMAP KEY DEF &optional REMOVE) -> DEF
 #[doc(hidden)]
-pub fn builtin_define_key(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_define_key(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_min_args("define-key", &args, 3)?;
     expect_max_args("define-key", &args, 4)?;
     let root_scope = eval.save_specpdl_roots();
-    for arg in &args {
+    for arg in args {
         if arg.is_heap_object() {
             eval.push_specpdl_root(*arg);
         }
@@ -380,9 +373,12 @@ fn define_key_in_rooted_keymap(
     let remove = args.get(3).is_some_and(|v| v.is_truthy());
     // Expand meta-prefixed events to ESC + base, matching GNU Emacs
     // Fdefine_key's metized handling.
-    if let Some(expanded) =
-        expand_meta_prefix_char_events_in_obarray(eval.variables(), &events, symbol_mode)
-    {
+    if let Some(expanded) = expand_meta_prefix_char_events_in_obarray(
+        eval.variables(),
+        eval.edit.buffers.current_buffer(),
+        &events,
+        symbol_mode,
+    ) {
         events = expanded;
     }
     list_keymap_define_seq_runtime_ex(eval, keymap, &events, def, remove)?;
@@ -452,7 +448,7 @@ fn possibly_translate_key_sequence(eval: &mut super::eval::Context, key: Value) 
 
 /// (lookup-key KEYMAP KEY &optional ACCEPT-DEFAULTS) -> binding or nil
 #[doc(hidden)]
-pub fn builtin_lookup_key(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_lookup_key(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_min_args("lookup-key", &args, 2)?;
     expect_max_args("lookup-key", &args, 3)?;
@@ -623,7 +619,7 @@ fn resolve_lookup_keymaps_in_runtime(
 
 /// (use-local-map KEYMAP)
 #[doc(hidden)]
-pub fn builtin_use_local_map(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_use_local_map(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("use-local-map", &args, 1)?;
     let keymap = if args[0].is_nil() {
         Value::NIL
@@ -636,7 +632,7 @@ pub fn builtin_use_local_map(eval: &mut super::eval::Context, args: Vec<Value>) 
 
 /// (use-global-map KEYMAP)
 #[doc(hidden)]
-pub fn builtin_use_global_map(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_use_global_map(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("use-global-map", &args, 1)?;
     let keymap = get_keymap_in_runtime(eval, &args[0], true, true)?;
     eval.select_global_map(keymap);
@@ -645,7 +641,7 @@ pub fn builtin_use_global_map(eval: &mut super::eval::Context, args: Vec<Value>)
 
 /// (current-local-map) -> keymap or nil
 #[doc(hidden)]
-pub fn builtin_current_local_map(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_current_local_map(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     builtin_current_local_map_impl(eval.edit.buffers.current_local_map(), &args)
 }
 
@@ -659,7 +655,7 @@ pub(crate) fn builtin_current_local_map_impl(
 
 /// (current-global-map) -> keymap
 #[doc(hidden)]
-pub fn builtin_current_global_map(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_current_global_map(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("current-global-map", &args, 0)?;
     Ok(eval.current_global_map())
 }
@@ -669,10 +665,7 @@ pub fn builtin_current_global_map(eval: &mut super::eval::Context, args: Vec<Val
 /// Returns list of currently active keymaps in priority order.
 /// GNU Emacs order: minor-mode maps > local-map > global-map.
 #[doc(hidden)]
-pub fn builtin_current_active_maps(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_current_active_maps(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     builtin_current_active_maps_impl(eval, &args)
 }
 
@@ -681,8 +674,8 @@ pub(crate) fn builtin_current_active_maps_impl(
     args: &[Value],
 ) -> EvalResult {
     expect_max_args("current-active-maps", args, 2)?;
-    let obey_overriding_local_maps = args.first().is_some_and(|v| v.is_truthy());
-    let maps = current_active_maps_for_position(ctx, obey_overriding_local_maps, args.get(1))?;
+    let overriding_policy = OverridingMapPolicy::from(args.first().is_some_and(|v| v.is_truthy()));
+    let maps = current_active_maps_for_position(ctx, overriding_policy, args.get(1))?;
     Ok(Value::list(maps))
 }
 
@@ -690,7 +683,7 @@ pub(crate) fn builtin_current_active_maps_impl(
 #[doc(hidden)]
 pub fn builtin_current_minor_mode_maps(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_current_minor_mode_maps_impl(eval, &args)
 }
@@ -964,7 +957,7 @@ pub(crate) fn execute_keymap_iteration_callbacks(
 /// Call FUNCTION for each binding in KEYMAP and its parents.
 /// FUNCTION receives two arguments: the event and the binding definition.
 #[doc(hidden)]
-pub fn builtin_map_keymap(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_map_keymap(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("map-keymap", &args, 2)?;
     expect_max_args("map-keymap", &args, 3)?;
     let function = args[0];
@@ -989,10 +982,7 @@ pub fn builtin_map_keymap(eval: &mut super::eval::Context, args: Vec<Value>) -> 
 /// Call FUNCTION for each binding in KEYMAP (not its parents).
 /// Returns the parent keymap if it has one.
 #[doc(hidden)]
-pub fn builtin_map_keymap_internal(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_map_keymap_internal(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("map-keymap-internal", &args, 2)?;
     let function = args[0];
     let root_scope = eval.save_specpdl_roots();
@@ -1045,7 +1035,7 @@ fn map_keymap_internal_impl(
 
 /// (keymap-parent KEYMAP) -> keymap or nil
 #[doc(hidden)]
-pub fn builtin_keymap_parent(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_keymap_parent(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("keymap-parent", &args, 1)?;
     let keymap = get_keymap_in_runtime(eval, &args[0], true, true)?;
     list_keymap_parent_in_runtime(eval, &keymap, true)
@@ -1053,7 +1043,7 @@ pub fn builtin_keymap_parent(eval: &mut super::eval::Context, args: Vec<Value>) 
 
 /// (set-keymap-parent KEYMAP PARENT) -> PARENT
 #[doc(hidden)]
-pub fn builtin_set_keymap_parent(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_set_keymap_parent(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args("set-keymap-parent", &args, 2)?;
     let keymap = get_keymap_in_runtime(eval, &args[0], true, true)?;
@@ -1076,7 +1066,7 @@ pub fn builtin_set_keymap_parent(eval: &mut super::eval::Context, args: Vec<Valu
 
 /// (keymapp OBJ) -> t or nil
 #[doc(hidden)]
-pub fn builtin_keymapp(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_keymapp(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     builtin_keymapp_impl(eval.obarray(), &args, symbol_mode)
 }
@@ -1103,7 +1093,7 @@ pub(crate) fn builtin_keymapp_impl(
 
 /// `(event-convert-list EVENT-DESC)` -> event object or nil
 #[doc(hidden)]
-pub fn builtin_event_convert_list(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_event_convert_list(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("event-convert-list", &args, 1)?;
     let symbol_mode = eval.symbol_mode();
     let Some(items) = list_to_vec(&args[0]) else {
@@ -1124,88 +1114,24 @@ pub fn builtin_event_convert_list(eval: &mut super::eval::Context, args: Vec<Val
 
 /// `(text-char-description CHARACTER)` -> printable text description.
 #[doc(hidden)]
-pub fn builtin_text_char_description(args: Vec<Value>) -> EvalResult {
+pub fn builtin_text_char_description(args: &[Value]) -> EvalResult {
     expect_args("text-char-description", &args, 1)?;
-    let code = match args[0].kind() {
-        ValueKind::Fixnum(n) if (0..=KEY_CHAR_CODE_MASK).contains(&n) => n,
-        _ => {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("characterp"), args[0]],
-            ));
-        }
-    };
-    if (code & !KEY_CHAR_CODE_MASK) != 0 {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("characterp"), args[0]],
-        ));
-    }
-
-    let rendered = match code {
-        0 => "^@".to_string(),
-        1..=26 => format!(
-            "^{}",
-            char::from_u32((code as u32) + 64).expect("control-letter rendering must be ASCII")
-        ),
-        27 => "^[".to_string(),
-        28 => "^\\\\".to_string(),
-        29 => "^]".to_string(),
-        30 => "^^".to_string(),
-        31 => "^_".to_string(),
-        127 => "^?".to_string(),
-        // GNU splits on `ASCII_CHAR_P (c)` (keymap.c:2406): a printable ASCII
-        // character takes the `make_string` arm and is UNIBYTE.
-        32..=126 => (code as u8 as char).to_string(),
-        // GNU's non-ASCII arm: `CHAR_STRING (c, str)` then
-        // `make_multibyte_string (str, 1, len)` (keymap.c:2406-2411) -- one
-        // character, encoded, whether or not it is a Unicode scalar value. A
-        // raw byte therefore comes back as itself, not as U+FFFD.
-        _ => {
-            let Some(ch) = neovm_value::emacs_char::EmacsChar::from_code(code as u32) else {
-                return Err(signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("characterp"), args[0]],
-                ));
-            };
-            return Ok(Value::heap_string(
-                neovm_value::heap_types::LispString::from_emacs_bytes(ch.to_emacs_bytes()),
-            ));
-        }
-    };
-    // The ASCII control arm: GNU returns `make_string (desc, len)`, a UNIBYTE
-    // string, so `(multibyte-string-p (text-char-description ?a))` is nil --
-    // unlike `key-description`, which is always multibyte.
-    Ok(Value::string(rendered))
-}
-
-/// A key description as Lisp text.
-///
-/// GNU builds every key description with
-/// `make_specified_string (tem, -1, p - tem, 1)` (keymap.c:2339), so the result
-/// is MULTIBYTE whatever it contains -- `(multibyte-string-p (key-description
-/// [?a]))` is `t` on GNU 31.0.90. That matters beyond the flag: only a
-/// multibyte string can carry the eight-bit raw-byte character
-/// `push_key_description` emits for a raw byte.
-fn key_description_string(bytes: Vec<u8>) -> Value {
-    Value::heap_string(neovm_value::heap_types::LispString::from_emacs_bytes(bytes))
+    let description = describe_text_char(args[0])?;
+    Ok(Value::heap_string(description.into_lisp_string()))
 }
 
 /// `(single-key-description KEY &optional NO-ANGLES)` -> string
 #[doc(hidden)]
-pub fn builtin_single_key_description(args: Vec<Value>, symbol_mode: SymbolMode) -> EvalResult {
+pub fn builtin_single_key_description(args: &[Value], symbol_mode: SymbolMode) -> EvalResult {
     expect_args_range("single-key-description", &args, 1, 2)?;
     let no_angles = args.get(1).is_some_and(|v| v.is_truthy());
-    Ok(key_description_string(describe_single_key_value(
-        &args[0],
-        no_angles,
-        symbol_mode,
-    )?))
+    let description = describe_single_key_text(&args[0], no_angles, symbol_mode)?;
+    Ok(Value::heap_string(description.into_lisp_string()))
 }
 
 /// `(key-description KEYS &optional PREFIX)` -> string
 #[doc(hidden)]
-pub fn builtin_key_description(args: Vec<Value>, symbol_mode: SymbolMode) -> EvalResult {
+pub fn builtin_key_description(args: &[Value], symbol_mode: SymbolMode) -> EvalResult {
     expect_args_range("key-description", &args, 1, 2)?;
     let mut events = if let Some(prefix) = args.get(1) {
         key_sequence_values(prefix, symbol_mode)?
@@ -1213,69 +1139,19 @@ pub fn builtin_key_description(args: Vec<Value>, symbol_mode: SymbolMode) -> Eva
         vec![]
     };
     events.extend(key_sequence_values(&args[0], symbol_mode)?);
-
-    // Mirror GNU `Fkey_description`: a lone `meta_prefix_char` (ESC, 27) folds
-    // the meta bit onto the FOLLOWING event, so e.g. [27 97] -> "M-a".  When the
-    // following event cannot absorb the meta bit (a non-fixnum, another ESC, or
-    // an already-meta key), the ESC is rendered literally instead.
-    const META_PREFIX_CHAR: i64 = 27;
-    let mut rendered: Vec<Vec<u8>> = Vec::with_capacity(events.len());
-    let mut add_meta = false;
-    for event in &events {
-        let event_fixnum = event.as_fixnum();
-        if add_meta {
-            let absorbs_meta = match event_fixnum {
-                Some(code) if code != META_PREFIX_CHAR && (code & KEY_CHAR_META) == 0 => Some(code),
-                _ => None,
-            };
-            match absorbs_meta {
-                Some(code) => {
-                    rendered.push(describe_single_key_value(
-                        &Value::fixnum(code | KEY_CHAR_META),
-                        false,
-                        symbol_mode,
-                    )?);
-                    add_meta = false;
-                    continue;
-                }
-                None => {
-                    rendered.push(describe_single_key_value(
-                        &Value::fixnum(META_PREFIX_CHAR),
-                        false,
-                        symbol_mode,
-                    )?);
-                    if event_fixnum == Some(META_PREFIX_CHAR) {
-                        // Leave `add_meta` set: the next event still folds.
-                        continue;
-                    }
-                    add_meta = false;
-                }
-            }
-        } else if event_fixnum == Some(META_PREFIX_CHAR) {
-            add_meta = true;
-            continue;
-        }
-        rendered.push(describe_single_key_value(event, false, symbol_mode)?);
-    }
-    if add_meta {
-        rendered.push(describe_single_key_value(
-            &Value::fixnum(META_PREFIX_CHAR),
-            false,
-            symbol_mode,
-        )?);
-    }
-    Ok(key_description_string(rendered.join(&b' ')))
+    let description = describe_key_sequence(&events, symbol_mode)?;
+    Ok(Value::heap_string(description.into_lisp_string()))
 }
 
 /// `(recent-keys &optional INCLUDE-CMDS)` -> vector of recent input events.
 #[doc(hidden)]
-pub fn builtin_recent_keys(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_recent_keys(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     builtin_recent_keys_impl(eval, args)
 }
 
 pub(crate) fn builtin_recent_keys_impl(
     ctx: &crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("recent-keys", &args, 1)?;
     let include_commands = args.first().is_some_and(|arg| arg.is_truthy());

@@ -2,8 +2,6 @@
 //! keyword args, introspection, copy semantics, clrhash, maphash,
 //! frequency counting, nested hash tables, and alist interconversion.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_hash_table_full_keyword_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create hash tables with different :test values and verify introspection
     let form = r#"(let ((h-eq (make-hash-table :test 'eq :size 16))
                         (h-eql (make-hash-table :test 'eql :size 32))
@@ -50,8 +46,6 @@ fn oracle_prop_hash_table_full_keyword_args() {
 
 #[test]
 fn oracle_prop_hash_table_count_size_test_after_mutations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Track count through insertions, updates, and deletions
     let form = r#"(let ((h (make-hash-table :test 'equal)))
                     (let ((counts nil))
@@ -88,8 +82,6 @@ fn oracle_prop_hash_table_count_size_test_after_mutations() {
 
 #[test]
 fn oracle_prop_hash_table_copy_shallow_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify copy-hash-table creates an independent table that shares structure
     let form = r#"(let ((h1 (make-hash-table :test 'equal)))
                     (puthash "nums" (list 1 2 3) h1)
@@ -128,8 +120,6 @@ fn oracle_prop_hash_table_copy_shallow_semantics() {
 
 #[test]
 fn oracle_prop_hash_table_clrhash_verify_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Fill a table, clear it, verify it's empty, then refill
     let form = r#"(let ((h (make-hash-table :test 'equal)))
                     ;; Fill
@@ -161,8 +151,6 @@ fn oracle_prop_hash_table_clrhash_verify_empty() {
 
 #[test]
 fn oracle_prop_hash_table_maphash_transform() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a grade table, then use maphash to create a filtered inverted index
     let form = r#"(let ((grades (make-hash-table :test 'equal))
                         (by-grade (make-hash-table :test 'eq)))
@@ -207,8 +195,6 @@ fn oracle_prop_hash_table_maphash_transform() {
 
 #[test]
 fn oracle_prop_hash_table_frequency_counter_complex_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count frequency of bigrams (pairs of consecutive elements) in a sequence
     let form = r#"(let ((seq '(a b c a b d a b c a b c d e))
                         (bigram-freq (make-hash-table :test 'equal)))
@@ -243,8 +229,6 @@ fn oracle_prop_hash_table_frequency_counter_complex_keys() {
 
 #[test]
 fn oracle_user_hash_function_cannot_mutate_same_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU fns.c marks the table immutable while a user hash function runs.
     // Mutating that same table from the hash function must signal an error.
     let form = r#"
@@ -273,8 +257,6 @@ fn oracle_user_hash_function_cannot_mutate_same_table() {
 
 #[test]
 fn oracle_user_hash_function_cannot_mutate_same_table_during_gethash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs protects user hash callbacks during lookup as well as
     // insertion.  A `gethash` callback that mutates the same table signals
     // immediately instead of re-entering the table operation.
@@ -310,8 +292,6 @@ fn oracle_user_hash_function_cannot_mutate_same_table_during_gethash() {
 
 #[test]
 fn oracle_user_compare_function_cannot_mutate_same_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A second insertion with the same user hash reaches the comparison
     // function; GNU protects the table for that callback too.
     let form = r#"
@@ -344,8 +324,6 @@ fn oracle_user_compare_function_cannot_mutate_same_table() {
 
 #[test]
 fn oracle_define_hash_table_test_symbol_plist_source_of_truth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU fns.c:5983-5986 defines `define-hash-table-test` as
     // `Fput (name, Qhash_table_test, list2 (test, hash))`, and
     // `get_hash_table_user_test` (fns.c:5686-5693) reads `Fget (test, Qhash_table_test)`
@@ -421,8 +399,6 @@ fn oracle_define_hash_table_test_symbol_plist_source_of_truth() {
 
 #[test]
 fn oracle_prop_hash_table_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two-level hash: department -> (employee -> salary)
     let form = r#"(let ((company (make-hash-table :test 'equal)))
                     ;; Build nested structure
@@ -473,8 +449,6 @@ fn oracle_prop_hash_table_nested() {
 
 #[test]
 fn oracle_prop_hash_table_alist_interconversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert alist -> hash -> modified hash -> alist, verifying round-trip semantics
     let form = r#"(let ((original-alist '((name . "test-project")
                                            (version . "1.2.3")
@@ -521,8 +495,6 @@ fn oracle_prop_hash_table_alist_interconversion() {
 
 #[test]
 fn oracle_prop_hash_table_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use hash tables to implement set operations on lists
     let form = r#"(let ((list-a '(1 2 3 4 5 6 7 8))
                         (list-b '(5 6 7 8 9 10 11 12)))
@@ -555,5 +527,50 @@ fn oracle_prop_hash_table_set_operations() {
                                     (sort diff #'<))))))))"#;
     let expect =
         expect_test::expect![[r#""OK ((5 6 7 8) (1 2 3 4 5 6 7 8 9 10 11 12) (1 2 3 4))""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_make_hash_table_identity_keywords_and_nominal_rehash() {
+    // GNU Emacs 31.1 `Fmake_hash_table` (`src/fns.c:5748-5798`):
+    // - matches keywords, standard tests, and weakness symbols by `BASE_EQ`
+    //   (so uninterned lookalikes signal);
+    // - first occurrence wins for duplicate keywords;
+    // - ignores `:rehash-size`, `:rehash-threshold`, `:purecopy` and returns
+    //   nominal constants 1.5 and 0.8125 from `hash-table-rehash-size` /
+    //   `hash-table-rehash-threshold` (`src/fns.c:5818-5839`).
+    let form = r#"(let ((h (make-hash-table
+                           :test 'eq
+                           :weakness 'key
+                           :rehash-size 99
+                           :rehash-threshold 0.1
+                           :purecopy t
+                           :test 'equal)))
+                    (puthash 'a 1 h)
+                    (puthash 'b 2 h)
+                    (let ((c (copy-hash-table h)))
+                      (remhash 'a h)
+                      (list (hash-table-p h)
+                            (hash-table-test h)
+                            (hash-table-weakness h)
+                            (hash-table-rehash-size h)
+                            (hash-table-rehash-threshold h)
+                            (hash-table-count h)
+                            (hash-table-count c)
+                            (gethash 'a h 'miss)
+                            (gethash 'b h)
+                            (progn (clrhash h) (hash-table-count h))
+                            (condition-case err
+                                (make-hash-table (make-symbol ":test") 'eq)
+                              (error (list (car err) (cadr err))))
+                            (condition-case err
+                                (make-hash-table :weakness (make-symbol "key"))
+                              (error (list (car err) (cadr err))))
+                            (condition-case err
+                                (make-hash-table :test (make-symbol "eq"))
+                              (error (list (car err) (cadr err)))))))"#;
+    let expect = expect_test::expect![[
+        r#""OK (t eq key 1.5 0.8125 1 2 miss 2 0 (error \"Invalid keyword argument\") (error \"Invalid hash table weakness\") (error \"Invalid hash table test\"))""#
+    ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

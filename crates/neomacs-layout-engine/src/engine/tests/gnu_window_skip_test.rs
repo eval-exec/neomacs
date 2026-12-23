@@ -330,7 +330,7 @@ fn assert_set_window_cursor_type_wakes_and_repaints() {
         .expect("reset counters");
     neovm_display::emacs_core::window_cmds::builtin_set_window_cursor_type(
         &mut eval,
-        vec![Value::make_window(w2.0), Value::symbol("bar")],
+        &[Value::make_window(w2.0), Value::symbol("bar")],
     )
     .expect("set-window-cursor-type bar");
     run_redisplay_pass(&mut eval, &engine, frame_id, false);
@@ -373,7 +373,7 @@ fn assert_set_window_cursor_type_wakes_and_repaints() {
         .expect("reset counters");
     neovm_display::emacs_core::window_cmds::builtin_set_window_cursor_type(
         &mut eval,
-        vec![Value::make_window(w2.0), Value::symbol("bar")],
+        &[Value::make_window(w2.0), Value::symbol("bar")],
     )
     .expect("same-value set-window-cursor-type bar");
     run_redisplay_pass(&mut eval, &engine, frame_id, false);
@@ -570,7 +570,7 @@ fn identical_overlay_rebuild_reuses_body_while_matching_gnu_mode_line_scope() {
     assert_eq!(counter(&mut eval, "f4u-ml1"), 0);
     assert_eq!(counter(&mut eval, "f4u-ml2"), 0);
     assert!(
-        engine.borrow().cursor_only_window_ids.contains(&w1_disp),
+        engine.borrow().verbatim_body_replays.contains_key(&w1_disp),
         "identical overlay rebuild in plain buffer keeps cursor-only body reuse"
     );
 
@@ -595,7 +595,7 @@ fn identical_overlay_rebuild_reuses_body_while_matching_gnu_mode_line_scope() {
         "non-selected b2 identical overlay rebuild updates w2 mode-line like GNU"
     );
     assert!(
-        engine.borrow().cursor_only_window_ids.contains(&w2_disp),
+        engine.borrow().verbatim_body_replays.contains_key(&w2_disp),
         "w2 still reuses its identical-overlay body rows via cursor_only"
     );
 
@@ -623,7 +623,7 @@ fn identical_overlay_rebuild_reuses_body_while_matching_gnu_mode_line_scope() {
     );
     assert_eq!(counter(&mut eval, "f4u-ml2"), 1);
     assert!(
-        engine.borrow().cursor_only_window_ids.contains(&w1_disp),
+        engine.borrow().verbatim_body_replays.contains_key(&w1_disp),
         "w1 still reuses its body via cursor_only on same-row point move"
     );
 

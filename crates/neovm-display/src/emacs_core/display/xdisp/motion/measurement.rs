@@ -101,6 +101,42 @@ pub(super) fn backtrack(buffer: &Buffer, start: LispCharPos1, count: usize) -> L
     buffer.emacs_byte_pos_to_lisp_char_pos(position)
 }
 
+/// Sanitized integer default line height in pixels for backtracking heuristics.
+pub(super) fn default_line_height_px(eval: &Context, frame: FrameId) -> u64 {
+    eval.frame_manager()
+        .get(frame)
+        .and_then(|f| f.char_height.is_finite().then_some(f.char_height))
+        .map_or(16, |h| h.round().clamp(1.0, i32::MAX as f32) as u64)
+}
+
+/// Backtrack from `origin` by enough source lines to cover `delta_px` pixels,
+/// bounding line retreat by estimated wrap columns when the window wraps lines
+/// (GNU `move_it_vertically_backward`, `src/xdisp.c:11270-11281`).
+pub(super) fn backtrack_for_pixel_delta(
+    eval: &mut Context,
+    frame: FrameId,
+    window: WindowId,
+    buffer: BufferId,
+    origin: LispCharPos1,
+    delta_px: u64,
+    max_lines: usize,
+) -> Option<(LispCharPos1, usize, u64)> {
+    let line_h = default_line_height_px(eval, frame);
+    let est_lines = delta_px.div_ceil(line_h).clamp(1, max_lines.max(1) as u64) as usize;
+    let wrap = crate::emacs_core::window_cmds::window_line_wrap(
+        eval,
+        Some(Value::make_window(window.0)),
+        buffer,
+        MotionEngine::DisplayIterator,
+    );
+    let wrap_cols = (!matches!(wrap, LineWrap::Truncate))
+        .then(|| estimated_wrap_columns(eval, frame, window))
+        .flatten();
+    let source = eval.edit.buffers.get(buffer)?;
+    let (start, lines_backed) = backtrack_with_wrap_estimate(source, origin, est_lines, wrap_cols);
+    Some((start, lines_backed.max(1), line_h))
+}
+
 /// Estimate the window's text column width for backward wrapped-line
 /// backtracking. This is only a starting-point heuristic; the canonical row
 /// walk below still establishes the exact visual row count.
@@ -239,6 +275,45 @@ pub(super) fn query_row_geometry_until(
     )
 }
 
+pub(super) fn query_pixels_geometry(
+    eval: &mut Context,
+    frame: FrameId,
+    window: WindowId,
+    buffer: BufferId,
+    start: LispCharPos1,
+    height: NonZeroUsize,
+) -> Result<Option<WindowDisplaySnapshot>, Flow> {
+    query_scope(
+        eval,
+        frame,
+        window,
+        buffer,
+        WindowLayoutQueryScope::PixelsGeometry { start, height },
+    )
+}
+
+pub(super) fn query_pixels_geometry_until(
+    eval: &mut Context,
+    frame: FrameId,
+    window: WindowId,
+    buffer: BufferId,
+    start: LispCharPos1,
+    height: NonZeroUsize,
+    stop_after: LispCharPos1,
+) -> Result<Option<WindowDisplaySnapshot>, Flow> {
+    query_scope(
+        eval,
+        frame,
+        window,
+        buffer,
+        WindowLayoutQueryScope::PixelsGeometryUntil {
+            start,
+            height,
+            stop_after,
+        },
+    )
+}
+
 pub(super) fn query_scope(
     eval: &mut Context,
     frame: FrameId,
@@ -327,7 +402,7 @@ pub(super) fn resolve_with_snapshot_min_rows(
     };
     let mut count = NonZeroUsize::new(initial_rows).expect("nonzero initial row budget");
     let mut needs_points = request.goal_x.is_some();
-    let mut prev_progress: Option<(LispCharPos1, usize, Option<LispCharPos1>)> = None;
+    let mut progress_guard = super::MeasurementProgressGuard::new();
     let mut widened_to_begv = false;
     loop {
         let Some(snapshot) = (if request.rows < 0 {
@@ -410,12 +485,12 @@ pub(super) fn resolve_with_snapshot_min_rows(
                     if anchor == accessible.end_lisp()
             )
             && origin_idx.is_some();
-        let last_end = rows.last().and_then(|row| row.end_buffer_pos);
-        let cur_progress = (start, rows.len(), last_end);
+        let stamp = super::MeasurementProgressStamp::from_rows(start, &rows);
+        let last_end = stamp.last_end();
         let stopped_without_exhausting_budget =
             request.rows < 0 && rows.len() < count.get() && !incomplete_eob_tail;
-        let made_no_progress = prev_progress == Some(cur_progress) && !incomplete_eob_tail;
-        prev_progress = Some(cur_progress);
+        let made_no_progress = progress_guard.observe(stamp) == super::MeasurementProgress::Stalled
+            && !incomplete_eob_tail;
 
         if request.rows < 0
             && let Some(origin_idx) = origin_idx
@@ -450,7 +525,7 @@ pub(super) fn resolve_with_snapshot_min_rows(
             if !widened_to_begv && start > accessible.start_lisp() {
                 start = accessible.start_lisp();
                 widened_to_begv = true;
-                prev_progress = None;
+                progress_guard.reset();
                 continue;
             }
             debug_assert!(

@@ -7,7 +7,6 @@
 //! differences, and tag identity (eq vs equal).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ---------------------------------------------------------------------------
 // Test 1: Nested catch with same tags — throw goes to innermost
@@ -15,8 +14,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_catch_comprehensive_same_tag_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Same tag nested — throw hits innermost
@@ -60,8 +57,6 @@ fn oracle_prop_catch_comprehensive_same_tag_nesting() {
 
 #[test]
 fn oracle_prop_catch_comprehensive_different_tag_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Throw to outer skipping inner with different tag
@@ -106,8 +101,6 @@ fn oracle_prop_catch_comprehensive_different_tag_nesting() {
 
 #[test]
 fn oracle_prop_catch_comprehensive_throw_across_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defun neovm--test-ctc-thrower (tag val)
@@ -151,8 +144,6 @@ fn oracle_prop_catch_comprehensive_throw_across_functions() {
 
 #[test]
 fn oracle_prop_catch_comprehensive_throw_value_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; nil
@@ -194,8 +185,6 @@ fn oracle_prop_catch_comprehensive_throw_value_types() {
 
 #[test]
 fn oracle_prop_catch_comprehensive_no_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Simple body returns its value
@@ -234,8 +223,6 @@ fn oracle_prop_catch_comprehensive_no_throw() {
 
 #[test]
 fn oracle_prop_catch_comprehensive_unwind_protect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((log nil))
   (list
@@ -282,8 +269,6 @@ fn oracle_prop_catch_comprehensive_unwind_protect() {
 
 #[test]
 fn oracle_prop_catch_comprehensive_condition_case_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; throw is NOT an error — condition-case doesn't catch it
@@ -337,8 +322,6 @@ fn oracle_prop_catch_comprehensive_condition_case_interaction() {
 
 #[test]
 fn oracle_prop_catch_comprehensive_tag_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Symbol tags work (eq comparison)
@@ -375,8 +358,6 @@ fn oracle_prop_catch_comprehensive_tag_identity() {
 
 #[test]
 fn oracle_prop_catch_comprehensive_dynamic_extent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Demonstrate dynamic extent: throw must happen during catch body
@@ -411,8 +392,6 @@ fn oracle_prop_catch_comprehensive_dynamic_extent() {
 
 #[test]
 fn oracle_prop_catch_comprehensive_early_return_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Find first pair in alist whose cdr satisfies a predicate
@@ -469,8 +448,6 @@ fn oracle_prop_catch_comprehensive_early_return_complex() {
 
 #[test]
 fn oracle_prop_catch_comprehensive_complex_throw_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Throw value is a computed list
@@ -510,8 +487,6 @@ fn oracle_prop_catch_comprehensive_complex_throw_values() {
 
 #[test]
 fn oracle_prop_catch_comprehensive_signal_vs_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; signal is caught by condition-case, NOT by catch

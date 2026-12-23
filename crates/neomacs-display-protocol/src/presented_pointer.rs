@@ -2254,52 +2254,116 @@ impl PresentedPointerSourceMap {
         (Vec<PresentedPointerRegion>, Vec<PresentedPointerAppearance>),
         PresentedPointerMapError,
     > {
+        use crate::GlyphRowRole;
+
+        #[derive(Clone, Copy, Default)]
+        struct GlyphRowRoleMask(u8);
+        impl GlyphRowRoleMask {
+            const fn bit(role: GlyphRowRole) -> u8 {
+                match role {
+                    GlyphRowRole::Text => 1 << 0,
+                    GlyphRowRole::TabLine => 1 << 1,
+                    GlyphRowRole::HeaderLine => 1 << 2,
+                    GlyphRowRole::ModeLine => 1 << 3,
+                    GlyphRowRole::Minibuffer => 1 << 4,
+                    GlyphRowRole::TabBar => 1 << 5,
+                }
+            }
+
+            #[inline]
+            fn insert(&mut self, role: GlyphRowRole) {
+                self.0 |= Self::bit(role);
+            }
+
+            #[inline]
+            fn contains(self, role: GlyphRowRole) -> bool {
+                (self.0 & Self::bit(role)) != 0
+            }
+        }
+
+        #[derive(Clone, Copy, Default)]
+        struct PrimitiveKindMask(u8);
+        impl PrimitiveKindMask {
+            const fn bit(kind: PresentedPrimitiveKind) -> u8 {
+                match kind {
+                    PresentedPrimitiveKind::Glyph => 1 << 0,
+                    PresentedPrimitiveKind::Image => 1 << 1,
+                }
+            }
+
+            #[inline]
+            fn insert(&mut self, kind: PresentedPrimitiveKind) {
+                self.0 |= Self::bit(kind);
+            }
+
+            #[inline]
+            fn contains(self, kind: PresentedPrimitiveKind) -> bool {
+                (self.0 & Self::bit(kind)) != 0
+            }
+        }
+
+        let mut referenced_roles = GlyphRowRoleMask::default();
+        let mut referenced_kinds = PrimitiveKindMask::default();
         let referenced = self
             .appearances
             .iter()
             .flat_map(|appearance| appearance.paint_spans.iter())
-            .map(|span| (span.kind, span.row_role, span.slot))
-            .collect::<std::collections::HashSet<_>>();
-        let mut primitive_index = std::collections::HashMap::with_capacity(referenced.len());
-        for (index, primitive) in frame.glyphs.iter().enumerate() {
-            let Some(slot) = primitive.slot_id() else {
-                continue;
-            };
-            let Some(row_role) = primitive.row_role() else {
-                continue;
-            };
-            let kind = match primitive {
-                FrameGlyph::Char { .. } | FrameGlyph::Stretch { .. } => {
-                    PresentedPrimitiveKind::Glyph
+            .map(|span| {
+                referenced_roles.insert(span.row_role);
+                referenced_kinds.insert(span.kind);
+                (span.kind, span.row_role, span.slot)
+            })
+            .collect::<rustc_hash::FxHashSet<_>>();
+        let mut primitive_index =
+            rustc_hash::FxHashMap::with_capacity_and_hasher(referenced.len(), Default::default());
+        if !referenced.is_empty() {
+            for (index, primitive) in frame.glyphs.iter().enumerate() {
+                let Some(row_role) = primitive.row_role() else {
+                    continue;
+                };
+                if !referenced_roles.contains(row_role) {
+                    continue;
                 }
-                FrameGlyph::Image { .. } => PresentedPrimitiveKind::Image,
-                _ => continue,
-            };
-            if !referenced.contains(&(kind, row_role, slot)) {
-                continue;
-            }
-            if let Some(previous_index) = primitive_index.insert((kind, row_role, slot), index) {
-                tracing::error!(
-                    ?kind,
-                    ?row_role,
-                    ?slot,
-                    previous_index,
-                    index,
-                    previous = ?frame.glyphs[previous_index],
-                    duplicate = ?primitive,
-                    "presented pointer source identity resolves to multiple materialized primitives"
-                );
-                return Err(PresentedPointerMapError::DuplicateSourceIdentity {
-                    kind,
-                    row_role,
-                    slot,
-                });
+                let kind = match primitive {
+                    FrameGlyph::Char { .. } | FrameGlyph::Stretch { .. } => {
+                        PresentedPrimitiveKind::Glyph
+                    }
+                    FrameGlyph::Image { .. } => PresentedPrimitiveKind::Image,
+                    _ => continue,
+                };
+                if !referenced_kinds.contains(kind) {
+                    continue;
+                }
+                let Some(slot) = primitive.slot_id() else {
+                    continue;
+                };
+                if !referenced.contains(&(kind, row_role, slot)) {
+                    continue;
+                }
+                if let Some(previous_index) = primitive_index.insert((kind, row_role, slot), index)
+                {
+                    tracing::error!(
+                        ?kind,
+                        ?row_role,
+                        ?slot,
+                        previous_index,
+                        index,
+                        previous = ?frame.glyphs[previous_index],
+                        duplicate = ?primitive,
+                        "presented pointer source identity resolves to multiple materialized primitives"
+                    );
+                    return Err(PresentedPointerMapError::DuplicateSourceIdentity {
+                        kind,
+                        row_role,
+                        slot,
+                    });
+                }
             }
         }
         let mut resolved_appearances = Vec::new();
         let mut appearance_remap = Vec::with_capacity(self.appearances.len());
         for appearance in &self.appearances {
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = rustc_hash::FxHashSet::default();
             let mut paint_spans: Vec<PresentedPaintSpan> = Vec::new();
             for source_span in &appearance.paint_spans {
                 let Some(&index) = primitive_index.get(&(

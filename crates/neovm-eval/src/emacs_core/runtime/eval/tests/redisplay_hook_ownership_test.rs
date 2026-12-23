@@ -1,6 +1,6 @@
 use super::*;
 #[doc(hidden)]
-pub use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+pub use crate::emacs_core::subr::SubrSpec;
 
 #[test]
 fn pending_targets_join_until_transaction_reset() {
@@ -25,16 +25,15 @@ fn callback_and_active_guard_restore_during_rust_unwind() {
     }));
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _ = eval.with_redisplay_transaction(|tx| {
-            tx.callback = tx.eval.redisplay_fn.take();
-            tx.eval.set_redisplay_callback_in_progress(true);
-            tx.callback_active = true;
-            panic!("simulated frontend unwind");
+            tx.eval.with_redisplay_callback_scope(|_| {
+                panic!("simulated frontend unwind");
+            })
         });
     }));
     assert!(outcome.is_err());
     assert!(!eval.gnu_redisplay_hooks.active.is_active());
     assert!(!eval.redisplay_callback_in_progress());
-    let mut callback = eval.redisplay_fn.take().expect("restored frontend");
+    let callback = eval.redisplay_fn.clone().expect("restored frontend");
     callback(&mut eval);
     assert!(restored.get());
 }
@@ -90,7 +89,7 @@ fn committed_scroll_guard_keeps_outer_active_owner_and_restores_idle_owner() {
 /// storage-only, so neither the unwind form nor the variable watcher runs.
 #[test]
 fn redisplay_transaction_panic_fallback_never_calls_panicking_lisp() {
-    fn panic_on_recovery_lisp(eval: &mut Context, _: Vec<Value>) -> EvalResult {
+    fn panic_on_recovery_lisp(eval: &mut Context, _: &[Value]) -> EvalResult {
         eval.obarray
             .set_symbol_value("redisplay-recovery-lisp-ran", Value::T);
         panic!("Lisp callback must not run during Rust panic recovery");
@@ -101,17 +100,17 @@ fn redisplay_transaction_panic_fallback_never_calls_panicking_lisp() {
     eval.obarray.set_symbol_value_id(sentinel, Value::NIL);
     eval.obarray.set_symbol_value_id(symbol, Value::fixnum(10));
     let count = eval.specpdl.len();
-    eval.register_subr(SubrSpec::new(
+    eval.register_subr(SubrSpec::variadic(
         "redisplay-recovery-panic",
-        NativeFn::ContextVec(panic_on_recovery_lisp),
-        SubrArity::new(0, None),
+        panic_on_recovery_lisp,
+        0,
     ));
     eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         eval.try_specbind(symbol, Value::fixnum(20))
             .expect("frontend binds saved value");
         crate::emacs_core::advice::builtin_add_variable_watcher(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(symbol),
                 Value::symbol("redisplay-recovery-panic"),
             ],

@@ -1,12 +1,9 @@
 //! Divergence tests: final integration stress batch — mega combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_mega_combo_edit_undo_overlays_markers_textprops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 57 63)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -54,8 +51,6 @@ fn divergence_mega_combo_edit_undo_overlays_markers_textprops() {
 
 #[test]
 fn divergence_mega_combo_eieio_closure_eval_advice_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((modified (advised modified) created (advised created)) \"test\" 9 11 t t ((advised created)) (created (advised created)) 9 t t t nil)""#
     ]];
@@ -102,8 +97,6 @@ fn divergence_mega_combo_eieio_closure_eval_advice_marker() {
 
 #[test]
 fn divergence_mega_combo_buffer_narrow_overlay_undo_regex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\" SECTION2-YYYY SECTION3-C\" 0 10 (group b) 14 25 (group c)) 2 3 #(\"SECTION1-AAAA SECTION2-BBBB SECTION3-CCCC SECTION4-DDDD\" 0 12 (group a) 13 23 (group b) 23 25 (group b) 26 27 (group c) 27 38 (group c) 39 51 (group d)) t 1 13 14 24 1 t a t b t nil)""#
     ]];
@@ -154,8 +147,6 @@ fn divergence_mega_combo_buffer_narrow_overlay_undo_regex() {
 
 #[test]
 fn divergence_mega_combo_keymap_closure_eieio_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((closure ((v . 11)) nil (setq v (+ v 1))) t (closure ((v . 11)) nil v) t 11 12 12 t 11 11 t)""#
     ]];
@@ -194,8 +185,6 @@ fn divergence_mega_combo_keymap_closure_eieio_error() {
 
 #[test]
 fn divergence_mega_combo_multibyte_overlay_undo_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"start-\\303\\251\\303\\240\\303\\251\\303\\240-\\303\\271-end\" 0 5 (part pre) 10 12 (part accent) 13 17 (part post)) 7 13 1 17 #(\"start-\\303\\251\\303\\240-\\303\\271-end\" 0 5 (part pre) 6 8 (part accent) 9 13 (part post)) 1 13 7 9 bold pre t accent t post t)""#
     ]];

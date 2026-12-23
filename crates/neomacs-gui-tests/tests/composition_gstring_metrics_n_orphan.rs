@@ -35,9 +35,7 @@ fn gnu_binary() -> PathBuf {
 }
 
 fn neomacs_binary(root: &Path) -> PathBuf {
-    std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"))
+    neomacs_test_env::neomacs_binary_path(root)
 }
 
 fn copy_fixture(source: &Path, destination: &Path, label: &str) {

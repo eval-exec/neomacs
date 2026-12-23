@@ -1549,5 +1549,224 @@ fn inline_aref_and_aset_have_no_slot0_test() {
     super::force_aref_slot0_for_test(None);
 }
 
+/// Inline JIT `setcar` / `setcdr` bypass `store_cons_slot` when GC/observation
+/// barriers are inactive, so they must still bump the syntax cons-write tick
+/// (`TaggedHeap::jit_cons_write_tick`) to invalidate cached flat ASCII syntax
+/// tables and regex DFA class contexts on in-place mutations of
+/// `(CODE+FLAGS . MATCHING-CHAR)` entries.
+#[test]
+fn inline_jit_setcar_and_setcdr_invalidate_flat_ascii_syntax_caches() {
+    use neovm_value::value::syntax_cons_write_tick;
+
+    let mut eval = legacy_context();
+    let ctx_ptr = &mut eval as *mut Context as *mut u8;
+    let setcar = compile_bytecode_function(&store_fn(Op::Setcar)).expect("setcar compiles");
+    let setcdr = compile_bytecode_function(&store_fn(Op::Setcdr)).expect("setcdr compiles");
+
+    let _ = keep(
+        &mut eval,
+        &[
+            "(let ((st (make-char-table 'syntax-table))) (aset st ?a (cons 2 nil)) (aset st ?\\( (cons 4 ?\\))) (set-syntax-table st) st)",
+        ],
+    );
+    // Keep the syntax table and both mutable entry cons cells rooted together.
+    let entries = keep(
+        &mut eval,
+        &[
+            "(car inline-heap-keep)",
+            "(aref (car inline-heap-keep) ?a)",
+            "(aref (car inline-heap-keep) ?\\()",
+        ],
+    );
+    let st = entries[0];
+    let entry_a = entries[1];
+    let entry_paren = entries[2];
+    assert!(st.is_char_table());
+    assert!(entry_a.is_cons());
+    assert!(entry_paren.is_cons());
+
+    // Warm flat ASCII syntax caches and regex DFA class cache before mutation.
+    assert_eq!(
+        print_value(&eval.eval_str(r#"(string-match "\\w" "a")"#).expect("match")),
+        "0"
+    );
+    assert_eq!(
+        print_value(
+            &eval
+                .eval_str(r#"(string-match "\\s." "a")"#)
+                .expect("match")
+        ),
+        "nil"
+    );
+    assert_eq!(
+        print_value(&eval.eval_str("(char-syntax ?a)").expect("char-syntax")),
+        format!("{}", 'w' as i64)
+    );
+    assert_eq!(
+        print_value(
+            &eval
+                .eval_str("(matching-paren ?\\()")
+                .expect("matching-paren")
+        ),
+        format!("{}", ')' as i64)
+    );
+
+    let shims_before = shim_calls();
+    let tick_before_setcar = syntax_cons_write_tick();
+    assert_eq!(
+        native(
+            ctx_ptr,
+            &setcar,
+            &[entry_a, Value::fixnum(1)],
+            "inline setcar on syntax entry"
+        ),
+        "1"
+    );
+    assert_eq!(
+        shim_calls(),
+        shims_before,
+        "setcar must take the inline JIT path, not the Rust shim"
+    );
+    let tick_after_setcar = syntax_cons_write_tick();
+    assert_ne!(
+        tick_after_setcar, tick_before_setcar,
+        "inline JIT setcar must advance syntax_cons_write_tick()"
+    );
+    assert_eq!(
+        print_value(&eval.eval_str(r#"(string-match "\\w" "a")"#).expect("match")),
+        "nil",
+        "regex flat ASCII syntax cache must observe inline JIT setcar"
+    );
+    assert_eq!(
+        print_value(
+            &eval
+                .eval_str(r#"(string-match "\\s." "a")"#)
+                .expect("match")
+        ),
+        "0",
+        "regex syntax class lookup must observe inline JIT setcar"
+    );
+    assert_eq!(
+        print_value(&eval.eval_str("(char-syntax ?a)").expect("char-syntax")),
+        format!("{}", '.' as i64)
+    );
+
+    assert_eq!(
+        native(
+            ctx_ptr,
+            &setcdr,
+            &[entry_paren, Value::fixnum(']' as i64)],
+            "inline setcdr on syntax entry"
+        ),
+        format!("{}", ']' as i64)
+    );
+    assert_eq!(
+        shim_calls(),
+        shims_before,
+        "setcdr must take the inline JIT path, not the Rust shim"
+    );
+    assert_ne!(
+        syntax_cons_write_tick(),
+        tick_after_setcar,
+        "inline JIT setcdr must advance syntax_cons_write_tick()"
+    );
+    assert_eq!(
+        print_value(
+            &eval
+                .eval_str("(matching-paren ?\\()")
+                .expect("matching-paren")
+        ),
+        format!("{}", ']' as i64),
+        "flat ASCII syntax cache must observe inline JIT setcdr"
+    );
+}
+
+/// Exposed text-property interval plists (`text-properties-at`) must keep
+/// `text_props_plist_facts_are_current()` true until an external cons write
+/// actually mutates an exposed plist cell, and JIT-compiled `setcar`/`setcdr`
+/// on an exposed plist cell must NEVER bypass the exposed-plist barrier.
+#[test]
+fn inline_jit_setcar_on_exposed_text_property_plist_invalidates_plist_facts() {
+    let mut eval = legacy_context();
+    let ctx_ptr = &mut eval as *mut Context as *mut u8;
+    let setcar = compile_bytecode_function(&store_fn(Op::Setcar)).expect("setcar compiles");
+
+    eval.eval_str(
+        "(progn
+           (erase-buffer)
+           (insert \"hello world\")
+           (put-text-property 1 6 'face 'bold))",
+    )
+    .expect("setup buffer");
+    let cells = keep(
+        &mut eval,
+        &[
+            "(cons 'unrelated 'before)",
+            "(text-properties-at 1)",
+            "(cdr (text-properties-at 1))",
+        ],
+    );
+    let unrelated = cells[0];
+    let live_head = cells[1];
+    let live_val = cells[2];
+    assert!(live_head.is_cons());
+    assert!(live_val.is_cons());
+
+    // Read-only exposure keeps buffer plist facts current (#1130).
+    assert!(
+        eval.edit
+            .buffers
+            .current_buffer()
+            .expect("current buffer")
+            .text_props_plist_facts_are_current()
+    );
+
+    // JIT setcar on an unrelated cons cell must NOT invalidate buffer plist facts.
+    assert_eq!(
+        native(
+            ctx_ptr,
+            &setcar,
+            &[unrelated, Value::symbol("still-unrelated")],
+            "jit setcar on unrelated cons"
+        ),
+        "still-unrelated"
+    );
+    assert!(
+        eval.edit
+            .buffers
+            .current_buffer()
+            .expect("current buffer")
+            .text_props_plist_facts_are_current()
+    );
+
+    // JIT setcar on the exposed plist's value cell MUST invalidate plist facts
+    // and be immediately visible via `get-text-property`.
+    assert_eq!(
+        native(
+            ctx_ptr,
+            &setcar,
+            &[live_val, Value::symbol("italic")],
+            "jit setcar on exposed plist value cell"
+        ),
+        "italic"
+    );
+    assert!(
+        !eval
+            .edit
+            .buffers
+            .current_buffer()
+            .expect("current buffer")
+            .text_props_plist_facts_are_current()
+    );
+    assert_eq!(
+        print_value(
+            &eval
+                .eval_str("(get-text-property 1 'face)")
+                .expect("get-text-property")
+        ),
+        "italic"
+    );
+}
+
 #[path = "inline_heap_store_state_consistency_test.rs"]
 mod store_state_consistency_tests;

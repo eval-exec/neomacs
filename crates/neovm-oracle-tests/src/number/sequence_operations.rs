@@ -1,7 +1,6 @@
 //! Oracle parity tests for `number-sequence` — generating numeric ranges
 //! with optional step, including float sequences and edge cases.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -10,8 +9,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_number_sequence_integer_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(number-sequence 1 10)"#;
     let expect = expect_test::expect![[r#""OK (1 2 3 4 5 6 7 8 9 10)""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
@@ -19,8 +16,6 @@ fn oracle_prop_number_sequence_integer_range() {
 
 #[test]
 fn oracle_prop_number_sequence_negative_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(number-sequence -5 5)"#;
     let expect = expect_test::expect![[r#""OK (-5 -4 -3 -2 -1 0 1 2 3 4 5)""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
@@ -32,8 +27,6 @@ fn oracle_prop_number_sequence_negative_range() {
 
 #[test]
 fn oracle_prop_number_sequence_custom_step() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 5 10 15 20)""#]];
     crate::common::assert_oracle_parity_expect("(number-sequence 0 20 5)", expect);
     let expect = expect_test::expect![[r#""OK (1 4 7 10 13)""#]];
@@ -48,8 +41,6 @@ fn oracle_prop_number_sequence_custom_step() {
 
 #[test]
 fn oracle_prop_number_sequence_descending() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 9 8 7 6 5 4 3 2 1)""#]];
     crate::common::assert_oracle_parity_expect("(number-sequence 10 1 -1)", expect);
     let expect = expect_test::expect![[r#""OK (100 75 50 25 0)""#]];
@@ -64,8 +55,6 @@ fn oracle_prop_number_sequence_descending() {
 
 #[test]
 fn oracle_prop_number_sequence_float() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0.0 0.25 0.5 0.75 1.0)""#]];
     crate::common::assert_oracle_parity_expect("(number-sequence 0.0 1.0 0.25)", expect);
     let expect = expect_test::expect![[r#""OK (1.0 1.5 2.0 2.5 3.0)""#]];
@@ -81,8 +70,6 @@ fn oracle_prop_number_sequence_float() {
 
 #[test]
 fn oracle_prop_number_sequence_from_gt_to_positive_step() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect("(number-sequence 10 1)", expect);
     let expect = expect_test::expect![[r#""OK nil""#]];
@@ -97,8 +84,6 @@ fn oracle_prop_number_sequence_from_gt_to_positive_step() {
 
 #[test]
 fn oracle_prop_number_sequence_single_element() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (7)""#]];
     crate::common::assert_oracle_parity_expect("(number-sequence 7 7)", expect);
     let expect = expect_test::expect![[r#""OK (0)""#]];
@@ -115,8 +100,6 @@ fn oracle_prop_number_sequence_single_element() {
 
 #[test]
 fn oracle_prop_number_sequence_index_into_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use number-sequence to produce even indices, then extract those
     // elements from a vector to build a filtered list
     let form = r#"(let ((data [10 20 30 40 50 60 70 80 90 100])
@@ -132,8 +115,6 @@ fn oracle_prop_number_sequence_index_into_vector() {
 
 #[test]
 fn oracle_prop_number_sequence_multiplication_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a 5x5 multiplication table as a list of lists
     let form = r#"(let ((rows (number-sequence 1 5)))
                     (mapcar
@@ -154,8 +135,6 @@ fn oracle_prop_number_sequence_multiplication_table() {
 
 #[test]
 fn oracle_prop_number_sequence_triangular_numbers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // T(n) = sum(1..n). Compute first 10 triangular numbers using
     // number-sequence + apply #'+
     let form = r#"(mapcar
@@ -172,8 +151,6 @@ fn oracle_prop_number_sequence_triangular_numbers() {
 
 #[test]
 fn oracle_prop_number_sequence_sieve_primes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate primes up to 50 using a simple sieve built on number-sequence
     let form = r#"(let ((limit 50)
                         (sieve (make-vector 51 t)))

@@ -4,8 +4,6 @@
 //! list operations (append, member, reverse, permutation), negation-as-failure,
 //! and logic database queries.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_logic_prog_adv_compound_unification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Unification engine that handles compound terms f(a,b,...) represented as
     // lists (f a b ...) and supports occurs-check to prevent infinite terms
     let form = r#"(progn
@@ -108,8 +104,6 @@ fn oracle_prop_logic_prog_adv_compound_unification() {
 
 #[test]
 fn oracle_prop_logic_prog_adv_resolution_with_cut() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement Prolog-style resolution with a simple cut mechanism.
     // Cut prevents further backtracking once a clause commits.
     let form = r#"(progn
@@ -243,8 +237,6 @@ fn oracle_prop_logic_prog_adv_resolution_with_cut() {
 
 #[test]
 fn oracle_prop_logic_prog_adv_assert_retract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a mutable fact database with assert (add) and retract (remove)
     let form = r#"(progn
   (fset 'neovm--lpa-var-p
@@ -348,8 +340,6 @@ fn oracle_prop_logic_prog_adv_assert_retract() {
 
 #[test]
 fn oracle_prop_logic_prog_adv_arithmetic_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Arithmetic evaluation (Prolog's `is/2`) with variable resolution
     let form = r#"(progn
   (fset 'neovm--lpa-var-p
@@ -434,8 +424,6 @@ fn oracle_prop_logic_prog_adv_arithmetic_eval() {
 
 #[test]
 fn oracle_prop_logic_prog_adv_list_reverse_permutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Logic-style reverse and permutation generation
     let form = r#"(progn
   ;; Logic-style reverse using accumulator pattern
@@ -506,8 +494,6 @@ fn oracle_prop_logic_prog_adv_list_reverse_permutation() {
 
 #[test]
 fn oracle_prop_logic_prog_adv_negation_as_failure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement negation-as-failure: \+(Goal) succeeds iff Goal fails
     let form = r#"(progn
   (fset 'neovm--lpa-var-p
@@ -604,8 +590,6 @@ fn oracle_prop_logic_prog_adv_negation_as_failure() {
 
 #[test]
 fn oracle_prop_logic_prog_adv_database_joins() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate relational database joins using logic programming
     let form = r#"(progn
   (fset 'neovm--lpa-var-p

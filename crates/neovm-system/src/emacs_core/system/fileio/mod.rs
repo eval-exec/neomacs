@@ -291,7 +291,7 @@ pub fn file_name_concat(parts: &[&str]) -> String {
 #[cfg(any(test, feature = "test-support"))]
 pub fn directory_name_p(name: &str) -> bool {
     matches!(
-        builtin_directory_name_p(vec![Value::string(name)]),
+        builtin_directory_name_p(&[Value::string(name)]),
         Ok(value) if value.is_truthy()
     )
 }
@@ -512,7 +512,7 @@ impl WriteRegionVisit {
         } else if argument.is_string() {
             // Keep the actual canonical result, including its identity, for
             // the default lock name and visiting-state completion.
-            let expanded = builtin_expand_file_name(eval, vec![argument, Value::NIL])?;
+            let expanded = builtin_expand_file_name(eval, &[argument, Value::NIL])?;
             eval.push_specpdl_root(expanded);
             let _ = eval.expect_lisp_string(expanded)?;
             Self::Visit(expanded)
@@ -835,15 +835,7 @@ fn directory_files_with_decoder(
         ctx.maybe_quit().map_err(DirectoryFilesError::Flow)?;
         if let Some(pattern) = match_regex {
             let matched = syntax
-                .search(
-                    ctx.variables(),
-                    &ctx.edit.buffers,
-                    pattern,
-                    &name,
-                    neovm_text::emacs_core::regex::SearchedString::Owned(name.clone()),
-                    0,
-                    false,
-                )
+                .search_start(ctx.variables(), &ctx.edit.buffers, pattern, &name, 0, false)
                 .map_err(|error| match error {
                     neovm_eval::emacs_core::builtins::search::FastStringMatchError::Regexp(msg) => {
                         DirectoryFilesError::InvalidRegexp(format!(
@@ -1399,7 +1391,7 @@ fn lisp_directory_file_name(
 /// HOME for `expand-file-name`, as Emacs-internal-encoding bytes to feed the
 /// byte-native expansion core without a storage-String detour.
 pub(crate) fn home_directory_for_expand_file_name(eval: &Context) -> Option<Vec<u8>> {
-    home_directory_from_process_environment(eval.variables())
+    home_directory_from_process_environment(eval.variables(), eval.edit.buffers.current_buffer())
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -1466,7 +1458,7 @@ fn expand_file_name_lisp_for_file_predicate(
     filename: &neovm_value::heap_types::LispString,
 ) -> Result<neovm_value::heap_types::LispString, Flow> {
     let expanded =
-        builtin_expand_file_name(eval, vec![Value::heap_string(filename.clone()), Value::NIL])?;
+        builtin_expand_file_name(eval, &[Value::heap_string(filename.clone()), Value::NIL])?;
     expect_lisp_filename_string_strict(&expanded)
 }
 
@@ -1476,7 +1468,7 @@ fn expand_and_dir_to_file_lisp_for_file_predicate(
 ) -> Result<neovm_value::heap_types::LispString, Flow> {
     let absname = expand_file_name_lisp_for_file_predicate(eval, filename)?;
     if absname.sbytes() > 1 && lisp_directory_name_p(&absname) {
-        let value = builtin_directory_file_name(eval, vec![Value::heap_string(absname)])?;
+        let value = builtin_directory_file_name(eval, &[Value::heap_string(absname)])?;
         expect_lisp_filename_string_strict(&value)
     } else {
         Ok(absname)
@@ -1768,7 +1760,7 @@ fn make_temp_file_internal_impl(
 #[doc(hidden)]
 pub fn builtin_make_temp_file_internal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("make-temp-file-internal", &args, 4)?;
     let prefix = expect_lisp_string_strict(&args[0])?;
@@ -1876,7 +1868,7 @@ fn expand_file_name_can_return_working_name(bytes: &[u8]) -> bool {
 /// to dynamic `default-directory` when DEFAULT-DIRECTORY is omitted
 /// or nil.
 #[doc(hidden)]
-pub fn builtin_expand_file_name(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_expand_file_name(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("expand-file-name", &args, 1)?;
     if args.len() > 2 {
         return Err(signal(
@@ -1939,7 +1931,7 @@ pub fn builtin_expand_file_name(eval: &mut Context, args: Vec<Value>) -> EvalRes
                 lisp_file_name_absolute_system_p(string)
             };
             if !default_dir_is_absolute && !default_dir_eq_name {
-                default_dir = builtin_expand_file_name(eval, vec![default_dir, Value::NIL])?;
+                default_dir = builtin_expand_file_name(eval, &[default_dir, Value::NIL])?;
                 eval.push_specpdl_root(default_dir);
                 expect_lisp_filename_string_strict(&default_dir)?;
                 let default_handler = {
@@ -2041,11 +2033,11 @@ pub fn builtin_expand_file_name(eval: &mut Context, args: Vec<Value>) -> EvalRes
 }
 
 /// (make-temp-name PREFIX) -> string
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_make_temp_name(
     eval: &neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("make-temp-name", &args, 1)?;
     let prefix = expect_lisp_string_strict(&args[0])?;
@@ -2059,15 +2051,42 @@ pub(crate) fn builtin_make_temp_name(
     Ok(Value::heap_string(path))
 }
 
-/// (next-read-file-uses-dialog-p) -> nil
+/// (next-read-file-uses-dialog-p) -> t or nil
+///
+/// Mirrors GNU `Fnext_read_file_uses_dialog_p` (`src/fileio.c:6556-6572`).
 #[doc(hidden)]
-pub(crate) fn builtin_next_read_file_uses_dialog_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_next_read_file_uses_dialog_p(
+    eval: &mut Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args("next-read-file-uses-dialog-p", &args, 0)?;
-    Ok(Value::NIL)
+    let last_nonmenu_event = eval
+        .builtin_var_value_by_name("last-nonmenu-event")
+        .unwrap_or(Value::NIL);
+    if !(last_nonmenu_event.is_nil() || last_nonmenu_event.is_cons()) {
+        return Ok(Value::NIL);
+    }
+    let use_dialog_box = eval
+        .builtin_var_value_by_name("use-dialog-box")
+        .is_some_and(|v| v.is_truthy());
+    if !use_dialog_box {
+        return Ok(Value::NIL);
+    }
+    let use_file_dialog = eval
+        .builtin_var_value_by_name("use-file-dialog")
+        .is_some_and(|v| v.is_truthy());
+    if !use_file_dialog {
+        return Ok(Value::NIL);
+    }
+    let has_window_system = eval
+        .frame_manager()
+        .selected_frame()
+        .is_some_and(|frame| frame.effective_window_system().is_some());
+    Ok(Value::bool_val(has_window_system))
 }
 
 /// (unhandled-file-name-directory FILENAME) -> directory string
-pub(crate) fn builtin_unhandled_file_name_directory(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_unhandled_file_name_directory(args: &[Value]) -> EvalResult {
     expect_args("unhandled-file-name-directory", &args, 1)?;
     let filename = expect_lisp_string_strict(&args[0])?;
     Ok(Value::heap_string(lisp_file_name_as_directory(&filename)))
@@ -2077,7 +2096,7 @@ pub(crate) fn builtin_unhandled_file_name_directory(args: Vec<Value>) -> EvalRes
 #[doc(hidden)]
 pub(crate) fn builtin_unhandled_file_name_directory_eval(
     eval: &mut Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("unhandled-file-name-directory", &args, 1)?;
     if let Some(result) = dispatch_file_handler(eval, "unhandled-file-name-directory", &args)? {
@@ -2090,7 +2109,7 @@ pub(crate) fn builtin_unhandled_file_name_directory_eval(
 /// `temporary-file-directory`.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_make_temp_file(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_make_temp_file(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("make-temp-file", &args, 1)?;
     if args.len() > 4 {
         return Err(signal(
@@ -2134,7 +2153,7 @@ pub(crate) fn builtin_make_temp_file(eval: &mut Context, args: Vec<Value>) -> Ev
 /// and honors dynamic `temporary-file-directory` fallback.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_make_nearby_temp_file(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_make_nearby_temp_file(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("make-nearby-temp-file", &args, 1)?;
     if args.len() > 3 {
         return Err(signal(
@@ -2166,7 +2185,7 @@ pub(crate) fn builtin_make_nearby_temp_file(eval: &mut Context, args: Vec<Value>
 /// dynamic/default `default-directory` and follows symlinks.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_file_truename(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_file_truename(eval: &mut Context, args: &[Value]) -> EvalResult {
     if let Some(result) = dispatch_file_handler(eval, "file-truename", &args)? {
         return Ok(result);
     }
@@ -2194,9 +2213,9 @@ pub(crate) fn builtin_file_truename(eval: &mut Context, args: Vec<Value>) -> Eva
 }
 
 /// (file-name-directory FILENAME) -> string or nil
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_file_name_directory(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_file_name_directory(eval: &mut Context, args: &[Value]) -> EvalResult {
     if let Some(result) = dispatch_file_handler(eval, "file-name-directory", &args)? {
         return Ok(file_name_handler_string_or_nil(result));
     }
@@ -2209,9 +2228,9 @@ pub(crate) fn builtin_file_name_directory(eval: &mut Context, args: Vec<Value>) 
 }
 
 /// (file-name-nondirectory FILENAME) -> string
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_file_name_nondirectory(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_file_name_nondirectory(eval: &mut Context, args: &[Value]) -> EvalResult {
     if let Some(result) = dispatch_file_handler(eval, "file-name-nondirectory", &args)? {
         return file_name_handler_string_or_error(result);
     }
@@ -2221,9 +2240,9 @@ pub(crate) fn builtin_file_name_nondirectory(eval: &mut Context, args: Vec<Value
 }
 
 /// (file-name-as-directory FILENAME) -> string
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_file_name_as_directory(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_file_name_as_directory(eval: &mut Context, args: &[Value]) -> EvalResult {
     if let Some(result) = dispatch_file_handler(eval, "file-name-as-directory", &args)? {
         return file_name_handler_string_or_error(result);
     }
@@ -2234,7 +2253,7 @@ pub(crate) fn builtin_file_name_as_directory(eval: &mut Context, args: Vec<Value
 
 /// (directory-file-name FILENAME) -> string
 #[doc(hidden)]
-pub fn builtin_directory_file_name(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_directory_file_name(eval: &mut Context, args: &[Value]) -> EvalResult {
     if let Some(result) = dispatch_file_handler(eval, "directory-file-name", &args)? {
         return file_name_handler_string_or_error(result);
     }
@@ -2244,9 +2263,9 @@ pub fn builtin_directory_file_name(eval: &mut Context, args: Vec<Value>) -> Eval
 }
 
 /// (file-name-concat DIRECTORY &rest COMPONENTS) -> string
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_file_name_concat(args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_file_name_concat(args: &[Value]) -> EvalResult {
     expect_min_args("file-name-concat", &args, 1)?;
 
     let mut parts: Vec<neovm_value::heap_types::LispString> = Vec::new();
@@ -2265,7 +2284,7 @@ pub(crate) fn builtin_file_name_concat(args: Vec<Value>) -> EvalResult {
             _other => {
                 return Err(signal(
                     LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("stringp"), value],
+                    vec![Value::symbol("stringp"), *value],
                 ));
             }
         }
@@ -2276,9 +2295,9 @@ pub(crate) fn builtin_file_name_concat(args: Vec<Value>) -> EvalResult {
 }
 
 /// (file-name-absolute-p FILENAME) -> t or nil
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_file_name_absolute_p(args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_file_name_absolute_p(args: &[Value]) -> EvalResult {
     expect_args("file-name-absolute-p", &args, 1)?;
     let filename = expect_lisp_string_strict(&args[0])?;
     Ok(Value::bool_val(file_name_absolute_bytes_p(
@@ -2287,9 +2306,9 @@ pub(crate) fn builtin_file_name_absolute_p(args: Vec<Value>) -> EvalResult {
 }
 
 /// (directory-name-p NAME) -> t or nil
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_directory_name_p(args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_directory_name_p(args: &[Value]) -> EvalResult {
     expect_args("directory-name-p", &args, 1)?;
     let name = expect_lisp_string_strict(&args[0])?;
     Ok(Value::bool_val(name.as_bytes().last().is_some_and(
@@ -2298,9 +2317,9 @@ pub(crate) fn builtin_directory_name_p(args: Vec<Value>) -> EvalResult {
 }
 
 /// (substitute-in-file-name FILENAME) -> string
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_substitute_in_file_name(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_substitute_in_file_name(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("substitute-in-file-name", &args, 1)?;
     let filename = expect_lisp_string_strict(&args[0])?;
 
@@ -2329,7 +2348,7 @@ pub(crate) fn builtin_substitute_in_file_name(eval: &mut Context, args: Vec<Valu
     if let Some(idx) = embedded_absfilename_start(filename.as_bytes()) {
         let suffix =
             file_name_lisp_from_bytes(filename.as_bytes()[idx..].to_vec(), filename.is_multibyte());
-        return builtin_substitute_in_file_name(eval, vec![Value::heap_string(suffix)]);
+        return builtin_substitute_in_file_name(eval, &[Value::heap_string(suffix)]);
     }
 
     let mut result = working_arg;
@@ -2397,7 +2416,7 @@ fn implicit_default_directory_value_for_expand_file_name(eval: &mut Context) -> 
     }
     let absdir = invocation_directory_absolute_value_for_eval(eval)
         .unwrap_or_else(|| Value::heap_string(fallback_root_default_directory()));
-    builtin_expand_file_name(eval, vec![value, absdir])
+    builtin_expand_file_name(eval, &[value, absdir])
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -3064,12 +3083,12 @@ fn delete_file_compat_path(path: &Path, path_value: Value) -> Result<(), Flow> {
 }
 
 /// `(access-file FILENAME STRING)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_access_file(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_access_file(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("access-file", &args, 2)?;
     expect_lisp_string_strict(&args[0])?;
-    let expanded = builtin_expand_file_name(eval, vec![args[0], Value::NIL])?;
+    let expanded = builtin_expand_file_name(eval, &[args[0], Value::NIL])?;
     let resolved = expect_lisp_filename_string_strict(&expanded)?;
     // The STRING argument is a human-readable operation description (ASCII).
     let operation = expect_lisp_string_strict(&args[1])?;
@@ -3093,7 +3112,7 @@ pub(crate) fn builtin_access_file(eval: &mut Context, args: Vec<Value>) -> EvalR
 /// Context-aware variant of `file-exists-p` that resolves relative paths
 /// against dynamic/default `default-directory`.
 #[doc(hidden)]
-pub fn builtin_file_exists_p(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_file_exists_p(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("file-exists-p", &args, 1)?;
     let filename = expect_lisp_string_strict(&args[0])?;
     let filename = expand_file_name_lisp_for_file_predicate(eval, &filename)?;
@@ -3107,9 +3126,9 @@ pub fn builtin_file_exists_p(eval: &mut Context, args: Vec<Value>) -> EvalResult
 
 /// `(file-readable-p FILENAME)` — resolves FILENAME against
 /// dynamic/default `default-directory`.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_file_readable_p(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_file_readable_p(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("file-readable-p", &args, 1)?;
     let filename = expect_lisp_string_strict(&args[0])?;
     let filename = expand_file_name_lisp_for_file_predicate(eval, &filename)?;
@@ -3122,9 +3141,9 @@ pub(crate) fn builtin_file_readable_p(eval: &mut Context, args: Vec<Value>) -> E
 }
 
 /// `(file-writable-p FILENAME)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_file_writable_p(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_file_writable_p(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("file-writable-p", &args, 1)?;
     let filename = expect_lisp_string_strict(&args[0])?;
     let filename = expand_file_name_lisp_for_file_predicate(eval, &filename)?;
@@ -3137,11 +3156,11 @@ pub(crate) fn builtin_file_writable_p(eval: &mut Context, args: Vec<Value>) -> E
 }
 
 /// `(file-accessible-directory-p FILENAME)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_file_accessible_directory_p(
     eval: &mut Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("file-accessible-directory-p", &args, 1)?;
     let filename = expect_lisp_string_strict(&args[0])?;
@@ -3157,9 +3176,9 @@ pub(crate) fn builtin_file_accessible_directory_p(
 }
 
 /// `(file-executable-p FILENAME)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_file_executable_p(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_file_executable_p(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("file-executable-p", &args, 1)?;
     let filename = expect_lisp_string_strict(&args[0])?;
     let filename = expand_file_name_lisp_for_file_predicate(eval, &filename)?;
@@ -3200,7 +3219,7 @@ const ACL_SUPPORT: AclSupport = if cfg!(target_vendor = "apple") {
 /// signals `wrong-type-argument`), dispatches the file-name handler, then asks
 /// the C library for the extended ACL and returns its textual form.
 #[doc(hidden)]
-pub(crate) fn builtin_file_acl(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_file_acl(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("file-acl", &args, 1)?;
     if ACL_SUPPORT == AclSupport::Absent {
         return Ok(Value::NIL);
@@ -3219,7 +3238,7 @@ pub(crate) fn builtin_file_acl(eval: &mut Context, args: Vec<Value>) -> EvalResu
 /// expands FILENAME (type-checking it), dispatches the handler, then converts
 /// ACL-STRING to an ACL and applies it.
 #[doc(hidden)]
-pub(crate) fn builtin_set_file_acl(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_set_file_acl(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("set-file-acl", &args, 2)?;
     if ACL_SUPPORT == AclSupport::Absent {
         return Ok(Value::NIL);
@@ -3397,9 +3416,8 @@ mod apple_acl {
 }
 
 /// `(file-locked-p FILENAME)`
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[doc(hidden)]
-pub(crate) fn builtin_file_locked_p(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_file_locked_p(eval: &mut Context, args: &[Value]) -> EvalResult {
     if let Some(result) = dispatch_file_handler(eval, "file-locked-p", &args)? {
         return Ok(result);
     }
@@ -3412,7 +3430,7 @@ pub(crate) fn builtin_file_locked_p(eval: &mut Context, args: Vec<Value>) -> Eva
 /// `(file-selinux-context FILENAME)` — stub returning a four-element
 /// nil list, matching GNU's "no SELinux on this system" shape.
 #[doc(hidden)]
-pub(crate) fn builtin_file_selinux_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_file_selinux_context(eval: &mut Context, args: &[Value]) -> EvalResult {
     if let Some(result) = dispatch_file_handler(eval, "file-selinux-context", &args)? {
         return Ok(result);
     }
@@ -3435,10 +3453,10 @@ pub(crate) fn builtin_file_selinux_context(eval: &mut Context, args: Vec<Value>)
 /// no-SELinux build, native local files fall through to nil, but handlers still
 /// observe the expanded filename and original context argument.
 #[doc(hidden)]
-pub(crate) fn builtin_set_file_selinux_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_set_file_selinux_context(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("set-file-selinux-context", &args, 2)?;
     let filename = expect_lisp_string_strict(&args[0])?;
-    let absname = builtin_expand_file_name(eval, vec![Value::heap_string(filename), Value::NIL])?;
+    let absname = builtin_expand_file_name(eval, &[Value::heap_string(filename), Value::NIL])?;
     let absname = expect_lisp_filename_string_strict(&absname)?;
     if let Some(result) = maybe_dispatch_resolved_file_handler(
         eval,
@@ -3453,9 +3471,9 @@ pub(crate) fn builtin_set_file_selinux_context(eval: &mut Context, args: Vec<Val
 }
 
 /// `(file-system-info FILENAME)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_file_system_info(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_file_system_info(eval: &mut Context, args: &[Value]) -> EvalResult {
     if let Some(result) = dispatch_file_handler(eval, "file-system-info", &args)? {
         return Ok(result);
     }
@@ -3478,9 +3496,9 @@ pub(crate) fn builtin_file_system_info(eval: &mut Context, args: Vec<Value>) -> 
 }
 
 /// `(file-directory-p FILENAME)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_file_directory_p(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_file_directory_p(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("file-directory-p", &args, 1)?;
     let filename = expand_and_dir_to_file_lisp_for_file_predicate(
         eval,
@@ -3497,9 +3515,9 @@ pub(crate) fn builtin_file_directory_p(eval: &mut Context, args: Vec<Value>) -> 
 /// Context-aware variant of `file-regular-p` that resolves relative paths
 /// against dynamic/default `default-directory`.
 /// `(file-regular-p FILENAME)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_file_regular_p(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_file_regular_p(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("file-regular-p", &args, 1)?;
     let filename = expand_and_dir_to_file_lisp_for_file_predicate(
         eval,
@@ -3520,9 +3538,9 @@ pub(crate) fn builtin_file_regular_p(eval: &mut Context, args: Vec<Value>) -> Ev
 /// otherwise. Previously this returned `Value::bool_val(...)` (audit
 /// §10.3) which was a data-type bug — code that uses the result as a
 /// path was always broken because it got `t` instead of a string.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_file_symlink_p(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_file_symlink_p(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("file-symlink-p", &args, 1)?;
     let filename = expect_lisp_string_strict(&args[0])?;
     let filename = expand_file_name_lisp_for_file_predicate(eval, &filename)?;
@@ -3536,15 +3554,15 @@ pub(crate) fn builtin_file_symlink_p(eval: &mut Context, args: Vec<Value>) -> Ev
 }
 
 /// `(file-name-case-insensitive-p FILENAME)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_file_name_case_insensitive_p(
     eval: &mut Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("file-name-case-insensitive-p", &args, 1)?;
     expect_lisp_string_strict(&args[0])?;
-    let expanded = builtin_expand_file_name(eval, vec![args[0], Value::NIL])?;
+    let expanded = builtin_expand_file_name(eval, &[args[0], Value::NIL])?;
     let filename = expect_lisp_filename_string_strict(&expanded)?;
     if let Some(result) =
         dispatch_expanded_file_handler(eval, "file-name-case-insensitive-p", &filename)?
@@ -3557,9 +3575,9 @@ pub(crate) fn builtin_file_name_case_insensitive_p(
 }
 
 /// `(file-newer-than-file-p FILE1 FILE2)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_file_newer_than_file_p(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_file_newer_than_file_p(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("file-newer-than-file-p", &args, 2)?;
     let file1 = expand_and_dir_to_file_lisp_for_eval(eval, &expect_lisp_string_strict(&args[0])?);
     let file2 = expand_and_dir_to_file_lisp_for_eval(eval, &expect_lisp_string_strict(&args[1])?);
@@ -3583,9 +3601,9 @@ pub(crate) fn builtin_file_newer_than_file_p(eval: &mut Context, args: Vec<Value
 
 /// `(file-modes FILENAME &optional FLAG)` — returns the file's
 /// mode bits as an integer, or nil if FILENAME is missing.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_file_modes(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_file_modes(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("file-modes", &args, 1)?;
     if args.len() > 2 {
         return Err(signal(
@@ -3612,9 +3630,9 @@ pub(crate) fn builtin_file_modes(eval: &mut Context, args: Vec<Value>) -> EvalRe
 }
 
 /// `(set-file-modes FILENAME MODE &optional FLAG)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_set_file_modes(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_set_file_modes(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("set-file-modes", &args, 2)?;
     if args.len() > 3 {
         return Err(signal(
@@ -3628,7 +3646,7 @@ pub(crate) fn builtin_set_file_modes(eval: &mut Context, args: Vec<Value>) -> Ev
     let mode = expect_fixnum(&args[1])?;
     let flag = args.get(2).copied().unwrap_or(Value::NIL);
     let nofollow = !flag.is_nil();
-    let expanded = builtin_expand_file_name(eval, vec![args[0], Value::NIL])?;
+    let expanded = builtin_expand_file_name(eval, &[args[0], Value::NIL])?;
     let absname = expect_lisp_filename_string_strict(&expanded)?;
     let operation = Value::symbol("set-file-modes");
     let handler = find_file_name_handler_lisp_for_eval(eval, &absname, operation);
@@ -3645,9 +3663,9 @@ pub(crate) fn builtin_set_file_modes(eval: &mut Context, args: Vec<Value>) -> Ev
 }
 
 /// `(set-file-times FILENAME &optional TIME FLAG)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_set_file_times(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_set_file_times(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("set-file-times", &args, 1)?;
     if args.len() > 3 {
         return Err(signal(
@@ -3666,7 +3684,7 @@ pub(crate) fn builtin_set_file_times(eval: &mut Context, args: Vec<Value>) -> Ev
     } else {
         None
     };
-    let filename = builtin_expand_file_name(eval, vec![args[0], Value::NIL])?;
+    let filename = builtin_expand_file_name(eval, &[args[0], Value::NIL])?;
     let filename = expect_lisp_filename_string_strict(&filename)?;
     let handler_args = vec![
         Value::heap_string(filename.clone()),
@@ -3739,9 +3757,9 @@ fn validate_set_visited_file_modtime_arg(arg: &Value) -> Result<(), Flow> {
 }
 
 /// `(visited-file-modtime)` — return the buffer's recorded modtime.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_visited_file_modtime(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_visited_file_modtime(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_max_args("visited-file-modtime", &args, 0)?;
     let buf = eval
         .edit
@@ -3758,11 +3776,11 @@ pub(crate) fn builtin_visited_file_modtime(eval: &mut Context, args: Vec<Value>)
 
 /// `(verify-visited-file-modtime &optional BUFFER)` — check if file
 /// on disk matches the buffer's recorded modtime.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_verify_visited_file_modtime(
     eval: &mut Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("verify-visited-file-modtime", &args, 1)?;
     // GNU fileio.c:6129 `decode_buffer (buf)`: BUF, not the current buffer,
@@ -3836,9 +3854,9 @@ pub(crate) fn builtin_verify_visited_file_modtime(
 
 /// `(set-visited-file-modtime &optional TIME-LIST)` — set buffer's
 /// modtime from the file on disk or from explicit timestamp.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_set_visited_file_modtime(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_set_visited_file_modtime(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_max_args("set-visited-file-modtime", &args, 1)?;
 
     if let Some(arg) = args.first()
@@ -3923,10 +3941,8 @@ pub(crate) fn builtin_set_visited_file_modtime(eval: &mut Context, args: Vec<Val
     // two-second tolerance (lisp/net/tramp.el:5962) the buffer reports
     // "changed" and the first edit dies in
     // `ask-user-about-supersession-threat`.
-    let expanded = builtin_expand_file_name(
-        eval,
-        vec![Value::heap_string(file_name.clone()), Value::NIL],
-    )?;
+    let expanded =
+        builtin_expand_file_name(eval, &[Value::heap_string(file_name.clone()), Value::NIL])?;
     let expanded = expect_lisp_filename_string_strict(&expanded)?;
     let operation = Value::symbol("set-visited-file-modtime");
     let handler = find_file_name_handler_lisp_for_eval(eval, &expanded, operation);
@@ -3954,9 +3970,9 @@ pub(crate) fn builtin_set_visited_file_modtime(eval: &mut Context, args: Vec<Val
 }
 
 /// (set-default-file-modes MODE) -> nil
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_set_default_file_modes(args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_set_default_file_modes(args: &[Value]) -> EvalResult {
     expect_args("set-default-file-modes", &args, 1)?;
     init_default_file_mode_mask();
     let mode = expect_fixnum(&args[0])?;
@@ -3970,9 +3986,9 @@ pub(crate) fn builtin_set_default_file_modes(args: Vec<Value>) -> EvalResult {
 }
 
 /// (default-file-modes) -> integer
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_default_file_modes(args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_default_file_modes(args: &[Value]) -> EvalResult {
     expect_args("default-file-modes", &args, 0)?;
     init_default_file_mode_mask();
     let mask = DEFAULT_FILE_MODE_MASK.load(Ordering::Relaxed) as i64;
@@ -3983,7 +3999,7 @@ pub(crate) fn builtin_default_file_modes(args: Vec<Value>) -> EvalResult {
 /// against dynamic/default `default-directory`.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_delete_file(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_delete_file(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("delete-file", &args, 1)?;
     if args.len() > 2 {
         return Err(signal(
@@ -4010,9 +4026,9 @@ pub(crate) fn builtin_delete_file(eval: &mut Context, args: Vec<Value>) -> EvalR
 
 /// `(delete-file-internal FILENAME)` — internal primitive used by
 /// the elisp `delete-file` wrapper.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_delete_file_internal(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_delete_file_internal(eval: &mut Context, args: &[Value]) -> EvalResult {
     if let Some(result) = dispatch_file_handler(eval, "delete-file", &args)? {
         return Ok(result);
     }
@@ -4027,12 +4043,9 @@ pub(crate) fn builtin_delete_file_internal(eval: &mut Context, args: Vec<Value>)
 }
 
 /// `(delete-directory-internal DIRECTORY)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_delete_directory_internal(
-    eval: &mut Context,
-    args: Vec<Value>,
-) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_delete_directory_internal(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("delete-directory-internal", &args, 1)?;
     let directory = expect_lisp_string_strict(&args[0])?;
     let resolved = lisp_directory_file_name(&resolve_filename_lisp_for_eval(eval, &directory));
@@ -4046,7 +4059,7 @@ pub(crate) fn builtin_delete_directory_internal(
 /// against dynamic/default `default-directory`.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_delete_directory(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_delete_directory(eval: &mut Context, args: &[Value]) -> EvalResult {
     if let Some(result) = dispatch_file_handler(eval, "delete-directory", &args)? {
         return Ok(result);
     }
@@ -4101,9 +4114,9 @@ fn symlink_errno_attempt(
 }
 
 /// `(make-symbolic-link TARGET LINKNAME &optional OK-IF-EXISTS)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_make_symbolic_link(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_make_symbolic_link(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("make-symbolic-link", &args, 2)?;
     if args.len() > 3 {
         return Err(signal(
@@ -4203,10 +4216,8 @@ pub(crate) fn builtin_make_symbolic_link(eval: &mut Context, args: Vec<Value>) -
 }
 
 /// `(rename-file FROM TO &optional OK-IF-EXISTS)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-
-pub(crate) fn builtin_rename_file(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_rename_file(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("rename-file", &args, 2)?;
     if args.len() > 3 {
         return Err(signal(
@@ -4223,15 +4234,15 @@ pub(crate) fn builtin_rename_file(eval: &mut Context, args: Vec<Value>) -> EvalR
     // later file-name handlers may run arbitrary Lisp and collect garbage.
     let mut roots = NativeFileRoots::enter(eval);
     let eval = roots.context();
-    for value in &args {
+    for value in args {
         eval.push_specpdl_root(*value);
     }
-    let from_expanded = builtin_expand_file_name(eval, vec![args[0], Value::NIL])?;
+    let from_expanded = builtin_expand_file_name(eval, &[args[0], Value::NIL])?;
     eval.push_specpdl_root(from_expanded);
     let from = resolve_filename_lisp_for_eval(eval, &expect_lisp_string_strict(&from_expanded)?);
-    let from_dfn = builtin_directory_file_name(eval, vec![Value::heap_string(from.clone())])?;
+    let from_dfn = builtin_directory_file_name(eval, &[Value::heap_string(from.clone())])?;
     eval.push_specpdl_root(from_dfn);
-    let to_expanded = builtin_expand_file_name(eval, vec![args[1], Value::NIL])?;
+    let to_expanded = builtin_expand_file_name(eval, &[args[1], Value::NIL])?;
     eval.push_specpdl_root(to_expanded);
     let to = expand_cp_target_lisp_for_eval(
         eval,
@@ -4333,10 +4344,8 @@ impl CopyTimestampPolicy {
 }
 
 /// `(copy-file FROM TO &optional OK-IF-EXISTS KEEP-TIME PRESERVE-UID-GID PRESERVE-PERMISSIONS)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-
-pub(crate) fn builtin_copy_file(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_copy_file(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("copy-file", &args, 2)?;
     if args.len() > 6 {
         return Err(signal(
@@ -4350,12 +4359,12 @@ pub(crate) fn builtin_copy_file(eval: &mut Context, args: Vec<Value>) -> EvalRes
     // reclaim them during GC.
     let mut roots = NativeFileRoots::enter(eval);
     let eval = roots.context();
-    for value in &args {
+    for value in args {
         eval.push_specpdl_root(*value);
     }
-    let from_expanded = builtin_expand_file_name(eval, vec![args[0], Value::NIL])?;
+    let from_expanded = builtin_expand_file_name(eval, &[args[0], Value::NIL])?;
     eval.push_specpdl_root(from_expanded);
-    let to_expanded = builtin_expand_file_name(eval, vec![args[1], Value::NIL])?;
+    let to_expanded = builtin_expand_file_name(eval, &[args[1], Value::NIL])?;
     eval.push_specpdl_root(to_expanded);
     let from = resolve_filename_lisp_for_eval(eval, &expect_lisp_string_strict(&from_expanded)?);
     let to = expand_cp_target_lisp_for_eval(eval, &from, &expect_lisp_string_strict(&to_expanded)?);
@@ -4447,10 +4456,8 @@ pub(crate) fn builtin_copy_file(eval: &mut Context, args: Vec<Value>) -> EvalRes
 }
 
 /// `(add-name-to-file OLDNAME NEWNAME &optional OK-IF-EXISTS)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-
-pub(crate) fn builtin_add_name_to_file(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_add_name_to_file(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("add-name-to-file", &args, 2)?;
     if args.len() > 3 {
         return Err(signal(
@@ -4516,7 +4523,7 @@ pub(crate) fn builtin_add_name_to_file(eval: &mut Context, args: Vec<Value>) -> 
 /// callers that go through the internal entry point still see the
 /// handler.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_make_directory_internal(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_make_directory_internal(eval: &mut Context, args: &[Value]) -> EvalResult {
     if let Some(result) = dispatch_file_handler(eval, "make-directory", &args)? {
         return Ok(result);
     }
@@ -4547,9 +4554,9 @@ pub(crate) fn builtin_make_directory_internal(eval: &mut Context, args: Vec<Valu
 
 /// `(find-file-name-handler FILENAME OPERATION)` — public elisp
 /// surface for the [`find_file_name_handler`] dispatch helper.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_find_file_name_handler(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_find_file_name_handler(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("find-file-name-handler", &args, 2)?;
     let filename = match args[0].kind() {
         ValueKind::String => args[0]
@@ -4787,7 +4794,7 @@ pub fn expand_file_operation(
         .first()
         .expect("file operation arity must be validated before expansion");
     debug_assert!(first.as_lisp_string().is_some());
-    let expanded = builtin_expand_file_name(eval, vec![*first, Value::NIL])?;
+    let expanded = builtin_expand_file_name(eval, &[*first, Value::NIL])?;
     let mut call = Vec::with_capacity(arity.max(args.len()));
     call.push(expanded);
     call.extend_from_slice(&args[1..]);
@@ -4806,9 +4813,9 @@ pub fn expand_file_operation(
 }
 
 /// `(directory-files DIRECTORY &optional FULL MATCH NOSORT COUNT)`
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_directory_files(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub(crate) fn builtin_directory_files(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("directory-files", &args, 1)?;
     if args.len() > 5 {
         return Err(signal(
@@ -6528,7 +6535,7 @@ fn checked_file_read_coding_system(
     }
     neovm_text::emacs_core::coding::builtin_check_coding_system(
         &eval.coding_systems(),
-        vec![value],
+        &[value],
         eval.symbol_mode(),
     )?;
     value
@@ -6556,7 +6563,7 @@ fn file_name_coding_for_insert_file_contents(
 ) -> EvalResult {
     let answer = neovm_eval::emacs_core::builtins::builtin_find_operation_coding_system(
         eval,
-        vec![
+        &[
             Value::symbol("insert-file-contents"),
             Value::heap_string(filename),
             visit,
@@ -6968,11 +6975,11 @@ fn decide_auto_coding_for_empty_insert_file_contents<'a>(
 /// Read file FILENAME and insert its contents into the current buffer
 /// at point. Returns a list of `(FILENAME LENGTH)`. Mirrors GNU's
 /// `Finsert_file_contents` (`src/fileio.c`).
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_insert_file_contents(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("insert-file-contents", &args, 1)?;
     expect_max_args("insert-file-contents", &args, 5)?;
@@ -7034,7 +7041,7 @@ pub(crate) fn builtin_insert_file_contents(
     // GNU `Finsert_file_contents` runs `Fexpand_file_name` on the filename
     // first (dispatching the expand-file-name magic handler) before looking up
     // the insert-file-contents handler.
-    let expanded = builtin_expand_file_name(eval, vec![args[0], Value::NIL])?;
+    let expanded = builtin_expand_file_name(eval, &[args[0], Value::NIL])?;
     let resolved = resolve_filename_lisp_for_eval(eval, &expect_lisp_string_strict(&expanded)?);
     let mut handler_args = Vec::with_capacity(5);
     handler_args.push(Value::heap_string(resolved.clone()));
@@ -7951,11 +7958,11 @@ fn select_write_region_coding_system(
 /// Write the region between START and END to FILENAME. If START is
 /// nil, writes the entire buffer. Mirrors GNU `Fwrite_region`
 /// (`src/fileio.c`).
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_write_region(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("write-region", &args, 3)?;
     expect_max_args("write-region", &args, 7)?;
@@ -7963,7 +7970,7 @@ pub(crate) fn builtin_write_region(
     // coding selection and post-annotation cleanup can all call Lisp/GC.
     let mut roots = NativeFileRoots::enter(eval);
     let eval = roots.context();
-    for argument in &args {
+    for argument in args {
         eval.push_specpdl_root(*argument);
     }
     let call = prepare_write_region_call(eval, &args)?;
@@ -8003,7 +8010,7 @@ struct WriteRegionCall {
 
 fn prepare_write_region_call(eval: &mut Context, args: &[Value]) -> Result<WriteRegionCall, Flow> {
     let symbol_mode = eval.symbol_mode();
-    let expanded = builtin_expand_file_name(eval, vec![args[2], Value::NIL])?;
+    let expanded = builtin_expand_file_name(eval, &[args[2], Value::NIL])?;
     eval.push_specpdl_root(expanded);
     let resolved = resolve_filename_lisp_for_eval(eval, &expect_lisp_string_strict(&expanded)?);
     root_native_string_properties(eval, &resolved);
@@ -8521,7 +8528,7 @@ fn auto_save_1(eval: &mut Context) -> Result<(), Flow> {
     for argument in &args {
         eval.push_specpdl_root(*argument);
     }
-    builtin_write_region(eval, args).map(|_| ())
+    builtin_write_region(eval, &args).map(|_| ())
 }
 
 /// Batch `message1` text. GNU prints this on stderr (`xdisp.c:12591`).
@@ -8686,7 +8693,7 @@ fn auto_save_error(eval: &mut Context, flow: &Flow) -> Result<(), Flow> {
         let error_data = neovm_value::error::make_signal_binding_value(sig);
         eval.push_specpdl_root(error_data);
         let error_message =
-            neovm_eval::emacs_core::print::builtin_error_message_string(eval, vec![error_data])?;
+            neovm_eval::emacs_core::print::builtin_error_message_string(eval, &[error_data])?;
         eval.push_specpdl_root(error_message);
         let format_string = Value::string("Auto-saving %s: %s");
         eval.push_specpdl_root(format_string);
@@ -8698,7 +8705,7 @@ fn auto_save_error(eval: &mut Context, flow: &Flow) -> Result<(), Flow> {
         // GNU fileio.c:6234-6245 calls CALLN (Fformat, ...) DIRECTLY from C,
         // so advice on `format` never applies to this message. Call the
         // implementation directly (the same function the format subr runs).
-        let message = neovm_eval::emacs_core::builtins::builtin_format_slice(
+        let message = neovm_eval::emacs_core::builtins::builtin_format(
             eval,
             &[format_string, buffer_name, error_message],
         )?;
@@ -8740,7 +8747,7 @@ fn open_auto_save_list_file_stream(eval: &mut Context) -> Result<Option<std::fs:
     };
     // GNU `Fexpand_file_name (Vauto_save_list_file_name, Qnil)` is NOT under
     // the condition-case: a signaling name propagates out of `do-auto-save`.
-    let listfile_val = builtin_expand_file_name(eval, vec![Value::heap_string(name), Value::NIL])?;
+    let listfile_val = builtin_expand_file_name(eval, &[Value::heap_string(name), Value::NIL])?;
     eval.push_specpdl_root(listfile_val);
     let Some(listfile) = listfile_val.as_lisp_string().cloned() else {
         return Ok(None);
@@ -8791,11 +8798,11 @@ fn open_auto_save_list_file_stream(eval: &mut Context) -> Result<Option<std::fs:
 
 /// If NO-MESSAGE is non-nil, suppress the "Auto-saving..." message.
 /// If CURRENT is non-nil, only auto-save the current buffer.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_do_auto_save(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("do-auto-save", &args, 0)?;
     expect_max_args("do-auto-save", &args, 2)?;
@@ -9125,7 +9132,7 @@ fn canonical_do_auto_save(
     no_message: Value,
     current: Value,
 ) -> EvalResult {
-    builtin_do_auto_save(eval, vec![no_message, current])
+    builtin_do_auto_save(eval, &[no_message, current])
 }
 
 static CANONICAL_AUTO_SAVE_HOOKS: neovm_eval::emacs_core::eval::auto_save_hooks::AutoSaveHooks =

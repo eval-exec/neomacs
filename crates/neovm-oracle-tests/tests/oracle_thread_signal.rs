@@ -9,11 +9,8 @@
 
 use crate::common;
 
-use common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_thread_signal_keeps_only_the_last() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU: ((join-err error ("last")) nil nil ((caught error ("last"))))
     common::assert_oracle_parity_expect(
         r##"
@@ -48,7 +45,6 @@ fn oracle_thread_signal_keeps_only_the_last() {
 
 #[test]
 fn oracle_thread_signal_of_an_exited_thread_stays_dead() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU, after the worker had exited (probe5, sleep-bounded wait):
     // (nil nil nil nil (join-err arith-error ("bad")) nil nil)
     common::assert_oracle_parity_expect(
@@ -79,7 +75,6 @@ fn oracle_thread_signal_of_an_exited_thread_stays_dead() {
 
 #[test]
 fn oracle_thread_signal_second_join_returns_the_result() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU: ((join-err arith-error ("bad")) (:ok caught) nil nil
     //       ((caught arith-error ("bad"))))
     common::assert_oracle_parity_expect(
@@ -113,7 +108,6 @@ fn oracle_thread_signal_second_join_returns_the_result() {
 
 #[test]
 fn oracle_returned_unjoined_worker_is_dead() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU 31.1 a360712c9d27:
     // ((t t) nil nil 42 nil)
     // thread.c:76 is m_specpdl != NULL; run_thread clears it at :822-823
@@ -135,7 +129,6 @@ fn oracle_returned_unjoined_worker_is_dead() {
 
 #[test]
 fn oracle_thread_signal_before_handler_escapes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU: ((join-err arith-error ("bad")) nil (arith-error "bad") nil)
     // The yield reacquires before the user's condition-case, so the signal
     // escapes (thread.c:805 is before handlerlist_sentinel at :810-815;

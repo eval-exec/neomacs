@@ -5,8 +5,6 @@
 //! vector, bool-vector, char-table, record). Returns equal but not eq copy.
 //! GNU src/lread.c: `read-from-string` returns (VALUE . END-POSITION).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,7 +13,6 @@ use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_copy_sequence_list_equal_not_eq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -29,7 +26,6 @@ fn oracle_copy_sequence_list_equal_not_eq() {
 
 #[test]
 fn oracle_copy_sequence_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(equal "hello" (copy-sequence "hello"))"#,
@@ -40,7 +36,6 @@ fn oracle_copy_sequence_string() {
 
 #[test]
 fn oracle_copy_sequence_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(equal [1 2 3] (copy-sequence [1 2 3]))"#,
@@ -51,7 +46,6 @@ fn oracle_copy_sequence_vector() {
 
 #[test]
 fn oracle_copy_sequence_nil_returns_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(copy-sequence nil)"#, expect);
     assert_ok_eq("nil", &o, &n);
@@ -63,7 +57,6 @@ fn oracle_copy_sequence_nil_returns_nil() {
 
 #[test]
 fn oracle_read_from_string_string_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(car (read-from-string "\"hello\""))"#,
@@ -74,7 +67,6 @@ fn oracle_read_from_string_string_value() {
 
 #[test]
 fn oracle_read_from_string_integer_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 42""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect(r#"(car (read-from-string "42"))"#, expect);
@@ -83,7 +75,6 @@ fn oracle_read_from_string_integer_value() {
 
 #[test]
 fn oracle_read_from_string_list_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (a b c)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(car (read-from-string "(a b c)"))"#,
@@ -94,7 +85,6 @@ fn oracle_read_from_string_list_value() {
 
 #[test]
 fn oracle_read_from_string_returns_cons_of_value_and_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect(r#"(consp (read-from-string "42"))"#, expect);
@@ -103,7 +93,6 @@ fn oracle_read_from_string_returns_cons_of_value_and_position() {
 
 #[test]
 fn oracle_read_from_string_end_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(> (cdr (read-from-string "hello")) 0)"#,

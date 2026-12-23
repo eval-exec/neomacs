@@ -1,12 +1,9 @@
 //! Divergence tests: final batch - remaining Emacs subsystems.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_decode_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments decode-time 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((decoded (decode-time 0 0 12 1 1 2024 t)))
@@ -22,8 +19,6 @@ fn divergence_decode_time() {
 
 #[test]
 fn divergence_format_time_string_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t \"2024-01-01\" \"1704085200\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((time (encode-time 0 0 0 1 1 2024)))
@@ -36,8 +31,6 @@ fn divergence_format_time_string_deep() {
 
 #[test]
 fn divergence_time_add_sub() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 1704128400.0 1704132000.0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((t1 (encode-time 0 0 12 1 1 2024))
@@ -52,8 +45,6 @@ fn divergence_time_add_sub() {
 
 #[test]
 fn divergence_current_time_zone() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((tz (current-time-zone)))
@@ -65,8 +56,6 @@ fn divergence_current_time_zone() {
 
 #[test]
 fn divergence_seconds_to_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 1704067200.0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((time (seconds-to-time 1704067200)))
@@ -79,8 +68,6 @@ fn divergence_seconds_to_time() {
 
 #[test]
 fn divergence_time_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((t1 (current-time))
@@ -93,8 +80,6 @@ fn divergence_time_equal() {
 
 #[test]
 fn divergence_days_to_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((time (days-to-time 1)))
@@ -106,8 +91,6 @@ fn divergence_days_to_time() {
 
 #[test]
 fn divergence_time_parse_date() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -120,8 +103,6 @@ fn divergence_time_parse_date() {
 
 #[test]
 fn divergence_timer_relative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -135,8 +116,6 @@ fn divergence_timer_relative() {
 
 #[test]
 fn divergence_process_list_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

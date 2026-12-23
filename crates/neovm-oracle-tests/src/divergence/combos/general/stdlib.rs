@@ -1,12 +1,9 @@
 //! Divergence tests: Elisp stdlib function interaction combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_string_props_with_replace_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"TODO: fix bug #issue-123\" 0 14 (face bold) 21 24 (face bold)) bold bold #(\"123\" 0 3 (face bold)) t)""#
     ]];
@@ -30,8 +27,6 @@ fn divergence_string_props_with_replace_chain() {
 
 #[test]
 fn deficiency_map_with_side_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((result nil))
@@ -45,8 +40,6 @@ fn deficiency_map_with_side_effects() {
 
 #[test]
 fn deficiency_cl_loop_with_into_and_finally() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -66,8 +59,6 @@ fn deficiency_cl_loop_with_into_and_finally() {
 
 #[test]
 fn divergence_rx_pcase_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<buffer *scratch*> 0 1)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((re (rx bos (group (one-or-more digit)) \".\"
@@ -83,8 +74,6 @@ fn divergence_rx_pcase_combo() {
 
 #[test]
 fn deficiency_pcase_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 1) 2)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list\n  (pcase '(1 2 3)\n    ((pred listp) (list 'list))\n    (_ 'other))\n  (pcase '(1 2 3)\n    ((\\`(,a ,b ,c) (list a b c)))\n  (pcase '(1 2 3)\n    ((\\`(,a . ,rest) (list a rest))))\n  (pcase 42\n    ((pred numberp) 'number)\n    ((pred stringp) 'string))\n  (pcase \"hello\"\n    ((pred numberp) 'number)\n    ((pred stringp) 'string))) )",
@@ -94,8 +83,6 @@ fn deficiency_pcase_destructuring() {
 
 #[test]
 fn deficiency_thread_first_last() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function thread-first)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -113,8 +100,6 @@ fn deficiency_thread_first_last() {
 
 #[test]
 fn divergence_string_properties_manipulation_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold bold heavy italic italic t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((s (copy-sequence \"ABCDEFGHIJ\")))
@@ -135,8 +120,6 @@ fn divergence_string_properties_manipulation_chain() {
 
 #[test]
 fn deficiency_seq_group_by() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 ((a 1) (a 3)) ((b 2) (b 5)) ((c 4)) t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((data '((a 1) (b 2) (a 3) (c 4) (b 5)))
@@ -152,8 +135,6 @@ fn deficiency_seq_group_by() {
 
 #[test]
 fn deficiency_cl_values_multiple_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function multiple-value-bind)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -168,8 +149,6 @@ fn deficiency_cl_values_multiple_values() {
 
 #[test]
 fn divergence_combine_and_eval_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((3 12 7 5) \"(+ 1 2), (* 3 4), (- 10 3), (/ 20 4)\" 27 nil t)""#
     ]];

@@ -156,9 +156,9 @@ fn assert_tty_popup_teardown_repaints(exit: PopupExit) {
     let result = match exit {
         PopupExit::DialogCancel => {
             let contents = eval.eval_str("'(\"Dialog\" (\"A\" . a))").unwrap();
-            super::super::builtin_x_popup_dialog(&mut eval, vec![Value::T, contents, Value::NIL])
+            super::super::builtin_x_popup_dialog(&mut eval, &[Value::T, contents, Value::NIL])
         }
-        _ => super::super::builtin_x_popup_menu(&mut eval, vec![Value::T, menu]),
+        _ => super::super::builtin_x_popup_menu(&mut eval, &[Value::T, menu]),
     };
     if matches!(exit, PopupExit::Select) {
         let result = result.expect("selection succeeds without a quit signal");

@@ -3,8 +3,6 @@
 //! constraint checking, simple backtracking, N-queens as CSP,
 //! map coloring, and constraint propagation (arc consistency).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_csp_solver_basic_framework() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; A CSP variable: (name . domain-list)
@@ -150,8 +146,6 @@ fn oracle_prop_csp_solver_basic_framework() {
 
 #[test]
 fn oracle_prop_csp_solver_4_queens() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; 4-queens: variables q0..q3 represent column of queen in each row
@@ -257,8 +251,6 @@ fn oracle_prop_csp_solver_4_queens() {
 
 #[test]
 fn oracle_prop_csp_solver_map_coloring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--csp-consistent-p
@@ -393,8 +385,6 @@ fn oracle_prop_csp_solver_map_coloring() {
 
 #[test]
 fn oracle_prop_csp_solver_arc_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; AC-3: revise domains based on binary constraints
@@ -531,8 +521,6 @@ fn oracle_prop_csp_solver_arc_consistency() {
 
 #[test]
 fn oracle_prop_csp_solver_forward_checking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Forward checking: when assigning a variable, immediately
@@ -655,8 +643,6 @@ fn oracle_prop_csp_solver_forward_checking() {
 
 #[test]
 fn oracle_prop_csp_solver_magic_square() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A 2x2 magic square with values 1-4 where both rows and both columns
     // sum to the same value. (This is actually impossible for a true 2x2
     // magic square, but we test the solver's ability to determine that,

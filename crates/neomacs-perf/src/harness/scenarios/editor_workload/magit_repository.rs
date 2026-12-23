@@ -9,7 +9,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use crate::harness::ScenarioId;
+use crate::catalog::MagitScenario;
 
 /// How much history and working-tree change the Magit fixture repository
 /// carries.
@@ -40,11 +40,11 @@ pub(super) const MAGIT_LOG_DOUBLINGS: u32 = 5;
 pub(super) const MAGIT_LOG_COMMITS: u32 = MAGIT_LOG_INITIAL_LIMIT << MAGIT_LOG_DOUBLINGS;
 
 impl MagitRepositoryShape {
-    const fn of(scenario: ScenarioId) -> Self {
+    const fn of(scenario: MagitScenario) -> Self {
         match scenario {
-            ScenarioId::MagitStatusHeavy => Self::Working,
-            ScenarioId::MagitLogDoubling => Self::LogHistory,
-            _ => Self::Minimal,
+            MagitScenario::StatusSource | MagitScenario::StatusCompiled => Self::Minimal,
+            MagitScenario::StatusHeavy => Self::Working,
+            MagitScenario::LogDoubling => Self::LogHistory,
         }
     }
 }
@@ -291,7 +291,7 @@ const MAGIT_HEAVY_UNTRACKED: u32 = 10;
 
 pub(super) fn prepare_magit_repository(
     run_directory: &Path,
-    scenario: ScenarioId,
+    scenario: MagitScenario,
 ) -> Result<PathBuf, String> {
     let repository = run_directory.join("magit-repository");
     fs::create_dir_all(&repository).map_err(|error| {
@@ -361,7 +361,6 @@ pub(super) fn prepare_magit_repository(
 /// changes, stashes, and the recent-commit log. Each is filled here, so
 /// `magit-refresh` runs the section machinery it runs in a session instead of
 /// short-circuiting on empty output.
-
 fn prepare_working_magit_repository(repository: &Path) -> Result<(), String> {
     let name_of = |index: u32| format!("src/module_{index:02}.rs");
     fs::create_dir_all(repository.join("src"))

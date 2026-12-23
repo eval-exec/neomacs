@@ -237,7 +237,6 @@ fn table_mut_bracketed_boxed_table_clears_remembered_across_stopped_minors() {
     use neovm_eval::test_support::authority::admit_owned_proof_parallel_for_test;
     use neovm_value::tagged::gc::TaggedHeap;
     use neovm_value::tagged::header::{GcHeader, HashTableObj, VecLikeHeader};
-    use neovm_value::value::HashKey;
 
     // Declare `bracket_heap` BEFORE `context` so its allocated `HashTableObj`
     // shells strictly outlive `context`'s `TaggedHeap`. Allocating the mapped
@@ -367,7 +366,7 @@ fn table_mut_bracketed_boxed_table_clears_remembered_across_stopped_minors() {
                 TableMut::enter(&mut run, unsafe { TaggedValue::from_bits(table_bits) })
                     .expect("enter table");
             lease.edit(|ht| {
-                ht.insert(HashKey::Int(1), TaggedValue::fixnum(1), young_first);
+                ht.insert_value_unchecked(TaggedValue::fixnum(1), young_first);
             });
             drop(lease);
         }
@@ -412,7 +411,7 @@ fn table_mut_bracketed_boxed_table_clears_remembered_across_stopped_minors() {
                 TableMut::enter(&mut run, unsafe { TaggedValue::from_bits(table_bits) })
                     .expect("enter table");
             lease.edit(|ht| {
-                ht.insert(HashKey::Int(2), TaggedValue::fixnum(2), young_second);
+                ht.insert_value_unchecked(TaggedValue::fixnum(2), young_second);
             });
             drop(lease);
         }

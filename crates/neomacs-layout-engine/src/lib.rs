@@ -20,6 +20,7 @@ pub(crate) mod display_face_policy;
 pub(crate) mod display_face_ref;
 pub(crate) mod display_frame_output;
 pub(crate) mod display_item;
+pub(crate) mod display_min_width;
 pub(crate) mod display_mock_frame;
 pub(crate) mod display_origin;
 mod display_overlay_arrow;

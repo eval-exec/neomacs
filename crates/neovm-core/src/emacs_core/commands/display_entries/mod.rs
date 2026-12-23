@@ -8,7 +8,6 @@ use neovm_value::intern::intern;
 
 use crate::emacs_core::builtins::expect_string_lossy;
 use crate::emacs_core::builtins::strings::builtin_string_to_number;
-use crate::emacs_core::builtins::{NeomacsMonitorInfo, neomacs_monitor_info_snapshot};
 use crate::emacs_core::display;
 use crate::emacs_core::error::signal;
 use crate::emacs_core::intern::resolve_sym;
@@ -22,7 +21,7 @@ use neovm_value::value::*;
 /// Eval-dependent variant: defaults to selected frame.
 pub(crate) fn builtin_frame_id(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("frame-id", &args, 0, 1)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -40,7 +39,7 @@ pub(crate) fn builtin_frame_id(
     Ok(Value::fixnum(public_id as i64))
 }
 
-pub(crate) fn builtin_init_image_library(args: Vec<Value>, symbol_mode: SymbolMode) -> EvalResult {
+pub(crate) fn builtin_init_image_library(args: &[Value], symbol_mode: SymbolMode) -> EvalResult {
     expect_args("init-image-library", &args, 1)?;
     let available = args[0]
         .as_symbol_name(symbol_mode)
@@ -58,10 +57,10 @@ pub(crate) fn builtin_init_image_library(args: Vec<Value>, symbol_mode: SymbolMo
 /// drags unable to resize.
 pub(crate) fn builtin_mouse_position_in_root_frame(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("mouse-position-in-root-frame", &args, 0)?;
-    let pos = builtin_mouse_position(eval, vec![])?;
+    let pos = builtin_mouse_position(eval, &[])?;
     if !pos.is_cons() {
         return Ok(Value::NIL);
     }
@@ -131,7 +130,7 @@ pub(crate) fn mouse_position_coordinate(value: Value) -> Option<i64> {
 
 pub(crate) fn builtin_mouse_pixel_position(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("mouse-pixel-position", &args, 0)?;
     current_mouse_position_value(eval, true)
@@ -139,7 +138,7 @@ pub(crate) fn builtin_mouse_pixel_position(
 
 pub(crate) fn builtin_mouse_position(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("mouse-position", &args, 0)?;
     current_mouse_position_value(eval, false)
@@ -214,23 +213,18 @@ fn pixel_to_char_mouse_position(
 
 pub(crate) fn builtin_old_selected_frame(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("old-selected-frame", &args, 0)?;
-    crate::emacs_core::frame::builtin_selected_frame(eval, Vec::new())
+    crate::emacs_core::frame::builtin_selected_frame(eval, &[])
 }
 
-pub(crate) fn builtin_query_fontset(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_query_fontset(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("query-fontset", &args, 1, 2)?;
     // GNU `Fquery_fontset` calls `check_window_system (NULL)` before touching
     // the pattern (src/fontset.c:1248), so a headless session signals instead
     // of resolving the fontset registry.
-    if !crate::emacs_core::display::x_window_system_active(eval) {
-        return Err(crate::emacs_core::display::window_system_not_initialized_error());
-    }
+    crate::emacs_core::display::DisplayConnection::require(eval)?;
     let pattern = expect_string_lossy(&args[0])?;
     if pattern.is_empty() {
         return Ok(Value::NIL);
@@ -244,7 +238,7 @@ pub(crate) fn builtin_query_fontset(
 
 pub(crate) fn builtin_reconsider_frame_fonts(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("reconsider-frame-fonts", &args, 1)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -265,7 +259,7 @@ pub(crate) fn builtin_reconsider_frame_fonts(
             vec![Value::string("Window system frame should be used")],
         ));
     }
-    crate::emacs_core::font::seed_live_frame_default_face_from_font_parameter(eval, frame_id);
+    crate::emacs_core::font::seed_live_frame_default_face_from_frame_font(eval, frame_id);
     Ok(Value::NIL)
 }
 
@@ -290,7 +284,7 @@ pub(crate) fn builtin_reconsider_frame_fonts(
 /// a dead frame is accepted here just as `framep` accepts one.
 pub(crate) fn builtin_tool_bar_pixel_width(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("tool-bar-pixel-width", &args, 0, 1)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -304,7 +298,7 @@ pub(crate) fn builtin_tool_bar_pixel_width(
 
 pub(crate) fn builtin_xw_display_color_p_ctx(
     ctx: &crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("xw-display-color-p", &args, 0, 1)?;
     if let Some(display) = args.first() {
@@ -362,7 +356,7 @@ fn tty_display_dimension(
 
 pub(crate) fn builtin_tty_display_pixel_width(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (width, _) = tty_display_dimension(ctx, "tty-display-pixel-width", &args)?;
     Ok(Value::fixnum(width))
@@ -370,7 +364,7 @@ pub(crate) fn builtin_tty_display_pixel_width(
 
 pub(crate) fn builtin_tty_display_pixel_height(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (_, height) = tty_display_dimension(ctx, "tty-display-pixel-height", &args)?;
     Ok(Value::fixnum(height))
@@ -378,7 +372,7 @@ pub(crate) fn builtin_tty_display_pixel_height(
 
 pub(crate) fn builtin_frame_set_was_invisible(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("frame--set-was-invisible", &args, 2)?;
     expect_live_frame_or_nil(eval, &args[0])?;
@@ -387,7 +381,7 @@ pub(crate) fn builtin_frame_set_was_invisible(
 
 pub(crate) fn builtin_frame_after_make_frame(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("frame-after-make-frame", &args, 2)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -406,10 +400,11 @@ pub(crate) fn builtin_frame_after_make_frame(
         tracing::debug!(frame_id = frame_id.0, phase = ?frame.creation_phase, "frame creation phase");
     }
     if args[1].is_truthy() {
+        let grid = eval.resize_grid();
         let request = eval.frame_manager().get(frame_id).and_then(|frame| {
             (frame.effective_window_system().is_some()
                 && frame.parent_frame.as_frame_id().is_none())
-            .then(|| crate::emacs_core::eval::GuiFrameHostRequest::for_frame(frame))
+            .then(|| crate::emacs_core::eval::GuiFrameHostRequest::for_frame(frame, grid))
         });
         if let Some(request) = request {
             eval.routed_host_hop(&args[1], |eval| {
@@ -422,7 +417,7 @@ pub(crate) fn builtin_frame_after_make_frame(
 
 pub(crate) fn builtin_frame_font_cache(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("frame-font-cache", &args, 0, 1)?;
     if let Some(frame) = args.first() {
@@ -460,16 +455,10 @@ fn expect_characterp_from_int(value: &Value) -> Result<char, Flow> {
     }
 }
 
-pub(crate) fn builtin_fontset_font(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_fontset_font(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("fontset-font", &args, 2, 3)?;
     let ch = expect_characterp_from_int(&args[1])?;
-    let quoting = crate::emacs_core::coding::effective_text_quoting_style(
-        eval.variables(),
-        eval.symbol_mode(),
-    );
+    let quoting = eval.effective_text_quoting_style();
     crate::emacs_core::fontset::fontset_font(
         &args[0],
         ch,
@@ -480,7 +469,7 @@ pub(crate) fn builtin_fontset_font(
 
 pub(crate) fn builtin_lower_frame(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("lower-frame", &args, 0, 1)?;
     if let Some(frame) = args.first() {
@@ -493,250 +482,11 @@ pub(crate) fn builtin_lower_frame(
     Ok(Value::NIL)
 }
 
-// --- monitor and pointer entries moved from the evaluator builtins ---
-
-fn monitor_rect(monitor: &NeomacsMonitorInfo) -> [i64; 4] {
-    // A broken scale factor keeps the old device-pixel values rather than
-    // signaling, so init files that read monitor attributes keep loading.
-    display::monitor_rect_in_display_pixels(monitor).unwrap_or([
-        monitor.x as i64,
-        monitor.y as i64,
-        monitor.width as i64,
-        monitor.height as i64,
-    ])
-}
-
-fn monitor_workarea_rect(monitor: &NeomacsMonitorInfo) -> [i64; 4] {
-    if let Some([wx, wy, ww, wh]) = monitor.workarea {
-        let work = NeomacsMonitorInfo {
-            x: wx,
-            y: wy,
-            width: ww,
-            height: wh,
-            workarea: None,
-            scale: monitor.scale,
-            width_mm: monitor.width_mm,
-            height_mm: monitor.height_mm,
-            name: None,
-        };
-        return display::monitor_rect_in_display_pixels(&work).unwrap_or([
-            i64::from(wx),
-            i64::from(wy),
-            i64::from(ww),
-            i64::from(wh),
-        ]);
-    }
-    monitor_rect(monitor)
-}
-
-fn monitor_geometry_value(monitor: &NeomacsMonitorInfo) -> Value {
-    Value::list(monitor_rect(monitor).map(Value::fixnum).to_vec())
-}
-
-fn monitor_workarea_value(monitor: &NeomacsMonitorInfo) -> Value {
-    Value::list(monitor_workarea_rect(monitor).map(Value::fixnum).to_vec())
-}
-
-/// Select the monitor containing `frame`, matching GNU's
-/// `x_get_monitor_for_frame` (`src/xfns.c:6124-6183`): prefer the monitor
-/// with the strictly largest intersection area with the frame rectangle,
-/// falling back to the closest monitor by squared rect-to-rect distance when
-/// the frame lies outside all monitors.
-fn dominating_monitor_index_for_frame(
-    frame_rect: [i64; 4],
-    monitor_rects: &[[i64; 4]],
-) -> Option<usize> {
-    if monitor_rects.is_empty() {
-        return None;
-    }
-    let [fx, fy, fw, fh] = frame_rect;
-    let fx2 = fx.saturating_add(fw.max(0));
-    let fy2 = fy.saturating_add(fh.max(0));
-
-    let mut best_overlap_index = None;
-    let mut best_overlap_area: i128 = 0;
-
-    let mut closest_index = 0usize;
-    let mut closest_dist_sq: i128 = i128::MAX;
-
-    for (index, &[mx, my, mw, mh]) in monitor_rects.iter().enumerate() {
-        let mx2 = mx.saturating_add(mw.max(0));
-        let my2 = my.saturating_add(mh.max(0));
-
-        let ix1 = fx.max(mx);
-        let iy1 = fy.max(my);
-        let ix2 = fx2.min(mx2);
-        let iy2 = fy2.min(my2);
-        if ix2 > ix1 && iy2 > iy1 {
-            let area = i128::from(ix2 - ix1) * i128::from(iy2 - iy1);
-            if area > best_overlap_area {
-                best_overlap_area = area;
-                best_overlap_index = Some(index);
-            }
-        }
-
-        let dx = if fx2 < mx {
-            i128::from(mx) - i128::from(fx2)
-        } else if fx > mx2 {
-            i128::from(fx) - i128::from(mx2)
-        } else {
-            0
-        };
-        let dy = if fy2 < my {
-            i128::from(my) - i128::from(fy2)
-        } else if fy > my2 {
-            i128::from(fy) - i128::from(my2)
-        } else {
-            0
-        };
-        let dist_sq = dx * dx + dy * dy;
-        if dist_sq < closest_dist_sq {
-            closest_dist_sq = dist_sq;
-            closest_index = index;
-        }
-    }
-
-    Some(best_overlap_index.unwrap_or(closest_index))
-}
-
-fn monitor_mm_size_value(monitor: &NeomacsMonitorInfo) -> Value {
-    Value::list(vec![
-        Value::fixnum(monitor.width_mm as i64),
-        Value::fixnum(monitor.height_mm as i64),
-    ])
-}
-
-/// Whether monitor alists carry `scale-factor`. GNU adds it only on PGTK,
-/// whose geometry is in device pixels (frame.c, `#ifdef HAVE_PGTK`); NS and
-/// X builds omit it. Callers such as `org--get-display-dpi` divide the
-/// geometry by it when present.
-#[derive(Clone, Copy)]
-enum MonitorScaleFactor {
-    Omit,
-    Report,
-}
-
-fn monitor_alist_value(
-    monitor: &NeomacsMonitorInfo,
-    frames: Value,
-    scale_factor: MonitorScaleFactor,
-) -> Value {
-    let mut attributes = vec![
-        Value::cons(Value::symbol("geometry"), monitor_geometry_value(monitor)),
-        Value::cons(Value::symbol("workarea"), monitor_workarea_value(monitor)),
-        Value::cons(Value::symbol("mm-size"), monitor_mm_size_value(monitor)),
-    ];
-    // GNU's order: mm-size, scale-factor, frames.
-    if let MonitorScaleFactor::Report = scale_factor {
-        attributes.push(Value::cons(
-            Value::symbol("scale-factor"),
-            Value::make_float(monitor.scale),
-        ));
-    }
-    attributes.extend([
-        Value::cons(Value::symbol("frames"), frames),
-        Value::cons(
-            Value::symbol("name"),
-            monitor
-                .name
-                .as_deref()
-                .map(Value::string)
-                .unwrap_or(Value::NIL),
-        ),
-        Value::cons(
-            Value::symbol("source"),
-            Value::string(if cfg!(target_os = "macos") {
-                "NS"
-            } else {
-                "Neomacs"
-            }),
-        ),
-    ]);
-    Value::list(attributes)
-}
-
-fn frame_root_screen_rect(
-    eval: &crate::emacs_core::eval::Context,
-    fid: neovm_value::display_vocab::FrameId,
-) -> Option<[i64; 4]> {
-    let frame = eval.frame_manager().get(fid)?;
-    let width = i64::from(frame.width);
-    let height = i64::from(frame.height);
-    let mut x = 0i64;
-    let mut y = 0i64;
-    let mut current = Some(fid);
-    let mut seen = Vec::new();
-    while let Some(id) = current {
-        if seen.contains(&id) {
-            break;
-        }
-        seen.push(id);
-        let Some(current_frame) = eval.frame_manager().get(id) else {
-            break;
-        };
-        x = x.saturating_add(current_frame.left_pos);
-        y = y.saturating_add(current_frame.top_pos);
-        current = current_frame
-            .parent_frame
-            .as_frame_id()
-            .map(neovm_value::display_vocab::FrameId);
-    }
-    Some([x, y, width, height])
-}
-
-pub(crate) fn builtin_neomacs_display_monitor_attributes_list(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_args_range("neomacs-display-monitor-attributes-list", &args, 0, 1)?;
-    let frame_ids = eval.frame_manager().frame_list();
-    let mut monitor_values = neomacs_monitor_info_snapshot();
-    if monitor_values.is_empty() {
-        return Ok(Value::NIL);
-    }
-    eval.refresh_monitor_workareas(&mut monitor_values);
-
-    // The monitor snapshot comes from the one graphical frontend, so its
-    // backend decides, whichever frame is selected. Wayland is the PGTK case:
-    // device-pixel geometry plus a scale factor.
-    let on_wayland = frame_ids.iter().any(|&fid| {
-        eval.frame_manager().get(fid).is_some_and(|frame| {
-            matches!(
-                frame.display_identity(),
-                crate::window::FrameDisplayIdentity::Graphical(identity)
-                    if identity.backend() == neomacs_display_protocol::GraphicalBackend::Wayland
-            )
-        })
-    });
-    let scale_factor = if on_wayland {
-        MonitorScaleFactor::Report
-    } else {
-        MonitorScaleFactor::Omit
-    };
-    let monitor_rects: Vec<[i64; 4]> = monitor_values.iter().map(monitor_rect).collect();
-    let mut frames_by_monitor: Vec<Vec<Value>> = vec![Vec::new(); monitor_values.len()];
-    for fid in &frame_ids {
-        let monitor_index = frame_root_screen_rect(eval, *fid)
-            .and_then(|rect| dominating_monitor_index_for_frame(rect, &monitor_rects))
-            .unwrap_or(0);
-        frames_by_monitor[monitor_index].push(Value::make_frame(fid.0));
-    }
-
-    let mut alists = Vec::with_capacity(monitor_values.len());
-    for (monitor, monitor_frames) in monitor_values.iter().zip(frames_by_monitor) {
-        let frame_list = if monitor_frames.is_empty() {
-            Value::NIL
-        } else {
-            Value::list(monitor_frames)
-        };
-        alists.push(monitor_alist_value(monitor, frame_list, scale_factor));
-    }
-    Ok(Value::list(alists))
-}
+// --- pointer entries moved from the evaluator builtins ---
 
 pub(crate) fn builtin_remember_mouse_glyph(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("remember-mouse-glyph", &args, 3)?;
     if !args[0].is_nil() && !display::live_frame_designator_p(eval, &args[0]) {
@@ -775,7 +525,7 @@ fn expect_int(value: &Value) -> Result<i64, Flow> {
 
 pub(crate) fn builtin_set_mouse_pixel_position(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-mouse-pixel-position", &args, 3)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -795,7 +545,7 @@ pub(crate) fn builtin_set_mouse_pixel_position(
 
 pub(crate) fn builtin_set_mouse_position(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-mouse-position", &args, 3)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -824,7 +574,7 @@ pub(crate) fn builtin_set_mouse_position(
 
 pub(crate) fn builtin_display_update_for_mouse_movement(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("display--update-for-mouse-movement", &args, 3)?;
     // GNU `Fdisplay__update_for_mouse_movement` (src/dispnew.c:4239) uses
@@ -849,7 +599,7 @@ pub(crate) fn builtin_display_update_for_mouse_movement(
 
 pub(crate) fn builtin_frame_scroll_bar_height(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("frame-scroll-bar-height", &args, 0, 1)?;
     let resolved = {
@@ -873,7 +623,7 @@ pub(crate) fn builtin_frame_scroll_bar_height(
 
 pub(crate) fn builtin_frame_scroll_bar_width(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("frame-scroll-bar-width", &args, 0, 1)?;
     let resolved = {
@@ -894,7 +644,7 @@ pub(crate) fn builtin_frame_scroll_bar_width(
 
 pub(crate) fn builtin_frame_root_frame(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("frame-root-frame", &args, 0, 1)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -939,7 +689,7 @@ fn face_boolean_x_resource_value(
 
 pub(crate) fn builtin_internal_set_lisp_face_attribute_from_resource(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range(
         "internal-set-lisp-face-attribute-from-resource",
@@ -1000,7 +750,7 @@ pub(crate) fn builtin_internal_set_lisp_face_attribute_from_resource(
             ":box" | ":inherit" => {
                 let read_result = crate::emacs_core::reader::builtin_read_from_string(
                     eval,
-                    vec![Value::string(&resource_value)],
+                    &[Value::string(&resource_value)],
                 )?;
                 read_result.cons_car()
             }
@@ -1008,14 +758,19 @@ pub(crate) fn builtin_internal_set_lisp_face_attribute_from_resource(
         }
     };
 
-    let mut setter_args = vec![args[0], args[1], converted_value];
-    if let Some(frame) = args.get(3) {
-        setter_args.push(*frame);
+    match args.get(3) {
+        Some(&frame) => crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
+            eval,
+            &[args[0], args[1], converted_value, frame],
+        ),
+        None => crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
+            eval,
+            &[args[0], args[1], converted_value],
+        ),
     }
-    crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(eval, setter_args)
 }
 
-pub(crate) fn builtin_new_fontset(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_new_fontset(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("new-fontset", &args, 2)?;
     let name = expect_string_lossy(&args[0])?;
     let char_script_table = eval.builtin_var_value_by_name("char-script-table");
@@ -1035,7 +790,7 @@ pub(crate) fn builtin_new_fontset(eval: &mut super::eval::Context, args: Vec<Val
 
 pub(crate) fn builtin_set_fontset_font(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("set-fontset-font", &args, 3, 5)?;
     let char_script_table = eval.builtin_var_value_by_name("char-script-table");
@@ -1044,10 +799,7 @@ pub(crate) fn builtin_set_fontset_font(
     let script_representative_chars = eval.builtin_var_value_by_name("script-representative-chars");
     let fontset =
         crate::emacs_core::fontset::fontset_arg_for_set_fontset_font(eval, &args[0], args.get(3))?;
-    let quoting = crate::emacs_core::coding::effective_text_quoting_style(
-        eval.variables(),
-        eval.symbol_mode(),
-    );
+    let quoting = eval.effective_text_quoting_style();
     let ascii_change = crate::emacs_core::fontset::set_fontset_font_quoted_with_scripts(
         &fontset,
         &args[1],
@@ -1063,50 +815,4 @@ pub(crate) fn builtin_set_fontset_font(
         crate::emacs_core::fontset::apply_fontset_ascii_change(eval, &change)?;
     }
     Ok(Value::NIL)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::dominating_monitor_index_for_frame;
-
-    #[test]
-    fn dominating_monitor_prefers_largest_overlap_then_closest_monitor() {
-        // Two monitors: left external at negative X, primary built-in at origin.
-        let monitors = [[0, 0, 1440, 900], [-1920, 0, 1920, 1080]];
-
-        // Fully inside primary monitor.
-        assert_eq!(
-            dominating_monitor_index_for_frame([100, 100, 800, 600], &monitors),
-            Some(0)
-        );
-        // Fully inside left external monitor.
-        assert_eq!(
-            dominating_monitor_index_for_frame([-1500, 100, 800, 600], &monitors),
-            Some(1)
-        );
-        // Spanning boundary: 700px on left external, 100px on primary -> left external wins.
-        assert_eq!(
-            dominating_monitor_index_for_frame([-700, 100, 800, 600], &monitors),
-            Some(1)
-        );
-        // Spanning boundary: 100px on left external, 700px on primary -> primary wins.
-        assert_eq!(
-            dominating_monitor_index_for_frame([-100, 100, 800, 600], &monitors),
-            Some(0)
-        );
-        // Completely off-screen to the far left -> closest monitor is left external.
-        assert_eq!(
-            dominating_monitor_index_for_frame([-3000, 100, 800, 600], &monitors),
-            Some(1)
-        );
-        // Completely off-screen to the far right -> closest monitor is primary.
-        assert_eq!(
-            dominating_monitor_index_for_frame([2500, 100, 800, 600], &monitors),
-            Some(0)
-        );
-        assert_eq!(
-            dominating_monitor_index_for_frame([0, 0, 800, 600], &[]),
-            None
-        );
-    }
 }

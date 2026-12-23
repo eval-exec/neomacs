@@ -6,12 +6,9 @@
 //! `prop-match` structure fields, `not-current`, and point movement.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_text_property_search_forward_distinct_regions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'text-property-search)
@@ -37,8 +34,6 @@ fn oracle_prop_text_property_search_forward_distinct_regions() {
 
 #[test]
 fn oracle_prop_text_property_search_value_and_predicate_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'text-property-search)
@@ -78,8 +73,6 @@ fn oracle_prop_text_property_search_value_and_predicate_semantics() {
 
 #[test]
 fn oracle_prop_text_property_search_backward_and_not_current() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'text-property-search)
@@ -112,8 +105,6 @@ fn oracle_prop_text_property_search_backward_and_not_current() {
 
 #[test]
 fn oracle_prop_text_property_search_miss_restores_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'text-property-search)

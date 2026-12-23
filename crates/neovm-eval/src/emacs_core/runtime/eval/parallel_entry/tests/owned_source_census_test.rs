@@ -54,7 +54,7 @@ fn pentry_e2b_source_census_private_frame_and_detached_registry_roots_are_captur
     let private = Value::vector(vec![Value::fixnum(67)]);
     source.lexenv = private;
     let program = Value::vector(vec![Value::fixnum(0); 3]);
-    neovm_text::emacs_core::ccl::builtin_register_ccl_program_impl(vec![
+    neovm_text::emacs_core::ccl::builtin_register_ccl_program_impl(&[
         Value::symbol("pentry-e2b-source-census-program"),
         program,
     ])
@@ -194,8 +194,6 @@ fn pentry_e2b_source_census_preserves_unsupported_weak_table_without_preclean() 
             HashTableTest::Eql,
             0,
             Some(HashTableWeakness::Value),
-            1.5,
-            0.8125,
         ));
     source.set_variable("window-dead-windows-table", table);
     let before = source.tagged_heap.gc_collections();

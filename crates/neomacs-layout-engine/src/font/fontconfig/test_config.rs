@@ -227,7 +227,7 @@ impl TestFontconfig {
         kind: FcQueryKind,
     ) -> Vec<ListedFont> {
         self.with_reference_config(|config| {
-            fc_query_candidates_uncached(config, family, ranges, required, languages, kind)
+            fc_query_candidates_uncached(config, family, ranges, None, required, languages, kind)
         })
     }
 
@@ -387,9 +387,17 @@ impl ConfigBorrow<'_> {
     }
 
     fn match_one(self, family: &str, langs: &[String]) -> Option<ListedFont> {
-        fc_query_candidates_uncached(self, Some(family), &[], None, langs, FcQueryKind::Match)
-            .into_iter()
-            .next()
+        fc_query_candidates_uncached(
+            self,
+            Some(family),
+            &[],
+            None,
+            None,
+            langs,
+            FcQueryKind::Match,
+        )
+        .into_iter()
+        .next()
     }
 
     pub(super) fn match_family(self, family: &str) -> Option<String> {

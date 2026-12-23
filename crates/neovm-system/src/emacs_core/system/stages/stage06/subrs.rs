@@ -3,105 +3,27 @@
 //! Crate-private batch: the stage table in `super` owns the public
 //! dispatcher and the typed segment id.
 
-use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use neovm_eval::emacs_core::subr::{FixedMin1, FixedMin2, SubrSpec};
 
 neovm_eval::emacs_core::subr::define_subrs! {
     crate_private,
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "current-time",
-            NativeFn::ContextVec(crate::emacs_core::timefns::builtin_current_time_in_context),
-            SubrArity::new(0, Some(0)),
-        )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "float-time",
-            NativeFn::ContextVec(|_ctx, args| crate::emacs_core::timefns::builtin_float_time(args)),
-            SubrArity::new(0, Some(1)),
-        )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "file-name-directory",
-            NativeFn::ContextVec(crate::emacs_core::fileio::builtin_file_name_directory),
-            SubrArity::new(1, Some(1)),
-        )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "file-name-nondirectory",
-            NativeFn::ContextVec(crate::emacs_core::fileio::builtin_file_name_nondirectory),
-            SubrArity::new(1, Some(1)),
-        )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "file-name-as-directory",
-            NativeFn::ContextVec(crate::emacs_core::fileio::builtin_file_name_as_directory),
-            SubrArity::new(1, Some(1)),
-        )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "directory-file-name",
-            NativeFn::ContextVec(crate::emacs_core::fileio::builtin_directory_file_name),
-            SubrArity::new(1, Some(1)),
-        )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "file-name-concat",
-            NativeFn::ContextVec(|_ctx, args| {
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0("current-time", |ctx| crate::emacs_core::timefns::builtin_current_time_in_context(ctx, &[]))),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("float-time", |_ctx, a0| { let args = &[a0][..]; crate::emacs_core::timefns::builtin_float_time(args) }, FixedMin1::Zero)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("file-name-directory", |ctx, a0| crate::emacs_core::fileio::builtin_file_name_directory(ctx, &[a0]), FixedMin1::One)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("file-name-nondirectory", |ctx, a0| crate::emacs_core::fileio::builtin_file_name_nondirectory(ctx, &[a0]), FixedMin1::One)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("file-name-as-directory", |ctx, a0| crate::emacs_core::fileio::builtin_file_name_as_directory(ctx, &[a0]), FixedMin1::One)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("directory-file-name", |ctx, a0| crate::emacs_core::fileio::builtin_directory_file_name(ctx, &[a0]), FixedMin1::One)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::variadic("file-name-concat", |_ctx, args| {
                 crate::emacs_core::fileio::builtin_file_name_concat(args)
-            }),
-            SubrArity::new(1, None),
-        )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "file-name-absolute-p",
-            NativeFn::ContextVec(|_ctx, args| {
-                crate::emacs_core::fileio::builtin_file_name_absolute_p(args)
-            }),
-            SubrArity::new(1, Some(1)),
-        )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "directory-name-p",
-            NativeFn::ContextVec(|_ctx, args| {
-                crate::emacs_core::fileio::builtin_directory_name_p(args)
-            }),
-            SubrArity::new(1, Some(1)),
-        )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "substitute-in-file-name",
-            NativeFn::ContextVec(crate::emacs_core::fileio::builtin_substitute_in_file_name),
-            SubrArity::new(1, Some(1)),
-        )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "set-file-acl",
-            NativeFn::ContextVec(crate::emacs_core::fileio::builtin_set_file_acl),
-            SubrArity::new(2, Some(2)),
-        )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "set-file-selinux-context",
-            NativeFn::ContextVec(crate::emacs_core::fileio::builtin_set_file_selinux_context),
-            SubrArity::new(2, Some(2)),
-        )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "visited-file-modtime",
-            NativeFn::ContextVec(crate::emacs_core::fileio::builtin_visited_file_modtime),
-            SubrArity::new(0, Some(0)),
-        )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "make-temp-name",
-            NativeFn::ContextVec(|ctx, args| {
-                crate::emacs_core::fileio::builtin_make_temp_name(ctx, args)
-            }),
-            SubrArity::new(1, Some(1)),
-        )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "next-read-file-uses-dialog-p",
-            NativeFn::ContextVec(|_ctx, args| {
-                crate::emacs_core::fileio::builtin_next_read_file_uses_dialog_p(args)
-            }),
-            SubrArity::new(0, Some(0)),
-        )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "unhandled-file-name-directory",
-            NativeFn::ContextVec(crate::emacs_core::fileio::builtin_unhandled_file_name_directory_eval),
-            SubrArity::new(1, Some(1)),
-        )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "set-binary-mode",
-            NativeFn::ContextVec(|_ctx, args| {
-                crate::emacs_core::process::builtin_set_binary_mode(args)
-            }),
-            SubrArity::new(2, Some(2)),
-        )),
+            }, 1)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("file-name-absolute-p", |_ctx, a0| { let args = &[a0][..]; crate::emacs_core::fileio::builtin_file_name_absolute_p(args) }, FixedMin1::One)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("directory-name-p", |_ctx, a0| { let args = &[a0][..]; crate::emacs_core::fileio::builtin_directory_name_p(args) }, FixedMin1::One)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("substitute-in-file-name", |ctx, a0| crate::emacs_core::fileio::builtin_substitute_in_file_name(ctx, &[a0]), FixedMin1::One)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2("set-file-acl", |ctx, a0, a1| crate::emacs_core::fileio::builtin_set_file_acl(ctx, &[a0, a1]), FixedMin2::Two)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2("set-file-selinux-context", |ctx, a0, a1| crate::emacs_core::fileio::builtin_set_file_selinux_context(ctx, &[a0, a1]), FixedMin2::Two)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0("visited-file-modtime", |ctx| crate::emacs_core::fileio::builtin_visited_file_modtime(ctx, &[]))),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("make-temp-name", |ctx, a0| { let args = &[a0][..]; crate::emacs_core::fileio::builtin_make_temp_name(ctx, args) }, FixedMin1::One)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0("next-read-file-uses-dialog-p", |ctx| { let args = &[][..]; crate::emacs_core::fileio::builtin_next_read_file_uses_dialog_p(ctx, args) })),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("unhandled-file-name-directory", |ctx, a0| crate::emacs_core::fileio::builtin_unhandled_file_name_directory_eval(ctx, &[a0]), FixedMin1::One)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2("set-binary-mode", |_ctx, a0, a1| { let args = &[a0, a1][..]; crate::emacs_core::process::builtin_set_binary_mode(args) }, FixedMin2::Two)),
 }

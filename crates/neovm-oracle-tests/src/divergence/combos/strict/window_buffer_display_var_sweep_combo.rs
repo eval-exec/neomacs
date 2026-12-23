@@ -2,11 +2,8 @@
 //! existence sweep. Any nil-in-Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_pop_up_windows_frames_display_buffer_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'pop-up-windows)
       (boundp 'pop-up-frames)
@@ -27,7 +24,6 @@ fn div_v8_pop_up_windows_frames_display_buffer_var_sweep() {
 
 #[test]
 fn div_v8_window_combination_split_threshold_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'window-combination-resize)
       (boundp 'window-combination-limit)
@@ -48,7 +44,6 @@ fn div_v8_window_combination_split_threshold_var_sweep() {
 
 #[test]
 fn div_v8_window_dedicated_balance_vars_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'window-size-change-functions)
       (boundp 'window-scroll-functions)

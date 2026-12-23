@@ -57,7 +57,7 @@ jobs:
 
       - name: Initialize CodeQL
         id: init
-        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           # CodeQL 2.26.4 regresses Rust analysis enough to terminate the hosted runner.
           # Remove this pin after https://github.com/github/codeql/issues/22463 is fixed.
@@ -81,7 +81,7 @@ jobs:
       # CodeQL CLI the init step installed; the SARIF carries the category set
       # by analyze.
       - name: Analyze
-        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
           upload: never

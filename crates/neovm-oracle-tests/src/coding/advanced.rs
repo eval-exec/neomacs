@@ -3,8 +3,6 @@
 //! plist/put, priority-list, encode/decode roundtrips, and
 //! cross-coding-system comparisons.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_err_kind, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_err_kind, assert_ok_eq, assert_oracle_parity, eval_or
 
 #[test]
 fn oracle_prop_coding_advanced_system_p_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (coding-system-p 'utf-8)
   (coding-system-p 'utf-8-unix)
@@ -39,8 +35,6 @@ fn oracle_prop_coding_advanced_system_p_various() {
 
 #[test]
 fn oracle_prop_coding_advanced_check_coding_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Successful checks return the coding system symbol
     let form = r#"(list
   (check-coding-system 'utf-8)
@@ -56,8 +50,6 @@ fn oracle_prop_coding_advanced_check_coding_system() {
 
 #[test]
 fn oracle_prop_coding_advanced_check_coding_system_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (coding-system-error nonexistent-coding-xyz)""#]];
     let (oracle_bad, neovm_bad) = crate::common::eval_oracle_and_neovm_expect(
         "(check-coding-system 'nonexistent-coding-xyz)",
@@ -77,8 +69,6 @@ fn oracle_prop_coding_advanced_check_coding_system_errors() {
 
 #[test]
 fn oracle_prop_coding_advanced_base_and_eol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Base extraction
   (coding-system-base 'utf-8-unix)
@@ -102,8 +92,6 @@ fn oracle_prop_coding_advanced_base_and_eol() {
 
 #[test]
 fn oracle_prop_coding_advanced_aliases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Aliases should be a list containing the coding system itself
     let form = r#"(let ((aliases (coding-system-aliases 'utf-8)))
   (list
@@ -129,8 +117,6 @@ fn oracle_prop_coding_advanced_aliases() {
 
 #[test]
 fn oracle_prop_coding_advanced_plist_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Read plist properties and modify with put
     let form = r#"(let ((plist (coding-system-plist 'utf-8)))
   (let ((name (plist-get plist :name))
@@ -151,8 +137,6 @@ fn oracle_prop_coding_advanced_plist_put() {
 
 #[test]
 fn oracle_prop_coding_advanced_priority_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((plist (coding-system-priority-list)))
   (list
    ;; Should be a non-empty list
@@ -181,8 +165,6 @@ fn oracle_prop_coding_advanced_priority_list() {
 
 #[test]
 fn oracle_prop_coding_advanced_encode_decode_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; ASCII roundtrip with utf-8
   (let* ((orig "hello world")
@@ -212,5 +194,126 @@ fn oracle_prop_coding_advanced_encode_decode_roundtrip() {
   ;; Encoding produces same length for pure ASCII in utf-8
   (= (length (encode-coding-string "abc" 'utf-8)) 3))"#;
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_decode_coding_region_ascii_identity_parity() {
+    let form = r#"(let ((cases '((utf-8 . "f00001")
+                                 (utf-8 . "f00001\n")
+                                 (utf-8 . "f00001\r\n")
+                                 (utf-8 . "f00001\r")
+                                 (utf-8-unix . "f00001")
+                                 (utf-8-unix . "f00001\n")
+                                 (mule-utf-8 . "f00001\n")
+                                 (undecided . "f00001")
+                                 (undecided . "f00001\n")
+                                 (raw-text . "f00001")
+                                 (raw-text . "f00001\n")
+                                 (no-conversion . "f00001\r\n")
+                                 (binary . "f00001\r\n")))
+                        (results nil))
+                    (dolist (disable-opt '(nil t))
+                      (let ((disable-ascii-optimization disable-opt))
+                        (dolist (c cases)
+                          (with-temp-buffer
+                            (setq buffer-undo-list nil)
+                            (insert "XX")
+                            (let ((beg (point)) (mid-m nil) (end-m nil) (hooks nil))
+                              (insert (cdr c))
+                              (let ((end (point)))
+                                (insert "YY")
+                                (add-text-properties 1 (point-max) '(face bold foo 1))
+                                (setq mid-m (copy-marker (+ beg 2)))
+                                (setq end-m (copy-marker end t))
+                                (undo-boundary)
+                                (let ((last-coding-system-used nil)
+                                      (before-change-functions (list (lambda (b e) (push (list 'b b e) hooks))))
+                                      (after-change-functions (list (lambda (b e l) (push (list 'a b e l) hooks)))))
+                                  (decode-coding-region beg end (car c))
+                                  (let ((after-bytes (append (buffer-substring-no-properties (point-min) (point-max)) nil))
+                                        (cs last-coding-system-used)
+                                        (p-before (get-text-property 1 'face))
+                                        (p-inside (get-text-property beg 'face))
+                                        (p-after (get-text-property (1- (point-max)) 'face))
+                                        (m-mid (marker-position mid-m))
+                                        (m-end (marker-position end-m))
+                                        (h (nreverse hooks)))
+                                    (undo-boundary)
+                                    (primitive-undo 1 buffer-undo-list)
+                                    (push (list disable-opt (car c) after-bytes cs
+                                                p-before p-inside p-after
+                                                m-mid m-end h
+                                                (append (buffer-substring-no-properties (point-min) (point-max)) nil)
+                                                (get-text-property beg 'face))
+                                          results)))))))))
+                    (list (nreverse results)
+                          (with-temp-buffer
+                            (set-buffer-multibyte nil)
+                            (insert "abc\r\n")
+                            (let ((inhibit-eol-conversion t) (last-coding-system-used nil))
+                              (list (decode-coding-region 1 (point-max) 'utf-8)
+                                    (append (buffer-substring-no-properties (point-min) (point-max)) nil)
+                                    last-coding-system-used)))))"#;
+    let expect = expect_test::expect![[
+        r#""OK (((nil utf-8 (88 88 102 48 48 48 48 49 89 89) utf-8 bold nil bold 3 9 ((b 3 9) (a 3 9 6)) (88 88 102 48 48 48 48 49 89 89) nil) (nil utf-8 (88 88 102 48 48 48 48 49 10 89 89) utf-8-unix bold nil bold 3 10 ((b 3 10) (a 3 10 7)) (88 88 102 48 48 48 48 49 10 89 89) nil) (nil utf-8 (88 88 102 48 48 48 48 49 10 89 89) utf-8-dos bold nil bold 3 10 ((b 3 11) (a 3 10 8)) (88 88 102 48 48 48 48 49 10 89 89) nil) (nil utf-8 (88 88 102 48 48 48 48 49 10 89 89) utf-8-mac bold nil bold 3 10 ((b 3 10) (a 3 10 7)) (88 88 102 48 48 48 48 49 10 89 89) nil) (nil utf-8-unix (88 88 102 48 48 48 48 49 89 89) utf-8-unix bold nil bold 3 9 ((b 3 9) (a 3 9 6)) (88 88 102 48 48 48 48 49 89 89) nil) (nil utf-8-unix (88 88 102 48 48 48 48 49 10 89 89) utf-8-unix bold nil bold 3 10 ((b 3 10) (a 3 10 7)) (88 88 102 48 48 48 48 49 10 89 89) nil) (nil mule-utf-8 (88 88 102 48 48 48 48 49 10 89 89) utf-8-unix bold nil bold 3 10 ((b 3 10) (a 3 10 7)) (88 88 102 48 48 48 48 49 10 89 89) nil) (nil undecided (88 88 102 48 48 48 48 49 89 89) undecided bold nil bold 3 9 ((b 3 9) (a 3 9 6)) (88 88 102 48 48 48 48 49 89 89) nil) (nil undecided (88 88 102 48 48 48 48 49 10 89 89) undecided-unix bold nil bold 3 10 ((b 3 10) (a 3 10 7)) (88 88 102 48 48 48 48 49 10 89 89) nil) (nil raw-text (88 88 102 48 48 48 48 49 89 89) raw-text bold nil bold 3 9 ((b 3 9) (a 3 9 6)) (88 88 102 48 48 48 48 49 89 89) nil) (nil raw-text (88 88 102 48 48 48 48 49 10 89 89) raw-text-unix bold nil bold 3 10 ((b 3 10) (a 3 10 7)) (88 88 102 48 48 48 48 49 10 89 89) nil) (nil no-conversion (88 88 102 48 48 48 48 49 13 10 89 89) no-conversion bold nil bold 3 11 ((b 3 11) (a 3 11 8)) (88 88 102 48 48 48 48 49 13 10 89 89) nil) (nil binary (88 88 102 48 48 48 48 49 13 10 89 89) binary bold nil bold 3 11 ((b 3 11) (a 3 11 8)) (88 88 102 48 48 48 48 49 13 10 89 89) nil) (t utf-8 (88 88 102 48 48 48 48 49 89 89) utf-8 bold nil bold 3 9 ((b 3 9) (a 3 9 6)) (88 88 102 48 48 48 48 49 89 89) nil) (t utf-8 (88 88 102 48 48 48 48 49 10 89 89) utf-8-unix bold nil bold 3 10 ((b 3 10) (a 3 10 7)) (88 88 102 48 48 48 48 49 10 89 89) nil) (t utf-8 (88 88 102 48 48 48 48 49 10 89 89) utf-8-dos bold nil bold 3 10 ((b 3 11) (a 3 10 8)) (88 88 102 48 48 48 48 49 10 89 89) nil) (t utf-8 (88 88 102 48 48 48 48 49 10 89 89) utf-8-mac bold nil bold 3 10 ((b 3 10) (a 3 10 7)) (88 88 102 48 48 48 48 49 10 89 89) nil) (t utf-8-unix (88 88 102 48 48 48 48 49 89 89) utf-8-unix bold nil bold 3 9 ((b 3 9) (a 3 9 6)) (88 88 102 48 48 48 48 49 89 89) nil) (t utf-8-unix (88 88 102 48 48 48 48 49 10 89 89) utf-8-unix bold nil bold 3 10 ((b 3 10) (a 3 10 7)) (88 88 102 48 48 48 48 49 10 89 89) nil) (t mule-utf-8 (88 88 102 48 48 48 48 49 10 89 89) utf-8-unix bold nil bold 3 10 ((b 3 10) (a 3 10 7)) (88 88 102 48 48 48 48 49 10 89 89) nil) (t undecided (88 88 102 48 48 48 48 49 89 89) undecided bold nil bold 3 9 ((b 3 9) (a 3 9 6)) (88 88 102 48 48 48 48 49 89 89) nil) (t undecided (88 88 102 48 48 48 48 49 10 89 89) undecided-unix bold nil bold 3 10 ((b 3 10) (a 3 10 7)) (88 88 102 48 48 48 48 49 10 89 89) nil) (t raw-text (88 88 102 48 48 48 48 49 89 89) raw-text bold nil bold 3 9 ((b 3 9) (a 3 9 6)) (88 88 102 48 48 48 48 49 89 89) nil) (t raw-text (88 88 102 48 48 48 48 49 10 89 89) raw-text-unix bold nil bold 3 10 ((b 3 10) (a 3 10 7)) (88 88 102 48 48 48 48 49 10 89 89) nil) (t no-conversion (88 88 102 48 48 48 48 49 13 10 89 89) no-conversion bold nil bold 3 11 ((b 3 11) (a 3 11 8)) (88 88 102 48 48 48 48 49 13 10 89 89) nil) (t binary (88 88 102 48 48 48 48 49 13 10 89 89) binary bold nil bold 3 11 ((b 3 11) (a 3 11 8)) (88 88 102 48 48 48 48 49 13 10 89 89) nil)) (5 (97 98 99 13 10) utf-8))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_dired_read_regex_and_text_props_fast_paths_parity() {
+    let form = r#"(list
+  ;; (read BUFFER) ASCII fixnums, delimiters, point position, and fallback forms
+  (with-temp-buffer
+    (insert "  42 0)999999999999999999;comment\n1000000000000000000 12. 12.5 1e2 7foo -9")
+    (goto-char (point-min))
+    (let ((out nil))
+      (dolist (_ '(1 2))
+        (push (list (format "%S" (read (current-buffer))) (point)) out))
+      (forward-char 1) ; skip ')'
+      (push (list (format "%S" (read (current-buffer))) (point)) out)
+      (forward-line 1)
+      (while (< (point) (point-max))
+        (push (list (format "%S" (read (current-buffer))) (point)) out))
+      (nreverse out)))
+  ;; SimpleCharClassRun regex search: case-fold nil/t, ASCII and multibyte
+  (with-temp-buffer
+    (insert "  drwxr-xr-x 2 root 4096 café file_01\n")
+    (let ((res nil))
+      (dolist (cf '(nil t))
+        (let ((case-fold-search cf))
+          (dolist (re '("[^ ]+" "[0-9]+" "[a-z]+" "[^ \t\n]+"))
+            (goto-char (point-min))
+            (let ((hit (re-search-forward re nil t)))
+              (push (list cf hit (match-beginning 0) (match-end 0) (match-string 0)) res)))))
+      (nreverse res)))
+  ;; Buffer add-text-properties (single-pass distinct + undo + duplicate fallback + set-text-properties)
+  (with-temp-buffer
+    (setq buffer-undo-list nil)
+    (insert "0123456789abcdef")
+    (undo-boundary)
+    (let* ((c1 (add-text-properties 3 11 '(dired-filename t mouse-face highlight help-echo ok)))
+           (c2 (add-text-properties 5 9 '(dired-filename t mouse-face highlight help-echo ok)))
+           (p1 (text-properties-at 6))
+           (c3 (add-text-properties 4 8 '(a 1 b 2 a 3)))
+           (p2 (text-properties-at 6))
+           (_ (set-text-properties 5 7 '(x 9 y 8)))
+           (p3 (text-properties-at 6)))
+      (undo-boundary)
+      (primitive-undo 1 buffer-undo-list)
+      (list c1 c2 p1 c3 p2 p3 (text-properties-at 6))))
+  ;; String add-text-properties + propertize (PreserveSuppliedOrder) + set-text-properties
+  (let* ((s (copy-sequence "0123456789"))
+         (sc1 (add-text-properties 2 8 '(p1 1 p2 2 p3 3) s))
+         (sc2 (add-text-properties 3 6 '(p1 1 p2 2 p3 3) s))
+         (sp1 (text-properties-at 4 s))
+         (pr (propertize "hello" 'face 'bold 'help-echo "hi" 'mouse-face 'highlight))
+         (sp2 (text-properties-at 2 pr)))
+    (set-text-properties 2 5 '(k1 a k2 b) s)
+    (list sc1 sc2 sp1 sp2 (text-properties-at 3 s))))"#;
+    let expect = expect_test::expect![[
+        r#""OK (((\"42\" 5) (\"0\" 7) (\"999999999999999999\" 26) (\"1000000000000000000\" 54) (\"12\" 58) (\"12.5\" 63) (\"100.0\" 67) (\"7foo\" 72) (\"-9\" 75)) ((nil 13 3 13 \"drwxr-xr-x\") (nil 15 14 15 \"2\") (nil 8 3 8 \"drwxr\") (nil 13 3 13 \"drwxr-xr-x\") (t 13 3 13 \"drwxr-xr-x\") (t 15 14 15 \"2\") (t 8 3 8 \"drwxr\") (t 13 3 13 \"drwxr-xr-x\")) (t nil (help-echo ok mouse-face highlight dired-filename t) t (b 2 a 3 help-echo ok mouse-face highlight dired-filename t) (x 9 y 8) (x 9 y 8)) (t nil (p3 3 p2 2 p1 1) (face bold help-echo \"hi\" mouse-face highlight) (k1 a k2 b)))""#
+    ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

@@ -4,8 +4,6 @@
 //! syntax-after in buffers, forward-comment with custom syntax,
 //! comment flags, and multi-level syntax table inheritance.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_standard_syntax_table_keeps_fresh_quote_and_escape_entries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU `init_syntax_once` deliberately installs fresh cons cells for the
     // standard table's string-quote and escape entries.  In contrast,
     // `string-to-syntax` canonicalizes bare syntax codes, and
@@ -48,8 +44,6 @@ fn oracle_standard_syntax_table_keeps_fresh_quote_and_escape_entries() {
 
 #[test]
 fn oracle_prop_syntax_table_ops_comment_flags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // C-style comments: /* ... */ and // ... \n
     // Flag 1 = second char of comment start  (e.g., * in /*)
     // Flag 2 = first char of comment end     (e.g., * in */)
@@ -91,8 +85,6 @@ fn oracle_prop_syntax_table_ops_comment_flags() {
 
 #[test]
 fn oracle_prop_syntax_table_ops_nested_comments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a syntax table with nestable comments like {- ... -} in Haskell
     // Using ( and ) as open/close comment delimiters with nesting
     let form = r#"(with-temp-buffer
@@ -136,8 +128,6 @@ fn oracle_prop_syntax_table_ops_nested_comments() {
 
 #[test]
 fn oracle_prop_syntax_table_ops_string_to_syntax_flags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // string-to-syntax parses descriptors like "w", ". 14", "(}", etc.
     // Verify all syntax class characters and flag combinations
     let form = r#"(list
@@ -195,8 +185,6 @@ fn oracle_prop_syntax_table_ops_string_to_syntax_flags() {
 
 #[test]
 fn oracle_prop_syntax_table_ops_multi_level_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three-level inheritance: grandparent -> parent -> child
     // Each level overrides some entries while inheriting others
     let form = r#"(with-temp-buffer
@@ -267,8 +255,6 @@ fn oracle_prop_syntax_table_ops_multi_level_inheritance() {
 
 #[test]
 fn oracle_prop_syntax_table_ops_syntax_after_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a buffer with text containing many different syntax classes
     // and verify syntax-after at each position
     let form = r#"(with-temp-buffer
@@ -315,8 +301,6 @@ fn oracle_prop_syntax_table_ops_syntax_after_mixed() {
 
 #[test]
 fn oracle_prop_syntax_table_ops_forward_comment_directions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test forward-comment in both directions with line comments
     let form = r#"(with-temp-buffer
   (let ((st (make-syntax-table)))
@@ -366,8 +350,6 @@ fn oracle_prop_syntax_table_ops_forward_comment_directions() {
 
 #[test]
 fn oracle_prop_syntax_table_ops_class_char_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // For each syntax class 0..15:
     //   1. Get the designator char via syntax-class-to-char
     //   2. Create a syntax table entry using that char
@@ -416,8 +398,6 @@ fn oracle_prop_syntax_table_ops_class_char_roundtrip() {
 
 #[test]
 fn oracle_prop_syntax_table_ops_sexp_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a Lisp-like syntax table and use forward-sexp/backward-sexp
     // to navigate balanced expressions
     let form = r#"(with-temp-buffer

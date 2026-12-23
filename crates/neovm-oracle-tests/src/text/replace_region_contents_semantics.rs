@@ -1,11 +1,7 @@
 //! Oracle coverage for GNU's non-destructive region replacement contract.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_replace_region_contents_relocates_point_across_change_runs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/editfns.c walks the diff back-to-front, while src/insdel.c
     // relocates point for every replace_range call as an insert-before marker.
     // Use all positions in a compact JSON object because pretty-printing it

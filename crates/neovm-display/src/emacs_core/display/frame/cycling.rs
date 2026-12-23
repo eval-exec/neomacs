@@ -83,13 +83,13 @@ fn same_input_owner(origin: &Frame, candidate: &Frame) -> bool {
     // GNU compares the keyboard for GUI frames and the tty for text frames.
     // This runtime parks exactly one kboard per terminal_id. There is no
     // separate cross-terminal shared-keyboard identity to infer here.
-    origin.terminal_id == candidate.terminal_id
+    origin.terminal_id() == candidate.terminal_id()
         && origin.effective_window_system().is_some()
             == candidate.effective_window_system().is_some()
 }
 
-fn cycle(eval: &mut Context, args: Vec<Value>, direction: Direction) -> EvalResult {
-    expect_max_args(direction.name(), &args, 2)?;
+fn cycle(eval: &mut Context, args: &[Value], direction: Direction) -> EvalResult {
+    expect_max_args(direction.name(), args, 2)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let origin = crate::emacs_core::window_cmds::resolve_frame_id_in_state(
         frames,
@@ -128,12 +128,12 @@ fn cycle(eval: &mut Context, args: Vec<Value>, direction: Direction) -> EvalResu
 
 /// `(next-frame &optional FRAME MINIFRAME)` traverses frame-list forwards.
 #[doc(hidden)]
-pub fn builtin_next_frame(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_next_frame(eval: &mut Context, args: &[Value]) -> EvalResult {
     cycle(eval, args, Direction::Next)
 }
 
 /// `(previous-frame &optional FRAME MINIFRAME)` traverses frame-list backwards.
 #[doc(hidden)]
-pub fn builtin_previous_frame(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_previous_frame(eval: &mut Context, args: &[Value]) -> EvalResult {
     cycle(eval, args, Direction::Previous)
 }

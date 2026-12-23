@@ -6,12 +6,9 @@
 //! across buffer boundaries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_buflocal_indirect_kill_undo_marker_evaporate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -69,8 +66,6 @@ fn combo_buflocal_indirect_kill_undo_marker_evaporate() {
 
 #[test]
 fn combo_buflocal_multi_buffer_switch_undo_prop_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -139,8 +134,6 @@ fn combo_buflocal_multi_buffer_switch_undo_prop_marker() {
 
 #[test]
 fn combo_buflocal_indirect_shared_textprop_marker_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -181,8 +174,6 @@ fn combo_buflocal_indirect_shared_textprop_marker_undo() {
 
 #[test]
 fn combo_buflocal_kill_restore_default_overlay_evaporate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((local-value head first third) original)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -214,8 +205,6 @@ fn combo_buflocal_kill_restore_default_overlay_evaporate() {
 
 #[test]
 fn combo_buflocal_narrow_regex_replace_undo_marker_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -4,12 +4,9 @@
 //!   search results through editing and narrowing operations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_tps_forward_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -85,8 +82,6 @@ fn combo_eieio_tps_forward_search() {
 
 #[test]
 fn combo_eieio_tps_backward_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -160,8 +155,6 @@ fn combo_eieio_tps_backward_search() {
 
 #[test]
 fn combo_eieio_tps_non_strict_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -238,8 +231,6 @@ fn combo_eieio_tps_non_strict_search() {
 
 #[test]
 fn combo_eieio_tps_overlay_effect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -322,8 +313,6 @@ fn combo_eieio_tps_overlay_effect() {
 
 #[test]
 fn combo_eieio_tps_undo_redo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

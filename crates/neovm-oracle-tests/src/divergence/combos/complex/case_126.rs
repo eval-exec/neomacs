@@ -3,11 +3,9 @@
 //! `advice--p` introspection, `advice-member-p` queries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx126_add_function_to_place_var() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ quote\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_cx126_add_function_to_place_var() {
 
 #[test]
 fn div_cx126_add_function_override_completely() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ quote\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -42,7 +39,6 @@ fn div_cx126_add_function_override_completely() {
 
 #[test]
 fn div_cx126_add_function_filter_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ quote\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -60,7 +56,6 @@ fn div_cx126_add_function_filter_args() {
 
 #[test]
 fn div_cx126_add_function_filter_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ quote\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -76,7 +71,6 @@ fn div_cx126_add_function_filter_return() {
 
 #[test]
 fn div_cx126_add_function_around_with_call_next() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ quote\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -96,7 +90,6 @@ fn div_cx126_add_function_around_with_call_next() {
 
 #[test]
 fn div_cx126_add_function_before_after_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ quote\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -119,7 +112,6 @@ fn div_cx126_add_function_before_after_combined() {
 
 #[test]
 fn div_cx126_advice_member_p_named_advices() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#[128 \"��\u{2}\\\"���\u{2}\\\"�\" [#[nil (:a) (t)] #[nil (:primary) (t)] :before ((name . my-adv-1)) apply] 4 advice] #[128 \"��\u{2}\\\"��\u{3}\\\"��\" [#[nil (:b) (t)] #[128 \"��\u{2}\\\"���\u{2}\\\"�\" [#[nil (:a) (t)] #[nil (:primary) (t)] :before ((name . my-adv-1)) apply] 4 advice] :after ((name . my-adv-2)) apply] 5 advice] nil)""#
     ]];
@@ -138,7 +130,6 @@ fn div_cx126_advice_member_p_named_advices() {
 
 #[test]
 fn div_cx126_advice_mapc_iterate_advices() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((nil) (nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -157,7 +148,6 @@ fn div_cx126_advice_mapc_iterate_advices() {
 
 #[test]
 fn div_cx126_place_var_vs_function_cells() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ function\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -174,7 +164,6 @@ fn div_cx126_place_var_vs_function_cells() {
 
 #[test]
 fn div_cx126_remove_function_by_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ quote\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -196,7 +185,6 @@ fn div_cx126_remove_function_by_identity() {
 
 #[test]
 fn div_cx126_add_function_to_named_var_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ quote\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

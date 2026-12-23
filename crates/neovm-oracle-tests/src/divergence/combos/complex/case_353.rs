@@ -3,11 +3,9 @@
 //! `format` with special floats (NaN/Inf), `format` with bignum.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx353_format_all_specifiers_complete_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"42\" \"42\" \"   42\" \"42   |\" \"00042\" \"+42\" \"100\" \"ff\" \"FF\" \"1010\" \"A\" \"β\" \"1.234568e+04\" \"12345.678900\" \"1e-05\" \"3.14\" \"     3.142\" \"hello\" \"        hi|\" \"hi        |\" \"(1 \\\"two\\\" 3)\" \"%\" \"a b c\")""#
     ]];
@@ -43,7 +41,6 @@ fn div_cx353_format_all_specifiers_complete_matrix() {
 
 #[test]
 fn div_cx353_format_message_backtick_quotes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"plain text\" \"with ‘quotes’ here\" \"value: 42\" \"val1 ‘a’ val2 ‘b’\" \"with `quotes' here\")""#
     ]];
@@ -61,7 +58,6 @@ fn div_cx353_format_message_backtick_quotes() {
 
 #[test]
 fn div_cx353_format_multibyte_padding_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"               hello|\" \"hello               |\" \"                café|\" \"café                |\" \"                世界|\" \"世界                |\")""#
     ]];
@@ -80,7 +76,6 @@ fn div_cx353_format_multibyte_padding_width() {
 
 #[test]
 fn div_cx353_format_with_special_floats_nan_inf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"inf\" \"inf\" \"-nan\" \"-inf\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -95,7 +90,6 @@ fn div_cx353_format_with_special_floats_nan_inf() {
 
 #[test]
 fn div_cx353_format_with_bignum_and_ratio() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable 355/113)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -115,7 +109,6 @@ fn div_cx353_format_with_bignum_and_ratio() {
 
 #[test]
 fn div_cx353_format_spec_make_and_use_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function format-spec-make)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -132,7 +125,6 @@ fn div_cx353_format_spec_make_and_use_complex() {
 
 #[test]
 fn div_cx353_format_dynamic_field_width_star() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Invalid format operation %*\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -148,7 +140,6 @@ fn div_cx353_format_dynamic_field_width_star() {
 
 #[test]
 fn div_cx353_number_to_string_string_to_number_all_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable 1/3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -177,7 +168,6 @@ fn div_cx353_number_to_string_string_to_number_all_edge() {
 
 #[test]
 fn div_cx353_format_positional_args_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Not enough arguments for format string\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -193,7 +183,6 @@ fn div_cx353_format_positional_args_mixed() {
 
 #[test]
 fn div_cx353_format_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function format-spec-make)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

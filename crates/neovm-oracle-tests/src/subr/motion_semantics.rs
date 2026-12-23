@@ -3,14 +3,10 @@
 //! These functions are Lisp wrappers over syntax-table and word-motion
 //! primitives.  Their return values and edge behavior are visible to Elisp.
 
-use crate::common::{
-    assert_ok_eq, eval_oracle_and_neovm, return_if_neovm_enable_oracle_proptest_not_set,
-};
+use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_subr_motion_helpers_pin_syntax_and_edge_returns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (with-temp-buffer

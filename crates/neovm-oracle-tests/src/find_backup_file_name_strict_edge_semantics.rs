@@ -6,12 +6,9 @@
 //! `kept-new-versions`; the new backup itself counts as one kept new version.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_find_backup_file_name_numbered_version_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((root (make-temp-file "neomacs-oracle-find-backup-name-" t))
        (file (expand-file-name "tracked.txt" root))

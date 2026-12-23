@@ -4,8 +4,6 @@
 //! traversal, black-height validation, range queries, min/max extraction,
 //! and bulk operations.  Node format: (key color left right).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -289,8 +287,6 @@ const RB_CLEANUP: &str = r#"
 
 #[test]
 fn oracle_prop_rbtree_adv_insert_rebalancing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB_PREAMBLE}
@@ -318,8 +314,6 @@ fn oracle_prop_rbtree_adv_insert_rebalancing() {
 
 #[test]
 fn oracle_prop_rbtree_adv_insertion_orders() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB_PREAMBLE}
@@ -360,8 +354,6 @@ fn oracle_prop_rbtree_adv_insertion_orders() {
 
 #[test]
 fn oracle_prop_rbtree_adv_delete_min() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB_PREAMBLE}
@@ -394,8 +386,6 @@ fn oracle_prop_rbtree_adv_delete_min() {
 
 #[test]
 fn oracle_prop_rbtree_adv_inorder_traversal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB_PREAMBLE}
@@ -434,8 +424,6 @@ fn oracle_prop_rbtree_adv_inorder_traversal() {
 
 #[test]
 fn oracle_prop_rbtree_adv_black_height_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB_PREAMBLE}
@@ -475,8 +463,6 @@ fn oracle_prop_rbtree_adv_black_height_validation() {
 
 #[test]
 fn oracle_prop_rbtree_adv_range_queries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB_PREAMBLE}
@@ -519,8 +505,6 @@ fn oracle_prop_rbtree_adv_range_queries() {
 
 #[test]
 fn oracle_prop_rbtree_adv_bulk_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB_PREAMBLE}

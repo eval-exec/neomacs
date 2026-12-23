@@ -83,6 +83,16 @@ const AUDITED_SYMID_MAPS: &[AuditedSymIdMap] = &[
         policy: SymIdTablePolicy::TransientOrSnapshot,
     },
     AuditedSymIdMap {
+        // Derived refcount index of `'category` symbols currently present on
+        // attached overlays; every referenced symbol is traced via the owning
+        // buffer's attached overlay plists and removed on detach/evaporate/put/clear.
+        crate_dir: "neovm-edit",
+        relative: "buffer/overlay_index.rs",
+        owner: "OverlayIndexCore",
+        field: "category_symbols",
+        policy: SymIdTablePolicy::TransientOrSnapshot,
+    },
+    AuditedSymIdMap {
         crate_dir: "neovm-edit",
         relative: "emacs_core/editing/mode/mod.rs",
         owner: "ModeRegistry",
@@ -204,6 +214,13 @@ const AUDITED_SYMID_MAPS: &[AuditedSymIdMap] = &[
     },
     AuditedSymIdMap {
         crate_dir: "neovm-eval",
+        relative: "emacs_core/runtime/eval/data/face.rs",
+        owner: "FrameFontQueryCache",
+        field: "face_fonts",
+        policy: SymIdTablePolicy::Traced,
+    },
+    AuditedSymIdMap {
+        crate_dir: "neovm-eval",
         relative: "emacs_core/runtime/eval/data/face_registry.rs",
         owner: "FaceAttrState",
         field: "selected_created",
@@ -271,13 +288,6 @@ const AUDITED_SYMID_MAPS: &[AuditedSymIdMap] = &[
         owner: "Context",
         field: "active_variable_watchers",
         policy: SymIdTablePolicy::Traced,
-    },
-    AuditedSymIdMap {
-        crate_dir: "neovm-eval",
-        relative: "emacs_core/runtime/eval/mod.rs",
-        owner: "Context",
-        field: "named_call_cache",
-        policy: SymIdTablePolicy::EvictedOnRelease,
     },
     AuditedSymIdMap {
         crate_dir: "neovm-eval",

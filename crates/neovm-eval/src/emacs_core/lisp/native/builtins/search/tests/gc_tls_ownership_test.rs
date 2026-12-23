@@ -57,7 +57,7 @@ fn gc_tls_ownership_regex_reentry_keeps_evicted_compiled_translation_alive() {
     .unwrap();
     let payload = ctx.eval_str("(make-hash-table)").unwrap();
     neovm_text::emacs_core::chartable::builtin_set_char_table_range(
-        vec![canon, Value::fixnum(0x1ffff), payload],
+        &[canon, Value::fixnum(0x1ffff), payload],
         None,
     )
     .unwrap();
@@ -66,6 +66,7 @@ fn gc_tls_ownership_regex_reentry_keeps_evicted_compiled_translation_alive() {
         Value::string("[[:word:]]a"),
         true,
         false,
+        None,
         Some(2),
     )
     .unwrap();

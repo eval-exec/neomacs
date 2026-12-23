@@ -1,5 +1,5 @@
 use super::*;
-use crate::buffer::BufferId;
+use crate::buffer::{BufferId, MinibufferDepth, PooledMinibuffer};
 use crate::emacs_core::error::{FlowRef, FlowResultExt as _};
 use crate::emacs_core::eval::data::minibuffer::MinibufferState;
 use crate::emacs_core::eval::data::minibuffer_entry::{
@@ -71,7 +71,12 @@ fn minibuffer_copied_properties_have_only_manager_roots() {
             .expect("current buffer");
         let state: &mut MinibufferState = eval
             .minibuffers_mut()
-            .read_from_minibuffer_lisp(buffer, &text(&mut probes, key), None, None)
+            .read_from_minibuffer_lisp(
+                PooledMinibuffer::for_test(MinibufferDepth::new(1), buffer),
+                &text(&mut probes, key),
+                None,
+                None,
+            )
             .expect("outer minibuffer");
         // Distinct payloads prevent one copied field from hiding another's
         // missing visitor. No buffer or Lisp variable gets these properties.
@@ -84,7 +89,12 @@ fn minibuffer_copied_properties_have_only_manager_roots() {
 
         let state: &mut MinibufferState = eval
             .minibuffers_mut()
-            .read_from_minibuffer_lisp(buffer, &text(&mut probes, key), None, None)
+            .read_from_minibuffer_lisp(
+                PooledMinibuffer::for_test(MinibufferDepth::new(2), buffer),
+                &text(&mut probes, key),
+                None,
+                None,
+            )
             .expect("inner minibuffer");
         state.completion_table = Some(CompletionTable::Alist(vec![(
             text(&mut probes, key),
@@ -93,7 +103,12 @@ fn minibuffer_copied_properties_have_only_manager_roots() {
 
         let state: &mut MinibufferState = eval
             .minibuffers_mut()
-            .read_from_minibuffer_lisp(buffer, &ls("Files: "), None, None)
+            .read_from_minibuffer_lisp(
+                PooledMinibuffer::for_test(MinibufferDepth::new(3), buffer),
+                &ls("Files: "),
+                None,
+                None,
+            )
             .expect("directory minibuffer");
         let discarded = Value::vector(vec![Value::fixnum(999)]);
         let mut directory = ls("/tmp");
@@ -194,7 +209,7 @@ fn gotoh_flatten(v: Value) -> Option<Vec<i64>> {
 }
 
 fn gotoh(eval: &mut crate::emacs_core::eval::Context, pat: &str, str: &str) -> Option<Vec<i64>> {
-    let r = builtin_flex_cost_gotoh(eval, vec![Value::string(pat), Value::string(str)])
+    let r = builtin_flex_cost_gotoh(eval, &[Value::string(pat), Value::string(str)])
         .expect("flex-cost-gotoh");
     gotoh_flatten(r)
 }
@@ -554,8 +569,13 @@ fn history_navigation() {
     mgr.add_to_history(intern("test-history"), "third", 100);
 
     // Enter minibuffer with history.
-    mgr.read_from_minibuffer(BufferId(1), "prompt: ", None, Some(intern("test-history")))
-        .unwrap();
+    mgr.read_from_minibuffer(
+        PooledMinibuffer::for_test(MinibufferDepth::new(1), BufferId(1)),
+        "prompt: ",
+        None,
+        Some(intern("test-history")),
+    )
+    .unwrap();
 
     // Go back in history: should get "third" (most recent).
     let prev = mgr.history_previous();
@@ -617,13 +637,23 @@ fn recursive_depth() {
     assert_eq!(mgr.depth(), 0);
     assert!(!mgr.is_active());
 
-    mgr.read_from_minibuffer(BufferId(1), "1: ", None, None)
-        .unwrap();
+    mgr.read_from_minibuffer(
+        PooledMinibuffer::for_test(MinibufferDepth::new(1), BufferId(1)),
+        "1: ",
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(mgr.depth(), 1);
     assert!(mgr.is_active());
 
-    mgr.read_from_minibuffer(BufferId(2), "2: ", None, None)
-        .unwrap();
+    mgr.read_from_minibuffer(
+        PooledMinibuffer::for_test(MinibufferDepth::new(2), BufferId(2)),
+        "2: ",
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(mgr.depth(), 2);
 
     mgr.exit_minibuffer();
@@ -640,7 +670,7 @@ fn exit_recursive_edit_rejects_top_level_command_loop_like_gnu() {
     let mut eval = crate::test_utils::new_context();
     eval.command_loop_mut().recursive_depth = 1;
 
-    let result = builtin_exit_recursive_edit(&mut eval, vec![]);
+    let result = builtin_exit_recursive_edit(&mut eval, &[]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(crate::emacs_core::error::FlowRef::Signal(sig))
@@ -659,7 +689,7 @@ fn abort_recursive_edit_rejects_top_level_command_loop_like_gnu() {
     let mut eval = crate::test_utils::new_context();
     eval.command_loop_mut().recursive_depth = 1;
 
-    let result = builtin_abort_recursive_edit(&mut eval, vec![]);
+    let result = builtin_abort_recursive_edit(&mut eval, &[]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(crate::emacs_core::error::FlowRef::Signal(sig))
@@ -677,8 +707,13 @@ fn recursive_disabled() {
     crate::test_utils::init_test_tracing();
     let mut mgr = MinibufferManager::new();
 
-    mgr.read_from_minibuffer(BufferId(1), "1: ", None, None)
-        .unwrap();
+    mgr.read_from_minibuffer(
+        PooledMinibuffer::for_test(MinibufferDepth::new(1), BufferId(1)),
+        "1: ",
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(
         mgr.prepare_entry(RecursiveMinibufferPolicy::Reject)
             .expect_err("nested entry should be rejected"),
@@ -695,7 +730,12 @@ fn enter_exit_lifecycle() {
 
     {
         let state = mgr
-            .read_from_minibuffer(BufferId(1), "Enter: ", Some("init"), None)
+            .read_from_minibuffer(
+                PooledMinibuffer::for_test(MinibufferDepth::new(1), BufferId(1)),
+                "Enter: ",
+                Some("init"),
+                None,
+            )
             .unwrap();
         assert_eq!(
             state.prompt,
@@ -706,7 +746,7 @@ fn enter_exit_lifecycle() {
             "init"
         );
         assert!(state.active);
-        assert_eq!(state.depth, 1);
+        assert_eq!(state.depth().get(), 1);
     }
 
     // Modify content
@@ -726,7 +766,12 @@ fn exit_with_default() {
     let mut mgr = MinibufferManager::new();
     {
         let state = mgr
-            .read_from_minibuffer(BufferId(1), "Enter: ", None, None)
+            .read_from_minibuffer(
+                PooledMinibuffer::for_test(MinibufferDepth::new(1), BufferId(1)),
+                "Enter: ",
+                None,
+                None,
+            )
             .unwrap();
         state.default_value = Some(crate::heap_types::LispString::from_utf8("fallback"));
         // Content is empty, so default should be used.
@@ -739,8 +784,13 @@ fn exit_with_default() {
 fn abort_minibuffer_clears_state() {
     crate::test_utils::init_test_tracing();
     let mut mgr = MinibufferManager::new();
-    mgr.read_from_minibuffer(BufferId(1), "Enter: ", None, None)
-        .unwrap();
+    mgr.read_from_minibuffer(
+        PooledMinibuffer::for_test(MinibufferDepth::new(1), BufferId(1)),
+        "Enter: ",
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(mgr.depth(), 1);
     mgr.abort_minibuffer();
     assert_eq!(mgr.depth(), 0);
@@ -762,7 +812,12 @@ fn try_complete_with_table() {
     let mut mgr = MinibufferManager::new();
     {
         let state = mgr
-            .read_from_minibuffer(BufferId(1), "M-x ", Some("find"), None)
+            .read_from_minibuffer(
+                PooledMinibuffer::for_test(MinibufferDepth::new(1), BufferId(1)),
+                "M-x ",
+                Some("find"),
+                None,
+            )
             .unwrap();
         state.completion_table = Some(CompletionTable::List(vec![
             ls("find-file"),
@@ -866,7 +921,7 @@ fn builtin_try_completion_unique_exact() {
     // Exact unique match should return t.
     let mut eval = crate::test_utils::new_context();
     let coll = Value::list(vec![Value::string("unique"), Value::string("other")]);
-    let result = builtin_try_completion(&mut eval, vec![Value::string("unique"), coll]).unwrap();
+    let result = builtin_try_completion(&mut eval, &[Value::string("unique"), coll]).unwrap();
     assert!(result.is_t());
 }
 
@@ -875,7 +930,7 @@ fn builtin_try_completion_common_prefix() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let coll = Value::list(vec![Value::string("application"), Value::string("apple")]);
-    let result = builtin_try_completion(&mut eval, vec![Value::string("app"), coll]).unwrap();
+    let result = builtin_try_completion(&mut eval, &[Value::string("app"), coll]).unwrap();
     assert!(result.as_utf8_str().unwrap() == "appl");
 }
 
@@ -894,7 +949,7 @@ fn builtin_try_completion_ignore_case_matches_gnu_bestmatch_case() {
         Value::string("ABC"),
         Value::string("abd"),
     ]);
-    let result = builtin_try_completion(&mut eval, vec![Value::string("A"), coll]).unwrap();
+    let result = builtin_try_completion(&mut eval, &[Value::string("A"), coll]).unwrap();
     assert_eq!(result.as_utf8_str().unwrap(), "AB");
 
     // coll = '("Alpha" "ALPHA" "alpha" "Beta").
@@ -907,15 +962,15 @@ fn builtin_try_completion_ignore_case_matches_gnu_bestmatch_case() {
         ])
     };
     // (try-completion "a" coll) => "alpha"  (exact-case match preferred).
-    let r = builtin_try_completion(&mut eval, vec![Value::string("a"), coll()]).unwrap();
+    let r = builtin_try_completion(&mut eval, &[Value::string("a"), coll()]).unwrap();
     assert_eq!(r.as_utf8_str().unwrap(), "alpha");
     // (try-completion "A" coll) => "Alpha".
-    let r = builtin_try_completion(&mut eval, vec![Value::string("A"), coll()]).unwrap();
+    let r = builtin_try_completion(&mut eval, &[Value::string("A"), coll()]).unwrap();
     assert_eq!(r.as_utf8_str().unwrap(), "Alpha");
 
     // (try-completion "FOO" '("foobar" "FOOBAR")) => "FOOBAR".
     let coll = Value::list(vec![Value::string("foobar"), Value::string("FOOBAR")]);
-    let r = builtin_try_completion(&mut eval, vec![Value::string("FOO"), coll]).unwrap();
+    let r = builtin_try_completion(&mut eval, &[Value::string("FOO"), coll]).unwrap();
     assert_eq!(r.as_utf8_str().unwrap(), "FOOBAR");
 }
 
@@ -932,8 +987,8 @@ fn builtin_try_completion_ignore_case_all_completions_lengths() {
             Value::string("Beta"),
         ])
     };
-    let a = builtin_all_completions(&mut eval, vec![Value::string("a"), coll()]).unwrap();
-    let upper_a = builtin_all_completions(&mut eval, vec![Value::string("A"), coll()]).unwrap();
+    let a = builtin_all_completions(&mut eval, &[Value::string("a"), coll()]).unwrap();
+    let upper_a = builtin_all_completions(&mut eval, &[Value::string("A"), coll()]).unwrap();
     assert_eq!(crate::emacs_core::value::list_to_vec(&a).unwrap().len(), 3);
     assert_eq!(
         crate::emacs_core::value::list_to_vec(&upper_a)
@@ -948,7 +1003,7 @@ fn builtin_try_completion_no_match() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let coll = Value::list(vec![Value::string("foo"), Value::string("bar")]);
-    let result = builtin_try_completion(&mut eval, vec![Value::string("zzz"), coll]).unwrap();
+    let result = builtin_try_completion(&mut eval, &[Value::string("zzz"), coll]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -958,7 +1013,7 @@ fn builtin_try_completion_handles_raw_unibyte_candidates_without_panicking() {
     let mut eval = crate::test_utils::new_context();
     let raw = Value::heap_string(crate::heap_types::LispString::from_unibyte(vec![0xFF]));
     let coll = Value::list(vec![raw]);
-    let result = builtin_try_completion(&mut eval, vec![Value::string(""), coll]);
+    let result = builtin_try_completion(&mut eval, &[Value::string(""), coll]);
     assert!(result.is_ok(), "try-completion should return a Lisp result");
 }
 
@@ -974,7 +1029,7 @@ fn builtin_try_completion_accepts_gnu_obarray_objects() {
     ];
     assert!(crate::emacs_core::builtins::symbols::replace_obarray_buckets(obarray, buckets));
 
-    let result = builtin_try_completion(&mut eval, vec![Value::string("neo-obarray-"), obarray])
+    let result = builtin_try_completion(&mut eval, &[Value::string("neo-obarray-"), obarray])
         .expect("try-completion should accept GNU obarray objects");
     assert_eq!(result.as_utf8_str().unwrap(), "neo-obarray-");
 }
@@ -986,7 +1041,7 @@ fn builtin_try_completion_rejects_more_than_three_args() {
     let coll = Value::list(vec![Value::string("a")]);
     let result = builtin_try_completion(
         &mut eval,
-        vec![Value::string(""), coll, Value::NIL, Value::NIL],
+        &[Value::string(""), coll, Value::NIL, Value::NIL],
     );
     assert!(if matches!(
         result.kinded_ref(),
@@ -1008,7 +1063,7 @@ fn builtin_all_completions_returns_list() {
         Value::string("application"),
         Value::string("banana"),
     ]);
-    let result = builtin_all_completions(&mut eval, vec![Value::string("app"), coll]).unwrap();
+    let result = builtin_all_completions(&mut eval, &[Value::string("app"), coll]).unwrap();
     let items = super::super::value::list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 2);
 }
@@ -1020,7 +1075,7 @@ fn builtin_all_completions_rejects_more_than_three_args() {
     let coll = Value::list(vec![Value::string("a")]);
     let result = builtin_all_completions(
         &mut eval,
-        vec![Value::string(""), coll, Value::NIL, Value::NIL],
+        &[Value::string(""), coll, Value::NIL, Value::NIL],
     );
     assert!(if matches!(
         result.kinded_ref(),
@@ -1038,7 +1093,7 @@ fn builtin_test_completion_match() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let coll = Value::list(vec![Value::string("alpha"), Value::string("beta")]);
-    let result = builtin_test_completion(&mut eval, vec![Value::string("alpha"), coll]).unwrap();
+    let result = builtin_test_completion(&mut eval, &[Value::string("alpha"), coll]).unwrap();
     assert!(result.is_t());
 }
 
@@ -1047,7 +1102,7 @@ fn builtin_test_completion_no_match() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let coll = Value::list(vec![Value::string("alpha"), Value::string("beta")]);
-    let result = builtin_test_completion(&mut eval, vec![Value::string("alp"), coll]).unwrap();
+    let result = builtin_test_completion(&mut eval, &[Value::string("alp"), coll]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1058,7 +1113,7 @@ fn builtin_test_completion_rejects_more_than_three_args() {
     let coll = Value::list(vec![Value::string("a")]);
     let result = builtin_test_completion(
         &mut eval,
-        vec![Value::string(""), coll, Value::NIL, Value::NIL],
+        &[Value::string(""), coll, Value::NIL, Value::NIL],
     );
     assert!(if matches!(
         result.kinded_ref(),
@@ -1080,7 +1135,7 @@ fn builtin_try_completion_returns_raw_unibyte_common_prefix() {
         Value::heap_string(LispString::from_unibyte(vec![0xFF, b'A'])),
         Value::heap_string(LispString::from_unibyte(vec![0xFF, b'B'])),
     ]);
-    let result = builtin_try_completion(&mut eval, vec![input, coll]).unwrap();
+    let result = builtin_try_completion(&mut eval, &[input, coll]).unwrap();
     let string = result
         .as_lisp_string()
         .expect("raw completion result string");
@@ -1100,7 +1155,7 @@ fn builtin_all_completions_preserves_raw_unibyte_candidates() {
         Value::heap_string(LispString::from_unibyte(vec![0xFF, b'B'])),
         Value::heap_string(LispString::from_unibyte(vec![0xFE, b'C'])),
     ]);
-    let result = builtin_all_completions(&mut eval, vec![input, coll]).unwrap();
+    let result = builtin_all_completions(&mut eval, &[input, coll]).unwrap();
     let items = crate::emacs_core::value::list_to_vec(&result).expect("completion list");
     assert_eq!(items.len(), 2);
     assert_eq!(
@@ -1131,7 +1186,7 @@ fn builtin_all_completions_honors_raw_unibyte_completion_regexps() {
         Value::heap_string(LispString::from_unibyte(vec![0xFF])),
         Value::heap_string(LispString::from_unibyte(vec![0xFE])),
     ]);
-    let result = builtin_all_completions(&mut eval, vec![Value::string(""), coll]).unwrap();
+    let result = builtin_all_completions(&mut eval, &[Value::string(""), coll]).unwrap();
     let items = crate::emacs_core::value::list_to_vec(&result).expect("filtered completion list");
     assert_eq!(items.len(), 1);
     assert_eq!(
@@ -1160,7 +1215,7 @@ fn builtin_all_completions_completion_regexps_fold_when_completion_ignore_case()
         Value::string("custom"),
     ]);
 
-    let result = builtin_all_completions(&mut eval, vec![Value::string(""), coll]).unwrap();
+    let result = builtin_all_completions(&mut eval, &[Value::string(""), coll]).unwrap();
     let items = crate::emacs_core::value::list_to_vec(&result).expect("filtered completion list");
     let names: Vec<&str> = items.iter().map(|v| v.as_utf8_str().unwrap()).collect();
     assert_eq!(names, vec!["CONCAP", "config"]);
@@ -1176,7 +1231,7 @@ fn builtin_all_completions_signals_invalid_completion_regexp() {
     );
     let coll = Value::list(vec![Value::string("alpha")]);
 
-    let err = builtin_all_completions(&mut eval, vec![Value::string(""), coll])
+    let err = builtin_all_completions(&mut eval, &[Value::string(""), coll])
         .expect_err("invalid completion regexp should signal");
     let err = err.into_kind();
     let crate::emacs_core::error::FlowKind::Signal(signal) = err else {
@@ -1191,14 +1246,14 @@ fn builtin_all_completions_signals_invalid_completion_regexp() {
 #[test]
 fn builtin_minibuffer_depth_returns_zero() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_minibuffer_depth(vec![]).unwrap();
+    let result = builtin_minibuffer_depth(&[]).unwrap();
     assert!(result.is_fixnum());
 }
 
 #[test]
 fn builtin_minibufferp_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_minibufferp(vec![]).unwrap();
+    let result = builtin_minibufferp(&[]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1215,36 +1270,37 @@ fn eval_minibuffer_runtime_state_tracks_active_prompt_and_contents() {
         crate::emacs_core::minibuffer::default_minibuffer_prompt_properties(),
     );
     eval.edit.buffers.set_current(minibuf_id);
+    let pooled_minibuffer = eval.edit.buffers.install_minibuffer_for_test(
+        neovm_edit::buffer::MinibufferDepth::new(eval.minibuffers().depth() + 1),
+        minibuf_id,
+    );
     eval.minibuffers_mut()
-        .read_from_minibuffer(minibuf_id, "Prompt: ", Some("value"), None)
+        .read_from_minibuffer(pooled_minibuffer, "Prompt: ", Some("value"), None)
         .expect("enter minibuffer");
 
     assert_eq!(
-        builtin_minibuffer_prompt_ctx(&mut eval, vec![]).unwrap(),
+        builtin_minibuffer_prompt_ctx(&mut eval, &[]).unwrap(),
         Value::heap_string(crate::heap_types::LispString::from_utf8("Prompt: "))
     );
     assert_eq!(
-        builtin_minibuffer_contents_ctx(&mut eval, vec![])
+        builtin_minibuffer_contents_ctx(&mut eval, &[])
             .unwrap()
             .as_utf8_str(),
         Some("value")
     );
     assert_eq!(
-        builtin_minibuffer_contents_no_properties_ctx(&mut eval, vec![])
+        builtin_minibuffer_contents_no_properties_ctx(&mut eval, &[])
             .unwrap()
             .as_utf8_str(),
         Some("value")
     );
     assert_eq!(
-        builtin_minibuffer_depth_ctx(&mut eval, vec![]).unwrap(),
+        builtin_minibuffer_depth_ctx(&mut eval, &[]).unwrap(),
         Value::fixnum(1)
     );
+    assert_eq!(builtin_minibufferp_ctx(&mut eval, &[]).unwrap(), Value::T);
     assert_eq!(
-        builtin_minibufferp_ctx(&mut eval, vec![]).unwrap(),
-        Value::T
-    );
-    assert_eq!(
-        builtin_minibufferp_ctx(&mut eval, vec![Value::NIL, Value::T]).unwrap(),
+        builtin_minibufferp_ctx(&mut eval, &[Value::NIL, Value::T]).unwrap(),
         Value::T
     );
     // GNU's `abort-minibuffers` does not throw `exit` itself (that is
@@ -1252,7 +1308,7 @@ fn eval_minibuffer_runtime_state_tracks_active_prompt_and_contents() {
     // Lisp `minibuffer-quit-recursive-edit`, which is undefined in this bare
     // harness -- so the void-function signal names the delegation target.
     assert!(matches!(
-        builtin_abort_minibuffers_ctx(&mut eval, vec![]),
+        builtin_abort_minibuffers_ctx(&mut eval, &[]),
         Err(flow) if format!("{flow:?}").contains("minibuffer-quit-recursive-edit")
     ));
 }
@@ -1271,19 +1327,23 @@ fn eval_minibuffer_runtime_state_preserves_raw_unibyte_prompt_and_contents() {
         crate::emacs_core::minibuffer::default_minibuffer_prompt_properties(),
     );
     eval.edit.buffers.set_current(minibuf_id);
+    let pooled_minibuffer = eval.edit.buffers.install_minibuffer_for_test(
+        neovm_edit::buffer::MinibufferDepth::new(eval.minibuffers().depth() + 1),
+        minibuf_id,
+    );
     eval.minibuffers_mut()
         .read_from_minibuffer_lisp(
-            minibuf_id,
+            pooled_minibuffer,
             &raw_prompt,
             Some(&crate::heap_types::LispString::from_utf8("value")),
             None,
         )
         .expect("enter raw minibuffer");
 
-    let prompt = builtin_minibuffer_prompt_ctx(&mut eval, vec![]).unwrap();
+    let prompt = builtin_minibuffer_prompt_ctx(&mut eval, &[]).unwrap();
     assert_eq!(prompt.as_lisp_string().expect("prompt string"), &raw_prompt);
 
-    let contents = builtin_minibuffer_contents_ctx(&mut eval, vec![]).unwrap();
+    let contents = builtin_minibuffer_contents_ctx(&mut eval, &[]).unwrap();
     assert_eq!(contents.as_utf8_str(), Some("value"));
 }
 
@@ -1374,16 +1434,20 @@ fn builtin_minibuffer_prompt_end_falls_back_to_point_min_without_prompt_field() 
         );
     }
     eval.edit.buffers.set_current(minibuf_id);
+    let pooled_minibuffer = eval.edit.buffers.install_minibuffer_for_test(
+        neovm_edit::buffer::MinibufferDepth::new(eval.minibuffers().depth() + 1),
+        minibuf_id,
+    );
     eval.minibuffers_mut()
-        .read_from_minibuffer(minibuf_id, "Prompt: ", Some("vm-mini"), None)
+        .read_from_minibuffer(pooled_minibuffer, "Prompt: ", Some("vm-mini"), None)
         .expect("enter minibuffer");
 
     assert_eq!(
-        builtin_minibuffer_prompt_end_ctx(&mut eval, vec![]).unwrap(),
+        builtin_minibuffer_prompt_end_ctx(&mut eval, &[]).unwrap(),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_minibuffer_contents_ctx(&mut eval, vec![])
+        builtin_minibuffer_contents_ctx(&mut eval, &[])
             .unwrap()
             .as_utf8_str(),
         Some("Prompt: vm-mini")
@@ -1444,14 +1508,14 @@ fn install_minibuffer_buffer_text_reuses_existing_buffer_via_buffer_edit_pipelin
 #[test]
 fn builtin_minibufferp_accepts_string_and_second_arg() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_minibufferp(vec![Value::string("x"), Value::NIL]).unwrap();
+    let result = builtin_minibufferp(&[Value::string("x"), Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn builtin_minibufferp_rejects_non_buffer_like_values() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_minibufferp(vec![Value::fixnum(1)]);
+    let result = builtin_minibufferp(&[Value::fixnum(1)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-type-argument"
@@ -1466,7 +1530,7 @@ fn builtin_minibufferp_rejects_non_buffer_like_values() {
 #[test]
 fn builtin_minibufferp_rejects_more_than_two_args() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_minibufferp(vec![Value::NIL, Value::NIL, Value::NIL]);
+    let result = builtin_minibufferp(&[Value::NIL, Value::NIL, Value::NIL]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -1482,7 +1546,7 @@ fn builtin_minibufferp_rejects_more_than_two_args() {
 fn builtin_recursive_edit_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_recursive_edit(&mut eval, vec![]).unwrap();
+    let result = builtin_recursive_edit(&mut eval, &[]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1490,7 +1554,7 @@ fn builtin_recursive_edit_returns_nil() {
 fn builtin_recursive_edit_rejects_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_recursive_edit(&mut eval, vec![Value::NIL]);
+    let result = builtin_recursive_edit(&mut eval, &[Value::NIL]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -1506,7 +1570,7 @@ fn builtin_recursive_edit_rejects_args() {
 fn builtin_top_level_throws_top_level_tag() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_top_level(&mut eval, vec![]);
+    let result = builtin_top_level(&mut eval, &[]);
     // top-level now throws 'top-level to exit all recursive edits
     // (mirrors GNU Emacs keyboard.c:1187 Ftop_level).
     assert!(matches!(
@@ -1520,7 +1584,7 @@ fn builtin_top_level_throws_top_level_tag() {
 fn builtin_top_level_rejects_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_top_level(&mut eval, vec![Value::NIL]);
+    let result = builtin_top_level(&mut eval, &[Value::NIL]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -1536,7 +1600,7 @@ fn builtin_top_level_rejects_args() {
 fn builtin_exit_recursive_edit_signals_user_error() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_exit_recursive_edit(&mut eval, vec![]);
+    let result = builtin_exit_recursive_edit(&mut eval, &[]);
     // Not in a recursive edit → user-error
     assert!(if matches!(
         result.kinded_ref(),
@@ -1553,7 +1617,7 @@ fn builtin_exit_recursive_edit_signals_user_error() {
 fn builtin_exit_recursive_edit_rejects_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_exit_recursive_edit(&mut eval, vec![Value::NIL]);
+    let result = builtin_exit_recursive_edit(&mut eval, &[Value::NIL]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -1574,7 +1638,7 @@ fn builtin_minibuffer_contents_returns_current_buffer_text() {
         .current_buffer_mut()
         .expect("scratch buffer")
         .insert("probe");
-    let result = builtin_minibuffer_contents_ctx(&mut eval, vec![]).unwrap();
+    let result = builtin_minibuffer_contents_ctx(&mut eval, &[]).unwrap();
     assert!(result.as_utf8_str().unwrap() == "probe");
 }
 
@@ -1592,9 +1656,9 @@ fn builtin_minibuffer_contents_respects_narrowing_in_current_buffer() {
         buf.narrow_to_emacs_byte_range(crate::buffer::EmacsByteRange::from_usize(1, 4));
     }
 
-    let contents = builtin_minibuffer_contents_ctx(&mut eval, vec![]).unwrap();
+    let contents = builtin_minibuffer_contents_ctx(&mut eval, &[]).unwrap();
     assert_eq!(contents.as_utf8_str(), Some("123"));
-    let plain = builtin_minibuffer_contents_no_properties_ctx(&mut eval, vec![]).unwrap();
+    let plain = builtin_minibuffer_contents_no_properties_ctx(&mut eval, &[]).unwrap();
     assert_eq!(plain.as_utf8_str(), Some("123"));
 }
 
@@ -1622,12 +1686,12 @@ fn builtin_minibuffer_contents_no_properties_drops_properties_from_current_buffe
         )
         .expect("put buffer text property");
 
-    let rich = builtin_minibuffer_contents_ctx(&mut eval, vec![]).unwrap();
+    let rich = builtin_minibuffer_contents_ctx(&mut eval, &[]).unwrap();
     assert!(
         crate::emacs_core::value::get_string_text_properties_table_for_value(rich).is_some(),
         "minibuffer-contents should retain the buffer's properties"
     );
-    let result = builtin_minibuffer_contents_no_properties_ctx(&mut eval, vec![]).unwrap();
+    let result = builtin_minibuffer_contents_no_properties_ctx(&mut eval, &[]).unwrap();
     assert!(result.as_utf8_str().unwrap() == "probe");
     assert!(
         crate::emacs_core::value::get_string_text_properties_table_for_value(result).is_none(),
@@ -1639,7 +1703,7 @@ fn builtin_minibuffer_contents_no_properties_drops_properties_from_current_buffe
 fn builtin_minibuffer_contents_no_properties_rejects_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_minibuffer_contents_no_properties_ctx(&mut eval, vec![Value::NIL]);
+    let result = builtin_minibuffer_contents_no_properties_ctx(&mut eval, &[Value::NIL]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -1655,7 +1719,7 @@ fn builtin_minibuffer_contents_no_properties_rejects_args() {
 fn builtin_exit_minibuffer_throws_exit_tag() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_exit_minibuffer(&mut eval, vec![]);
+    let result = builtin_exit_minibuffer(&mut eval, &[]);
     assert!(matches!(
         result.kinded_ref(),
         Err(FlowRef::Throw(ref thrown))
@@ -1666,7 +1730,7 @@ fn builtin_exit_minibuffer_throws_exit_tag() {
 #[test]
 fn builtin_abort_minibuffers_signals_not_in_minibuffer_error() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_abort_minibuffers(vec![]);
+    let result = builtin_abort_minibuffers(&[]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -1683,7 +1747,7 @@ fn builtin_abort_minibuffers_signals_not_in_minibuffer_error() {
 #[test]
 fn builtin_abort_minibuffers_rejects_args() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_abort_minibuffers(vec![Value::NIL]);
+    let result = builtin_abort_minibuffers(&[Value::NIL]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -1699,7 +1763,7 @@ fn builtin_abort_minibuffers_rejects_args() {
 fn builtin_abort_recursive_edit_signals_user_error() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_abort_recursive_edit(&mut eval, vec![]);
+    let result = builtin_abort_recursive_edit(&mut eval, &[]);
     // Not in a recursive edit → user-error
     assert!(if matches!(
         result.kinded_ref(),
@@ -1716,7 +1780,7 @@ fn builtin_abort_recursive_edit_signals_user_error() {
 fn builtin_abort_recursive_edit_rejects_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_abort_recursive_edit(&mut eval, vec![Value::NIL]);
+    let result = builtin_abort_recursive_edit(&mut eval, &[Value::NIL]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -1734,7 +1798,7 @@ fn builtin_read_buffer_signals_end_of_file() {
     let mut eval = crate::test_utils::new_context();
     let result = builtin_read_buffer(
         &mut eval,
-        vec![Value::string("Buffer: "), Value::string("*scratch*")],
+        &[Value::string("Buffer: "), Value::string("*scratch*")],
     );
     assert!(if matches!(
         result.kinded_ref(),
@@ -1753,7 +1817,7 @@ fn builtin_read_buffer_rejects_more_than_four_args() {
     let mut eval = crate::test_utils::new_context();
     let result = builtin_read_buffer(
         &mut eval,
-        vec![
+        &[
             Value::string("Buffer: "),
             Value::NIL,
             Value::NIL,
@@ -1778,7 +1842,7 @@ fn builtin_read_command_rejects_more_than_two_args() {
     let mut eval = crate::test_utils::new_context();
     let result = builtin_read_command(
         &mut eval,
-        vec![Value::string("Command: "), Value::NIL, Value::NIL],
+        &[Value::string("Command: "), Value::NIL, Value::NIL],
     );
     assert!(if matches!(
         result.kinded_ref(),
@@ -1797,7 +1861,7 @@ fn builtin_read_variable_rejects_more_than_two_args() {
     let mut eval = crate::test_utils::new_context();
     let result = builtin_read_variable(
         &mut eval,
-        vec![Value::string("Variable: "), Value::NIL, Value::NIL],
+        &[Value::string("Variable: "), Value::NIL, Value::NIL],
     );
     assert!(if matches!(
         result.kinded_ref(),
@@ -1978,9 +2042,9 @@ fn repeated_mx_completion_does_not_intern_during_candidate_scan() {
         Value::from_sym_id(crate::emacs_core::interactive::CommandpSymbol::id()),
     ];
 
-    let _ = builtin_all_completions(&mut eval, args.clone()).expect("warm M-x completion");
+    let _ = builtin_all_completions(&mut eval, &args.clone()).expect("warm M-x completion");
     crate::emacs_core::intern::reset_intern_calls();
-    let _ = builtin_all_completions(&mut eval, args).expect("steady-state M-x completion");
+    let _ = builtin_all_completions(&mut eval, &args).expect("steady-state M-x completion");
 
     assert_eq!(
         crate::emacs_core::intern::intern_calls(),
@@ -2045,7 +2109,7 @@ fn completion_regexp_list_reads_current_buffer_syntax_table() {
     );
 
     let coll = Value::list(vec![Value::string("abc"), Value::string("zzz")]);
-    let all = builtin_all_completions(&mut eval, vec![Value::string(""), coll]).unwrap();
+    let all = builtin_all_completions(&mut eval, &[Value::string(""), coll]).unwrap();
     let names: Vec<String> = crate::emacs_core::value::list_to_vec(&all)
         .expect("completion list")
         .iter()
@@ -2058,7 +2122,7 @@ fn completion_regexp_list_reads_current_buffer_syntax_table() {
     );
 
     let coll = Value::list(vec![Value::string("abc"), Value::string("zzz")]);
-    let tried = builtin_try_completion(&mut eval, vec![Value::string(""), coll]).unwrap();
+    let tried = builtin_try_completion(&mut eval, &[Value::string(""), coll]).unwrap();
     assert_eq!(
         tried.as_utf8_str(),
         Some("abc"),
@@ -2066,7 +2130,7 @@ fn completion_regexp_list_reads_current_buffer_syntax_table() {
     );
 
     let coll = Value::list(vec![Value::string("abc"), Value::string("zzz")]);
-    let tested = builtin_test_completion(&mut eval, vec![Value::string("zzz"), coll]).unwrap();
+    let tested = builtin_test_completion(&mut eval, &[Value::string("zzz"), coll]).unwrap();
     assert!(
         tested.is_nil(),
         "test-completion: zzz is not \\sw+ under the buffer table"
@@ -2291,5 +2355,73 @@ fn inhibit_interaction_stops_command_loop_minibuffer_reads() {
     assert_eq!(
         crate::emacs_core::print::print_value(&result),
         "((inhibited-interaction) (inhibited-interaction) (inhibited-interaction))"
+    );
+}
+
+/// Enter a depth-1 session on the pool's buffer at LEVEL.
+fn enter_depth_one_at(
+    eval: &mut crate::emacs_core::eval::Context,
+    level: CommandLoopLevel,
+) -> BufferId {
+    let minibuffer = eval
+        .edit
+        .buffers
+        .acquire_minibuffer(MinibufferDepth::new(1))
+        .minibuffer();
+    let permit = eval
+        .minibuffers()
+        .prepare_entry(RecursiveMinibufferPolicy::Allow)
+        .expect("entry permit");
+    eval.minibuffers_mut().enter_with_permit(
+        permit,
+        minibuffer,
+        level,
+        &LispString::from_utf8("Prompt: "),
+        None,
+        None,
+    );
+    minibuffer.buffer()
+}
+
+fn innermost_command_loop_p(
+    eval: &mut crate::emacs_core::eval::Context,
+    buffer: BufferId,
+) -> Value {
+    builtin_minibuffer_innermost_command_loop_p_ctx(eval, &[Value::make_buffer(buffer)]).unwrap()
+}
+
+/// GNU `Fminibuffer_innermost_command_loop_p` (`src/minibuf.c:444-450`):
+/// the buffer's active depth, found by identity, and the command-loop level
+/// recorded when that depth was entered (`Vcommand_loop_level_list`).
+#[test]
+fn innermost_command_loop_p_finds_the_session_by_identity() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let level = eval.command_loop_level();
+    let buffer = enter_depth_one_at(&mut eval, level);
+    assert_eq!(innermost_command_loop_p(&mut eval, buffer), Value::T);
+    eval.edit
+        .buffers
+        .rename_buffer(buffer, Value::string("renamed-minibuffer"))
+        .expect("rename");
+    assert_eq!(
+        innermost_command_loop_p(&mut eval, buffer),
+        Value::T,
+        "the session is found by identity, not by name"
+    );
+    let lookalike = eval.edit.buffers.create_buffer(" *Minibuf-1*");
+    assert_eq!(innermost_command_loop_p(&mut eval, lookalike), Value::NIL);
+}
+
+#[test]
+fn innermost_command_loop_p_compares_the_level_recorded_at_entry() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let outer = CommandLoopLevel::new(eval.command_loop_level().get() + 1);
+    let buffer = enter_depth_one_at(&mut eval, outer);
+    assert_eq!(
+        innermost_command_loop_p(&mut eval, buffer),
+        Value::NIL,
+        "a session entered at another command-loop level is not innermost"
     );
 }

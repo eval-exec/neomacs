@@ -3,8 +3,6 @@
 //! `delete-region`, interaction with `save-excursion`, buffer recycling,
 //! state diff tracking, and multi-buffer pipeline patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_erase_buffer_basic_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test erase-buffer on: non-empty buffer, buffer with only newlines,
     // already-empty buffer, and buffer with multibyte content.
     let form = r#"(let ((results nil))
@@ -80,8 +76,6 @@ fn oracle_prop_erase_buffer_basic_cases() {
 
 #[test]
 fn oracle_prop_erase_buffer_point_markers_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that erase-buffer:
     // - moves point to 1
     // - invalidates marker positions (markers point to 1)
@@ -129,8 +123,6 @@ fn oracle_prop_erase_buffer_point_markers_narrowing() {
 
 #[test]
 fn oracle_prop_erase_buffer_vs_delete_region_equivalence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare the state after erase-buffer vs delete-region on identical
     // buffer contents.
     let form = r#"(let ((content "Line one\nLine two\nLine three\nLine four\n")
@@ -166,8 +158,6 @@ fn oracle_prop_erase_buffer_vs_delete_region_equivalence() {
 
 #[test]
 fn oracle_prop_erase_buffer_within_save_excursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // save-excursion saves point and mark; after erase-buffer the saved
     // point is invalid. Verify behavior on restore.
     let form = r#"(with-temp-buffer
@@ -197,8 +187,6 @@ fn oracle_prop_erase_buffer_within_save_excursion() {
 
 #[test]
 fn oracle_prop_erase_buffer_recycling_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a buffer being reused: erase, populate with different data,
     // process, collect results, repeat. This is a common pattern in Emacs.
     let form = r#"(with-temp-buffer
@@ -242,8 +230,6 @@ fn oracle_prop_erase_buffer_recycling_pattern() {
 
 #[test]
 fn oracle_prop_erase_buffer_state_diff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Capture comprehensive buffer state before and after erase-buffer,
     // including point, markers, match-data, and restriction info.
     let form = r#"(with-temp-buffer
@@ -293,8 +279,6 @@ fn oracle_prop_erase_buffer_state_diff() {
 
 #[test]
 fn oracle_prop_erase_buffer_multi_buffer_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pipeline: source buffer -> transform buffer -> output buffer.
     // Each stage erases and rebuilds. Simulates a data processing pipeline.
     let form = r#"(let ((src (get-buffer-create " *neovm-pipe-src*"))

@@ -9,8 +9,6 @@
 //! The opt-in arm (`:animation t` materializing frames) is exercised by the
 //! renderer engine tests in `neomacs-renderer-wgpu/src/svg_animation`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// An SMIL spinner-class document: `values`/`dur`/`repeatCount` on a
 /// parent-targeted rule — the exact subset the engine materializes.
 ///
@@ -28,8 +26,6 @@ const ANIMATED_SVG: &str = concat!(
 
 #[test]
 fn divergence_animated_svg_static_by_default_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (image svg nil 0 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         &format!(
@@ -45,8 +41,6 @@ fn divergence_animated_svg_static_by_default_matches_gnu() {
 
 #[test]
 fn divergence_animated_svg_explicit_nil_preserves_nonzero_index_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A static SVG accepts a nonzero index in its spec. It must remain a
     // valid image; the raster backend ignores that index when policy is off.
     let expect = expect_test::expect![[r#""OK (image svg nil 19 nil)""#]];

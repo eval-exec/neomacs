@@ -2,11 +2,9 @@
 //! `read` with deeply shared/circular structures and dynamic field widths.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx279_format_dynamic_field_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Invalid format operation %*\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -22,7 +20,6 @@ fn div_cx279_format_dynamic_field_width() {
 
 #[test]
 fn div_cx279_format_spec_missing_and_extra() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function format-spec-make)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -39,7 +36,6 @@ fn div_cx279_format_spec_missing_and_extra() {
 
 #[test]
 fn div_cx279_prin1_print_circle_deeply_shared() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"(#1=(1 2 3) #1# #1#)\" \"((1 2 3) (1 2 3) (1 2 3))\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -56,7 +52,6 @@ fn div_cx279_prin1_print_circle_deeply_shared() {
 
 #[test]
 fn div_cx279_prin1_print_circle_circular_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK (\"#1=(1 2 3 . #1#)\" \"(1 2 3 1 2 . #2)\")""##]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -72,7 +67,6 @@ fn div_cx279_prin1_print_circle_circular_list() {
 
 #[test]
 fn div_cx279_read_circle_shared_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"(#1=(1 2 3) #1#)\" t (1 2 3) (1 2 3))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -90,7 +84,6 @@ fn div_cx279_read_circle_shared_round_trip() {
 
 #[test]
 fn div_cx279_prin1_print_gensym_uninterned() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK (\"G-0\" \"#:G-0\" \"G-0\")""##]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -105,7 +98,6 @@ fn div_cx279_prin1_print_gensym_uninterned() {
 
 #[test]
 fn div_cx279_print_length_and_level_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"((...) (1 2 3 ...))\" \"...\" \"(((((\\\"deep\\\")))) (1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50))\")""#
     ]];
@@ -126,7 +118,6 @@ fn div_cx279_print_length_and_level_combined() {
 
 #[test]
 fn div_cx279_format_with_nan_and_inf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"inf\" \"inf\" \"inf\" \"-nan\" \"inf\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -142,7 +133,6 @@ fn div_cx279_format_with_nan_and_inf() {
 
 #[test]
 fn div_cx279_format_with_bignum_and_ratio() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable 355/113)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -162,7 +152,6 @@ fn div_cx279_format_with_bignum_and_ratio() {
 
 #[test]
 fn div_cx279_format_read_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

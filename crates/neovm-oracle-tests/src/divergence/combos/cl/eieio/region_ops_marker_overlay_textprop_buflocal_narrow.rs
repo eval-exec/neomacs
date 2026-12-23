@@ -4,12 +4,9 @@
 //! with EIEIO objects, overlays, markers, and narrowing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_region_kill_yank_overlay_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -80,8 +77,6 @@ fn combo_eieio_region_kill_yank_overlay_marker() {
 
 #[test]
 fn combo_eieio_region_kill_yank_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -160,8 +155,6 @@ fn combo_eieio_region_kill_yank_narrow() {
 
 #[test]
 fn combo_eieio_region_copy_region_yank_pop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -246,8 +239,6 @@ fn combo_eieio_region_copy_region_yank_pop() {
 
 #[test]
 fn combo_eieio_region_delete_dup_region_overlay_evaporate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function overlay-live-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -324,8 +315,6 @@ fn combo_eieio_region_delete_dup_region_overlay_evaporate() {
 
 #[test]
 fn combo_eieio_region_kill_yank_with_props_preserved() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

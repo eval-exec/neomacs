@@ -8,14 +8,16 @@ use crate::display_row::builder::{DisplayGlyphMeasurer, DisplayRowItemMeasuremen
 use crate::display_row::face_state::DisplayRowMeasurementMode;
 use crate::display_row::source_render::TextRowSourceMeasureState;
 use crate::display_text_output_install::install_display_row;
+use crate::font::frame_fonts::FrameFonts;
 use crate::font::metrics::FontMetrics;
+use crate::font::metrics::FontMetricsService;
 use crate::glyph_advance::GlyphAdvanceQuantization;
 use crate::neovm_bridge::{FaceResolver, LayoutBufferSnapshot, LayoutBufferView};
 use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
 use neomacs_display_protocol::glyph_matrix::{Glyph, GlyphArea, GlyphRow, GlyphType};
 use neomacs_display_protocol::types::Color;
 use neomacs_display_protocol::types::FaceId;
-use neomacs_display_protocol::{ImageLayoutExtent, ImageReportedExtent, Rect, VideoId};
+use neomacs_display_protocol::{ImageLayoutExtent, ImageNativeExtent, Rect, VideoId};
 use neovm_core::buffer::{CharPos0, EmacsBytePos, EmacsByteRange};
 use neovm_core::emacs_core::eval::{
     DisplayHost, GuiFrameHostRequest, ResolvedVideo, ResolvedWebKit, VideoResolveRequest,
@@ -50,7 +52,7 @@ fn fresh_pen_render_lisp(
 ) -> RenderedDisplayRow {
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -212,7 +214,7 @@ fn fresh_chrome_integer_pen_preserves_fractional_measured_run_then_following_ite
             &mut self,
             item: &DisplayItem,
             _: FaceId,
-            _: &mut Option<FontMetricsService>,
+            _: FrameFonts<'_>,
         ) -> DisplayRowItemMeasurement {
             let DisplayItemKind::TextRun(run) = &item.kind else {
                 return DisplayRowItemMeasurement::Default;
@@ -226,7 +228,7 @@ fn fresh_chrome_integer_pen_preserves_fractional_measured_run_then_following_ite
     fn render(policy: DisplayRowAppendStartPolicy) -> RenderedDisplayRow {
         let mut font_metrics = None;
         let mut renderer = DisplayRowRenderer::new(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             DisplayRowMeasurementMode::ConcreteFont,
             crate::types::OverlineMargin::GNU_DEFAULT,
         );
@@ -307,7 +309,7 @@ fn fresh_chrome_integer_pen_preserves_cross_item_combining_tail_mutation() {
     fn render(policy: DisplayRowAppendStartPolicy) -> RenderedDisplayRow {
         let mut font_metrics = None;
         let mut renderer = DisplayRowRenderer::new(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             DisplayRowMeasurementMode::LogicalCells,
             crate::types::OverlineMargin::GNU_DEFAULT,
         );
@@ -447,7 +449,7 @@ fn text_row_source_measure_state<'a>(
     TextRowSourceMeasureState::from_current_row(
         DisplayRowCurrentRowOutput::from_output_builder(builder),
         evaluator,
-        font_metrics,
+        FrameFonts::of_optional(font_metrics),
         face_resolver,
     )
 }
@@ -634,7 +636,7 @@ impl ImageCatalog for RecordingDisplayRowMediaHost {
 #[test]
 fn display_row_face_realizer_realizes_face_without_layout_engine() {
     let mut font_metrics = None;
-    let mut realizer = DisplayRowFaceRealizer::new(&mut font_metrics);
+    let mut realizer = DisplayRowFaceRealizer::new(FrameFonts::of_optional(&mut font_metrics));
     let mut face = base_face();
     face.set_measured_char_width_px(0.0);
     face.font_ascent = 0.0;
@@ -1059,7 +1061,7 @@ fn display_row_resolved_measured_face_installs_render_and_measurement_identity()
             row_height: 14.0,
             ascent: 10.0,
         },
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
     );
 
     builder.publish_output_face(&realized.binding().realized(realized.font_metrics()));
@@ -1098,7 +1100,7 @@ fn display_row_resolved_measured_face_builds_active_face_state_directly() {
                 row_height: 14.0,
                 ascent: 10.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         )
         .into_active_face_state();
 
@@ -1128,7 +1130,7 @@ fn display_row_active_face_groups_resolved_measurement_metrics_and_colors() {
                 row_height: 15.0,
                 ascent: 10.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         )
         .into_active_face_state();
 
@@ -1162,7 +1164,7 @@ fn display_row_active_face_state_exposes_render_and_measurement_accessors() {
                 row_height: 15.0,
                 ascent: 10.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         )
         .into_active_face_state();
 
@@ -1189,7 +1191,7 @@ fn display_row_active_face_state_constructs_from_resolved_and_measured_face() {
             row_height: 15.0,
             ascent: 10.0,
         },
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
     );
 
     let active = DisplayRowActiveFaceState::new(face.clone(), measured);
@@ -1205,7 +1207,7 @@ fn display_row_renderer_renders_lisp_string_without_layout_engine() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -1259,7 +1261,7 @@ fn tty_complex_run_then_tab_lands_on_buffer_tab_stop() {
     // font_metrics = None mirrors the TTY frame's fallback measurement path.
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -1384,7 +1386,7 @@ fn display_row_renderer_clips_lisp_string_rows_to_geometry_width() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -1429,7 +1431,7 @@ fn display_row_renderer_clips_from_render_bounds_start() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -1480,7 +1482,7 @@ fn display_row_renderer_uses_render_bounds_start_for_tab_advance() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -1545,7 +1547,7 @@ fn display_row_renderer_continues_source_mapped_text_after_clip() {
 
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -1632,7 +1634,7 @@ fn display_row_renderer_accepts_direct_text_run_measurement_policy() {
             &mut self,
             _item: &crate::display_item::DisplayItem,
             _face_id: FaceId,
-            _font_metrics: &mut Option<FontMetricsService>,
+            _font_metrics: FrameFonts<'_>,
         ) -> DisplayRowItemMeasurement {
             DisplayRowItemMeasurement::TextRun(
                 crate::display_text_run_measurement::DisplayTextRunMeasurementPlan::uniform_for_text(
@@ -1644,7 +1646,7 @@ fn display_row_renderer_accepts_direct_text_run_measurement_policy() {
 
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -1804,10 +1806,6 @@ fn render_lisp_display_row_with_symbols(
     render_lisp_display_row_output_with_symbols(rendered, role, symbol_values).into_row()
 }
 
-fn render_lisp_display_row_output(rendered: Value, role: GlyphRowRole) -> RenderedDisplayRow {
-    render_lisp_display_row_output_with_symbols(rendered, role, std::collections::HashMap::new())
-}
-
 fn render_lisp_display_row_output_with_symbols(
     rendered: Value,
     role: GlyphRowRole,
@@ -1822,7 +1820,51 @@ fn render_lisp_display_row_output_with_symbols(
     )
 }
 
+/// The kind of frame a test row is rendered for.  GNU ignores face-height
+/// specs on a terminal frame (`handle_single_display_spec`, `src/xdisp.c`:
+/// `if (!FRAME_WINDOW_P (it->f)) return 0;`), so height tests need a
+/// window-system frame.
+#[derive(Clone, Copy)]
+enum TestRowFrame {
+    Terminal,
+    WindowSystem,
+}
+
+impl TestRowFrame {
+    fn measurement_mode(self) -> DisplayRowMeasurementMode {
+        match self {
+            Self::Terminal => DisplayRowMeasurementMode::LogicalCells,
+            Self::WindowSystem => DisplayRowMeasurementMode::ConcreteFont,
+        }
+    }
+
+    fn window_system(self) -> Option<String> {
+        match self {
+            Self::Terminal => None,
+            Self::WindowSystem => Some("neo".to_owned()),
+        }
+    }
+}
+
 fn render_lisp_display_row_output_with_symbols_and_chrome_text_area_left(
+    rendered: Value,
+    role: GlyphRowRole,
+    symbol_values: std::collections::HashMap<String, Value>,
+    chrome_text_area_left_px: f32,
+    automatic_composition: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
+) -> RenderedDisplayRow {
+    render_lisp_display_row_output_in_frame(
+        TestRowFrame::Terminal,
+        rendered,
+        role,
+        symbol_values,
+        chrome_text_area_left_px,
+        automatic_composition,
+    )
+}
+
+fn render_lisp_display_row_output_in_frame(
+    frame: TestRowFrame,
     rendered: Value,
     role: GlyphRowRole,
     symbol_values: std::collections::HashMap<String, Value>,
@@ -1831,12 +1873,12 @@ fn render_lisp_display_row_output_with_symbols_and_chrome_text_area_left(
 ) -> RenderedDisplayRow {
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
-        DisplayRowMeasurementMode::LogicalCells,
+        FrameFonts::of_optional(&mut font_metrics),
+        frame.measurement_mode(),
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
     let table = FaceTable::new();
-    let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
+    let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, frame.window_system());
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
     let request = display_row_request_from_base_face(
         DisplayRowGeometry {
@@ -1889,6 +1931,15 @@ fn render_buffer_display_row_with_properties(
     properties: Vec<(usize, usize, Value, Value)>,
     role: GlyphRowRole,
 ) -> GlyphRow {
+    render_buffer_display_row_in_frame(TestRowFrame::Terminal, text, properties, role)
+}
+
+fn render_buffer_display_row_in_frame(
+    frame: TestRowFrame,
+    text: &str,
+    properties: Vec<(usize, usize, Value, Value)>,
+    role: GlyphRowRole,
+) -> GlyphRow {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let buf_id = eval
         .buffer_manager()
@@ -1913,12 +1964,12 @@ fn render_buffer_display_row_with_properties(
     let snapshot = LayoutBufferSnapshot::from_buffer(buffer);
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
-        DisplayRowMeasurementMode::LogicalCells,
+        FrameFonts::of_optional(&mut font_metrics),
+        frame.measurement_mode(),
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
     let table = FaceTable::new();
-    let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
+    let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, frame.window_system());
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
     let request = display_row_request_from_base_face(
         DisplayRowGeometry {
@@ -1973,7 +2024,7 @@ fn render_display_item_source_row_accepts_buffer_text_source() {
     let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -2096,7 +2147,7 @@ fn render_lisp_string_row_records_xwidget_media_fragments() {
     );
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -2187,7 +2238,7 @@ fn render_tab_line_with_sized_media_metadata_host(
     // Image lookup requires an opened font even with fixed logical row geometry.
     let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -2348,16 +2399,16 @@ fn chrome_image_request_carries_the_rows_fractional_frame_realization() {
     assert_eq!(
         requests[0]
             .realization
-            .layout_extent(ImageReportedExtent::new(24, 24))
+            .layout_extent(ImageNativeExtent::new(24, 24))
             .width(),
-        18
+        24
     );
     assert_eq!(
         requests[0]
             .realization
-            .raster_extent(ImageLayoutExtent::new(18, 18))
+            .raster_extent(ImageLayoutExtent::new(24, 24))
             .width(),
-        32
+        42
     );
 }
 
@@ -2724,7 +2775,8 @@ fn display_row_buffer_and_lisp_sources_share_raise_property_semantics() {
 fn display_row_buffer_and_lisp_sources_share_height_property_semantics() {
     let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let height = Value::list(vec![Value::symbol("height"), Value::make_float(2.0)]);
-    let lisp_row = render_lisp_display_row(
+    let lisp_row = render_lisp_display_row_output_in_frame(
+        TestRowFrame::WindowSystem,
         Value::string_with_text_properties(
             "AB",
             vec![neovm_core::emacs_core::value::StringTextPropertyRun {
@@ -2734,15 +2786,18 @@ fn display_row_buffer_and_lisp_sources_share_height_property_semantics() {
             }],
         ),
         GlyphRowRole::ModeLine,
-    );
+        std::collections::HashMap::new(),
+        0.0,
+        None,
+    )
+    .row()
+    .clone();
     let display_name = Value::symbol("display");
     let _parked = eval.park_for_test();
-    let buffer_row = render_buffer_display_row_with_property(
+    let buffer_row = render_buffer_display_row_in_frame(
+        TestRowFrame::WindowSystem,
         "AB",
-        1,
-        2,
-        display_name,
-        height,
+        vec![(1, 2, display_name, height)],
         GlyphRowRole::ModeLine,
     );
 
@@ -2799,7 +2854,7 @@ fn render_display_item_source_row_uses_spec_tab_policy() {
     let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -2856,7 +2911,7 @@ fn render_lisp_string_row_uses_explicit_tab_policy() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
     let mut renderer = DisplayRowRenderer::new(
-        &mut engine.font_metrics,
+        engine.test_frame_fonts(),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -2961,11 +3016,11 @@ fn display_row_glyph_measurement_face_measures_single_char_columns() {
     let mut font_metrics = None;
 
     assert_eq!(
-        measurement_face.advance_for_char(&mut font_metrics, '.', 7.2),
+        measurement_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics), '.', 7.2),
         7.0
     );
     assert_eq!(
-        measurement_face.advance_for_char(&mut font_metrics, '中', 14.4),
+        measurement_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics), '中', 14.4),
         14.0
     );
 }
@@ -2980,7 +3035,7 @@ fn display_row_glyph_measurement_face_constructs_from_resolved_face_policy() {
     let mut font_metrics = None;
 
     assert_eq!(
-        measurement_face.advance_for_char(&mut font_metrics, '.', 7.2),
+        measurement_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics), '.', 7.2),
         7.0
     );
 }
@@ -2996,8 +3051,14 @@ fn display_row_measurement_policy_builds_faces_from_frame_mode() {
     let tty_face = tty_policy.measurement_face(FaceId::new(8), &base, None, 7.2);
     let gui_face = gui_policy.measurement_face(FaceId::new(8), &base, None, 7.2);
 
-    assert_eq!(tty_face.advance_for_char(&mut font_metrics, '.', 7.2), 7.0);
-    assert_eq!(gui_face.advance_for_char(&mut font_metrics, '.', 7.2), 7.2);
+    assert_eq!(
+        tty_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics), '.', 7.2),
+        7.0
+    );
+    assert_eq!(
+        gui_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics), '.', 7.2),
+        7.2
+    );
 }
 
 #[test]
@@ -3011,7 +3072,7 @@ fn display_row_gui_measurement_preserves_narrow_proportional_glyph_advance() {
         .measurement_face(FaceId::new(8), &base, None, 7.2);
     let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
 
-    let width = gui_face.advance_for_char(&mut font_metrics, '.', 7.2);
+    let width = gui_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics), '.', 7.2);
 
     assert!(
         width > 0.0 && width < 7.2,
@@ -3030,7 +3091,7 @@ fn display_row_gui_renderer_preserves_narrow_proportional_glyph_advance() {
     base.font_ascent = 10.0;
     let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::ConcreteFont,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -3080,7 +3141,8 @@ fn display_row_gui_measurement_preserves_narrow_proportional_text_run_advances()
         .measurement_face(FaceId::new(8), &base, None, 7.2);
     let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
 
-    let measurement = gui_face.text_run_measurement(&mut font_metrics, ".agent-sh");
+    let measurement =
+        gui_face.text_run_measurement(FrameFonts::of_optional(&mut font_metrics), ".agent-sh");
 
     let crate::display_text_run_measurement::DisplayTextRunMeasurement::Measured(advances) =
         measurement
@@ -3127,15 +3189,22 @@ fn display_row_measurement_policy_builds_measured_face_with_space_width() {
                 row_height: 16.0,
                 ascent: 11.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         ),
     );
 
     assert_eq!(active.metrics().space_width(), 7.0);
-    assert_eq!(active.advance_for_char(&mut font_metrics, 'x', 7.2), 7.0);
-    assert_eq!(active.advance_for_columns(&mut font_metrics, 'x', 2), 14.0);
+    assert_eq!(
+        active.advance_for_char(FrameFonts::of_optional(&mut font_metrics), 'x', 7.2),
+        7.0
+    );
+    assert_eq!(
+        active.advance_for_columns(FrameFonts::of_optional(&mut font_metrics), 'x', 2),
+        14.0
+    );
 
-    let text_run_measurement = active.text_run_measurement(&mut font_metrics, "a中");
+    let text_run_measurement =
+        active.text_run_measurement(FrameFonts::of_optional(&mut font_metrics), "a中");
     let crate::display_text_run_measurement::DisplayTextRunMeasurement::Measured(advances) =
         text_run_measurement
     else {
@@ -3174,7 +3243,7 @@ fn display_row_measurement_policy_builds_measured_face_with_line_metrics() {
             row_height: 16.0,
             ascent: 11.0,
         },
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
     );
 
     let measured_metrics = measured.metrics();
@@ -3205,7 +3274,7 @@ fn measured_font_width_can_shrink_below_the_frame_grid() {
                 }),
                 fallback.char_width(),
                 fallback,
-                &mut font_metrics,
+                FrameFonts::of_optional(&mut font_metrics),
             );
             let expected = match mode {
                 DisplayRowMeasurementMode::ConcreteFont => width,
@@ -3236,7 +3305,7 @@ fn display_row_measured_face_exposes_face_identity() {
             row_height: 16.0,
             ascent: 11.0,
         },
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
     );
 
     let active = DisplayRowActiveFaceState::new(base, measured);
@@ -3259,7 +3328,7 @@ fn display_row_measured_face_exposes_metrics_as_single_value() {
             row_height: 16.0,
             ascent: 11.0,
         },
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
     );
 
     let metrics = measured.metrics();
@@ -3281,7 +3350,8 @@ fn display_row_glyph_measurement_face_shapes_text_runs_as_measurement_plans() {
             .measurement_face(FaceId::new(8), &base, None, 8.0);
     let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
 
-    let measurement = measurement_face.text_run_measurement(&mut font_metrics, "سلام");
+    let measurement =
+        measurement_face.text_run_measurement(FrameFonts::of_optional(&mut font_metrics), "سلام");
 
     let crate::display_text_run_measurement::DisplayTextRunMeasurement::Measured(advances) =
         measurement
@@ -3428,7 +3498,8 @@ fn display_row_glyph_measurement_face_builds_text_run_measurement_plan() {
             .measurement_face(FaceId::new(8), &base, None, 8.0);
     let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
 
-    let measurement = measurement_face.text_run_measurement(&mut font_metrics, "abc");
+    let measurement =
+        measurement_face.text_run_measurement(FrameFonts::of_optional(&mut font_metrics), "abc");
 
     let crate::display_text_run_measurement::DisplayTextRunMeasurement::Measured(advances) =
         measurement
@@ -3453,7 +3524,8 @@ fn display_row_glyph_measurement_face_builds_fallback_text_run_measurement_plan(
             .measurement_face(FaceId::new(8), &base, None, 7.2);
     let mut font_metrics = None;
 
-    let measurement = measurement_face.text_run_measurement(&mut font_metrics, "a中");
+    let measurement =
+        measurement_face.text_run_measurement(FrameFonts::of_optional(&mut font_metrics), "a中");
 
     let crate::display_text_run_measurement::DisplayTextRunMeasurement::Measured(advances) =
         measurement
@@ -3575,7 +3647,14 @@ fn display_row_baseline_tab_bar_preserves_lisp_string_height_property() {
         }],
     );
 
-    let rendered = render_lisp_display_row_output(rendered, GlyphRowRole::TabBar);
+    let rendered = render_lisp_display_row_output_in_frame(
+        TestRowFrame::WindowSystem,
+        rendered,
+        GlyphRowRole::TabBar,
+        std::collections::HashMap::new(),
+        0.0,
+        None,
+    );
     let row = rendered.row();
     let glyphs = &row.glyphs[1];
 
@@ -4078,7 +4157,7 @@ fn render_lisp_string_row_uses_face_specific_glyph_widths() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
     let mut renderer = DisplayRowRenderer::new(
-        &mut engine.font_metrics,
+        engine.test_frame_fonts(),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -4137,7 +4216,7 @@ fn display_row_lisp_string_source_request_uses_render_context() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -4203,7 +4282,7 @@ fn display_row_render_executor_renders_lisp_string_source_request() {
         std::collections::HashMap::new(),
     );
     let mut executor = DisplayRowRenderExecutor::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
         &resolver,
@@ -4349,7 +4428,7 @@ fn display_row_fragment_keeps_bidi_unfinalized_for_current_row_append() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -4412,7 +4491,7 @@ fn display_row_renderer_can_render_source_fragment_into_existing_row() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -4865,7 +4944,7 @@ fn render_buffer_text_row_with_display_at_content_x(
     let snapshot = LayoutBufferSnapshot::from_buffer(buffer);
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -4943,7 +5022,7 @@ fn buffer_align_to_center_measures_from_the_text_area_not_the_window_edge() {
 #[test]
 fn fractional_fallback_ascent_does_not_inflate_chrome_row_height() {
     let mut no_metrics = None;
-    let mut realizer = DisplayRowFaceRealizer::new(&mut no_metrics);
+    let mut realizer = DisplayRowFaceRealizer::new(FrameFonts::of_optional(&mut no_metrics));
     let mut base_face = crate::neovm_bridge::ResolvedFace::default();
     base_face.font_size = 14.0;
     let mut bold_face = base_face.clone();
@@ -4957,6 +5036,7 @@ fn fractional_fallback_ascent_does_not_inflate_chrome_row_height() {
         &base_face,
         frame_fallback,
         crate::types::OverlineMargin::GNU_DEFAULT,
+        crate::display_row::face_state::DisplayRowMeasurementMode::ConcreteFont,
     );
     assert_eq!(
         row_metrics.row_height(),
@@ -4994,4 +5074,71 @@ fn fractional_fallback_ascent_does_not_inflate_chrome_row_height() {
     let fm = crate::display_row::face_state::DisplayRowFaceMetrics::from_font_metrics(fractional);
     assert_eq!(fm.line_height_px().ceil(), 17.0);
     assert_eq!(fm.ascent_px() as i32 + fm.descent_px(), 17);
+}
+
+fn render_chrome_lisp_row(value: Value, origin: DisplayOrigin) -> RenderedDisplayRow {
+    let mut font_metrics = None;
+    let mut renderer = DisplayRowRenderer::new(
+        FrameFonts::of_optional(&mut font_metrics),
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
+    let table = FaceTable::new();
+    let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
+    let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
+    let request = DisplayRowLispStringSourceRequest::new(
+        DisplayRowGeometry::new(0.0, 240.0, 16.0, 8.0, 12.0, DisplayTabPolicy::every(4)),
+        origin,
+        resolver.default_face(),
+        value,
+        crate::display_source_resolver::DisplaySourceFaceScope::FrameLocal,
+    )
+    .into_render_request(&mut face_ids);
+    let (plan, session_request) = request.into_render_parts();
+    let mut context = DisplayRowRenderContext::new(
+        &resolver,
+        None,
+        &mut face_ids,
+        StringSourceRootScope::CallbackFree,
+    );
+    renderer
+        .render_lisp_string_plan_with_context(plan, session_request, &mut context)
+        .expect("chrome Lisp row")
+}
+
+/// The mode-line formatter pads `min-width` runs as text, because GNU ends a
+/// run at `display_string` boundaries only the formatter sees.  A mode,
+/// header or tab line must therefore not pad them a second time, while the
+/// frame tab bar's string is walked like any other display string.
+#[test]
+fn window_chrome_rows_leave_min_width_to_the_formatter_and_the_tab_bar_pads() {
+    let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let value = Value::string_with_text_properties(
+        "ABxy|",
+        vec![StringTextPropertyRun {
+            start: 0,
+            end: 2,
+            plist: Value::list(vec![
+                Value::symbol("display"),
+                Value::list(vec![
+                    Value::symbol("min-width"),
+                    Value::list(vec![Value::make_float(4.0)]),
+                ]),
+            ]),
+        }],
+    );
+    for origin in [
+        DisplayOrigin::ModeLine { selected: true },
+        DisplayOrigin::HeaderLine { selected: false },
+        DisplayOrigin::TabLine,
+    ] {
+        let rendered = render_chrome_lisp_row(value, origin);
+        assert_eq!(
+            row_text_expanding_stretches(rendered.row()),
+            "ABxy|",
+            "{origin:?} padded a min-width run the formatter already padded"
+        );
+    }
+    let tab_bar = render_chrome_lisp_row(value, DisplayOrigin::TabBar);
+    assert_eq!(row_text_expanding_stretches(tab_bar.row()), "AB  xy|");
 }

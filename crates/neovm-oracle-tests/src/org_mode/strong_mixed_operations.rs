@@ -2,11 +2,10 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn mo_headline_todo_tags_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument stringp 42)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -27,7 +26,6 @@ fn mo_headline_todo_tags_priority() {
 
 #[test]
 fn mo_property_inherit_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"l1\" nil \"l3new\" \"l3new\" \"l1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -49,7 +47,6 @@ fn mo_property_inherit_modify() {
 
 #[test]
 fn mo_table_formula_sort_transpose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-table-transpose)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -68,7 +65,6 @@ fn mo_table_formula_sort_transpose() {
 
 #[test]
 fn mo_checkbox_stats_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"* T [0%]\" \"* T [33%]\" \"* T [0%]\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -95,7 +91,6 @@ fn mo_checkbox_stats_toggle() {
 
 #[test]
 fn mo_sparse_tree_multi_criteria() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (0 . 0) 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -126,7 +121,6 @@ fn mo_sparse_tree_multi_criteria() {
 
 #[test]
 fn mo_element_parse_modify_reparse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"T\" \"TODO\" 65 (\"tag\")) (\"New\" \"DONE\" 66 (\"newtag\")))""#
     ]];
@@ -158,7 +152,6 @@ fn mo_element_parse_modify_reparse() {
 
 #[test]
 fn mo_export_env_with_options() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#(\"Test\" 0 4 (:parent (#(\"Test\" 0 4 (:parent #4)))))) (#(\"Author\" 0 6 (:parent (#(\"Author\" 0 6 (:parent #4)))))) 2 nil)""#
     ]];
@@ -177,7 +170,6 @@ fn mo_export_env_with_options() {
 
 #[test]
 fn mo_link_attr_caption() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"img.png\" (((#(\"Cap\" 0 3 (:parent (#(\"Cap\" 0 3 (:parent #6)))))))) (\":width 300\") \"fig\")""#
     ]];
@@ -198,7 +190,6 @@ fn mo_link_attr_caption() {
 
 #[test]
 fn mo_planning_repeater_delay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (((cumulate 1 week) nil) (nil (cumulate 1 month)))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -221,7 +212,6 @@ fn mo_planning_repeater_delay() {
 
 #[test]
 fn mo_timestamp_range_repeater() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((active-range 2026 15 10 0 2026 15 nil nil nil) (active-range 2026 16 nil nil 2026 20 nil nil nil) (active 2026 25 nil nil 2026 25 cumulate 1 week))""#
     ]];
@@ -247,7 +237,6 @@ fn mo_timestamp_range_repeater() {
 
 #[test]
 fn mo_drawer_multiple_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"LOGBOOK\" \"MYDRAWER\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -261,7 +250,6 @@ fn mo_drawer_multiple_types() {
 
 #[test]
 fn mo_block_switches_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((src-block \"emacs-lisp\" \"-n\" \":results value :exports both\") (example-block nil \"-n\" nil))""#
     ]];
@@ -281,7 +269,6 @@ fn mo_block_switches_params() {
 
 #[test]
 fn mo_footnote_multi_ref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"1\" \"2\" \"1\") (\"1\" \"2\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -299,7 +286,6 @@ fn mo_footnote_multi_ref() {
 
 #[test]
 fn mo_link_search_options() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK ((\"file\" \"test.org\" \"*heading\") (\"file\" \"test.org\" \"#custom-id\"))""##
     ]];
@@ -318,7 +304,6 @@ fn mo_link_search_options() {
 
 #[test]
 fn mo_affiliated_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (paragraph (((#(\"Cap\" 0 3 (:parent (#(\"Cap\" 0 3 (:parent #6)))))))) (\":width 300\") (\":width 0.5\\\\textwidth\") \"fig\")""#
     ]];
@@ -340,7 +325,6 @@ fn mo_affiliated_keywords() {
 
 #[test]
 fn mo_element_map_first_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"H1\" \"H2\" \"H3\") \"H1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -359,7 +343,6 @@ fn mo_element_map_first_match() {
 
 #[test]
 fn mo_element_map_no_recurse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((\"H2a\" \"H3\" \"H2b\") (\"H2a\" \"H3\" \"H2b\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -380,7 +363,6 @@ fn mo_element_map_no_recurse() {
 
 #[test]
 fn mo_element_parent_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (paragraph section headline)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -399,7 +381,6 @@ fn mo_element_parent_chain() {
 
 #[test]
 fn mo_element_type_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -420,7 +401,6 @@ fn mo_element_type_predicates() {
 
 #[test]
 fn mo_export_element_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (org-data headline plain-text section paragraph plain-text plain-list item paragraph plain-text table table-row table-cell plain-text src-block)""#
     ]];
@@ -437,7 +417,6 @@ fn mo_export_element_types() {
 
 #[test]
 fn mo_export_element_contents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (headline)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -453,7 +432,6 @@ fn mo_export_element_contents() {
 
 #[test]
 fn mo_export_element_ancestor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (paragraph section headline headline)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -475,7 +453,6 @@ fn mo_export_element_ancestor() {
 
 #[test]
 fn mo_export_element_lineage() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (section headline headline headline org-data)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -492,7 +469,6 @@ fn mo_export_element_lineage() {
 
 #[test]
 fn mo_clock_sum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 150""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -505,7 +481,6 @@ fn mo_clock_sum() {
 
 #[test]
 fn mo_refile_targets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"P1\" \"P2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -518,7 +493,6 @@ fn mo_refile_targets() {
 
 #[test]
 fn mo_id_generation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"‘org-id-get’ expects a file-visiting buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -536,7 +510,6 @@ fn mo_id_generation() {
 
 #[test]
 fn mo_colview_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-columns-get-format)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -550,7 +523,6 @@ fn mo_colview_format() {
 
 #[test]
 fn mo_agenda_entries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -565,7 +537,6 @@ fn mo_agenda_entries() {
 
 #[test]
 fn mo_outline_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"P\" \"T1\" \"S1\" \"SS1\") 5 \"SSS1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -582,7 +553,6 @@ fn mo_outline_path() {
 
 #[test]
 fn mo_multi_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"A\" \"A1\") (\"B\" \"B1\" \"B2\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((r '()))

@@ -53,9 +53,7 @@ impl Drop for ChildGuard {
 }
 
 fn neomacs_binary(root: &Path) -> PathBuf {
-    std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"))
+    neomacs_test_env::neomacs_binary_path(root)
 }
 
 fn scenario_dir(_root: &Path, name: &str) -> neomacs_test_env::TestScratchDir {
@@ -1351,7 +1349,7 @@ fn s3b_lift_gate_7a_worker_x_popup_menu_escape_signals_quit_like_gnu() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
 
     let popup_form = r#";; -*- lexical-binding: t; -*-
@@ -1476,7 +1474,7 @@ fn s3b_lift_gate_7c_worker_while_no_input_never_consumes_main_key() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
 
     let wni_form = r#";; -*- lexical-binding: t; -*-
@@ -1628,7 +1626,7 @@ fn s3b_lift_gate_7c_worker_input_pending_p_sees_host_key_without_consuming() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
 
     let form = r#";; -*- lexical-binding: t; -*-
@@ -1742,7 +1740,7 @@ fn s3b_lift_gate_7c_worker_while_no_input_wakes_on_host_key_without_consuming() 
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
 
     let form = r#";; -*- lexical-binding: t; -*-

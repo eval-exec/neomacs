@@ -31,8 +31,8 @@ pub use prepared_package_set::{
     LoadSuffixes, PackageActivation, PreparedPackageSet, package_activation_elisp,
 };
 pub use source_lock::{
-    CLATTER_PIN, LockedPackageSource, PreparedSourceInstall, SHALLOW_GIT_FETCH_ARGS, SourceBuild,
-    locked_melpa_install_plan, locked_melpa_source, locked_melpa_sources,
+    CLATTER_PIN, EXWM_PIN, LockedPackageSource, PreparedSourceInstall, SHALLOW_GIT_FETCH_ARGS,
+    SourceBuild, XELB_PIN, locked_melpa_install_plan, locked_melpa_source, locked_melpa_sources,
     preflight_locked_melpa_packages, prepare_cached_locked_melpa_package,
     prepare_cached_locked_package_plan,
 };
@@ -45,9 +45,12 @@ pub use tree_sitter_grammar::{
 
 pub const DEFAULT_PROCESS_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Root of the melpa caches.  Re-exported so a crate that depends on this
-/// one but not on `neomacs-infra` still resolves the same directory.
-pub use neomacs_infra::melpa_cache_root;
+/// Root of the melpa caches and ephemeral sandbox base.  Re-exported so a
+/// crate that depends on this one but not on `neomacs-infra` still resolves
+/// the same directories.
+pub use neomacs_infra::{
+    CheckoutSandboxBase, checkout_sandbox_base, melpa_cache_root, outermost_checkout_root,
+};
 
 /// Resolve the checkout used by a normal Cargo run or an extracted Nextest
 /// archive.
@@ -174,30 +177,6 @@ impl RuntimeDirectory {
 /// Keep a margin for the prompt and the tempfile suffix.
 const MAX_SANDBOX_HOME: usize = 120;
 
-/// Base directory for a scenario's ephemeral case root.
-///
-/// Every sandbox lives below the MELPA cache root, which is inside the
-/// checkout, so the editor derives the same filesystem context for a case on
-/// every host.  That matters because observable editor state depends on the
-/// sandbox path: `normal-backup-enable-predicate' (GNU `files.el') suppresses
-/// backups below `temporary-file-directory' and `/tmp', and the
-/// auto-save-buffers-enhanced checkout fixture resolves its root by walking
-/// above the sandbox for a `.git'/`.svn'/`.cvs' marker.  A sandbox under
-/// `/tmp' turns both into host-path-dependent state that the recorded
-/// snapshots did not see.
-///
-/// The MELPA cache root follows `CARGO_TARGET_DIR`, so this is inside the
-/// checkout only when that variable is unset.  A `<worktree>/target` symlink
-/// to another volume still counts: the checkout walk is logical.  Differential
-/// parity probes do not rely on that silently: they call [`require_checkout_root`]
-/// and refuse an out-of-checkout base with an actionable message.
-///
-/// Package-TUI scenarios need a short HOME instead; see
-/// [`short_home_sandbox_base`].
-fn checkout_sandbox_base() -> PathBuf {
-    neomacs_infra::melpa_cache_root()
-}
-
 /// Base directory for the package-TUI scenarios, whose HOME is typed into a
 /// 160-column prompt row.
 ///
@@ -212,9 +191,9 @@ fn short_home_sandbox_base(label: &str) -> PathBuf {
     let needed = prefix_and_suffix + "/home".len();
     let fits = |base: &Path| base.as_os_str().len() + 1 + needed <= MAX_SANDBOX_HOME;
 
-    let cache_root = neomacs_infra::melpa_cache_root();
-    if fits(&cache_root) {
-        return cache_root;
+    let sandbox_base = checkout_sandbox_base();
+    if fits(&sandbox_base) {
+        return sandbox_base;
     }
     let system_tmp = std::env::temp_dir();
     if fits(&system_tmp) {
@@ -227,7 +206,7 @@ fn short_home_sandbox_base(label: &str) -> PathBuf {
             return slash_tmp;
         }
     }
-    cache_root
+    sandbox_base
 }
 
 impl MelpaSandbox {
@@ -362,41 +341,6 @@ pub fn package_environment_at(root: &Path) -> Result<CanonicalEnvironment, Strin
     neomacs_infra::packages::install::package_environment_with_runtime(root, &home, &tmp, &runtime)
 }
 
-/// The outermost ancestor of `path` that carries a checkout marker.
-///
-/// The walk is lexical. Canonicalizing first would follow a
-/// `<worktree>/target` symlink onto another volume and miss the checkout that
-/// owns the link. Marker checks still use [`Path::exists`], which follows a
-/// symlink at the marker itself, matching `file-exists-p` in the
-/// auto-save-buffers-enhanced fixture.
-///
-/// The marker set and the "outermost wins" rule match the fixtures that read
-/// a checkout out of the sandbox path: auto-save-buffers-enhanced walks the
-/// whole ancestor chain and keeps the LAST `.git'/`.svn'/`.cvs' it sees
-/// (`auto-save-buffers-enhanced.el:288-305`), not the nearest one
-/// `locate-dominating-file` would return.
-pub fn outermost_checkout_root(path: &Path) -> Option<PathBuf> {
-    let mut directory = if path.is_dir() {
-        path.to_path_buf()
-    } else {
-        path.parent()?.to_path_buf()
-    };
-    let mut outermost = None;
-    loop {
-        if [".git", ".svn", ".cvs"]
-            .iter()
-            .any(|marker| directory.join(marker).exists())
-        {
-            outermost = Some(directory.clone());
-        }
-        match directory.parent() {
-            Some(parent) if parent != directory => directory = parent.to_path_buf(),
-            _ => break,
-        }
-    }
-    outermost
-}
-
 /// Require `path` to live inside a checkout, for a caller whose observable
 /// behavior derives from the sandbox location.
 ///
@@ -471,7 +415,7 @@ impl EmacsRuntime {
     /// against `parity-reference.toml`.
     ///
     /// `neomacs_test_oracle::gnu` owns the only two inputs ---
-    /// `NEOVM_FORCE_ORACLE_PATH`, else the pinned reference check on the
+    /// `GNU_EMACS_ORACLE_BIN`, else the pinned reference check on the
     /// `emacs` found on `PATH` --- and PANICS when no attested oracle is
     /// available.  Every caller is a parity test whose only possible response
     /// to an absent or mismatched oracle is to stop: a skip here would be a
@@ -775,9 +719,8 @@ pub use neomacs_infra::packages::install::{
 };
 /// The path to the `neomacs` binary.
 ///
-/// `NEOMACS_BIN` wins. Otherwise `NEOVM_BINARY_PATH` is the oracle harness
-/// path, so a private `CARGO_TARGET_DIR` does not fall through to the
-/// worktree `target/release-fast` stamp. The workspace binary is the last resort.
+/// Resolved via [`neomacs_test_env::resolve_neomacs_binary`]: `NEOMACS_BIN`
+/// overrides the path, defaulting to `<workspace>/target/release/neomacs[.exe]`.
 ///
 /// The resolved binary is attested against its fresh-build stamp before it is
 /// returned.  A MELPA/treesit probe that spawns an editor whose Lisp tree was
@@ -791,13 +734,8 @@ pub use neomacs_infra::packages::install::{
 /// `NEOVM_SKIP_FRESH_BUILD_STAMP=<non-empty>` is the shared documented
 /// override and its value is echoed.
 pub fn neomacs_binary() -> PathBuf {
-    let neomacs_bin = std::env::var_os("NEOMACS_BIN");
-    let neovm_binary_path = std::env::var_os("NEOVM_BINARY_PATH");
-    let binary = resolve_neomacs_binary(
-        neomacs_bin.as_deref(),
-        neovm_binary_path.as_deref(),
-        &workspace_root(),
-    );
+    let neomacs_bin = std::env::var_os(neomacs_test_env::NEOMACS_BIN_ENV);
+    let binary = resolve_neomacs_binary(neomacs_bin.as_deref(), &workspace_root());
     attested_neomacs_binary(binary)
 }
 
@@ -805,15 +743,8 @@ pub fn neomacs_binary() -> PathBuf {
 ///
 /// Split from [`neomacs_binary`] so the order can be tested without the
 /// attestation cache, which records one verdict per process.
-pub(crate) fn resolve_neomacs_binary(
-    neomacs_bin: Option<&OsStr>,
-    neovm_binary_path: Option<&OsStr>,
-    workspace: &Path,
-) -> PathBuf {
-    neomacs_bin
-        .map(PathBuf::from)
-        .or_else(|| neovm_binary_path.map(PathBuf::from))
-        .unwrap_or_else(|| workspace.join("target/release-fast/neomacs"))
+pub(crate) fn resolve_neomacs_binary(neomacs_bin: Option<&OsStr>, workspace: &Path) -> PathBuf {
+    neomacs_test_env::resolve_neomacs_binary_from_override(neomacs_bin, workspace).into_path_buf()
 }
 
 /// [`neomacs_binary`]'s attestation half, split out so the pinning test can

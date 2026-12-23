@@ -243,6 +243,36 @@ impl RenderApp {
             WindowCommand::NsShowPanel { panel } => {
                 apply_ns_show_panel(panel);
             }
+            WindowCommand::QueryMouseAbsolutePixelPosition { frame, reply } => {
+                let window = self
+                    .frame_windows
+                    .get(frame.raw_id())
+                    .or_else(|| self.frame_windows.primary_window())
+                    .and_then(|ws| ws.window())
+                    .map(|w| w.as_ref());
+                let pos = super::platform_pointer::query_mouse_absolute_pixel_position(
+                    window,
+                    #[cfg(target_os = "linux")]
+                    &mut self.linux_monitor_tracker,
+                )
+                .map(|pt| (pt.x, pt.y));
+                let _ = reply.send(pos);
+            }
+            WindowCommand::SetMouseAbsolutePixelPosition { frame, x, y, reply } => {
+                let window = self
+                    .frame_windows
+                    .get(frame.raw_id())
+                    .or_else(|| self.frame_windows.primary_window())
+                    .and_then(|ws| ws.window())
+                    .map(|w| w.as_ref());
+                let outcome = super::platform_pointer::set_mouse_absolute_pixel_position(
+                    window,
+                    super::platform_pointer::AbsolutePointerPoint { x, y },
+                    #[cfg(target_os = "linux")]
+                    &mut self.linux_monitor_tracker,
+                );
+                let _ = reply.send(outcome.succeeded());
+            }
             WindowCommand::UpdateNativeMenuBar { snapshot } => {
                 #[cfg(target_os = "macos")]
                 self.macos_menu_bar.apply_snapshot(snapshot);
@@ -347,6 +377,31 @@ impl RenderApp {
                     });
                 }
             }
+            WindowCommand::SetFrameAppearance { frame, appearance } => {
+                let emacs_frame_id = frame.raw_id();
+                if !self
+                    .frame_windows
+                    .set_appearance(emacs_frame_id, appearance, &self.comms)
+                {
+                    tracing::warn!(
+                        "SetFrameAppearance requested for unknown frame_id=0x{:x}",
+                        emacs_frame_id
+                    );
+                }
+            }
+            WindowCommand::SetFrameTransparentTitlebar { frame, transparent } => {
+                let emacs_frame_id = frame.raw_id();
+                if !self.frame_windows.set_transparent_titlebar(
+                    emacs_frame_id,
+                    transparent,
+                    &self.comms,
+                ) {
+                    tracing::warn!(
+                        "SetFrameTransparentTitlebar requested for unknown frame_id=0x{:x}",
+                        emacs_frame_id
+                    );
+                }
+            }
             WindowCommand::RequestAttention { urgent } => {
                 if let Some(window) = self
                     .frame_windows
@@ -361,13 +416,20 @@ impl RenderApp {
                     window.request_user_attention(attention);
                 }
             }
-            WindowCommand::FocusWindow { frame } => {
-                let emacs_frame_id = frame.raw_id();
-                if !self.frame_windows.focus(emacs_frame_id) {
-                    tracing::warn!(
-                        "FocusWindow requested for unknown frame_id=0x{:x}",
-                        emacs_frame_id
-                    );
+            WindowCommand::FocusWindow { target, activation } => {
+                match self.frame_windows.focus(target, activation) {
+                    super::frame_windows::FocusWindowOutcome::Unknown => {
+                        tracing::warn!(
+                            "FocusWindow requested for unknown frame_id=0x{:x} (root=0x{:x})",
+                            target.frame_id(),
+                            target.root_frame_id()
+                        );
+                    }
+                    super::frame_windows::FocusWindowOutcome::Applied { transition } => {
+                        if let Some(transition) = transition {
+                            self.apply_intra_window_focus_transition(transition);
+                        }
+                    }
                 }
             }
             WindowCommand::CreateWindow {
@@ -376,15 +438,17 @@ impl RenderApp {
                 height,
                 title,
                 geometry_hints,
+                override_redirect,
                 visibility,
             } => {
                 let emacs_frame_id = frame.raw_id();
                 tracing::info!(
-                    "CreateWindow request: frame_id=0x{:x} {}x{} \"{}\"",
+                    "CreateWindow request: frame_id=0x{:x} {}x{} \"{}\" override_redirect={}",
                     emacs_frame_id,
                     width,
                     height,
-                    title
+                    title,
+                    override_redirect
                 );
                 self.frame_windows.request_create(
                     emacs_frame_id,
@@ -392,6 +456,7 @@ impl RenderApp {
                     height,
                     title,
                     geometry_hints,
+                    override_redirect,
                     visibility,
                 );
             }
@@ -401,6 +466,10 @@ impl RenderApp {
                 self.window_icon.forget_frame(emacs_frame_id);
                 #[cfg(target_os = "macos")]
                 self.frame_windows.remove_macos_tool_bar(emacs_frame_id);
+                crate::thread_comm::remove_native_window_ids(
+                    &self.comms.native_window_ids,
+                    emacs_frame_id,
+                );
                 let mut retirements = Vec::new();
                 if let Some(window) = self.frame_windows.get_mut(emacs_frame_id) {
                     // Destruction cancels capture first, flushing any older
@@ -435,21 +504,32 @@ impl RenderApp {
                 let emacs_frame_id = frame.raw_id();
                 tracing::info!("AdoptPrimaryFrame request: frame_id=0x{:x}", emacs_frame_id);
                 self.frame_windows.adopt_primary_frame_id(emacs_frame_id);
+                crate::thread_comm::rekey_native_window_ids(
+                    &self.comms.native_window_ids,
+                    0,
+                    emacs_frame_id,
+                );
                 if let Some(state) = self.frame_windows.get_mut(emacs_frame_id) {
                     state.publish_initial_position_and_fullscreen(&self.comms, emacs_frame_id);
                 }
-                if self
+                let has_focus = self
                     .frame_windows
                     .get(emacs_frame_id)
                     .and_then(|state| state.window())
-                    .is_some_and(|window| window.has_focus())
-                {
-                    self.comms
-                        .frame_opacity
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .focus(emacs_frame_id, true);
-                    self.refresh_frame_opacity();
+                    .is_some_and(|window| window.has_focus());
+                if let Some(state) = self.frame_windows.get_mut(emacs_frame_id) {
+                    if has_focus {
+                        state.set_os_focused(true);
+                    }
+                    if state.os_focused {
+                        let focused_fid = state.input_focus_frame_id();
+                        self.comms
+                            .frame_opacity
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .focus(focused_fid, true);
+                        self.refresh_frame_opacity();
+                    }
                 }
                 // The window's scheduling identity moves from the pending id
                 // (0) to the adopted Emacs frame id; retire the old entry so
@@ -480,9 +560,13 @@ impl RenderApp {
                         }
                     }
                 });
-                self.frame_windows
+                let (_, focus_transitions) = self
+                    .frame_windows
                     .remove_child_frame_from_top_level_windows(frame_id);
                 self.remove_pending_child_subtree(frame_id);
+                for transition in focus_transitions {
+                    self.apply_intra_window_focus_transition(transition);
+                }
                 for presentation in retirements {
                     self.comms
                         .send_input(InputEvent::PresentationRetired { presentation });

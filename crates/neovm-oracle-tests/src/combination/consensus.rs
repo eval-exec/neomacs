@@ -4,8 +4,6 @@
 //! Borda count scoring, plurality with elimination, approval voting,
 //! and a complex multi-round election simulation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_consensus_majority_vote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Boyer-Moore voting algorithm: find element appearing > n/2 times
   ;; Phase 1: find candidate, Phase 2: verify count
@@ -85,8 +81,6 @@ fn oracle_prop_consensus_majority_vote() {
 
 #[test]
 fn oracle_prop_consensus_ranked_choice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Instant runoff: each ballot is a ranked list of candidates.
   ;; Repeatedly eliminate the candidate with fewest first-choice votes
@@ -190,8 +184,6 @@ fn oracle_prop_consensus_ranked_choice() {
 
 #[test]
 fn oracle_prop_consensus_borda_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Borda count: for N candidates, first choice gets N-1 points,
   ;; second gets N-2, etc. Winner has highest total.
@@ -274,8 +266,6 @@ fn oracle_prop_consensus_borda_count() {
 
 #[test]
 fn oracle_prop_consensus_plurality_elimination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Plurality: each voter picks ONE candidate. If no majority,
   ;; eliminate the candidate with fewest votes and re-vote.
@@ -383,8 +373,6 @@ fn oracle_prop_consensus_plurality_elimination() {
 
 #[test]
 fn oracle_prop_consensus_approval_voting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Approval voting: each voter approves of zero or more candidates.
   ;; The candidate with the most approvals wins.
@@ -473,8 +461,6 @@ fn oracle_prop_consensus_approval_voting() {
 
 #[test]
 fn oracle_prop_consensus_election_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Compare multiple voting methods on the same set of ballots
   ;; to show how different methods can produce different winners.

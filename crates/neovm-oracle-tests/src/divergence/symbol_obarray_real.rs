@@ -1,12 +1,9 @@
 //! Divergence tests: real symbol & obarray behavioral differences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_intern_unintern_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (42 test-sym-cycle-xxx t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((sym (intern \"test-sym-cycle-xxx\" obarray)))
@@ -21,8 +18,6 @@ fn divergence_intern_unintern_cycle() {
 
 #[test]
 fn divergence_symbol_plist_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 3 nil (a 1 b 2 c 3 d 4) 4 4 8)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((sym (make-symbol \"temp\")))
@@ -41,8 +36,6 @@ fn divergence_symbol_plist_real() {
 
 #[test]
 fn divergence_symbol_function_indirect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (car #<subr car> #<subr car> 1 t test-alias-xxx nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -61,8 +54,6 @@ fn divergence_symbol_function_indirect() {
 
 #[test]
 fn divergence_mapatoms_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -81,8 +72,6 @@ fn divergence_mapatoms_obarray() {
 
 #[test]
 fn divergence_keyword_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t t \":hello\" t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -99,8 +88,6 @@ fn divergence_keyword_symbols() {
 
 #[test]
 fn deficiency_symbol_circular_naming() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t t \"test-circ-1-xxx\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((s1 (intern \"test-circ-1-xxx\"))
@@ -116,8 +103,6 @@ fn deficiency_symbol_circular_naming() {
 
 #[test]
 fn divergence_symbol_doctoring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (initial t test-doctor-xxx nil restored restored t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -136,8 +121,6 @@ fn divergence_symbol_doctoring() {
 
 #[test]
 fn divergence_default_value_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (case-fold-search t (nil nil))""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((v (make-variable-buffer-local 'case-fold-search)))
@@ -152,8 +135,6 @@ fn divergence_default_value_binding() {
 
 #[test]
 fn divergence_dynamic_binding_scope() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil 42 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -169,8 +150,6 @@ fn divergence_dynamic_binding_scope() {
 
 #[test]
 fn deficiency_special_form_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list

@@ -28,7 +28,9 @@ const OBJECT_EXTRA_MAGIC: [u8; 16] = *b"NEOOBJEXTRA\0\0\0\0\0";
 /// v8: bytecode descriptors carry the `aref` slot objects
 /// (`code_object`, `constants_object`).
 /// v9: packed bool-vectors (`EXTRA_BOOL_VECTOR`).
-const OBJECT_EXTRA_FORMAT_VERSION: u32 = 9;
+/// v10: hash-table entries serialized as `(DumpValue, DumpValue)` pairs.
+/// v11: bytecode descriptors also carry `doc_string_object`.
+const OBJECT_EXTRA_FORMAT_VERSION: u32 = 11;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]

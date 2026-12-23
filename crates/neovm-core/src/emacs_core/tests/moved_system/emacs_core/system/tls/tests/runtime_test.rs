@@ -289,7 +289,14 @@ fn backend_errors_render_boundary_messages() {
 fn rustls_backend_advertises_conservative_gnutls_compatibility() {
     assert_eq!(
         gnutls_available_capabilities(),
-        &["ciphers", "macs", "digests", "gnutls3", "gnutls"]
+        &[
+            "macs",
+            "AEAD-ciphers",
+            "ciphers",
+            "digests",
+            "gnutls3",
+            "gnutls",
+        ]
     );
 }
 
@@ -535,7 +542,7 @@ fn gnutls_peer_status_warning_descriptions_match_gnu() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
         builtin_gnutls_peer_status_warning_describe(
-            vec![Value::keyword(":unknown-ca")],
+            &[Value::keyword(":unknown-ca")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .expect("description"),
@@ -543,7 +550,7 @@ fn gnutls_peer_status_warning_descriptions_match_gnu() {
     );
     assert_eq!(
         builtin_gnutls_peer_status_warning_describe(
-            vec![Value::keyword(":expired")],
+            &[Value::keyword(":expired")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .expect("description"),
@@ -551,7 +558,7 @@ fn gnutls_peer_status_warning_descriptions_match_gnu() {
     );
     assert_eq!(
         builtin_gnutls_peer_status_warning_describe(
-            vec![Value::keyword(":not-a-warning")],
+            &[Value::keyword(":not-a-warning")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .expect("unknown warning"),
@@ -564,7 +571,7 @@ fn gnutls_error_helpers_match_gnu_type_and_known_code_rules() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
         builtin_gnutls_error_string(
-            vec![Value::string("x")],
+            &[Value::string("x")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .expect("string"),
@@ -572,7 +579,7 @@ fn gnutls_error_helpers_match_gnu_type_and_known_code_rules() {
     );
     assert_eq!(
         builtin_gnutls_error_string(
-            vec![Value::symbol("no-such")],
+            &[Value::symbol("no-such")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .expect("string"),
@@ -580,7 +587,7 @@ fn gnutls_error_helpers_match_gnu_type_and_known_code_rules() {
     );
     assert_eq!(
         builtin_gnutls_error_string(
-            vec![Value::symbol("gnutls-e-invalid-session")],
+            &[Value::symbol("gnutls-e-invalid-session")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .expect("string"),
@@ -589,7 +596,7 @@ fn gnutls_error_helpers_match_gnu_type_and_known_code_rules() {
 
     assert_eq!(
         builtin_gnutls_error_fatalp(
-            vec![Value::fixnum(1)],
+            &[Value::fixnum(1)],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .expect("fatalp"),
@@ -597,7 +604,7 @@ fn gnutls_error_helpers_match_gnu_type_and_known_code_rules() {
     );
     assert_eq!(
         builtin_gnutls_error_fatalp(
-            vec![Value::fixnum(-1)],
+            &[Value::fixnum(-1)],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .expect("fatalp"),
@@ -605,7 +612,7 @@ fn gnutls_error_helpers_match_gnu_type_and_known_code_rules() {
     );
     assert_eq!(
         builtin_gnutls_error_fatalp(
-            vec![Value::symbol("gnutls-e-again")],
+            &[Value::symbol("gnutls-e-again")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .expect("fatalp"),
@@ -613,7 +620,7 @@ fn gnutls_error_helpers_match_gnu_type_and_known_code_rules() {
     );
     assert_eq!(
         builtin_gnutls_error_fatalp(
-            vec![Value::symbol("gnutls-e-invalid-session")],
+            &[Value::symbol("gnutls-e-invalid-session")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .expect("fatalp"),
@@ -621,7 +628,7 @@ fn gnutls_error_helpers_match_gnu_type_and_known_code_rules() {
     );
 
     let invalid_object = builtin_gnutls_error_fatalp(
-        vec![Value::string("x")],
+        &[Value::string("x")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap_err();
@@ -848,24 +855,24 @@ fn positioned_gnutls_status_and_algorithm_operands_follow_symbol_policy() {
     let algorithm = unsafe { ctx.tagged_heap_mut() }
         .alloc_symbol_with_pos(Value::symbol("SHA256"), Value::fixnum(6));
     assert_eq!(
-        builtin_gnutls_errorp(vec![again], SymbolMode::Bare).unwrap(),
+        builtin_gnutls_errorp(&[again], SymbolMode::Bare).unwrap(),
         Value::T
     );
     assert_eq!(
-        builtin_gnutls_errorp(vec![again], SymbolMode::Positioned).unwrap(),
+        builtin_gnutls_errorp(&[again], SymbolMode::Positioned).unwrap(),
         Value::NIL
     );
-    assert!(builtin_gnutls_peer_status_warning_describe(vec![warning], SymbolMode::Bare).is_err());
+    assert!(builtin_gnutls_peer_status_warning_describe(&[warning], SymbolMode::Bare).is_err());
     assert!(
-        builtin_gnutls_peer_status_warning_describe(vec![warning], SymbolMode::Positioned)
+        builtin_gnutls_peer_status_warning_describe(&[warning], SymbolMode::Positioned)
             .unwrap()
             .is_string()
     );
     assert!(
-        builtin_gnutls_hash_digest(vec![algorithm, Value::string("a")], SymbolMode::Bare).is_err()
+        builtin_gnutls_hash_digest(&[algorithm, Value::string("a")], SymbolMode::Bare).is_err()
     );
     let result =
-        builtin_gnutls_hash_digest(vec![algorithm, Value::string("a")], SymbolMode::Positioned)
+        builtin_gnutls_hash_digest(&[algorithm, Value::string("a")], SymbolMode::Positioned)
             .unwrap();
     assert_eq!(result.as_lisp_string().unwrap().as_bytes().len(), 32);
 }

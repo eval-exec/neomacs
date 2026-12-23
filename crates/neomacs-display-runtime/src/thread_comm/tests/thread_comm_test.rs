@@ -1329,11 +1329,15 @@ fn render_command_request_attention() {
 #[test]
 fn render_command_focus_window() {
     let cmd = RenderCommand::Window(WindowCommand::FocusWindow {
-        frame: FrameRef::Frame(17),
+        target: WindowFocusTarget::TopLevel {
+            frame: FrameRef::Frame(17),
+        },
+        activation: WindowFocusActivation::ActivateNative,
     });
     match cmd {
-        RenderCommand::Window(WindowCommand::FocusWindow { frame }) => {
-            assert_eq!(frame.raw_id(), 17)
+        RenderCommand::Window(WindowCommand::FocusWindow { target, activation }) => {
+            assert_eq!(target.frame_id(), 17);
+            assert_eq!(activation, WindowFocusActivation::ActivateNative);
         }
         other => panic!("Expected FocusWindow, got {:?}", other),
     }
@@ -1442,6 +1446,7 @@ fn render_command_create_window() {
         height: 768,
         title: "New Frame".to_string(),
         geometry_hints,
+        override_redirect: false,
         visibility: WindowVisibility::Invisible,
     });
     match cmd {
@@ -1451,6 +1456,7 @@ fn render_command_create_window() {
             height,
             title,
             geometry_hints: actual_hints,
+            override_redirect,
             visibility,
         }) => {
             assert_eq!(frame.raw_id(), 99);
@@ -1458,6 +1464,7 @@ fn render_command_create_window() {
             assert_eq!(height, 768);
             assert_eq!(title, "New Frame");
             assert_eq!(actual_hints, geometry_hints);
+            assert!(!override_redirect);
             assert_eq!(visibility, WindowVisibility::Invisible);
         }
         other => panic!("Expected CreateWindow, got {:?}", other),
@@ -1845,4 +1852,29 @@ fn cross_thread_frame_delivery() {
     emacs.frame_tx.submit(sealed_test_state(state)).unwrap();
 
     handle.join().unwrap();
+}
+
+#[test]
+fn native_window_ids_retire_without_affecting_other_frames() {
+    let ids = SharedNativeWindowIds::default();
+    {
+        let mut map = ids.lock().unwrap();
+        map.insert(
+            7,
+            NativeWindowIds {
+                window_id: 0x100,
+                outer_window_id: 0x100,
+            },
+        );
+        map.insert(
+            8,
+            NativeWindowIds {
+                window_id: 0x200,
+                outer_window_id: 0x200,
+            },
+        );
+    }
+    remove_native_window_ids(&ids, 7);
+    assert_eq!(ids.lock().unwrap().get(&7), None);
+    assert!(ids.lock().unwrap().get(&8).is_some());
 }

@@ -3,11 +3,8 @@
 //! forward-word / skip-syntax-forward under scoped table.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_with_syntax_table_scoped_char_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((default-syntax (char-syntax ?_))
       (custom-st (make-syntax-table)))
@@ -23,7 +20,6 @@ fn div_v8_with_syntax_table_scoped_char_syntax() {
 
 #[test]
 fn div_v8_with_syntax_table_forward_word_scoped() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "hello_world test_case")

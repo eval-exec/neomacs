@@ -3,8 +3,6 @@
 //! with explicit stack), topological sort, cycle detection, shortest
 //! path (unweighted BFS), and connected components.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_graph_traversal_bfs_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a graph as an alist of (node . neighbors), perform BFS from
     // a source, and return visit order, distances, and parent map.
     let form = r#"(progn
@@ -75,8 +71,6 @@ fn oracle_prop_graph_traversal_bfs_alist() {
 
 #[test]
 fn oracle_prop_graph_traversal_dfs_iterative_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Iterative DFS using an explicit stack. Track discovery and finish
     // ordering. For a directed graph, also classify edges.
     let form = r#"(progn
@@ -145,8 +139,6 @@ fn oracle_prop_graph_traversal_dfs_iterative_stack() {
 
 #[test]
 fn oracle_prop_graph_traversal_topological_sort_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Topological sort on a DAG represented as alist. Uses DFS and
     // collects nodes in reverse post-order. Verifies the ordering
     // is valid: for every edge (u,v), u precedes v.
@@ -214,8 +206,6 @@ fn oracle_prop_graph_traversal_topological_sort_alist() {
 
 #[test]
 fn oracle_prop_graph_traversal_cycle_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Detect cycles in a directed graph using DFS with tri-color marking.
     // When a back edge is found (gray -> gray), report it. Test on both
     // a DAG (no cycle) and a graph with multiple cycles.
@@ -292,8 +282,6 @@ fn oracle_prop_graph_traversal_cycle_detection() {
 
 #[test]
 fn oracle_prop_graph_traversal_shortest_path_bfs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // BFS-based shortest path on an undirected graph represented as
     // an alist. Compute distances and reconstruct actual paths for
     // multiple source-target pairs.
@@ -380,8 +368,6 @@ fn oracle_prop_graph_traversal_shortest_path_bfs() {
 
 #[test]
 fn oracle_prop_graph_traversal_connected_components() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find connected components in an undirected graph using BFS.
     // Label each node with its component ID, compute sizes, find
     // the largest and smallest components, and count isolated nodes.
@@ -463,8 +449,6 @@ fn oracle_prop_graph_traversal_connected_components() {
 
 #[test]
 fn oracle_prop_graph_traversal_topology_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build several graph topologies as alists and compute properties:
     // diameter (max shortest path), is-tree check (connected + n-1 edges),
     // degree sequence.

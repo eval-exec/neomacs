@@ -5,8 +5,6 @@
 //! Hoare triple simulation, loop invariant verification, and weakest
 //! precondition computation over a simple imperative language.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_verification_pre_post_conditions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Verification framework: wrap a function with pre/post checks
   ;; that produce structured error reports on failure
@@ -95,8 +91,6 @@ fn oracle_prop_verification_pre_post_conditions() {
 
 #[test]
 fn oracle_prop_verification_invariant_maintenance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A bounded counter with min/max invariants checked after every operation.
     let form = r#"(let ((make-counter nil)
                         (counter-inc nil)
@@ -194,8 +188,6 @@ fn oracle_prop_verification_invariant_maintenance() {
 
 #[test]
 fn oracle_prop_verification_design_by_contract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Contract system that tracks who violated the contract:
     // "caller" for precondition violations, "callee" for postcondition violations.
     let form = r#"(progn
@@ -276,8 +268,6 @@ fn oracle_prop_verification_design_by_contract() {
 
 #[test]
 fn oracle_prop_verification_assertion_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((assert-true nil)
                         (assert-equal nil)
                         (assert-all nil)
@@ -340,8 +330,6 @@ fn oracle_prop_verification_assertion_system() {
 
 #[test]
 fn oracle_prop_verification_hoare_triples() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate Hoare triples over an alist-based state.
     // {P} S {Q} means: if P(state) then after running S(state)->state', Q(state').
     let form = r#"(progn
@@ -424,8 +412,6 @@ fn oracle_prop_verification_hoare_triples() {
 
 #[test]
 fn oracle_prop_verification_loop_invariant() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify loop invariants hold at every iteration.
     // Returns a trace of invariant checks.
     let form = r#"(progn
@@ -517,8 +503,6 @@ fn oracle_prop_verification_loop_invariant() {
 
 #[test]
 fn oracle_prop_verification_weakest_precondition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute weakest preconditions for a tiny imperative language:
     // Statements: (assign var expr), (seq s1 s2), (if cond s1 s2), (skip)
     // Expressions: integer, (var x), (add e1 e2), (mul e1 e2), (sub e1 e2)

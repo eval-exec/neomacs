@@ -7,11 +7,9 @@
 //! undo, font-lock + overlay precedence, composition + regex, cl-loop + hash.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx_set_buf_multibyte_narrow_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Changing multibyteness in a narrowed buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -30,7 +28,6 @@ fn div_cx_set_buf_multibyte_narrow_marker() {
 
 #[test]
 fn div_cx_case_fold_replace_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"abcXdef\"""#]];
     // case-fold σ should match Σ — surfaces the case-fold CF/D1 bug via replace.
     crate::common::assert_oracle_parity_expect(
@@ -44,7 +41,6 @@ fn div_cx_case_fold_replace_multibyte() {
 
 #[test]
 fn div_cx_case_fold_search_cyrillic_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"abcQdef\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -57,7 +53,6 @@ fn div_cx_case_fold_search_cyrillic_replace() {
 
 #[test]
 fn div_cx_write_region_coding_read_back() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"é中😀\" 9 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -75,7 +70,6 @@ fn div_cx_write_region_coding_read_back() {
 
 #[test]
 fn div_cx_process_filter_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"café世界\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -92,7 +86,6 @@ fn div_cx_process_filter_multibyte() {
 
 #[test]
 fn div_cx_text_prop_stickiness_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -113,7 +106,6 @@ fn div_cx_text_prop_stickiness_undo() {
 
 #[test]
 fn div_cx_overlay_stack_edit_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -143,7 +135,6 @@ fn div_cx_overlay_stack_edit_undo() {
 
 #[test]
 fn div_cx_buf_substring_props_print_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((face bold) (face bold) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -161,7 +152,6 @@ fn div_cx_buf_substring_props_print_read() {
 
 #[test]
 fn div_cx_format_high_codepoint_concat_aref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (128512 128512 2 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -176,7 +166,6 @@ fn div_cx_format_high_codepoint_concat_aref() {
 
 #[test]
 fn div_cx_set_multibyte_raw_bytes_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 3 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -193,7 +182,6 @@ fn div_cx_set_multibyte_raw_bytes_position() {
 
 #[test]
 fn div_cx_narrow_overlay_textprop_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -213,7 +201,6 @@ fn div_cx_narrow_overlay_textprop_search() {
 
 #[test]
 fn div_cx_font_lock_overlay_precedence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (font-lock-keyword-face highlight highlight)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -234,7 +221,6 @@ fn div_cx_font_lock_overlay_precedence() {
 
 #[test]
 fn div_cx_compose_regex_char_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 128104 8205 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -251,7 +237,6 @@ fn div_cx_compose_regex_char_after() {
 
 #[test]
 fn div_cx_eieio_method_advice_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 11""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -269,7 +254,6 @@ fn div_cx_eieio_method_advice_error() {
 
 #[test]
 fn div_cx_upcase_replace_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"CAFÉ RÉSUMÉ STRASSE\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -286,7 +270,6 @@ fn div_cx_upcase_replace_multibyte() {
 
 #[test]
 fn div_cx_write_append_coding_read_offset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"café\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -306,7 +289,6 @@ fn div_cx_write_append_coding_read_offset() {
 
 #[test]
 fn div_cx_invisible_narrow_substring_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 18)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -323,7 +305,6 @@ fn div_cx_invisible_narrow_substring_lines() {
 
 #[test]
 fn div_cx_undo_text_prop_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 (mouse-face nil face nil) (face nil) 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -347,7 +328,6 @@ fn div_cx_undo_text_prop_marker_overlay() {
 
 #[test]
 fn div_cx_cl_loop_hash_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -365,7 +345,6 @@ fn div_cx_cl_loop_hash_filter() {
 
 #[test]
 fn div_cx_multi_coding_decode_compare() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"café\" #(\"cafÃ©\" 0 5 (charset iso-8859-1)) \"café\" (99 97 102 233))""#
     ]];

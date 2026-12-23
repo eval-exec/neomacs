@@ -32,11 +32,9 @@ fn early_init_image_cache_queries_complete_through_gui_startup_against_gnu() {
     assert_eq!(gnu, oracle.executable_path());
     // CI supplies its freshly built executable. A local run can override the
     // runtime root; otherwise use this checkout, as the GUI harness does.
-    let neo = fs::canonicalize(
-        std::env::var_os("NEOMACS_GUI_TEST_BINARY").expect("set NEOMACS_GUI_TEST_BINARY"),
-    )
-    .expect("Neomacs executable");
     let root = neomacs_infra::workspace_root();
+    let neo =
+        fs::canonicalize(neomacs_test_env::neomacs_binary_path(&root)).expect("Neomacs executable");
     let runtime = fs::canonicalize(
         std::env::var_os("NEOMACS_RUNTIME_ROOT")
             .map(PathBuf::from)

@@ -187,13 +187,18 @@ impl WhereIsKeymapState {
 /// semantics through `Value`'s `Eq`/`Hash` implementation.
 #[derive(Clone, Hash, Eq, PartialEq)]
 pub enum WhereIsDefinitionKey {
+    /// Explicit `nil` binding (e.g. menu separator or explicit unbinding).
+    Nil,
     Command(SymId),
     Equal(Value),
 }
 
 impl WhereIsDefinitionKey {
     pub fn from_value(value: Value) -> Option<Self> {
-        if value.is_nil() || is_list_keymap(&value, SymbolMode::Bare) {
+        if value.is_nil() {
+            return Some(Self::Nil);
+        }
+        if is_list_keymap(&value, SymbolMode::Bare) {
             return None;
         }
         if let Some(symbol) = value.as_bare_symbol_id().or_else(|| value.as_subr_id()) {
@@ -675,15 +680,7 @@ pub fn builtin_commandp_interactive(eval: &mut Context, args: &[Value]) -> EvalR
             // its apostrophe follows the effective `text-quoting-style`.
             // Constructing a Rust string directly would permanently bake in
             // the straight-quote spelling and bypass that typed policy.
-            let quoting_style = neovm_text::emacs_core::coding::effective_text_quoting_style(
-                eval.variables(),
-                symbol_mode,
-            );
-            let message = neovm_text::emacs_core::coding::requote_c_error_message(
-                "Found an 'interactive-form' property!",
-                quoting_style,
-            );
-            return Err(signal("error", vec![Value::string(message)]));
+            return Err(eval.signal_c_error("Found an 'interactive-form' property!"));
         }
         let Some(next) = crate::emacs_core::builtins::symbols::symbol_function_cell_in_obarray(
             &eval.obarray(),
@@ -870,9 +867,9 @@ pub(crate) fn builtin_command_modes_impl(
     }
 }
 
-pub fn builtin_command_modes(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_command_modes_1(eval: &mut Context, command: Value) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
-    builtin_command_modes_impl(&eval.obarray(), &args, symbol_mode)
+    builtin_command_modes_impl(&eval.obarray(), &[command], symbol_mode)
 }
 
 fn is_valid_docstring_reference(value: Value) -> bool {

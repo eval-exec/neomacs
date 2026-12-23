@@ -5,11 +5,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_s3_overlay_priority_and_face_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 2 3) (bold underline italic) 3 italic italic bold nil)""#
     ]];
@@ -40,7 +38,6 @@ fn div_s3_overlay_priority_and_face_merge() {
 
 #[test]
 fn div_s3_overlay_evaporate_with_textprops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (#(\"abdef\" 1 3 (face bold)) bold bold 0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"
@@ -64,7 +61,6 @@ fn div_s3_overlay_evaporate_with_textprops() {
 
 #[test]
 fn div_s3_overlay_before_after_string_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument buffer-or-string-p face)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"
@@ -84,7 +80,6 @@ fn div_s3_overlay_before_after_string_display() {
 
 #[test]
 fn div_s3_overlay_invisibility_with_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"visible INVISIBLE visible INVISIBLE visible\" \"visible INVISIBLE visible INVISIBLE visible\" (#<overlay in no buffer>) nil 8 8)""#
     ]];

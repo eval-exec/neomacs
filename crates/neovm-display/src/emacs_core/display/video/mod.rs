@@ -144,7 +144,7 @@ fn video_id(value: Value) -> Result<VideoId, Flow> {
         .ok_or_else(|| wrong_type("neomacs-video-p", value))
 }
 
-fn predicate(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn predicate(_eval: &mut Context, args: &[Value]) -> EvalResult {
     Ok(Value::bool(args[0].is_video_handle()))
 }
 
@@ -186,7 +186,7 @@ fn loop_mode(value: Value) -> Result<LoopMode, Flow> {
 /// Allocate one compositor-owned playback session. The returned opaque value
 /// is deliberately not an integer: Lisp can copy and compare it, but cannot
 /// accidentally use a glyph, image, or stale renderer id as a video session.
-fn load(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn load(eval: &mut Context, args: &[Value]) -> EvalResult {
     let request = VideoOpenRequest {
         source: source(args[0])?,
         loop_mode: loop_mode(args.get(1).copied().unwrap_or(Value::NIL))?,
@@ -210,19 +210,19 @@ fn control(eval: &Context, value: Value, operation: &str, action: PlaybackAction
     Ok(Value::T)
 }
 
-fn play(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn play(eval: &mut Context, args: &[Value]) -> EvalResult {
     control(eval, args[0], "neomacs-video-play", PlaybackAction::Play)
 }
 
-fn pause(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn pause(eval: &mut Context, args: &[Value]) -> EvalResult {
     control(eval, args[0], "neomacs-video-pause", PlaybackAction::Pause)
 }
 
-fn stop(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn stop(eval: &mut Context, args: &[Value]) -> EvalResult {
     control(eval, args[0], "neomacs-video-stop", PlaybackAction::Stop)
 }
 
-fn set_loop(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn set_loop(eval: &mut Context, args: &[Value]) -> EvalResult {
     let mode = loop_mode(args[1])?;
     control(
         eval,
@@ -232,7 +232,7 @@ fn set_loop(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     )
 }
 
-fn destroy(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn destroy(eval: &mut Context, args: &[Value]) -> EvalResult {
     let id = video_id(args[0])?;
     display_host(eval, "neomacs-video-destroy")?
         .destroy_video(id)
@@ -658,7 +658,7 @@ fn diagnostics_to_lisp(snapshot: VideoDiagnostics, filter: Option<VideoId>) -> V
 /// session. With a non-NIL VIDEO, retain only that stable Lisp session in
 /// `:sessions`; shared surface-pool and GPU-memory accounting remain global
 /// because attributing them to one session would double-count.
-fn diagnostics(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn diagnostics(eval: &mut Context, args: &[Value]) -> EvalResult {
     let filter = args.optional(0).map(video_id).transpose()?;
     let snapshot = display_host(eval, "neomacs-video-diagnostics")?
         .video_diagnostics()
@@ -672,7 +672,7 @@ fn diagnostics(eval: &mut Context, args: Vec<Value>) -> EvalResult {
 /// releasing pooled GPU surfaces. Return the zero-point snapshot captured by
 /// the same acknowledged render-thread command, so no post-boundary frame can
 /// slip between reset and the baseline.
-fn begin_measurement_epoch(eval: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn begin_measurement_epoch(eval: &mut Context, _args: &[Value]) -> EvalResult {
     let snapshot = display_host(eval, "neomacs-video-begin-measurement-epoch")?
         .begin_video_measurement_epoch()
         .map_err(video_error)?;

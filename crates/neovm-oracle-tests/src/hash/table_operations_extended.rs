@@ -4,8 +4,6 @@
 //! with `maphash` + concurrent modification, `copy-hash-table` independence,
 //! hash table as frequency counter, and memoization patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_hash_table_ops_ext_test_param_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Explore boundary behavior where eq, eql, equal diverge:
     // - eq: identity-only (symbols and fixnums)
     // - eql: like eq but also compares floats by value
@@ -76,8 +72,6 @@ fn oracle_prop_hash_table_ops_ext_test_param_edge_cases() {
 
 #[test]
 fn oracle_prop_hash_table_ops_ext_size_and_rehash_introspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create tables with different sizes, fill them, and inspect rehash parameters
     let form = r#"(let ((h1 (make-hash-table :size 5))
                         (h2 (make-hash-table :size 100))
@@ -121,8 +115,6 @@ fn oracle_prop_hash_table_ops_ext_size_and_rehash_introspection() {
 
 #[test]
 fn oracle_prop_hash_table_ops_ext_maphash_accumulate_then_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use maphash to collect keys meeting a predicate, then modify the table
     // based on the collected results (avoiding modification during iteration).
     let form = r#"(let ((inventory (make-hash-table :test 'equal)))
@@ -176,8 +168,6 @@ fn oracle_prop_hash_table_ops_ext_maphash_accumulate_then_modify() {
 
 #[test]
 fn oracle_prop_hash_table_ops_ext_copy_independence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Copy a hash table, then extensively mutate both original and copy
     // to verify they are fully independent at the key-value mapping level
     // (though values themselves are shared references for non-scalar types).
@@ -238,8 +228,6 @@ fn oracle_prop_hash_table_ops_ext_copy_independence() {
 
 #[test]
 fn oracle_prop_hash_table_ops_ext_frequency_counter_multipass() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count character frequencies in a string, then compute statistics:
     // most frequent, least frequent, unique count, histogram
     let form = r#"(let ((text "the quick brown fox jumps over the lazy dog and the fox")
@@ -298,8 +286,6 @@ fn oracle_prop_hash_table_ops_ext_frequency_counter_multipass() {
 
 #[test]
 fn oracle_prop_hash_table_ops_ext_memoization_fibonacci() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement memoized fibonacci using a hash table cache
     // Compare results and verify cache is populated correctly
     let form = r#"(progn
@@ -370,8 +356,6 @@ fn oracle_prop_hash_table_ops_ext_memoization_fibonacci() {
 
 #[test]
 fn oracle_prop_hash_table_ops_ext_merge_with_conflict_resolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Merge two hash tables with a user-supplied conflict resolution function
     let form = r#"(progn
   ;; merge-hash: merges src into dst, using resolve-fn for conflicts
@@ -436,8 +420,6 @@ fn oracle_prop_hash_table_ops_ext_merge_with_conflict_resolution() {
 
 #[test]
 fn oracle_prop_hash_table_ops_ext_lru_cache_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate an LRU cache using a hash table + ordered access list.
     // On access: move to front. On insert when full: evict from tail.
     let form = r#"(let ((cache (make-hash-table :test 'equal))

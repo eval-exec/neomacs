@@ -2,11 +2,8 @@
 //! combo. Any nil-in-Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_ring_make_insert_remove_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((ring (make-ring 4)))
   (ring-insert ring 'a)
@@ -27,7 +24,6 @@ fn div_v8_ring_make_insert_remove_round_trip() {
 
 #[test]
 fn div_v8_ring_empty_resize_elements_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((ring (make-ring 3)))
   (list (ring-empty-p ring)
@@ -52,7 +48,6 @@ fn div_v8_ring_empty_resize_elements_combo() {
 
 #[test]
 fn div_v8_ring_insert_at_extend_plus_remove_plus_plus_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((ring (make-ring 3)))
   (ring-insert+extend ring 'x nil)

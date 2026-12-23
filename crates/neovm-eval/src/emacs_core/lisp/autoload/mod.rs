@@ -626,7 +626,7 @@ fn execute_autoload_load(
 
 pub(crate) fn builtin_autoload_do_load(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let original_fundef = args.first().copied();
     match plan_autoload_do_load_in_state(eval.variables(), &args, eval.symbol_mode())? {
@@ -758,7 +758,7 @@ fn autoload_entry_from_function_cell(function: Value, mode: SymbolMode) -> Optio
 /// Callable builtin form used by `funcall`/`apply` and direct function calls.
 /// Arguments are already evaluated.
 #[doc(hidden)]
-pub fn builtin_autoload(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_autoload(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     match plan_autoload_definition(&eval.obarray, &args, eval.symbol_mode())? {
         AutoloadDefinitionPlan::KeepExistingDefinition => Ok(Value::NIL),
         AutoloadDefinitionPlan::Define {
@@ -774,7 +774,7 @@ pub fn builtin_autoload(eval: &mut super::eval::Context, args: Vec<Value>) -> Ev
             eval.push_specpdl_root(symbol_value);
             eval.push_specpdl_root(definition);
             let result =
-                super::builtins::misc_eval::builtin_defalias(eval, vec![symbol_value, definition]);
+                super::builtins::misc_eval::builtin_defalias(eval, &[symbol_value, definition]);
 
             if result.is_ok() {
                 // AutoloadManager is an acceleration index, not a second

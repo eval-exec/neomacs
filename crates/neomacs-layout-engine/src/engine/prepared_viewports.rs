@@ -603,6 +603,7 @@ impl PreparedViewports {
     /// Reuse coverage from an older viewport when it supplies more rows than
     /// the immediately preceding presentation. In particular, a backward
     /// scroll can be a forward replay within an older prepared page.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn scroll_replay(
         &self,
         frame: neovm_core::window::FrameId,
@@ -610,6 +611,22 @@ impl PreparedViewports {
         key: &RetainedWindowKey,
         minimum_reused: usize,
         force_start: bool,
+    ) -> Option<(
+        ScrollReplay,
+        PreparedFaceSnapshot,
+        Option<CursorSourceDependencies>,
+    )> {
+        self.scroll_replay_with_buffer(frame, window, key, minimum_reused, force_start, None)
+    }
+
+    pub(super) fn scroll_replay_with_buffer(
+        &self,
+        frame: neovm_core::window::FrameId,
+        window: DisplayWindowId,
+        key: &RetainedWindowKey,
+        minimum_reused: usize,
+        force_start: bool,
+        live_buffer: Option<&neovm_core::buffer::Buffer>,
     ) -> Option<(
         ScrollReplay,
         PreparedFaceSnapshot,
@@ -655,10 +672,10 @@ impl PreparedViewports {
                         && row.start_charpos as i64 >= key.window_start
                 })
                 .count();
-            if potential <= minimum_reused {
+            if potential <= minimum_reused || entry.retained.key.vscroll != key.vscroll {
                 return None;
             }
-            let mut replay = entry.retained.scroll_replay(key)?;
+            let mut replay = entry.retained.scroll_replay_with_buffer(key, live_buffer)?;
             if !entry.complete_viewport {
                 // The synchronous walk must fill the rest of the viewport,
                 // not merely replace the rows shifted out of this prefix.
@@ -695,6 +712,7 @@ impl PreparedViewports {
                     !delta.text_changed
                         && !delta.properties_changed
                         && !delta.overlays_changed
+                        && delta.vscroll_change.is_unchanged()
                         && !delta.other_changed
                         && delta.window_start_moved
                 }
@@ -715,8 +733,18 @@ impl PreparedViewports {
             let Some(current) = next.get(&window) else {
                 continue;
             };
+            let delta = WindowDelta::between(&retained.key, &current.key);
             if retained.validity != MatrixValidity::Valid
-                || !RetainedWindowKey::scroll_eligible(&retained.key, &current.key)
+                || !RetainedWindowKey::trailing_whitespace_unchanged_by_point_motion(
+                    &retained.key,
+                    &current.key,
+                )
+                || !delta.window_start_moved
+                || delta.text_changed
+                || delta.properties_changed
+                || delta.overlays_changed
+                || !delta.vscroll_change.is_unchanged()
+                || delta.other_changed
             {
                 continue;
             }

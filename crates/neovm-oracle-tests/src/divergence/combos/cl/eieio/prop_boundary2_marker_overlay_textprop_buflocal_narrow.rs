@@ -4,12 +4,9 @@
 //! overlay stacking effects, undo impact on boundaries, and multi-property scans.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_pb2_forward_scan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -79,8 +76,6 @@ fn combo_eieio_pb2_forward_scan() {
 
 #[test]
 fn combo_eieio_pb2_backward_scan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -150,8 +145,6 @@ fn combo_eieio_pb2_backward_scan() {
 
 #[test]
 fn combo_eieio_pb2_overlay_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -230,8 +223,6 @@ fn combo_eieio_pb2_overlay_stack() {
 
 #[test]
 fn combo_eieio_pb2_undo_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -307,8 +298,6 @@ fn combo_eieio_pb2_undo_boundaries() {
 
 #[test]
 fn combo_eieio_pb2_multi_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

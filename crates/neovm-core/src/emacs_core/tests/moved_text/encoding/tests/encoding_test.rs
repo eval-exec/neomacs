@@ -58,19 +58,19 @@ fn builtin_string_bytes_counts_utf8_length() {
 fn builtin_char_displayable_p_matches_oracle_bounds_and_types() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
-        builtin_char_displayable_p(vec![Value::fixnum('a' as i64)]).unwrap(),
+        builtin_char_displayable_p(&[Value::fixnum('a' as i64)]).unwrap(),
         Value::T
     );
     assert_eq!(
-        builtin_char_displayable_p(vec![Value::fixnum(0x00E9)]).unwrap(),
+        builtin_char_displayable_p(&[Value::fixnum(0x00E9)]).unwrap(),
         Value::symbol("unicode")
     );
     assert_eq!(
-        builtin_char_displayable_p(vec![Value::fixnum(0x11_0000)]).unwrap(),
+        builtin_char_displayable_p(&[Value::fixnum(0x11_0000)]).unwrap(),
         Value::NIL
     );
 
-    let overflow = builtin_char_displayable_p(vec![Value::fixnum(0x40_0000)])
+    let overflow = builtin_char_displayable_p(&[Value::fixnum(0x40_0000)])
         .expect_err("overflow char code should signal wrong-type-argument characterp");
     match overflow.into_kind() {
         FlowKind::Signal(sig) => {
@@ -83,7 +83,7 @@ fn builtin_char_displayable_p_matches_oracle_bounds_and_types() {
         other => panic!("expected signal, got: {other:?}"),
     }
 
-    let non_number = builtin_char_displayable_p(vec![Value::symbol("x")])
+    let non_number = builtin_char_displayable_p(&[Value::symbol("x")])
         .expect_err("non-number should signal number-or-marker-p");
     match non_number.into_kind() {
         FlowKind::Signal(sig) => {
@@ -101,27 +101,27 @@ fn builtin_char_displayable_p_matches_oracle_bounds_and_types() {
 fn builtin_char_width_matches_oracle_control_and_bounds() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
-        builtin_char_width(vec![Value::fixnum(0)]).unwrap(),
+        builtin_char_width(&[Value::fixnum(0)]).unwrap(),
         Value::fixnum(2)
     );
     assert_eq!(
-        builtin_char_width(vec![Value::fixnum(9)]).unwrap(),
+        builtin_char_width(&[Value::fixnum(9)]).unwrap(),
         Value::fixnum(8)
     );
     assert_eq!(
-        builtin_char_width(vec![Value::fixnum(10)]).unwrap(),
+        builtin_char_width(&[Value::fixnum(10)]).unwrap(),
         Value::fixnum(0)
     );
     assert_eq!(
-        builtin_char_width(vec![Value::fixnum(0x80)]).unwrap(),
+        builtin_char_width(&[Value::fixnum(0x80)]).unwrap(),
         Value::fixnum(4)
     );
     assert_eq!(
-        builtin_char_width(vec![Value::fixnum(0x11_0000)]).unwrap(),
+        builtin_char_width(&[Value::fixnum(0x11_0000)]).unwrap(),
         Value::fixnum(1)
     );
 
-    let negative = builtin_char_width(vec![Value::fixnum(-1)])
+    let negative = builtin_char_width(&[Value::fixnum(-1)])
         .expect_err("negative character code should signal");
     match negative.into_kind() {
         FlowKind::Signal(sig) => {
@@ -134,7 +134,7 @@ fn builtin_char_width_matches_oracle_control_and_bounds() {
         other => panic!("expected signal, got: {other:?}"),
     }
 
-    let overflow = builtin_char_width(vec![Value::fixnum(0x40_0000)])
+    let overflow = builtin_char_width(&[Value::fixnum(0x40_0000)])
         .expect_err("overflow character code should signal");
     match overflow.into_kind() {
         FlowKind::Signal(sig) => {
@@ -177,21 +177,21 @@ fn builtin_char_or_string_p_respects_character_bounds() {
 #[test]
 fn builtin_max_char_optional_unicode_matches_oracle() {
     crate::test_utils::init_test_tracing();
-    assert_eq!(builtin_max_char(vec![]).unwrap(), Value::fixnum(0x3F_FFFF));
+    assert_eq!(builtin_max_char(&[]).unwrap(), Value::fixnum(0x3F_FFFF));
     assert_eq!(
-        builtin_max_char(vec![Value::NIL]).unwrap(),
+        builtin_max_char(&[Value::NIL]).unwrap(),
         Value::fixnum(0x3F_FFFF)
     );
     assert_eq!(
-        builtin_max_char(vec![Value::T]).unwrap(),
+        builtin_max_char(&[Value::T]).unwrap(),
         Value::fixnum(0x10_FFFF)
     );
     assert_eq!(
-        builtin_max_char(vec![Value::symbol("foo")]).unwrap(),
+        builtin_max_char(&[Value::symbol("foo")]).unwrap(),
         Value::fixnum(0x10_FFFF)
     );
 
-    let wrong_arity = builtin_max_char(vec![Value::fixnum(1), Value::fixnum(2)])
+    let wrong_arity = builtin_max_char(&[Value::fixnum(1), Value::fixnum(2)])
         .expect_err("max-char should reject more than one argument");
     match wrong_arity.into_kind() {
         FlowKind::Signal(sig) => {
@@ -205,7 +205,7 @@ fn builtin_max_char_optional_unicode_matches_oracle() {
 #[test]
 fn builtin_coding_string_helpers_enforce_max_arity() {
     crate::test_utils::init_test_tracing();
-    let encode_over = builtin_encode_coding_string(vec![
+    let encode_over = builtin_encode_coding_string(&[
         Value::string("a"),
         Value::symbol("utf-8"),
         Value::NIL,
@@ -224,7 +224,7 @@ fn builtin_coding_string_helpers_enforce_max_arity() {
         other => panic!("expected signal, got: {other:?}"),
     }
 
-    let decode_over = builtin_decode_coding_string(vec![
+    let decode_over = builtin_decode_coding_string(&[
         Value::string("a"),
         Value::symbol("utf-8"),
         Value::NIL,
@@ -247,29 +247,27 @@ fn builtin_coding_string_helpers_enforce_max_arity() {
 #[test]
 fn builtin_coding_string_helpers_runtime_match_oracle_core_cases() {
     crate::test_utils::init_test_tracing();
-    let encoded = builtin_encode_coding_string(vec![Value::string("é"), Value::symbol("utf-8")])
+    let encoded = builtin_encode_coding_string(&[Value::string("é"), Value::symbol("utf-8")])
         .expect("encode-coding-string should evaluate");
     let ls = encoded
         .as_lisp_string()
         .expect("encode-coding-string should return a string");
     assert_eq!(ls.as_bytes(), &[0xC3, 0xA9]);
 
-    let decode_utf8 =
-        builtin_decode_coding_string(vec![Value::string("é"), Value::symbol("utf-8")])
-            .expect("decode-coding-string should evaluate");
+    let decode_utf8 = builtin_decode_coding_string(&[Value::string("é"), Value::symbol("utf-8")])
+        .expect("decode-coding-string should evaluate");
     assert_eq!(decode_utf8, Value::string("é"));
 
     let nil_encode =
-        builtin_encode_coding_string(vec![Value::string("é"), Value::NIL]).expect("nil coding");
+        builtin_encode_coding_string(&[Value::string("é"), Value::NIL]).expect("nil coding");
     assert_eq!(nil_encode, Value::string("é"));
 
     let nil_decode =
-        builtin_decode_coding_string(vec![Value::string("é"), Value::NIL]).expect("nil coding");
+        builtin_decode_coding_string(&[Value::string("é"), Value::NIL]).expect("nil coding");
     assert_eq!(nil_decode, Value::string("é"));
 
-    let coding_string =
-        builtin_encode_coding_string(vec![Value::string("a"), Value::string("utf-8")])
-            .expect_err("string coding-system should signal symbolp");
+    let coding_string = builtin_encode_coding_string(&[Value::string("a"), Value::string("utf-8")])
+        .expect_err("string coding-system should signal symbolp");
     match coding_string.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -282,7 +280,7 @@ fn builtin_coding_string_helpers_runtime_match_oracle_core_cases() {
     }
 
     let unknown_encode =
-        builtin_encode_coding_string(vec![Value::string("a"), Value::symbol("vm-no-such-coding")])
+        builtin_encode_coding_string(&[Value::string("a"), Value::symbol("vm-no-such-coding")])
             .expect_err("unknown coding-system should signal coding-system-error");
     match unknown_encode.into_kind() {
         FlowKind::Signal(sig) => {
@@ -293,7 +291,7 @@ fn builtin_coding_string_helpers_runtime_match_oracle_core_cases() {
     }
 
     let unknown_decode =
-        builtin_decode_coding_string(vec![Value::string("a"), Value::symbol("vm-no-such-coding")])
+        builtin_decode_coding_string(&[Value::string("a"), Value::symbol("vm-no-such-coding")])
             .expect_err("unknown coding-system should signal coding-system-error");
     match unknown_decode.into_kind() {
         FlowKind::Signal(sig) => {
@@ -306,7 +304,7 @@ fn builtin_coding_string_helpers_runtime_match_oracle_core_cases() {
     let unibyte_val = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xE9,
     ]));
-    let decoded_unibyte = builtin_decode_coding_string(vec![unibyte_val, Value::symbol("utf-8")])
+    let decoded_unibyte = builtin_decode_coding_string(&[unibyte_val, Value::symbol("utf-8")])
         .expect("decode-coding-string should preserve invalid bytes");
     let decoded_ls = decoded_unibyte
         .as_lisp_string()
@@ -318,7 +316,7 @@ fn builtin_coding_string_helpers_runtime_match_oracle_core_cases() {
     let unibyte_val2 = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xE9,
     ]));
-    let encoded_unibyte = builtin_encode_coding_string(vec![unibyte_val2, Value::symbol("utf-8")])
+    let encoded_unibyte = builtin_encode_coding_string(&[unibyte_val2, Value::symbol("utf-8")])
         .expect("encode-coding-string should preserve unibyte bytes");
     let encoded_ls = encoded_unibyte.as_lisp_string().unwrap();
     assert_eq!(encoded_ls.as_bytes(), &[0xE9]);
@@ -338,7 +336,7 @@ fn decode_coding_string_keeps_real_pua_glyphs_issue_131() {
     input.extend_from_slice("\u{E0A0}\u{E322}".as_bytes()); // valid UTF-8 PUA
     input.push(0xFF); // invalid byte -> eight-bit char 0x3FFFFF
     let unibyte_val = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(input));
-    let decoded = builtin_decode_coding_string(vec![unibyte_val, Value::symbol("utf-8")])
+    let decoded = builtin_decode_coding_string(&[unibyte_val, Value::symbol("utf-8")])
         .expect("decode-coding-string should succeed");
     let ls = decoded.as_lisp_string().expect("string result");
     let codes = neovm_value::strings_core::lisp_string_char_codes(ls);
@@ -358,7 +356,7 @@ fn decode_coding_string_rejects_six_byte_utf8_emacs_sequence_as_raw_bytes() {
     let input = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFC, 0x90, 0x80, 0xB1, 0x98, 0xAF,
     ]));
-    let decoded = builtin_decode_coding_string(vec![input, Value::symbol("utf-8")])
+    let decoded = builtin_decode_coding_string(&[input, Value::symbol("utf-8")])
         .expect("decode-coding-string should keep malformed bytes raw");
     let ls = decoded.as_lisp_string().expect("string result");
     let codes = neovm_value::strings_core::lisp_string_char_codes(ls);
@@ -383,7 +381,7 @@ fn decode_coding_string_rejects_out_of_range_five_byte_utf8_emacs_sequence_as_ra
     let input = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xF8, 0x90, 0x80, 0x80, 0x80,
     ]));
-    let decoded = builtin_decode_coding_string(vec![input, Value::symbol("utf-8")])
+    let decoded = builtin_decode_coding_string(&[input, Value::symbol("utf-8")])
         .expect("decode-coding-string should keep out-of-range forms raw");
     let ls = decoded.as_lisp_string().expect("string result");
     let codes = neovm_value::strings_core::lisp_string_char_codes(ls);
@@ -413,7 +411,7 @@ fn decode_coding_string_extracts_multibyte_byte8_source_bytes_like_gnu() {
     }
     let source = Value::heap_string(neovm_value::heap_types::LispString::from_emacs_bytes(bytes));
 
-    let decoded = builtin_decode_coding_string(vec![source, Value::symbol("utf-8")])
+    let decoded = builtin_decode_coding_string(&[source, Value::symbol("utf-8")])
         .expect("decode-coding-string should evaluate");
     let ls = decoded
         .as_lisp_string()
@@ -448,7 +446,7 @@ fn encode_coding_string_buffer_destination_inserts_without_moving_point() {
 
     let produced = builtin_encode_coding_string_in_context(
         &mut eval,
-        vec![
+        &[
             Value::string("a\n"),
             Value::symbol("utf-8-dos"),
             Value::NIL,
@@ -481,7 +479,7 @@ fn decode_coding_string_buffer_destination_inserts_without_moving_point() {
 
     let produced = builtin_decode_coding_string_in_context(
         &mut eval,
-        vec![
+        &[
             encoded,
             Value::symbol("utf-8-dos"),
             Value::NIL,
@@ -562,12 +560,12 @@ fn region_decode_into_read_only_buffer_keeps_previous_coding_system() {
 fn builtin_coding_string_helpers_accept_iso_8859_15_alias() {
     crate::test_utils::init_test_tracing();
     let encoded =
-        builtin_encode_coding_string(vec![Value::string("abc"), Value::symbol("iso-8859-15")])
+        builtin_encode_coding_string(&[Value::string("abc"), Value::symbol("iso-8859-15")])
             .expect("iso-8859-15 should be accepted as a known coding system");
     assert_eq!(encoded.as_utf8_str(), Some("abc"));
 
     let decoded =
-        builtin_decode_coding_string(vec![Value::string("abc"), Value::symbol("iso-8859-15")])
+        builtin_decode_coding_string(&[Value::string("abc"), Value::symbol("iso-8859-15")])
             .expect("iso-8859-15 should be accepted as a known coding system");
     assert_eq!(decoded.as_utf8_str(), Some("abc"));
 }
@@ -582,7 +580,7 @@ fn decode_iso_8859_15_attaches_its_source_charset_property() {
 
     let decoded = builtin_decode_coding_string_in_context(
         &mut eval,
-        vec![encoded, Value::symbol("iso-8859-15")],
+        &[encoded, Value::symbol("iso-8859-15")],
     )
     .expect("ISO-8859-15 decode should succeed");
 
@@ -605,12 +603,12 @@ fn decode_iso_8859_15_attaches_its_source_charset_property() {
 fn builtin_coding_string_helpers_accept_iso_8859_9_alias() {
     crate::test_utils::init_test_tracing();
     let encoded =
-        builtin_encode_coding_string(vec![Value::string("abc"), Value::symbol("iso-8859-9")])
+        builtin_encode_coding_string(&[Value::string("abc"), Value::symbol("iso-8859-9")])
             .expect("iso-8859-9 should be accepted as a known coding system");
     assert_eq!(encoded.as_utf8_str(), Some("abc"));
 
     let decoded =
-        builtin_decode_coding_string(vec![Value::string("abc"), Value::symbol("iso-8859-9")])
+        builtin_decode_coding_string(&[Value::string("abc"), Value::symbol("iso-8859-9")])
             .expect("iso-8859-9 should be accepted as a known coding system");
     assert_eq!(decoded.as_utf8_str(), Some("abc"));
 }
@@ -658,9 +656,8 @@ fn encoding_utf16_gnu_compatible_signatures_and_endianness() {
         "\u{1f600}"
     );
 
-    let encoded =
-        builtin_encode_coding_string(vec![Value::string("a"), Value::symbol("utf-16-be")])
-            .expect("utf-16-be should be a valid coding system");
+    let encoded = builtin_encode_coding_string(&[Value::string("a"), Value::symbol("utf-16-be")])
+        .expect("utf-16-be should be a valid coding system");
     let encoded_string = encoded
         .as_lisp_string()
         .expect("encode-coding-string should return a string");
@@ -686,7 +683,7 @@ fn encode_coding_region_destination_t_returns_encoded_string() {
 
     let encoded = builtin_encode_coding_region(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(2),
             Value::symbol("utf-8"),
@@ -730,7 +727,7 @@ fn decode_coding_region_replaces_current_region() {
 
     let produced = builtin_decode_coding_region(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(5),
             Value::symbol("utf-8-dos"),
@@ -780,7 +777,7 @@ fn decode_coding_region_into_unibyte_buffer_stores_internal_bytes() {
 
     builtin_decode_coding_region(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(3),
             Value::symbol("euc-china"),
@@ -803,7 +800,7 @@ fn decode_coding_region_into_unibyte_buffer_stores_internal_bytes() {
 fn undecided_write_encoding_preserves_bytes_and_converts_eol() {
     crate::test_utils::init_test_tracing();
 
-    let encoded = builtin_encode_coding_string(vec![
+    let encoded = builtin_encode_coding_string(&[
         Value::string("alpha\nomega"),
         Value::symbol("undecided-unix"),
     ])
@@ -813,7 +810,7 @@ fn undecided_write_encoding_preserves_bytes_and_converts_eol() {
         .expect("encode-coding-string should return a string");
     assert_eq!(ls.as_bytes(), b"alpha\nomega");
 
-    let encoded = builtin_encode_coding_string(vec![
+    let encoded = builtin_encode_coding_string(&[
         Value::string("alpha\nomega"),
         Value::symbol("undecided-dos"),
     ])
@@ -873,11 +870,11 @@ fn builtin_multibyte_string_p_matches_oracle_non_string_and_unibyte_storage() {
 fn builtin_unibyte_string_p_basics() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
-        builtin_unibyte_string_p(vec![Value::string("hello")]).unwrap(),
+        builtin_unibyte_string_p(&[Value::string("hello")]).unwrap(),
         Value::T
     );
     assert_eq!(
-        builtin_unibyte_string_p(vec![Value::string("héllo")]).unwrap(),
+        builtin_unibyte_string_p(&[Value::string("héllo")]).unwrap(),
         Value::NIL
     );
 }
@@ -886,10 +883,10 @@ fn builtin_unibyte_string_p_basics() {
 fn builtin_unibyte_string_p_errors() {
     crate::test_utils::init_test_tracing();
     // Wrong arity signals error.
-    assert!(builtin_unibyte_string_p(vec![]).is_err());
+    assert!(builtin_unibyte_string_p(&[]).is_err());
     // Non-string arg returns nil (type predicates don't error on wrong type).
     assert_eq!(
-        builtin_unibyte_string_p(vec![Value::fixnum(1)]).unwrap(),
+        builtin_unibyte_string_p(&[Value::fixnum(1)]).unwrap(),
         Value::NIL
     );
 }
@@ -901,7 +898,7 @@ fn undecided_decode_uses_the_shared_iso_2022_detector() {
     let mut eval = crate::test_utils::new_context();
     neovm_text::emacs_core::coding::builtin_define_coding_system_internal(
         eval.coding_systems_mut(),
-        vec![
+        &[
             Value::symbol("iso-2022-7bit"),
             Value::char('J'),
             Value::symbol("iso-2022"),
@@ -958,7 +955,7 @@ fn ccl_coding_system_executes_registered_identity_program() {
             .map(Value::fixnum)
             .collect(),
     );
-    neovm_text::emacs_core::ccl::builtin_register_ccl_program_impl(vec![
+    neovm_text::emacs_core::ccl::builtin_register_ccl_program_impl(&[
         Value::symbol("test-ccl-identity"),
         program,
     ])
@@ -966,7 +963,7 @@ fn ccl_coding_system_executes_registered_identity_program() {
 
     neovm_text::emacs_core::coding::builtin_define_coding_system_internal(
         eval.coding_systems_mut(),
-        vec![
+        &[
             Value::symbol("test-ccl-identity-coding"),
             Value::char('C'),
             Value::symbol("ccl"),
@@ -1015,7 +1012,7 @@ fn decode_sjis_attaches_charset_property() {
     kana_args[1] = Value::fixnum(1);
     kana_args[2] = Value::vector(vec![Value::fixnum(33), Value::fixnum(126)]);
     kana_args[11] = Value::fixnum(0x20000);
-    neovm_text::emacs_core::charset::builtin_define_charset_internal(kana_args).unwrap();
+    neovm_text::emacs_core::charset::builtin_define_charset_internal(&kana_args).unwrap();
     let jis = register_test_jis();
     let charsets = vec![intern("ascii"), intern("test-katakana"), jis];
     // 'A' + half-width katakana 0xA1 (GL 0x21) + a 2-byte kanji.
@@ -2280,7 +2277,7 @@ fn register_test_jis() -> neovm_value::intern::SymId {
     ]);
     args[5] = Value::fixnum(66); // ISO final 'B'
     args[11] = Value::fixnum(0x10000); // code-offset -> decoded chars are non-ASCII
-    neovm_text::emacs_core::charset::builtin_define_charset_internal(args).unwrap();
+    neovm_text::emacs_core::charset::builtin_define_charset_internal(&args).unwrap();
     neovm_value::intern::intern("test-jis")
 }
 
@@ -2390,3 +2387,73 @@ mod postread_panic_cleanup;
 
 #[path = "file_gap_ascii_one_pass.rs"]
 mod file_gap_ascii_one_pass;
+
+/// Issue #1011: invalid Big5 bytes must round-trip losslessly as eight-bit
+/// raw characters, plain `big5` and `big5-hkscs` must use their own charset
+/// maps, and the `big5` coding type's byte grammar rejects trailing bytes in
+/// `0x7F..=0xA0` just as GNU `decode_coding_big5` does.
+#[test]
+fn big5_family_preserves_raw_bytes_and_uses_charset_maps_like_gnu() {
+    crate::test_utils::init_test_tracing();
+    let got = crate::test_utils::runtime_startup_eval_one(
+        r#"(let ((hex (lambda (s) (mapconcat (lambda (b) (format "%02x" b)) s ""))))
+              (list
+               (let* ((bad (unibyte-string #x41 #x80 #x81 #xFE #xFF #x42))
+                      (d (decode-coding-string bad 'big5-unix)))
+                 (list (append d nil)
+                       (mapcar #'char-charset (append d nil))
+                       (funcall hex (encode-coding-string d 'big5-unix))))
+               (let* ((d (decode-coding-string (unibyte-string #xA1 #x7F) 'big5-unix)))
+                 (list (append d nil)
+                       (mapcar #'char-charset (append d nil))
+                       (funcall hex (encode-coding-string d 'big5-unix))))
+               (let* ((d (decode-coding-string (unibyte-string #xA1 #x7F) 'big5-hkscs-unix)))
+                 (list (append d nil)
+                       (mapcar #'char-charset (append d nil))
+                       (funcall hex (encode-coding-string d 'big5-hkscs-unix))))
+               (let* ((d (decode-coding-string (unibyte-string #x87 #x40) 'big5-unix)))
+                 (list (append d nil)
+                       (mapcar #'char-charset (append d nil))
+                       (funcall hex (encode-coding-string d 'big5-unix))))
+               (let* ((d (decode-coding-string (unibyte-string #xFE #x80) 'big5-hkscs-unix)))
+                 (list (append d nil)
+                       (mapcar #'char-charset (append d nil))
+                       (funcall hex (encode-coding-string d 'big5-hkscs-unix))))))"#,
+    );
+    assert_eq!(
+        got,
+        r#"OK (((65 4194176 4194177 4194302 4194303 66) (ascii eight-bit eight-bit eight-bit eight-bit ascii) "418081feff42") ((4194209 127) (eight-bit ascii) "a17f") ((2605655) (big5-hkscs) "a17f") ((4194183 64) (eight-bit ascii) "8740") ((2623419) (big5-hkscs) "fe80"))"#
+    );
+}
+
+/// Issue #1011 file-level roundtrip: reading and writing a file with
+/// `big5-unix` must preserve invalid Big5 bytes losslessly.
+#[test]
+fn big5_file_roundtrip_preserves_invalid_bytes() {
+    crate::test_utils::init_test_tracing();
+    let got = crate::test_utils::runtime_startup_eval_one(
+        r#"(let ((f1 (make-temp-file "neovm-big5-in-"))
+                 (f2 (make-temp-file "neovm-big5-out-"))
+                 (bad (unibyte-string #x41 #x80 #x81 #xFE #xFF #x42)))
+              (unwind-protect
+                  (progn
+                    (let ((coding-system-for-write 'no-conversion))
+                      (with-temp-buffer
+                        (set-buffer-multibyte nil)
+                        (insert bad)
+                        (write-region (point-min) (point-max) f1 nil 'silent)))
+                    (with-temp-buffer
+                      (let ((coding-system-for-read 'big5-unix))
+                        (insert-file-contents f1))
+                      (let ((coding-system-for-write 'big5-unix))
+                        (write-region (point-min) (point-max) f2 nil 'silent)))
+                    (with-temp-buffer
+                      (set-buffer-multibyte nil)
+                      (let ((coding-system-for-read 'no-conversion))
+                        (insert-file-contents f2))
+                      (equal (buffer-string) bad)))
+                (ignore-errors (delete-file f1))
+                (ignore-errors (delete-file f2))))"#,
+    );
+    assert_eq!(got, "OK t");
+}

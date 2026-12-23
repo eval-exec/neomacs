@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo81_babel_ob_ref_special_references() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (((10 30) (10 20)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ob-emacs-lisp) (require 'ob-ref)
@@ -15,7 +14,6 @@ fn combo81_babel_ob_ref_special_references() {
 }
 #[test]
 fn combo81_agenda_search_view() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:search-view-fbound t :occur-fbound t :match-sparse-tree-fbound t)""#
     ]];
@@ -28,7 +26,6 @@ fn combo81_agenda_search_view() {
 }
 #[test]
 fn combo81_org_todo_depend_triggers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:depend-fbound nil :blocker-fbound t :checkbox-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -41,7 +38,6 @@ fn combo81_org_todo_depend_triggers() {
 }
 #[test]
 fn combo81_org_table_wrap_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:wrap-region-fbound t :create-fbound t :convert-region-fbound t)""#
     ]];
@@ -54,7 +50,6 @@ fn combo81_org_table_wrap_region() {
 }
 #[test]
 fn combo81_export_with_custom_id_links() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ok t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox-ascii)
@@ -68,7 +63,6 @@ fn combo81_export_with_custom_id_links() {
 }
 #[test]
 fn combo81_clock_report_multi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ok t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-clock)
@@ -82,7 +76,6 @@ fn combo81_clock_report_multi() {
 }
 #[test]
 fn combo81_babel_org_babel_execute_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:execute-buffer-fbound t :execute-subtree-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -94,7 +87,6 @@ fn combo81_babel_org_babel_execute_buffer() {
 }
 #[test]
 fn combo81_org_mark_ring_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:outline-previous-fbound t) (:outline-next-fbound t))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -108,7 +100,6 @@ fn combo81_org_mark_ring_operations() {
 }
 #[test]
 fn combo81_element_affiliated_multiple_keywords_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:caption (((#(\"Fig 1\" 0 5 (:parent (#(\"Fig 1\" 0 5 (:parent #7))))))))) (:name \"my-fig\") (:attr-html (\":class fig\")))""#
     ]];
@@ -125,7 +116,6 @@ fn combo81_element_affiliated_multiple_keywords_type() {
 }
 #[test]
 fn combo81_export_latex_classes_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:default-class-fbound t :classes-fbound t :packages-fbound t)""#
     ]];

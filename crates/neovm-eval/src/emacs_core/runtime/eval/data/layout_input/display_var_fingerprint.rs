@@ -1564,8 +1564,8 @@ impl Context {
                 Some(slot) => (Some(buffer.slot_value(slot)), false),
                 None => {
                     let is_localized = self.obarray.is_localized(entry.sym_id);
-                    if let Some(local_val) = buffer.local_binding(entry.sym_id, is_localized) {
-                        (Some(local_val), false)
+                    if let Some(local_binding) = buffer.local_binding(entry.sym_id, is_localized) {
+                        (local_binding.as_value(), false)
                     } else {
                         let owner = &self.owner;
                         let val = self.obarray.value_with(
@@ -1683,6 +1683,35 @@ impl Context {
                 .insert_window_display_table_pass(window_id, table_bits, fingerprint);
         }
         fingerprint
+    }
+
+    /// Compute the fail-closed structural fingerprint of a buffer's effective
+    /// `face-remapping-alist`, mirroring `resolve_single_layout_var`'s
+    /// precedence (owner display binding -> ungated `Buffer::buffer_local_value_id`
+    /// -> `value_in_buffer`) so both Lisp `make-local-variable`/`setq`,
+    /// direct `Buffer::set_buffer_local`, and in-place `setcar`/`setcdr`
+    /// mutations are detected without retaining raw unrooted `Value` bits.
+    pub fn buffer_face_remapping_alist_fingerprint(
+        &self,
+        buffer_id: BufferId,
+    ) -> DisplayVarFingerprint {
+        let Some(buffer) = self.edit.buffers.get(buffer_id) else {
+            return DisplayVarFingerprint::Uncacheable;
+        };
+        let sym_id = WindowLayoutVariable::FaceRemappingAlist.sym_id();
+        let vars = self.variables();
+        let value = vars
+            .owner_display_binding_in_buffer(Some(buffer), sym_id)
+            .unwrap_or_else(|| {
+                buffer
+                    .buffer_local_value_id(sym_id)
+                    .or_else(|| vars.value_in_buffer(Some(buffer), sym_id))
+            })
+            .unwrap_or(Value::NIL);
+        if value.is_nil() {
+            return DisplayVarFingerprint::Cached(0);
+        }
+        fingerprint_display_var_value(value)
     }
 
     /// Compute the fail-closed structural fingerprint of a window's local

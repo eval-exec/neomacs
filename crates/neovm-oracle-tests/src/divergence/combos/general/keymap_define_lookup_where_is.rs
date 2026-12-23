@@ -2,12 +2,9 @@
 //! Tests keymap resolution, inheritance, and command introspection.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_make_keymap_define_and_lookup_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (insert-a insert-b nil (keymap (24 . combo-command)) combo-command)""#
     ]];
@@ -28,8 +25,6 @@ fn deficiency_make_keymap_define_and_lookup_chain() {
 
 #[test]
 fn deficiency_make_sparse_keymap_with_parent_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (child-a parent-b child-c nil (keymap (98 . parent-b) (97 . parent-a)))""#
     ]];
@@ -53,8 +48,6 @@ fn deficiency_make_sparse_keymap_with_parent_inheritance() {
 
 #[test]
 fn deficiency_keymap_prefix_key_and_nested_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((keymap (98 . prefix-b) (97 . prefix-a)) prefix-a prefix-b t nil)""#
     ]];
@@ -66,8 +59,6 @@ fn deficiency_keymap_prefix_key_and_nested_lookup() {
 
 #[test]
 fn deficiency_keymap_meta_and_function_key_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (self-a meta-a ctrl-a help-fn meta-f2 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -89,8 +80,6 @@ fn deficiency_keymap_meta_and_function_key_bindings() {
 
 #[test]
 fn deficiency_define_key_with_remap_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (my-insert nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n(let ((map (make-sparse-keymap)))\n(define-key map [remap self-insert-command] 'my-insert)\n(list (lookup-key map [remap self-insert-command])\n(lookup-key map \"a\"))))",
@@ -100,8 +89,6 @@ fn deficiency_define_key_with_remap_binding() {
 
 #[test]
 fn deficiency_keymap_where_is_internal_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (([3 97]) ([3 98]) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -119,8 +106,6 @@ fn deficiency_keymap_where_is_internal_basic() {
 
 #[test]
 fn deficiency_copy_keymap_deep_vs_shallow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (cmd-a cmd-a-modified cmd-b cmd-b)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -139,8 +124,6 @@ fn deficiency_copy_keymap_deep_vs_shallow() {
 
 #[test]
 fn deficiency_minor_mode_map_alist_keymap_precedence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (from-map1 from-map2 nil from-map2-b)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -161,8 +144,6 @@ fn deficiency_minor_mode_map_alist_keymap_precedence() {
 
 #[test]
 fn deficiency_keymap_unbind_and_rebind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((first second third) first nil third-modified)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -185,8 +166,6 @@ fn deficiency_keymap_unbind_and_rebind() {
 
 #[test]
 fn deficiency_key_description_and_key_vector_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"C-c C-x a\" \"M-x\" \"C-M-a\" 3 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

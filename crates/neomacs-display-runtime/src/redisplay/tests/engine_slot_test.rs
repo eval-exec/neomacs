@@ -61,46 +61,76 @@ fn engine_slot_restores_after_panic() {
 #[test]
 fn pass_commit_never_borrows_over_a_parked_reentrant_query() {
     let runtime = RedisplayRuntime::new_without_font_metrics();
-    *runtime.reentrant_query_engine.borrow_mut() =
-        Some(WindowLayoutQueryEngine::new_without_font_metrics());
-    let parked_query = runtime.reentrant_query_engine.borrow_mut();
+    let parked_query = runtime
+        .acquire_reentrant_query_engine()
+        .expect("acquire parked reentrant query lease");
+    let parked_gen_before = parked_query.pooled.as_ref().unwrap().seed_generation;
 
     let committed = runtime.with_engine(|_| ());
     assert!(committed.is_some(), "the pass ran and committed");
     assert!(
-        runtime.reentrant_query_seed_stale.get(),
-        "the held query engine is marked for a resync"
+        runtime.query_seed_generation.get() > parked_gen_before,
+        "commit advances query_seed_generation past the parked lease's generation"
     );
 
     drop(parked_query);
     assert!(runtime.with_engine(|_| ()).is_some());
-    assert!(
-        !runtime.reentrant_query_seed_stale.get(),
-        "a later commit synchronizes the released engine and clears the debt"
+    let pool = runtime.reentrant_query_engines.borrow();
+    assert_eq!(pool.len(), 1);
+    assert_eq!(
+        pool[0].seed_generation,
+        runtime.query_seed_generation.get(),
+        "a later commit synchronizes the recycled engine to the newest seed generation"
     );
 }
 
-/// The deferred resync is consumed by the query engine's next use: the flag
-/// clears exactly there (fails if the stale flag is never consumed).
+/// The deferred resync is consumed by the query engine's next use, and multiple
+/// concurrent reentrant query leases nest cleanly up to the depth cap without
+/// returning Busy (issue #1144).
 #[test]
 fn a_deferred_query_seed_is_consumed_by_the_next_query() {
     let runtime = RedisplayRuntime::new_without_font_metrics();
-    let parked_query = runtime.reentrant_query_engine.borrow_mut();
+    let parked_query = runtime
+        .acquire_reentrant_query_engine()
+        .expect("first lease");
     assert!(runtime.with_engine(|_| ()).is_some());
-    assert!(runtime.reentrant_query_seed_stale.get());
+    let expected_gen = runtime.query_seed_generation.get();
     drop(parked_query);
     {
-        let engine = runtime.synced_reentrant_query_engine();
-        assert!(engine.is_some(), "the released engine is available");
+        let lease = runtime
+            .acquire_reentrant_query_engine()
+            .expect("recycled engine is available");
+        assert_eq!(
+            lease.pooled.as_ref().unwrap().seed_generation,
+            expected_gen,
+            "the next checkout resynchronized from the committed seed"
+        );
     }
-    assert!(
-        !runtime.reentrant_query_seed_stale.get(),
-        "the next use resynchronized from the committed seed"
+
+    // Multiple concurrent leases nest cleanly up to MAX_ACTIVE_REENTRANT_QUERIES,
+    // recycle up to MAX_POOLED_QUERY_ENGINES on Drop, and refuse past the cap.
+    let mut leases = Vec::new();
+    for depth in 1..=MAX_ACTIVE_REENTRANT_QUERIES {
+        leases.push(
+            runtime
+                .acquire_reentrant_query_engine()
+                .unwrap_or_else(|| panic!("expected lease at depth {depth}")),
+        );
+    }
+    assert_eq!(
+        runtime.active_reentrant_queries.get(),
+        MAX_ACTIVE_REENTRANT_QUERIES
     );
-    // While another holder has it, the helper refuses instead of borrowing.
-    let held = runtime.reentrant_query_engine.borrow_mut();
-    assert!(runtime.synced_reentrant_query_engine().is_none());
-    drop(held);
+    assert!(
+        runtime.acquire_reentrant_query_engine().is_none(),
+        "past MAX_ACTIVE_REENTRANT_QUERIES must refuse cleanly"
+    );
+    drop(leases);
+    assert_eq!(runtime.active_reentrant_queries.get(), 0);
+    assert_eq!(
+        runtime.reentrant_query_engines.borrow().len(),
+        MAX_POOLED_QUERY_ENGINES
+    );
 }
 
 /// R4 review N7: which refusals count as "display busy" for the watching
@@ -149,6 +179,7 @@ fn take_engine_counts_only_foreign_holders_inside_a_watch() {
         owner: std::thread::spawn(|| std::thread::current().id())
             .join()
             .unwrap(),
+        nested_depth: 0,
     };
     {
         let watch = runtime.begin_busy_watch();
@@ -165,16 +196,20 @@ fn release_observation_certificates_preserves_reentrant_query_engine_and_reports
     use neovm_core::emacs_core::eval::DisplayAuthorityCertificateReleaseError;
 
     let runtime = RedisplayRuntime::new_without_font_metrics();
-    *runtime.reentrant_query_engine.borrow_mut() =
-        Some(WindowLayoutQueryEngine::new_without_font_metrics());
+    {
+        let _warm = runtime
+            .acquire_reentrant_query_engine()
+            .expect("warm one pooled reentrant query engine");
+    }
 
     // M1: releasing certificates keeps the pre-warmed reentrant query engine alive.
     runtime
         .release_observation_certificates()
         .expect("idle runtime releases certificates cleanly");
-    assert!(
-        runtime.reentrant_query_engine.borrow().is_some(),
-        "M1: release_observation_certificates must NOT drop reentrant_query_engine"
+    assert_eq!(
+        runtime.reentrant_query_engines.borrow().len(),
+        1,
+        "M1: release_observation_certificates must NOT drop pooled reentrant query engines"
     );
 
     // M2: InPass returns an explicit EngineBusy error (never silently skipped).
@@ -186,12 +221,183 @@ fn release_observation_certificates_preserves_reentrant_query_engine_and_reports
         Err(DisplayAuthorityCertificateReleaseError::EngineBusy)
     );
 
-    // M2: borrowed reentrant_query_engine returns ReentrantQueryEngineBusy.
+    // M2: active leased query engine returns ReentrantQueryEngineBusy.
     {
-        let _held = runtime.reentrant_query_engine.borrow_mut();
+        let _held = runtime
+            .acquire_reentrant_query_engine()
+            .expect("lease query engine");
         assert_eq!(
             runtime.release_observation_certificates(),
             Err(DisplayAuthorityCertificateReleaseError::ReentrantQueryEngineBusy)
         );
     }
+}
+
+#[test]
+fn same_thread_nested_engine_lease_reuses_pool_and_preserves_outer_in_pass() {
+    use neovm_core::emacs_core::eval::RedisplayPassReentry;
+
+    let runtime = RedisplayRuntime::new_without_font_metrics();
+    let watch = runtime.begin_busy_watch();
+
+    let outer = runtime.with_engine(|_| {
+        // Un-released same-thread re-entry stays blocked (PrimaryOnly).
+        assert!(
+            runtime
+                .take_engine_with_reentry(RedisplayPassReentry::PrimaryOnly)
+                .is_none()
+        );
+
+        // Authorized same-thread nested pass acquires a nested engine, supports
+        // multi-level nesting, and recycles cleanly on normal return and panic.
+        let inner = runtime.with_engine_with_reentry(
+            RedisplayPassReentry::AllowSameThreadNested,
+            |_nested_1| {
+                let inner_2 = runtime.with_engine_with_reentry(
+                    RedisplayPassReentry::AllowSameThreadNested,
+                    |_nested_2| (42usize, EnginePublishOutcome::SeedAndStats),
+                );
+                assert_eq!(inner_2, Some(42));
+                // Panic inside a nested lease must restore nested_depth cleanly
+                // without disturbing the outer InPass slot.
+                let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let _ = runtime.with_engine_with_reentry(
+                        RedisplayPassReentry::AllowSameThreadNested,
+                        |_| -> ((), EnginePublishOutcome) { panic!("nested pass unwind") },
+                    );
+                }));
+                assert!(panicked.is_err());
+                assert!(runtime.redisplaying_p());
+                (7usize, EnginePublishOutcome::SeedAndStats)
+            },
+        );
+        assert_eq!(inner, Some(7));
+        assert!(runtime.redisplaying_p());
+        assert!(
+            !runtime.nested_engines.borrow().is_empty(),
+            "recycled nested engine stays pooled for subsequent keystrokes"
+        );
+        assert!(
+            runtime.nested_engines.borrow().len() <= MAX_POOLED_NESTED_ENGINES,
+            "nested engine pool stays bounded"
+        );
+    });
+    assert!(outer.is_some());
+    assert!(!watch.saw_refusal());
+    assert!(!runtime.redisplaying_p());
+
+    // Same-thread synchronous query borrow: PrimaryOnly is refused (Busy),
+    // while AllowSameThreadNested succeeds without recording a refusal.
+    {
+        let _slot = runtime.engine.borrow_mut();
+        let _query_owner = QueryOwnerGuard::enter(&runtime);
+        let q_watch = runtime.begin_busy_watch();
+        assert!(
+            runtime
+                .take_engine_with_reentry(RedisplayPassReentry::PrimaryOnly)
+                .is_none()
+        );
+        assert!(q_watch.saw_refusal());
+
+        let nested_watch = runtime.begin_busy_watch();
+        assert!(
+            runtime
+                .take_engine_with_reentry(RedisplayPassReentry::AllowSameThreadNested)
+                .is_some()
+        );
+        assert!(!nested_watch.saw_refusal());
+    }
+
+    // Foreign-thread InPass is STILL refused even with AllowSameThreadNested.
+    *runtime.engine.borrow_mut() = EngineSlot::InPass {
+        owner: std::thread::spawn(|| std::thread::current().id())
+            .join()
+            .unwrap(),
+        nested_depth: 0,
+    };
+    {
+        let foreign_watch = runtime.begin_busy_watch();
+        assert!(
+            runtime
+                .take_engine_with_reentry(RedisplayPassReentry::AllowSameThreadNested)
+                .is_none()
+        );
+        assert!(foreign_watch.saw_refusal());
+    }
+    *runtime.engine.borrow_mut() =
+        EngineSlot::Idle(Box::new(LayoutEngine::new_without_font_metrics()));
+}
+
+#[test]
+fn aborted_outer_pass_preserves_nested_query_seed_and_query_stats_stay_consistent() {
+    use neovm_core::emacs_core::eval::RedisplayPassReentry;
+
+    let runtime = RedisplayRuntime::new_without_font_metrics();
+    {
+        let _warm = runtime
+            .acquire_reentrant_query_engine()
+            .expect("warm pooled query engine");
+    }
+
+    // Outer primary pass is interrupted and returns `StatsOnly` (Aborted),
+    // while an intervening nested pass commits `SeedAndStats` while the
+    // reentrant query engine is parked. Dropping the parked query lease
+    // before the outer pass finishes verifies that the aborted outer pass
+    // neither overwrites `query_seed` nor resets `query_seed_generation`
+    // with its own stale seed, while still recording layout stats.
+    let mut parked_gen = 0;
+    let outer = runtime.with_engine_with_reentry(RedisplayPassReentry::PrimaryOnly, |_| {
+        let parked_query = runtime
+            .acquire_reentrant_query_engine()
+            .expect("parked query lease");
+        parked_gen = parked_query.pooled.as_ref().unwrap().seed_generation;
+        let nested = runtime.with_engine_with_reentry(
+            RedisplayPassReentry::AllowSameThreadNested,
+            |_nested_engine| ((), EnginePublishOutcome::SeedAndStats),
+        );
+        assert!(nested.is_some());
+        assert!(
+            runtime.query_seed_generation.get() > parked_gen,
+            "nested SeedAndStats commit must advance query_seed_generation past the parked lease"
+        );
+        drop(parked_query);
+        ((), EnginePublishOutcome::StatsOnly)
+    });
+    assert!(outer.is_some());
+    assert!(
+        runtime.reentrant_query_engines.borrow()[0].seed_generation
+            < runtime.query_seed_generation.get(),
+        "aborted outer pass (StatsOnly) must not overwrite or resync over the nested pass's newer query seed"
+    );
+    assert!(
+        runtime.primary_query_seed_stale.get(),
+        "nested SeedAndStats commit followed by aborted outer StatsOnly must mark primary engine stale for subsequent idle queries"
+    );
+    // Synchronizing the idle primary engine clears `primary_query_seed_stale`
+    // (as `query_window_with_policy` does on its idle fast path).
+    if runtime.primary_query_seed_stale.replace(false) {
+        if let EngineSlot::Idle(engine) = &mut *runtime.engine.borrow_mut() {
+            engine.synchronize_window_layout_query_seed(runtime.query_seed.borrow().clone());
+        }
+    }
+    assert!(!runtime.primary_query_seed_stale.get());
+
+    // When a nested presentation completes while a synchronous query holds the
+    // primary engine, `last_layout_stats()` must report the same published
+    // statistics both during and after the query borrow.
+    let expected_stats = neomacs_layout_engine::incremental_layout::LayoutStats {
+        full_windows: 3,
+        ..Default::default()
+    };
+    {
+        let _slot = runtime.engine.borrow_mut();
+        let _query_owner = QueryOwnerGuard::enter(&runtime);
+        *runtime.last_layout_stats.borrow_mut() = Some(expected_stats.clone());
+        assert_eq!(runtime.last_layout_stats().full_windows, 3);
+    }
+    assert_eq!(
+        runtime.last_layout_stats().full_windows,
+        3,
+        "releasing the primary query borrow must not revert last_layout_stats to the primary engine"
+    );
 }

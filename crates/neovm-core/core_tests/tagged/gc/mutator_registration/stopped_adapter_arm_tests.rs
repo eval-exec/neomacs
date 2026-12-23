@@ -367,8 +367,6 @@ impl MappedTableGuard {
             HashTableTest::Eq,
             4,
             weakness,
-            1.5,
-            0.8,
         )));
         let ptr = std::ptr::from_ref(&*table).cast_mut();
         // SAFETY: `table` is stored in `self._boxes`, which is declared BEFORE
@@ -526,7 +524,6 @@ fn stopped_major_admits_and_sweeps_permanent_and_mapped_weak_tables_post_partiti
 #[test]
 fn stopped_minor_after_parallel_table_mut_edit_on_permanent_and_mapped_tables() {
     use neovm_value::tagged::gc::mutator_registration::TableMut;
-    use neovm_value::value::HashKey;
 
     let mut mapped_guard = MappedTableGuard::new();
     let mut context = crate::emacs_core::eval_hook_installers::new_context();
@@ -589,16 +586,8 @@ fn stopped_minor_after_parallel_table_mut_edit_on_permanent_and_mapped_tables() 
                 TableMut::enter(&mut run, unsafe { TaggedValue::from_bits(perm_weak_bits) })
                     .expect("enter perm weak");
             lease.edit(|ht| {
-                ht.insert(
-                    HashKey::Ptr(perm_live_key.bits()),
-                    perm_live_key,
-                    perm_live_val,
-                );
-                ht.insert(
-                    HashKey::Ptr(perm_dead_key.bits()),
-                    perm_dead_key,
-                    TaggedValue::fixnum(901),
-                );
+                ht.insert_value_unchecked(perm_live_key, perm_live_val);
+                ht.insert_value_unchecked(perm_dead_key, TaggedValue::fixnum(901));
             });
             drop(lease);
 
@@ -608,16 +597,8 @@ fn stopped_minor_after_parallel_table_mut_edit_on_permanent_and_mapped_tables() 
             })
             .expect("enter mapped weak");
             lease.edit(|ht| {
-                ht.insert(
-                    HashKey::Ptr(mapped_live_key.bits()),
-                    mapped_live_key,
-                    mapped_live_val,
-                );
-                ht.insert(
-                    HashKey::Ptr(mapped_dead_key.bits()),
-                    mapped_dead_key,
-                    TaggedValue::fixnum(902),
-                );
+                ht.insert_value_unchecked(mapped_live_key, mapped_live_val);
+                ht.insert_value_unchecked(mapped_dead_key, TaggedValue::fixnum(902));
             });
             drop(lease);
 
@@ -627,7 +608,7 @@ fn stopped_minor_after_parallel_table_mut_edit_on_permanent_and_mapped_tables() 
             })
             .expect("enter mapped strong");
             lease.edit(|ht| {
-                ht.insert(HashKey::Int(7), TaggedValue::fixnum(7), mapped_strong_val);
+                ht.insert_value_unchecked(TaggedValue::fixnum(7), mapped_strong_val);
             });
             drop(lease);
         }

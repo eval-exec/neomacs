@@ -55,6 +55,18 @@ pub(crate) fn report_frame_shader_failure(
     })
 }
 
+/// Single canonical classifier for out-of-band resize / fullscreen geometry
+/// events serviced by `sync_pending_resize_events_in_keyboard_runtime`.
+pub(crate) fn is_resize_or_fullscreen_event(event: &InputEvent) -> bool {
+    matches!(
+        event,
+        InputEvent::ResizeRequestCompleted { .. }
+            | InputEvent::WindowFullscreenChanged { .. }
+            | InputEvent::WindowFrameInsetsChanged { .. }
+            | InputEvent::Resize { .. }
+    )
+}
+
 /// The evaluator's single ordered queue of transport events from the frontend.
 ///
 /// Storage mechanics stay here so semantic servicing cannot accidentally grow
@@ -63,9 +75,26 @@ pub(crate) fn report_frame_shader_failure(
 #[doc(hidden)]
 pub struct FrontendEventQueue {
     events: VecDeque<InputEvent>,
+    /// Number of queued events matching [`is_resize_or_fullscreen_event`],
+    /// maintained across every queue mutation so `extract_resize_or_fullscreen`
+    /// returns in O(1) when none are queued (avoiding O(N) scans over queued
+    /// presentation/input events on every `redisplay`).
+    pending_resize_or_fullscreen: usize,
 }
 
 impl FrontendEventQueue {
+    #[inline]
+    fn debug_check_resize_count(&self) {
+        if cfg!(debug_assertions) && self.events.len() <= 256 {
+            let actual = self
+                .events
+                .iter()
+                .filter(|event| is_resize_or_fullscreen_event(event))
+                .count();
+            debug_assert_eq!(actual, self.pending_resize_or_fullscreen);
+        }
+    }
+
     #[doc(hidden)]
     pub fn front(&self) -> Option<&InputEvent> {
         self.events.front()
@@ -77,12 +106,31 @@ impl FrontendEventQueue {
             !self.events.front().is_some_and(is_internal),
             "internal frontend events must be serviced before visible input is popped"
         );
-        self.events.pop_front()
+        let popped = self.events.pop_front()?;
+        if is_resize_or_fullscreen_event(&popped) {
+            self.pending_resize_or_fullscreen = self.pending_resize_or_fullscreen.saturating_sub(1);
+        }
+        self.debug_check_resize_count();
+        Some(popped)
     }
 
     #[doc(hidden)]
     pub fn push_front(&mut self, event: InputEvent) {
+        if is_resize_or_fullscreen_event(&event) {
+            self.pending_resize_or_fullscreen += 1;
+        }
         self.events.push_front(event);
+        self.debug_check_resize_count();
+    }
+
+    /// O(1) fast-path extraction of out-of-band resize / fullscreen events
+    /// when none are queued, preserving exact FIFO order when present.
+    pub(crate) fn extract_resize_or_fullscreen(&mut self) -> Vec<InputEvent> {
+        if self.pending_resize_or_fullscreen == 0 {
+            self.debug_check_resize_count();
+            return Vec::new();
+        }
+        self.extract_matching(is_resize_or_fullscreen_event)
     }
 
     /// Extract every queued event matching `predicate` in FIFO order while
@@ -101,27 +149,124 @@ impl FrontendEventQueue {
             if idx < first_match {
                 kept.push_back(event);
             } else if idx == first_match || predicate(&event) {
+                if is_resize_or_fullscreen_event(&event) {
+                    self.pending_resize_or_fullscreen =
+                        self.pending_resize_or_fullscreen.saturating_sub(1);
+                }
                 extracted.push(event);
             } else {
                 kept.push_back(event);
             }
         }
         self.events = kept;
+        self.debug_check_resize_count();
         extracted
     }
 
     #[doc(hidden)]
-    pub fn push_back(&mut self, event: InputEvent) {
-        if let InputEvent::MouseMove {
-            x,
-            y,
-            target_frame_id,
-            ..
-        } = &event
-        {
-            self.coalesce_trailing_mouse_move(*x, *y, *target_frame_id);
+    pub fn push_back(&mut self, mut event: InputEvent) {
+        match &mut event {
+            InputEvent::MouseMove {
+                x,
+                y,
+                target_frame_id,
+                ..
+            } => {
+                self.coalesce_trailing_mouse_move(*x, *y, *target_frame_id);
+            }
+            InputEvent::Pinch {
+                dx,
+                dy,
+                angle,
+                x,
+                y,
+                modifiers,
+                target_frame_id,
+                ..
+            } => {
+                self.coalesce_trailing_pinch(dx, dy, angle, *x, *y, *modifiers, *target_frame_id);
+            }
+            _ => {}
+        }
+        if is_resize_or_fullscreen_event(&event) {
+            self.pending_resize_or_fullscreen += 1;
         }
         self.events.push_back(event);
+        self.debug_check_resize_count();
+    }
+
+    /// Collapse consecutive continuation `Pinch` events (and their paired
+    /// `PresentedRegion` observations) on the same frame with identical
+    /// modifiers, mirroring GNU `kbd_buffer_get_event` (`src/keyboard.c:4394-4443`).
+    /// Sums `dx`, `dy`, and `angle % 360.0` (C `fmod`), keeps the latest
+    /// `scale` and coordinates, and never coalesces across gesture starts
+    /// (`dx == 0.0 && dy == 0.0 && angle == 0.0`), modifier/frame changes,
+    /// or intervening non-pinch events.
+    #[allow(clippy::too_many_arguments)]
+    fn coalesce_trailing_pinch(
+        &mut self,
+        cur_dx: &mut f64,
+        cur_dy: &mut f64,
+        cur_angle: &mut f64,
+        cur_x: f32,
+        cur_y: f32,
+        cur_modifiers: super::keyboard::Modifiers,
+        cur_frame_id: u64,
+    ) {
+        if !is_pinch_continuation(*cur_dx, *cur_dy, *cur_angle) {
+            return;
+        }
+        let cur_presented = self
+            .events
+            .back()
+            .is_some_and(|tail| is_matching_presented_region(tail, cur_x, cur_y, cur_frame_id))
+            .then(|| self.events.pop_back().expect("tail checked"));
+
+        let merged = match self.events.back() {
+            Some(InputEvent::Pinch {
+                dx,
+                dy,
+                angle,
+                x,
+                y,
+                modifiers,
+                target_frame_id,
+                ..
+            }) if *target_frame_id == cur_frame_id
+                && *modifiers == cur_modifiers
+                && is_pinch_continuation(*dx, *dy, *angle) =>
+            {
+                let merged_dx = *dx + *cur_dx;
+                let merged_dy = *dy + *cur_dy;
+                let merged_angle = (*angle + *cur_angle) % 360.0;
+                if merged_dx.is_finite()
+                    && merged_dy.is_finite()
+                    && merged_angle.is_finite()
+                    && is_pinch_continuation(merged_dx, merged_dy, merged_angle)
+                {
+                    Some((merged_dx, merged_dy, merged_angle, *x, *y, *target_frame_id))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+
+        if let Some((merged_dx, merged_dy, merged_angle, prev_x, prev_y, prev_frame_id)) = merged {
+            self.events.pop_back();
+            if self.events.back().is_some_and(|tail| {
+                is_matching_presented_region(tail, prev_x, prev_y, prev_frame_id)
+            }) {
+                self.events.pop_back();
+            }
+            *cur_dx = merged_dx;
+            *cur_dy = merged_dy;
+            *cur_angle = merged_angle;
+        }
+
+        if let Some(presented) = cur_presented {
+            self.events.push_back(presented);
+        }
     }
 
     /// Collapse consecutive plain `MouseMove` events (and their paired
@@ -179,7 +324,11 @@ impl FrontendEventQueue {
         let FrontendEventSemantics::Internal(action) = semantics(self.events.front()?) else {
             return None;
         };
-        self.events.pop_front();
+        let popped = self.events.pop_front();
+        if popped.as_ref().is_some_and(is_resize_or_fullscreen_event) {
+            self.pending_resize_or_fullscreen = self.pending_resize_or_fullscreen.saturating_sub(1);
+        }
+        self.debug_check_resize_count();
         Some(action)
     }
 
@@ -302,6 +451,8 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         | InputEvent::MouseRelease { .. }
         | InputEvent::MouseScroll { .. }
         | InputEvent::PixelScroll { .. }
+        | InputEvent::Pinch { .. }
+        | InputEvent::TouchEnd { .. }
         | InputEvent::MenuSelection { .. }
         | InputEvent::FileDrop { .. }
         | InputEvent::ToolBarClick { .. }
@@ -367,6 +518,8 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         | InputEvent::SystemFontsChanged { .. }
         | InputEvent::SystemFontRenderingChanged { .. }
         | InputEvent::NativeMenuBarRefreshRequest { .. }
+        | InputEvent::SelectionLost { .. }
+        | InputEvent::SelectionRefreshRequest { .. }
         | InputEvent::NativeMenuBarItemsDiscarded { .. } => ServiceDuringWait,
         InputEvent::TtyHangup { .. } => {
             // A lost device is not command input. Wait servicing routes
@@ -401,6 +554,10 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
 
 pub(crate) fn is_internal(event: &InputEvent) -> bool {
     matches!(semantics(event), FrontendEventSemantics::Internal(_))
+}
+
+fn is_pinch_continuation(dx: f64, dy: f64, angle: f64) -> bool {
+    dx != 0.0 || dy != 0.0 || angle != 0.0
 }
 
 fn is_matching_presented_region(event: &InputEvent, x: f32, y: f32, target_frame_id: u64) -> bool {

@@ -5,12 +5,9 @@
 //! flush-lines, how-many, tabify/untabify, reverse-region) parity.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn add_function_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 25""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((fn (lambda (x) (* x x))))
@@ -22,8 +19,6 @@ fn add_function_filter() {
 
 #[test]
 fn advice_before_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((before . 7) (body . 7) (after . 7))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((log nil))
@@ -38,8 +33,6 @@ fn advice_before_after() {
 
 #[test]
 fn advice_combinators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 110""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(defun neo-adv-base (x) (* x 2))
@@ -53,8 +46,6 @@ fn advice_combinators() {
 
 #[test]
 fn advice_member_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#[128 \"���\u{3}#�\" [#[(orig x) ((funcall orig (1+ x))) (t)] #[(x) (x) (t)] :around nil apply] 5 advice] 11)""#
     ]];
@@ -70,8 +61,6 @@ fn advice_member_p() {
 
 #[test]
 fn method_combination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (around-pre before primary after around-post)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -89,8 +78,6 @@ fn method_combination() {
 
 #[test]
 fn method_next_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((int t) (num nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -104,8 +91,6 @@ fn method_next_p() {
 
 #[test]
 fn method_specializers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((zero (integer number)) (integer number) number)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -121,8 +106,6 @@ fn method_specializers() {
 
 #[test]
 fn flush_keep_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"bar2\\nbaz4\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -135,8 +118,6 @@ fn flush_keep_lines() {
 
 #[test]
 fn how_many_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -149,8 +130,6 @@ fn how_many_count() {
 
 #[test]
 fn reverse_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"4\\n3\\n2\\n1\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -163,8 +142,6 @@ fn reverse_region() {
 
 #[test]
 fn sort_fields() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"x 3\\ny 2\\nz 1\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -177,8 +154,6 @@ fn sort_fields() {
 
 #[test]
 fn sort_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"apple\\nbanana\\ncherry\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -191,8 +166,6 @@ fn sort_lines() {
 
 #[test]
 fn sort_numeric_fields() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"b 5\\na 30\\nc 200\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -205,8 +178,6 @@ fn sort_numeric_fields() {
 
 #[test]
 fn tabify_untabify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"\tx\" 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

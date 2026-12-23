@@ -4,13 +4,10 @@
 //! Decoder charset properties and malformed-byte divergences are outside this
 //! encoder change and are documented in the lane report.
 
-use crate::common::{
-    assert_oracle_parity_with_env_expect, return_if_neovm_enable_oracle_proptest_not_set,
-};
+use crate::common::assert_oracle_parity_with_env_expect;
 
 #[test]
 fn mule_prepared_encode_unicode_and_unmappable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((nil nil nil) ((65 83 67 73 73) (65 83 67 73 73) nil) ((233 224 252) (129 233 129 224 129 252) nil) ((1055 1088 1080 1074 1077 1090) (140 191 140 224 140 216 140 210 140 213 140 226) nil) ((917 955 955 940 948 945) (134 197 134 235 134 235 134 220 134 228 134 225) nil) ((26085 26412 35486) (145 200 213 145 177 190 149 235 163) nil) ((20013 25991) (145 214 208 145 206 196) nil) ((54620 44397 50612) (147 199 209 147 177 185 147 190 238) nil) ((97 233 1078 26085 10) (97 129 233 140 214 145 200 213 10) nil) ((128512) (32) nil))""#
     ]];
@@ -23,7 +20,6 @@ fn mule_prepared_encode_unicode_and_unmappable() {
 
 #[test]
 fn mule_prepared_encode_unibyte_and_raw_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((65 128 233 255) nil (65 128 233 255) nil) ((65 4194176 4194281 4194303) t (65 128 233 255) nil) ((65 4194176 4194281 4194303) t (65 128 233 255) nil) ((195 169) nil (129 233) nil))""#
     ]];
@@ -36,7 +32,6 @@ fn mule_prepared_encode_unibyte_and_raw_bytes() {
 
 #[test]
 fn mule_prepared_encode_aliases_and_eol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((emacs-mule (129 233 10 140 214 10) nil emacs-mule) (emacs-mule-unix (129 233 10 140 214 10) nil emacs-mule-unix) (emacs-mule-dos (129 233 13 10 140 214 13 10) nil emacs-mule-dos) (emacs-mule-mac (129 233 13 140 214 13) nil emacs-mule-mac) (cl2-mule-alias (129 233 10 140 214 10) nil cl2-mule-alias))""#
     ]];
@@ -49,7 +44,6 @@ fn mule_prepared_encode_aliases_and_eol() {
 
 #[test]
 fn mule_prepared_encode_nocopy_and_source_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((nil (129 233 140 214) (face bold) nil) (t (129 233 140 214) (face bold) nil))""#
     ]];
@@ -62,7 +56,6 @@ fn mule_prepared_encode_nocopy_and_source_properties() {
 
 #[test]
 fn mule_prepared_encode_ignores_string_charset_annotations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((latin-iso8859-1 (129 233 129 233) latin-iso8859-1) (latin-iso8859-2 (129 233 129 233) latin-iso8859-2) (latin-iso8859-15 (129 233 129 233) latin-iso8859-15) (japanese-jisx0208 (129 233 129 233) japanese-jisx0208) (unicode (129 233 129 233) unicode) (no-such-charset (129 233 129 233) no-such-charset))""#
     ]];
@@ -80,7 +73,6 @@ fn mule_prepared_encode_ignores_string_charset_annotations() {
 
 #[test]
 fn mule_prepared_encode_runtime_definition_alias_and_redefinition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (223 (154 223 161) 33 (154 223 161) (32))""#]];
     assert_oracle_parity_with_env_expect(
         r##"(let ((id 223)) (while (aref emacs-mule-charset-table id) (setq id (1- id))) (define-charset 'cl2-mule-custom "cl2" :dimension 1 :code-space [33 126] :code-offset #x1f300 :emacs-mule-id id) (define-charset-alias 'cl2-mule-custom-alias 'cl2-mule-custom) (let ((before (encode-coding-string (string #x1f300) 'emacs-mule))) (define-charset 'cl2-mule-custom "updated" :dimension 1 :code-space [33 126] :code-offset #x1f400 :emacs-mule-id id) (list id (string-to-list before) (encode-char #x1f400 'cl2-mule-custom-alias) (string-to-list (encode-coding-string (string #x1f400) 'emacs-mule)) (string-to-list (encode-coding-string (string #x1f300) 'emacs-mule)))))"##,
@@ -91,7 +83,6 @@ fn mule_prepared_encode_runtime_definition_alias_and_redefinition() {
 
 #[test]
 fn mule_prepared_encode_follows_latin_priority_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((129 233) (130 233) (129 233))""#]];
     assert_oracle_parity_with_env_expect(
         r##"(let ((default (encode-coding-string "é" 'emacs-mule))) (set-charset-priority 'latin-iso8859-2) (let ((preferred (encode-coding-string "é" 'emacs-mule))) (set-charset-priority 'latin-iso8859-1) (list (string-to-list default) (string-to-list preferred) (string-to-list (encode-coding-string "é" 'emacs-mule)))))"##,
@@ -102,7 +93,6 @@ fn mule_prepared_encode_follows_latin_priority_changes() {
 
 #[test]
 fn mule_prepared_encode_follows_jis1978_priority_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((145 200 213) (144 198 252))""#]];
     assert_oracle_parity_with_env_expect(
         r##"(let ((before (encode-coding-string "日" 'emacs-mule)))
@@ -116,7 +106,6 @@ fn mule_prepared_encode_follows_jis1978_priority_changes() {
 
 #[test]
 fn mule_prepared_encode_preserves_definition_order_before_priority_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (223 (156 243 245 191) (156 243 245 191) (154 223 161))""#]];
     assert_oracle_parity_with_env_expect(
@@ -137,7 +126,6 @@ fn mule_prepared_encode_preserves_definition_order_before_priority_change() {
 
 #[test]
 fn mule_prepared_encode_follows_charset_alias_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((129 233) (130 233) (129 233))""#]];
     assert_oracle_parity_with_env_expect(
         r##"(progn
@@ -157,7 +145,6 @@ fn mule_prepared_encode_follows_charset_alias_priority() {
 
 #[test]
 fn mule_prepared_encode_preserves_identity_after_existing_name_alias_collision() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((129 233 129 181) (129 233 129 181) (130 233 129 181) (130 233 129 181))""#
     ]];

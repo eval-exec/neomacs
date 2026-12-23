@@ -6,11 +6,9 @@
 //! directory-files-and-attributes, file-size, file-name-version, set-file-modes.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_fid_write_region_append() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"abcdef\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_fid_write_region_append() {
 
 #[test]
 fn div_fid_write_region_coding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"café\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_fid_write_region_coding() {
 
 #[test]
 fn div_fid_insert_file_contents_offsets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"bcd\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -58,7 +54,6 @@ fn div_fid_insert_file_contents_offsets() {
 
 #[test]
 fn div_fid_file_name_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"c.txt\" \"/a/b/\" \"c.txt\" \"gz\" \".gz\" \"c\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -76,7 +71,6 @@ fn div_fid_file_name_ops() {
 
 #[test]
 fn div_fid_expand_file_name_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"/a/b/x\" \"/a/b/x\" \"/a/b/x\" \"/a/b\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -91,7 +85,6 @@ fn div_fid_expand_file_name_edges() {
 
 #[test]
 fn div_fid_substitute_in_file_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"/h/x\" \"/b\" \"~/c\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -106,7 +99,6 @@ fn div_fid_substitute_in_file_name() {
 
 #[test]
 fn div_fid_file_name_completion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"ap\" (\"apple\" \"apricot\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -123,7 +115,6 @@ fn div_fid_file_name_completion() {
 
 #[test]
 fn div_fid_file_newer_than_file_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -140,7 +131,6 @@ fn div_fid_file_newer_than_file_p() {
 
 #[test]
 fn div_fid_file_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -156,7 +146,6 @@ fn div_fid_file_predicates() {
 
 #[test]
 fn div_fid_copy_file_overwrite() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"data\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -172,7 +161,6 @@ fn div_fid_copy_file_overwrite() {
 
 #[test]
 fn div_fid_symlink_truename() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -191,7 +179,6 @@ fn div_fid_symlink_truename() {
 
 #[test]
 fn div_fid_directory_files_and_attributes_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -207,7 +194,6 @@ fn div_fid_directory_files_and_attributes_count() {
 
 #[test]
 fn div_fid_file_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function file-size)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -221,7 +207,6 @@ fn div_fid_file_size() {
 
 #[test]
 fn div_fid_set_file_modes_explicit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 420""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -235,7 +220,6 @@ fn div_fid_set_file_modes_explicit() {
 
 #[test]
 fn div_fid_file_name_version() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"x.txt~\" void-function void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -249,7 +233,6 @@ fn div_fid_file_name_version() {
 
 #[test]
 fn div_fid_temp_file_dir_and_make_nearby() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -6,8 +6,6 @@
 //! in loops via push+nreverse+mapconcat, `with-output-to-string`+`princ`/`prin1`,
 //! and char-by-char construction patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_string_builder_concat_many_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; No arguments
   (concat)
@@ -53,8 +49,6 @@ fn oracle_prop_string_builder_concat_many_args() {
 
 #[test]
 fn oracle_prop_string_builder_make_string_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Zero length
   (make-string 0 ?x)
@@ -93,8 +87,6 @@ fn oracle_prop_string_builder_make_string_patterns() {
 
 #[test]
 fn oracle_prop_string_builder_string_from_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Single char
   (string ?A)
@@ -128,8 +120,6 @@ fn oracle_prop_string_builder_string_from_chars() {
 
 #[test]
 fn oracle_prop_string_builder_format_directives() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; %d integer
   (format "%d" 42)
@@ -171,8 +161,6 @@ fn oracle_prop_string_builder_format_directives() {
 
 #[test]
 fn oracle_prop_string_builder_mapconcat_joining() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic join with separator
   (mapconcat #'identity '("a" "b" "c") ", ")
@@ -207,8 +195,6 @@ fn oracle_prop_string_builder_mapconcat_joining() {
 
 #[test]
 fn oracle_prop_string_builder_substring_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s "Hello, World!"))
   (list
     ;; Full string
@@ -243,8 +229,6 @@ fn oracle_prop_string_builder_substring_extraction() {
 
 #[test]
 fn oracle_prop_string_builder_substring_bignum_index_errors_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU fns.c validates substring indexes through validate_subarray, which
     // uses CHECK_FIXNUM rather than CHECK_INTEGER.  Bignum FROM/TO arguments
     // therefore signal wrong-type-argument fixnump before range clipping.
@@ -271,8 +255,6 @@ fn oracle_prop_string_builder_substring_bignum_index_errors_like_gnu() {
 
 #[test]
 fn oracle_prop_string_builder_string_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'subr-x)
   (list
@@ -311,8 +293,6 @@ fn oracle_prop_string_builder_string_join() {
 
 #[test]
 fn oracle_prop_string_builder_loop_building() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Collect formatted strings then join
   (let ((parts nil))
@@ -360,8 +340,6 @@ fn oracle_prop_string_builder_loop_building() {
 
 #[test]
 fn oracle_prop_string_builder_with_output_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Simple princ
   (with-output-to-string (princ "hello"))
@@ -405,8 +383,6 @@ fn oracle_prop_string_builder_with_output_to_string() {
 
 #[test]
 fn oracle_prop_string_builder_char_by_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Build string char-by-char via aset on make-string
   (let ((s (make-string 5 ?_)))
@@ -469,8 +445,6 @@ fn oracle_prop_string_builder_char_by_char() {
 
 #[test]
 fn oracle_prop_string_builder_combined_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Build an ASCII table section
   (mapconcat

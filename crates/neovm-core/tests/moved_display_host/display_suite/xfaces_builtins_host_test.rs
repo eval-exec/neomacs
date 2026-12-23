@@ -18,7 +18,7 @@ fn xw_color_primitives_follow_live_gui_frame_state() {
     assert_eq!(
         builtin_xw_color_defined_p_ctx(
             &eval,
-            vec![Value::string("#123456"), Value::make_frame(frame_id.0)],
+            &[Value::string("#123456"), Value::make_frame(frame_id.0)],
         )
         .expect("xw-color-defined-p should evaluate"),
         Value::T
@@ -26,7 +26,7 @@ fn xw_color_primitives_follow_live_gui_frame_state() {
     assert_eq!(
         builtin_xw_color_values_ctx(
             &eval,
-            vec![Value::string("#123456"), Value::make_frame(frame_id.0)],
+            &[Value::string("#123456"), Value::make_frame(frame_id.0)],
         )
         .expect("xw-color-values should evaluate"),
         Value::list(vec![

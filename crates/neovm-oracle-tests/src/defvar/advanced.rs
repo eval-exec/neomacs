@@ -4,8 +4,6 @@
 //! dynamic scoping across function boundaries, let-binding of specials,
 //! and a defvar-based configuration system with defaults.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_defvar_adv_initial_value_vs_void() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // defvar without value: variable is declared special but remains void
     // defvar with value: variable is declared special and bound
     // Accessing a void variable signals void-variable error
@@ -44,8 +40,6 @@ fn oracle_prop_defvar_adv_initial_value_vs_void() {
 
 #[test]
 fn oracle_prop_defvar_adv_redefinition_preserves() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Once bound, subsequent defvar with different init is ignored
     // But setq can still change it. Then defvar again still doesn't override.
     let form = r#"(unwind-protect
@@ -70,8 +64,6 @@ fn oracle_prop_defvar_adv_redefinition_preserves() {
 
 #[test]
 fn oracle_prop_defvar_adv_boundp_makunbound_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full lifecycle: unbound -> defvar -> bound -> makunbound -> unbound -> defvar -> bound
     let form = r#"(unwind-protect
     (let ((results nil))
@@ -100,8 +92,6 @@ fn oracle_prop_defvar_adv_boundp_makunbound_cycle() {
 
 #[test]
 fn oracle_prop_defvar_adv_complex_initial_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // defvar init form is evaluated only once; complex structures preserved
     let form = r#"(unwind-protect
     (progn
@@ -140,8 +130,6 @@ fn oracle_prop_defvar_adv_complex_initial_values() {
 
 #[test]
 fn oracle_prop_defvar_adv_dynamic_scoping_across_calls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // defvar makes a variable dynamically scoped
     // Inner function sees the let-binding from outer caller, not the global
     let form = r#"(progn
@@ -186,8 +174,6 @@ fn oracle_prop_defvar_adv_dynamic_scoping_across_calls() {
 
 #[test]
 fn oracle_prop_defvar_adv_let_binding_unwind_on_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Dynamic binding must be properly unwound even when an error occurs
     let form = r#"(progn
   (defvar neovm--test-dv-unwind 'original)
@@ -228,8 +214,6 @@ fn oracle_prop_defvar_adv_let_binding_unwind_on_error() {
 
 #[test]
 fn oracle_prop_defvar_adv_docstring_and_symbol_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // defvar with docstring should still work for value semantics
     // Also test interaction with symbol properties via put/get
     let form = r#"(unwind-protect
@@ -264,8 +248,6 @@ fn oracle_prop_defvar_adv_docstring_and_symbol_props() {
 
 #[test]
 fn oracle_prop_defvar_adv_config_system_with_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a mini config system: defvar provides defaults, let for overrides,
     // a "read config" function merges defaults with overrides
     let form = r#"(progn

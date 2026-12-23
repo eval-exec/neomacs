@@ -30,6 +30,8 @@ fn pending_raster_window(frame_id: u64) -> GuiFrameWindowState {
     GuiFrameWindowState {
         visibility: WindowVisibility::Visible,
         pending_scale_factor: None,
+        input_focus: WindowInputFocus::RootFrame,
+        os_focused: false,
         lifecycle: FrameLifecycle::Pending {
             width: 800,
             height: 600,
@@ -584,6 +586,8 @@ fn zero_size_observation_stays_suspended_after_scale_refresh() {
     let mut window = GuiFrameWindowState {
         visibility: crate::thread_comm::WindowVisibility::Visible,
         pending_scale_factor: None,
+        input_focus: WindowInputFocus::RootFrame,
+        os_focused: false,
         lifecycle: FrameLifecycle::Pending {
             width: 800,
             height: 600,
@@ -1222,6 +1226,105 @@ fn withheld_demand_and_failsafe_deadline_agree_at_the_pass_instant() {
     assert_eq!(deadline, pass.plus(NATIVE_RESIZE_WITHHOLD_LIMIT));
 }
 
+/// Issue #1317 regression: during a continuous drag, when the evaluator
+/// delivers freshly relaid intermediate extents while the compositor keeps
+/// advancing the target size, the render thread must release after the short
+/// `INTERACTIVE_RESIZE_SETTLE_GRACE` (~32 ms) instead of stalling for the full
+/// 1-second failsafe (`NATIVE_RESIZE_WITHHOLD_LIMIT`).
+#[test]
+fn continuous_drag_releases_fresh_relaid_intermediate_frames_after_short_grace() {
+    let mut render = GuiFrameRenderState::new_without_device(
+        0x42,
+        false,
+        neomacs_display_protocol::frame_time::observe_platform_now(),
+    );
+    render.set_current_frame(
+        Some(make_frame(0x42, 0)), // baseline 800x600
+        None,
+        Default::default(),
+        Default::default(),
+    );
+    render.mark_dirty();
+
+    let t0 = neomacs_display_protocol::frame_time::observe_platform_now();
+    render.note_native_resize_at(820, 600, t0);
+    render.note_native_resize_at(840, 600, t0.plus(Duration::from_millis(8)));
+
+    // Stale pre-resize extent (800x600) stays withheld for the full 1s limit.
+    render.set_current_frame(
+        Some(make_frame(0x42, 0)),
+        None,
+        Default::default(),
+        Default::default(),
+    );
+    assert!(render.native_resize_withheld_at(t0.plus(INTERACTIVE_RESIZE_SETTLE_GRACE)));
+
+    // Freshly relaid intermediate extent (820x600 != baseline 800x600) is still
+    // withheld during the 32ms settle window, then becomes presentable at 32ms
+    // (NOT 1000ms).
+    let mut relaid_820 = make_frame(0x42, 0);
+    relaid_820.width = 820.0;
+    relaid_820.height = 600.0;
+    render.set_current_frame(
+        Some(relaid_820),
+        None,
+        Default::default(),
+        Default::default(),
+    );
+    let just_before_grace = t0.plus(INTERACTIVE_RESIZE_SETTLE_GRACE - Duration::from_millis(1));
+    let at_grace = t0.plus(INTERACTIVE_RESIZE_SETTLE_GRACE);
+    assert!(render.native_resize_withheld_at(just_before_grace));
+    assert_eq!(
+        render.native_resize_withhold_deadline_at(just_before_grace),
+        Some(at_grace)
+    );
+    assert!(
+        !render.native_resize_withheld_at(at_grace),
+        "fresh relaid drag frame must present after INTERACTIVE_RESIZE_SETTLE_GRACE, not 1s"
+    );
+    assert!(render.has_presentable_dirty_content_at(at_grace));
+
+    // Another compositor resize after grace elapsed (within the outer 1s bound)
+    // must not re-arm a 1s freeze before this fresh frame renders.
+    render.note_native_resize_at(860, 600, at_grace.plus(Duration::from_millis(4)));
+    assert!(
+        !render.native_resize_withheld_at(at_grace.plus(Duration::from_millis(4))),
+        "retargeting after interactive grace elapsed must not re-arm a 1s freeze"
+    );
+
+    // Once the intermediate drag frame actually paints, the wait clears so a
+    // clamped/rounded window never freezes subsequent edits, and a later resize
+    // starts a fresh wait anchored to the newly presented 820x600 baseline.
+    render.begin_presentable_render(crate::render_thread::frame_sched::RenderWork::RebuildScene);
+    assert!(render.native_resize_awaiting.is_none());
+    let t1 = at_grace.plus(Duration::from_millis(10));
+    render.note_native_resize_at(880, 600, t1);
+    assert!(render.native_resize_withheld_at(t1));
+    let mut relaid_860 = make_frame(0x42, 0);
+    relaid_860.width = 860.0;
+    relaid_860.height = 600.0;
+    render.set_current_frame(
+        Some(relaid_860),
+        None,
+        Default::default(),
+        Default::default(),
+    );
+    assert!(
+        !render.native_resize_withheld_at(t1.plus(INTERACTIVE_RESIZE_SETTLE_GRACE)),
+        "second intermediate drag frame also releases after INTERACTIVE_RESIZE_SETTLE_GRACE"
+    );
+
+    // If a ChasingIntermediate wait outlives its outer 1s deadline without
+    // presenting (e.g. window was hidden/occluded), a later resize must start a
+    // fresh wait instead of staying permanently unwithheld (#178).
+    let after_outer = t1.plus(NATIVE_RESIZE_WITHHOLD_LIMIT + Duration::from_millis(5));
+    render.note_native_resize_at(920, 600, after_outer);
+    assert!(
+        render.native_resize_withheld_at(after_outer),
+        "expired ChasingIntermediate must re-arm a fresh wait on a later resize"
+    );
+}
+
 #[test]
 fn beginning_presentable_render_consumes_dirty_content() {
     let Some(device) = make_test_device() else {
@@ -1798,15 +1901,33 @@ fn focus_before_native_creation_is_kept_for_the_new_window() {
         240,
         "focus".into(),
         default_geometry_hints(),
+        false,
         WindowVisibility::Visible,
     );
-    assert!(mgr.focus(7));
+    assert_eq!(
+        mgr.focus(
+            crate::thread_comm::WindowFocusTarget::TopLevel {
+                frame: crate::thread_comm::FrameRef::Frame(7),
+            },
+            crate::thread_comm::WindowFocusActivation::ActivateNative,
+        ),
+        FocusWindowOutcome::Applied { transition: None }
+    );
     assert!(
         mgr.pending_creates
             .iter()
             .any(|pending| pending.emacs_frame_id == 7 && pending.focus)
     );
-    assert!(!mgr.focus(8), "unknown frame ids are not focusable");
+    assert_eq!(
+        mgr.focus(
+            crate::thread_comm::WindowFocusTarget::TopLevel {
+                frame: crate::thread_comm::FrameRef::Frame(8),
+            },
+            crate::thread_comm::WindowFocusActivation::ActivateNative,
+        ),
+        FocusWindowOutcome::Unknown,
+        "unknown frame ids are not focusable"
+    );
 }
 
 #[test]
@@ -1820,12 +1941,29 @@ fn latest_focus_request_is_the_only_deferred_target() {
             240,
             title.into(),
             default_geometry_hints(),
+            false,
             WindowVisibility::Visible,
         );
     }
-    assert!(mgr.focus(7));
+    assert_eq!(
+        mgr.focus(
+            crate::thread_comm::WindowFocusTarget::TopLevel {
+                frame: crate::thread_comm::FrameRef::Frame(7),
+            },
+            crate::thread_comm::WindowFocusActivation::ActivateNative,
+        ),
+        FocusWindowOutcome::Applied { transition: None }
+    );
     assert!(!mgr.pending_primary_focus);
-    assert!(mgr.focus(9));
+    assert_eq!(
+        mgr.focus(
+            crate::thread_comm::WindowFocusTarget::TopLevel {
+                frame: crate::thread_comm::FrameRef::Frame(9),
+            },
+            crate::thread_comm::WindowFocusActivation::ActivateNative,
+        ),
+        FocusWindowOutcome::Applied { transition: None }
+    );
     let deferred: Vec<u64> = mgr
         .pending_creates
         .iter()
@@ -1834,7 +1972,15 @@ fn latest_focus_request_is_the_only_deferred_target() {
         .collect();
     assert_eq!(deferred, vec![9], "the latest request must win");
 
-    assert!(!mgr.focus(8));
+    assert_eq!(
+        mgr.focus(
+            crate::thread_comm::WindowFocusTarget::TopLevel {
+                frame: crate::thread_comm::FrameRef::Frame(8),
+            },
+            crate::thread_comm::WindowFocusActivation::ActivateNative,
+        ),
+        FocusWindowOutcome::Unknown
+    );
     let unchanged: Vec<u64> = mgr
         .pending_creates
         .iter()
@@ -1858,6 +2004,8 @@ fn focus_of_the_pending_primary_window_is_retained_until_realization() {
     mgr.set_primary_pending(GuiFrameWindowState {
         visibility: WindowVisibility::Visible,
         pending_scale_factor: None,
+        input_focus: WindowInputFocus::RootFrame,
+        os_focused: false,
         lifecycle: FrameLifecycle::Pending {
             width: 800,
             height: 600,
@@ -1877,7 +2025,15 @@ fn focus_of_the_pending_primary_window_is_retained_until_realization() {
     });
     mgr.adopt_primary_frame_id(42);
 
-    assert!(mgr.focus(42));
+    assert_eq!(
+        mgr.focus(
+            crate::thread_comm::WindowFocusTarget::TopLevel {
+                frame: crate::thread_comm::FrameRef::Frame(42),
+            },
+            crate::thread_comm::WindowFocusActivation::ActivateNative,
+        ),
+        FocusWindowOutcome::Applied { transition: None }
+    );
     assert!(mgr.pending_primary_focus);
 
     // A newer request for a queued secondary frame supersedes it.
@@ -1887,9 +2043,18 @@ fn focus_of_the_pending_primary_window_is_retained_until_realization() {
         240,
         "later".into(),
         default_geometry_hints(),
+        false,
         WindowVisibility::Visible,
     );
-    assert!(mgr.focus(7));
+    assert_eq!(
+        mgr.focus(
+            crate::thread_comm::WindowFocusTarget::TopLevel {
+                frame: crate::thread_comm::FrameRef::Frame(7),
+            },
+            crate::thread_comm::WindowFocusActivation::ActivateNative,
+        ),
+        FocusWindowOutcome::Applied { transition: None }
+    );
     assert!(!mgr.pending_primary_focus);
 }
 
@@ -1899,6 +2064,8 @@ fn primary_visibility_survives_pending_identity_adoption_and_detachment() {
     mgr.set_primary_pending(GuiFrameWindowState {
         visibility: WindowVisibility::Visible,
         pending_scale_factor: None,
+        input_focus: WindowInputFocus::RootFrame,
+        os_focused: false,
         lifecycle: FrameLifecycle::Pending {
             width: 800,
             height: 600,
@@ -1945,6 +2112,7 @@ fn request_create_adds_to_pending() {
         600,
         "Test Window".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
 
@@ -1964,6 +2132,7 @@ fn request_create_multiple_preserves_order() {
         600,
         "Window 1".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
     mgr.request_create(
@@ -1972,6 +2141,7 @@ fn request_create_multiple_preserves_order() {
         768,
         "Window 2".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
     mgr.request_create(
@@ -1980,6 +2150,7 @@ fn request_create_multiple_preserves_order() {
         1080,
         "Window 3".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
 
@@ -1998,6 +2169,7 @@ fn request_create_does_not_modify_windows_map() {
         600,
         "Test".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
 
@@ -2016,6 +2188,7 @@ fn request_create_allows_duplicate_frame_ids() {
         600,
         "First".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
     mgr.request_create(
@@ -2024,6 +2197,7 @@ fn request_create_allows_duplicate_frame_ids() {
         768,
         "Duplicate".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
 
@@ -2040,6 +2214,7 @@ fn request_create_zero_dimensions() {
         0,
         "Zero".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
 
@@ -2057,6 +2232,7 @@ fn request_create_empty_title() {
         600,
         String::new(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
 
@@ -2073,6 +2249,7 @@ fn request_create_large_frame_id() {
         600,
         "Max ID".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
 
@@ -2205,6 +2382,8 @@ fn a_position_for_a_pending_primary_window_is_kept_until_it_goes_active() {
     mgr.set_primary_pending(GuiFrameWindowState {
         visibility: WindowVisibility::Visible,
         pending_scale_factor: None,
+        input_focus: WindowInputFocus::RootFrame,
+        os_focused: false,
         lifecycle: FrameLifecycle::Pending {
             width: 800,
             height: 600,
@@ -2253,6 +2432,7 @@ fn a_position_for_a_window_still_being_created_is_kept_for_creation() {
         600,
         "Win".to_string(),
         default_geometry_hints(),
+        false,
         WindowVisibility::Visible,
     );
     assert_eq!(mgr.pending_creates[0].position, None);
@@ -2276,6 +2456,7 @@ fn set_title_updates_pending_create_before_realization() {
         600,
         "Neomacs".to_string(),
         default_geometry_hints(),
+        false,
         WindowVisibility::Visible,
     );
     assert_eq!(mgr.pending_creates[0].title, "Neomacs");
@@ -2301,6 +2482,7 @@ fn destroying_a_frame_drops_its_queued_creation() {
             600,
             "Win".to_string(),
             default_geometry_hints(),
+            false,
             WindowVisibility::Visible,
         );
     }
@@ -2332,9 +2514,13 @@ fn pending_window_stores_all_fields() {
         height: 1080,
         title: "My Emacs Frame".to_string(),
         geometry_hints: default_geometry_hints(),
+        override_redirect: false,
         visibility: WindowVisibility::Visible,
         position: None,
         focus: false,
+        input_focus: WindowInputFocus::RootFrame,
+        appearance: neomacs_display_protocol::NativeWindowAppearance::System,
+        transparent_titlebar: None,
     };
 
     assert_eq!(pw.emacs_frame_id, 123);
@@ -2351,9 +2537,13 @@ fn pending_window_unicode_title() {
         height: 600,
         title: "Emacs \u{2014} \u{1F680} Neomacs".to_string(),
         geometry_hints: default_geometry_hints(),
+        override_redirect: false,
         visibility: WindowVisibility::Visible,
         position: None,
         focus: false,
+        input_focus: WindowInputFocus::RootFrame,
+        appearance: neomacs_display_protocol::NativeWindowAppearance::System,
+        transparent_titlebar: None,
     };
 
     assert!(pw.title.contains('\u{2014}')); // em dash
@@ -2374,6 +2564,7 @@ fn create_and_destroy_queues_are_independent() {
         600,
         "Win1".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
     mgr.request_create(
@@ -2382,6 +2573,7 @@ fn create_and_destroy_queues_are_independent() {
         768,
         "Win2".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
     mgr.request_destroy(3);
@@ -2470,6 +2662,7 @@ fn many_pending_creates() {
             600,
             format!("Window {}", i),
             default_geometry_hints(),
+            false,
             crate::thread_comm::WindowVisibility::Visible,
         );
     }
@@ -3076,6 +3269,8 @@ fn apply_geometry_hints_deduplicates_unchanged_hints_on_window_state() {
     let mut state = GuiFrameWindowState {
         visibility: crate::thread_comm::WindowVisibility::Visible,
         pending_scale_factor: None,
+        input_focus: WindowInputFocus::RootFrame,
+        os_focused: false,
         lifecycle: FrameLifecycle::Pending {
             width: 800,
             height: 600,
@@ -3387,4 +3582,228 @@ fn programmatic_move_gate_clears_on_refused_interrupted_or_superseded_fullscreen
         mac.notify_for_moved_event_at(t0),
         WindowMoveNotify::DispatchMoveFrame
     );
+}
+
+// =======================================================================
+// Child-frame keyboard focus state machine (issue #1123)
+// =======================================================================
+
+fn test_window_state_with_focus(frame_id: u64, os_focused: bool) -> GuiFrameWindowState {
+    GuiFrameWindowState {
+        visibility: WindowVisibility::Visible,
+        pending_scale_factor: None,
+        input_focus: WindowInputFocus::RootFrame,
+        os_focused,
+        lifecycle: FrameLifecycle::Pending {
+            width: 800,
+            height: 600,
+            scale_factor: 1.0,
+            mouse_hidden_for_typing: false,
+            ime_enabled: false,
+            last_ime_cursor_area: None,
+            chrome: Default::default(),
+            geometry_hints: None,
+            pending_position: None,
+        },
+        render: GuiFrameRenderState::new_without_device(
+            frame_id,
+            false,
+            neomacs_display_protocol::frame_time::observe_platform_now(),
+        ),
+    }
+}
+
+#[test]
+fn focus_child_frame_updates_input_focus_and_emits_intra_window_transition() {
+    use crate::thread_comm::{FrameRef, WindowFocusActivation, WindowFocusTarget};
+
+    let mut mgr = GuiFrameWindowManager::new();
+    mgr.set_primary_pending(test_window_state_with_focus(42, true));
+    mgr.adopt_primary_frame_id(42);
+
+    // Explicit child focus works even before the child's first frame payload
+    // is presented (`child_frames.frames` is empty).
+    assert_eq!(
+        mgr.focus(
+            WindowFocusTarget::Child {
+                root_frame: FrameRef::Frame(42),
+                child_frame: FrameRef::Frame(99),
+            },
+            WindowFocusActivation::ActivateNative,
+        ),
+        FocusWindowOutcome::Applied {
+            transition: Some(IntraWindowFocusTransition {
+                previous_frame_id: 42,
+                next_frame_id: 99,
+            }),
+        }
+    );
+    assert_eq!(
+        mgr.primary_window().unwrap().input_focus,
+        WindowInputFocus::ChildFrame(99)
+    );
+    assert_eq!(mgr.primary_window().unwrap().input_focus_frame_id(), 99);
+    assert!(mgr.pending_primary_focus);
+
+    // Focusing back to the parent restores RootFrame and emits the reverse
+    // intra-window transition. `LogicalOnly` must not set native activation.
+    mgr.pending_primary_focus = false;
+    assert_eq!(
+        mgr.focus(
+            WindowFocusTarget::TopLevel {
+                frame: FrameRef::Frame(42),
+            },
+            WindowFocusActivation::LogicalOnly,
+        ),
+        FocusWindowOutcome::Applied {
+            transition: Some(IntraWindowFocusTransition {
+                previous_frame_id: 99,
+                next_frame_id: 42,
+            }),
+        }
+    );
+    assert_eq!(
+        mgr.primary_window().unwrap().input_focus,
+        WindowInputFocus::RootFrame
+    );
+    assert!(!mgr.pending_primary_focus);
+}
+
+#[test]
+fn remove_child_frame_reverts_focus_to_living_focusable_ancestor_or_root() {
+    let mut window = test_window_state_with_focus(42, true);
+    window.render.set_current_frame(
+        Some(make_frame(42, 0)),
+        None,
+        Default::default(),
+        Default::default(),
+    );
+
+    // root(42) -> child(100) -> grandchild(101), plus sibling(300)
+    let mut child = make_frame(100, 42);
+    set_parent_offset(&mut child, 10.0, 10.0);
+    let mut grandchild = make_frame(101, 100);
+    set_parent_offset(&mut grandchild, 20.0, 20.0);
+    let mut sibling = make_frame(300, 42);
+    set_parent_offset(&mut sibling, 100.0, 10.0);
+
+    // root(42) -> no_accept_parent(200) -> grandchild2(201)
+    let mut no_accept_parent = make_frame(200, 42);
+    no_accept_parent.no_accept_focus = true;
+    set_parent_offset(&mut no_accept_parent, 200.0, 10.0);
+    let mut grandchild2 = make_frame(201, 200);
+    set_parent_offset(&mut grandchild2, 210.0, 20.0);
+
+    for frame in [child, grandchild, sibling, no_accept_parent, grandchild2] {
+        window.render.compositor.child_frames.update_frame(frame);
+    }
+
+    // Removing an unrelated sibling leaves focus untouched.
+    assert!(
+        window
+            .set_input_focus(WindowInputFocus::ChildFrame(101))
+            .is_some()
+    );
+    let (removed, transition) = window.remove_child_frame(300);
+    assert!(removed);
+    assert_eq!(transition, None);
+    assert_eq!(window.input_focus, WindowInputFocus::ChildFrame(101));
+
+    // Removing grandchild reverts focus to its focusable parent child(100).
+    let (removed, transition) = window.remove_child_frame(101);
+    assert!(removed);
+    assert_eq!(
+        transition,
+        Some(IntraWindowFocusTransition {
+            previous_frame_id: 101,
+            next_frame_id: 100,
+        })
+    );
+    assert_eq!(window.input_focus, WindowInputFocus::ChildFrame(100));
+
+    // Removing child(100) reverts focus to root(42).
+    let (removed, transition) = window.remove_child_frame(100);
+    assert!(removed);
+    assert_eq!(
+        transition,
+        Some(IntraWindowFocusTransition {
+            previous_frame_id: 100,
+            next_frame_id: 42,
+        })
+    );
+    assert_eq!(window.input_focus, WindowInputFocus::RootFrame);
+
+    // Removing grandchild2(201) whose parent(200) has `no_accept_focus = true`
+    // skips 200 and reverts directly to root(42).
+    assert!(
+        window
+            .set_input_focus(WindowInputFocus::ChildFrame(201))
+            .is_some()
+    );
+    let (removed, transition) = window.remove_child_frame(201);
+    assert!(removed);
+    assert_eq!(
+        transition,
+        Some(IntraWindowFocusTransition {
+            previous_frame_id: 201,
+            next_frame_id: 42,
+        })
+    );
+    assert_eq!(window.input_focus, WindowInputFocus::RootFrame);
+}
+
+#[test]
+fn pointer_press_respects_no_accept_focus_for_child_frames() {
+    let mut window = test_window_state_with_focus(42, true);
+    window.render.set_current_frame(
+        Some(make_frame(42, 0)),
+        None,
+        Default::default(),
+        Default::default(),
+    );
+
+    let mut focusable = make_frame(100, 42);
+    set_parent_offset(&mut focusable, 10.0, 10.0);
+    let mut no_accept = make_frame(200, 42);
+    no_accept.no_accept_focus = true;
+    set_parent_offset(&mut no_accept, 120.0, 10.0);
+    window
+        .render
+        .compositor
+        .child_frames
+        .update_frame(focusable);
+    window
+        .render
+        .compositor
+        .child_frames
+        .update_frame(no_accept);
+
+    // Clicking a `no-accept-focus` child leaves focus on the root frame.
+    assert_eq!(window.focus_from_pointer_press(200), None);
+    assert_eq!(window.input_focus, WindowInputFocus::RootFrame);
+
+    // Clicking a focusable child moves focus to it.
+    assert_eq!(
+        window.focus_from_pointer_press(100),
+        Some(IntraWindowFocusTransition {
+            previous_frame_id: 42,
+            next_frame_id: 100,
+        })
+    );
+    assert_eq!(window.input_focus, WindowInputFocus::ChildFrame(100));
+
+    // Clicking a `no-accept-focus` child while another child is focused
+    // leaves focus on the focused child.
+    assert_eq!(window.focus_from_pointer_press(200), None);
+    assert_eq!(window.input_focus, WindowInputFocus::ChildFrame(100));
+
+    // Clicking the root frame returns focus to the root frame.
+    assert_eq!(
+        window.focus_from_pointer_press(42),
+        Some(IntraWindowFocusTransition {
+            previous_frame_id: 100,
+            next_frame_id: 42,
+        })
+    );
+    assert_eq!(window.input_focus, WindowInputFocus::RootFrame);
 }

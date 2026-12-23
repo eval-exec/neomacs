@@ -52,7 +52,7 @@ fn oversized_file_string_preserves_the_recovered_lead_and_tail_characters() {
         .enumerate()
     {
         let character =
-            crate::emacs_core::builtins::builtin_aref(vec![value, Value::fixnum(index as i64)])
+            crate::emacs_core::builtins::builtin_aref(&[value, Value::fixnum(index as i64)])
                 .expect("read recovered string character");
         assert_eq!(character.as_fixnum(), Some(expected));
     }

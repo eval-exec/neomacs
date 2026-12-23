@@ -1055,7 +1055,7 @@ fn display_item_segment_source_skip_to_next_row_break_stops_mid_vector_or_exhaus
 
 #[test]
 fn display_source_text_position_tracks_and_resets_dpvec_index() {
-    let text = b"A\nB";
+    let text = EmacsTextSlice::multibyte(b"A\nB");
     let mut pos = DisplaySourceTextPosition::new(1, 1);
     pos.set_dpvec_index(2);
     assert_eq!(pos.dpvec_index(), 2);
@@ -1074,6 +1074,36 @@ fn display_source_text_position_tracks_and_resets_dpvec_index() {
     assert_eq!(consumed.ch(), '\n');
     assert_eq!(pos.charpos(), 2);
     assert_eq!(pos.dpvec_index(), 0);
+}
+
+#[test]
+fn display_source_text_position_unibyte_steps_raw_bytes_not_utf8() {
+    // Valid 3-byte UTF-8 sequence for U+4E2D ('中') plus ASCII '\n' and 'Z'.
+    let text = EmacsTextSlice::unibyte(b"A\xe4\xb8\xad\nZ");
+    let mut pos = DisplaySourceTextPosition::new(1, 1);
+
+    let peek = pos.peek_step_char(text).expect("peek raw byte");
+    assert_eq!(peek.character(), EmacsChar::from_unibyte_byte(0xE4));
+    assert!(peek.character().is_byte8());
+
+    let step = pos.consume_step_char(text).expect("consume raw byte 0xE4");
+    assert_eq!(step.character(), EmacsChar::from_unibyte_byte(0xE4));
+    assert_eq!(pos.byte_idx(), 2);
+    assert_eq!(pos.charpos(), 2);
+
+    pos.skip_chars_until(text, 4);
+    assert_eq!(pos.byte_idx(), 4);
+    assert_eq!(pos.charpos(), 4);
+
+    let mut line_pos = DisplaySourceTextPosition::new(0, 0);
+    assert!(line_pos.consume_until_line_break(text));
+    assert_eq!(line_pos.byte_idx(), 5);
+    assert_eq!(line_pos.charpos(), 5);
+
+    let mut one_and_line = DisplaySourceTextPosition::new(1, 1);
+    assert!(one_and_line.consume_one_then_until_line_break(text));
+    assert_eq!(one_and_line.byte_idx(), 5);
+    assert_eq!(one_and_line.charpos(), 5);
 }
 
 struct ResolvedDisplayPropertyResolver {
@@ -1320,10 +1350,17 @@ fn display_property_source_action_builds_cursor_actions() {
     assert_eq!(item.face, face);
     assert_eq!(item.layout, layout);
 
-    let fallthrough = DisplayPropertySourceAction::Ignore { layout }.into_cursor_action(span, face);
+    let fallthrough = DisplayPropertySourceAction::Ignore {
+        layout,
+        min_width: None,
+    }
+    .into_cursor_action(span, face);
     assert_eq!(
         fallthrough,
-        DisplayPropertySourceCursorAction::FallThrough { layout }
+        DisplayPropertySourceCursorAction::FallThrough {
+            layout,
+            min_width: None,
+        }
     );
 }
 
@@ -4224,6 +4261,49 @@ fn character_source_reuses_property_boundaries_and_recovers_after_rewinds() {
 }
 
 #[test]
+fn text_source_reuses_overlay_boundary_across_frequent_text_property_changes() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer_id = eval.buffer_manager().current_buffer().unwrap().id();
+    let buffer = eval.buffer_manager_mut().get_mut(buffer_id).unwrap();
+    // 40 ASCII chars with 2-char alternating text-property runs (20 runs),
+    // and one overlay spanning [24..40).
+    buffer.insert(&"ab".repeat(20));
+    for idx in (0..40).step_by(2) {
+        buffer.text_props_put_property_in_emacs_byte_range(
+            EmacsByteRange::new(EmacsBytePos::new(idx), EmacsBytePos::new(idx + 2)),
+            Value::symbol("test-lane"),
+            Value::fixnum((idx / 2) as i64),
+        );
+    }
+    let overlay = Value::make_overlay(neovm_core::heap_types::OverlayDataInit {
+        serial: preserved_overlay_serial(1),
+        plist: Value::NIL,
+        buffer: Some(buffer_id),
+        start: 24,
+        end: 40,
+        front_advance: false,
+        rear_advance: false,
+    });
+    buffer.overlays_mut().insert_overlay(overlay);
+    let snapshot = LayoutBufferSnapshot::from_buffer(buffer);
+    let end = CharPos0::new(40);
+    let mut source = BufferTextSourceCursor::new(
+        buffer_id,
+        &snapshot,
+        CharPos0::ZERO,
+        end,
+        RenderFaceRef::FaceId(FaceId::new(1)),
+    );
+    let items = collect_items(&mut source);
+    assert_eq!(items.len(), 20);
+    // 20 text-property runs trigger 20 property-boundary queries,
+    // but the overlay B+ tree is queried only twice: once at 0 (-> 24) and
+    // once at 24 (-> 40).
+    assert_eq!(source.property_boundary_queries(), 20);
+    assert_eq!(source.overlay_boundary_queries(), 2);
+}
+
+#[test]
 fn character_source_reuses_decoded_text_without_extracting_ranges() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let buffer_id = eval.buffer_manager().current_buffer().unwrap().id();
@@ -4352,7 +4432,10 @@ fn after_overlay_resume_without_an_insertion_preserves_fresh_box_start() {
 /// end of the text.
 #[test]
 fn consume_until_line_break_matches_the_per_char_walk() {
-    fn per_char(mut position: DisplaySourceTextPosition, text: &[u8]) -> (bool, usize, i64) {
+    fn per_char(
+        mut position: DisplaySourceTextPosition,
+        text: EmacsTextSlice<'_>,
+    ) -> (bool, usize, i64) {
         while position.byte_idx() < text.len() {
             let Some(source_char) = position.consume_step_char(text) else {
                 break;
@@ -4383,35 +4466,38 @@ fn consume_until_line_break_matches_the_per_char_walk() {
         &long_ascii,
         &long_mixed,
     ];
-    for text in texts {
-        let starts: Vec<usize> = if text.len() > 100 {
-            // The long runs cross the bulk-scan threshold; the interesting
-            // starts are the edges and the first byte past the threshold.
-            [
-                0,
-                1,
-                4095,
-                4096,
-                5000,
-                text.len() - 2,
-                text.len(),
-                text.len() + 1,
-            ]
-            .into_iter()
-            .filter(|start| *start <= text.len() + 1)
-            .collect()
-        } else {
-            (0..=text.len() + 1).collect()
-        };
-        for byte_idx in starts {
-            let start = DisplaySourceTextPosition::new(byte_idx, 40);
-            let mut position = start;
-            let found = position.consume_until_line_break(text);
-            assert_eq!(
-                (found, position.byte_idx(), position.charpos()),
-                per_char(start, text),
-                "long text from byte {byte_idx}"
-            );
+    for storage in [EmacsTextStorage::Multibyte, EmacsTextStorage::Unibyte] {
+        for raw in texts {
+            let text = EmacsTextSlice::new(raw, storage);
+            let starts: Vec<usize> = if text.len() > 100 {
+                // The long runs cross the bulk-scan threshold; the interesting
+                // starts are the edges and the first byte past the threshold.
+                [
+                    0,
+                    1,
+                    4095,
+                    4096,
+                    5000,
+                    text.len() - 2,
+                    text.len(),
+                    text.len() + 1,
+                ]
+                .into_iter()
+                .filter(|start| *start <= text.len() + 1)
+                .collect()
+            } else {
+                (0..=text.len() + 1).collect()
+            };
+            for byte_idx in starts {
+                let start = DisplaySourceTextPosition::new(byte_idx, 40);
+                let mut position = start;
+                let found = position.consume_until_line_break(text);
+                assert_eq!(
+                    (found, position.byte_idx(), position.charpos()),
+                    per_char(start, text),
+                    "storage {storage:?} text from byte {byte_idx}"
+                );
+            }
         }
     }
 }

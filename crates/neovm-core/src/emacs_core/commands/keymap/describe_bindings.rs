@@ -47,7 +47,7 @@ fn call_help_describe_map_tree(
     )
 }
 
-pub(crate) fn builtin_describe_buffer_bindings(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_describe_buffer_bindings(eval: &mut Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args_range("describe-buffer-bindings", &args, 1, 3)?;
     if !args[0].is_buffer() {
@@ -185,7 +185,7 @@ enum RowShadowing {
 /// `self-insert-command` across the printable range, every `C-x 8` composition,
 /// the whole of `key-translation-map` -- was silently missing from
 /// `describe-bindings` and `describe-mode`.
-pub(crate) fn builtin_help_describe_vector(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_help_describe_vector(eval: &mut Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args("help--describe-vector", &args, 7)?;
     let vector = args[0];
@@ -383,13 +383,13 @@ fn shadow_lookup_for_describe(eval: &mut Context, shadow: Value, key: Value) -> 
 }
 
 fn insert_describe_text(eval: &mut Context, text: &str) -> EvalResult {
-    crate::emacs_core::buffer::builtin_insert(eval, vec![Value::string(text)])
+    crate::emacs_core::buffer::builtin_insert(eval, &[Value::string(text)])
 }
 
 /// GNU `describe_key_maybe_fontify` with `keymap_p` true: the key description,
 /// carrying the `help-key-binding` face that `*Help*` renders keys in.
 fn insert_fontified_key(eval: &mut Context, key: Value, prefix: Value) -> EvalResult {
-    let description = builtin_key_description(vec![key, prefix], eval.symbol_mode())?;
+    let description = builtin_key_description(&vec![key, prefix], eval.symbol_mode())?;
     let length = eval.apply(Value::symbol("length"), vec![description])?;
     eval.apply(
         Value::symbol("add-text-properties"),
@@ -403,7 +403,7 @@ fn insert_fontified_key(eval: &mut Context, key: Value, prefix: Value) -> EvalRe
             description,
         ],
     )?;
-    crate::emacs_core::buffer::builtin_insert(eval, vec![description])
+    crate::emacs_core::buffer::builtin_insert(eval, &[description])
 }
 
 /// How one `describe-bindings` section participates in shadowing, which is the
@@ -465,8 +465,19 @@ fn describe_buffer_binding_sections(
 
     // GNU prefers `overriding-terminal-local-map`, falls back to
     // `overriding-local-map`, and when either is in force describes ONLY it.
-    let overriding =
-        named_map("overriding-terminal-local-map").or_else(|| named_map("overriding-local-map"));
+    // The terminal-local map is the current keyboard's
+    // (`KVAR (current_kboard, ...)`, `src/keymap.c:2900`).
+    let overriding = eval
+        .kvar(
+            eval.current_kboard(),
+            neovm_value::forward::KeyboardVariable::OverridingTerminalLocalMap,
+        )
+        .filter(|map| !map.is_nil())
+        .or_else(|| {
+            super::KeymapBufferVariable::OverridingLocalMap
+                .value_in_current_buffer(eval)
+                .filter(|map| !map.is_nil())
+        });
     if let Some(overriding) = overriding {
         sections.push(BindingSection {
             title: "\u{c}\nOverriding Bindings".to_string(),

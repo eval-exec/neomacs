@@ -12,7 +12,7 @@ pub use policy::{
 };
 
 cfg_select! {
-    target_os = "linux" => { mod linux; }
+    target_os = "linux" => { mod linux; mod xsettings; }
     target_os = "macos" => { mod macos; }
     _ => {}
 }
@@ -29,6 +29,10 @@ pub struct FontDefaultsObserver {
     raster_changes:
         crossbeam_channel::Receiver<neomacs_font_materializer::fontconfig::SurfaceFontOptions>,
     _subscription: NativeSubscription,
+    /// The X11 XSETTINGS client, independent of whether GSettings is
+    /// available (non-GNOME desktops publish XSETTINGS without it).
+    #[cfg(target_os = "linux")]
+    _xsettings: Option<xsettings::XSettingsWatch>,
 }
 
 enum NativeSubscription {
@@ -50,6 +54,8 @@ impl FontDefaultsObserver {
             #[cfg(target_os = "linux")]
             raster_changes: crossbeam_channel::never(),
             _subscription: NativeSubscription::Unsupported,
+            #[cfg(target_os = "linux")]
+            _xsettings: None,
         }
     }
 
@@ -95,9 +101,18 @@ pub fn observe_font_defaults(backend: GraphicalBackend) -> std::io::Result<FontD
     cfg_select! {
         target_os = "linux" => {
             match backend {
-                GraphicalBackend::X11 | GraphicalBackend::Wayland => {
-                    linux::observe()
+                GraphicalBackend::X11 => {
+                    // GNU reads XSETTINGS on its X11 build only
+                    // (`xsettings_initialize`, not under HAVE_PGTK).
+                    let mut observer = linux::observe()?;
+                    observer._xsettings = xsettings::XSettingsWatch::forward_fontconfig_changes(None)
+                        .inspect_err(|error| {
+                            tracing::debug!(target: "xsettings", %error, "no XSETTINGS client");
+                        })
+                        .ok();
+                    Ok(observer)
                 }
+                GraphicalBackend::Wayland => linux::observe(),
                 _ => Ok(FontDefaultsObserver::unsupported(GuiFontDefaults::for_backend(backend))),
             }
         }

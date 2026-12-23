@@ -592,15 +592,9 @@ mod tests {
             HashTableTest::Eq,
             4,
             Some(HashTableWeakness::Key),
-            1.5,
-            0.8,
         ));
         crate::tagged::mutate::with_hash_table_mut(table, |hash| {
-            hash.insert(
-                head.to_hash_key(&HashTableTest::Eq),
-                head,
-                TaggedValue::fixnum(9),
-            );
+            hash.insert_value_unchecked(head, TaggedValue::fixnum(9));
         });
         obarray.set_symbol_plist_id(symbol, head);
 

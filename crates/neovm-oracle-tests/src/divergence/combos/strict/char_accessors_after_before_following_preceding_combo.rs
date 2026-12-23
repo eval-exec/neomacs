@@ -3,11 +3,8 @@
 //! preceding-char relative to point, and char accessors at buffer edges.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_char_after_before_at_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "abcdef")
@@ -27,7 +24,6 @@ fn div_v8_char_after_before_at_positions() {
 
 #[test]
 fn div_v8_following_preceding_char_under_motion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "abcdef")
@@ -47,7 +43,6 @@ fn div_v8_following_preceding_char_under_motion() {
 
 #[test]
 fn div_v8_char_accessors_multibyte_and_end_of_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "line1\n日本\nline3")

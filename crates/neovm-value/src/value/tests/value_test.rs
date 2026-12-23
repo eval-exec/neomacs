@@ -656,33 +656,6 @@ fn equal_key_hundred_thousand_list_does_not_overflow() {
         );
         let cloned = left_key.clone();
         assert!(cloned == left_key, "a 100k-element list key clones");
-        assert!(
-            !left_key.contains_truncation(),
-            "an unbounded 100k-element list key is not truncated"
-        );
-    });
-}
-
-/// `hash_key_to_value` walks the cdr spine in a loop. This row uses the
-/// unbounded `to_hash_key` builder, so the chain is one million conses. A
-/// hundred thousand still fits the 8MB test stack, so that count does not
-/// fail the recursive parent. A real equal-table insert stays capped by
-/// `EQUAL_KEY_NODE_BUDGET`. `assert!` avoids the derived `Debug`, which still
-/// walks the chain.
-#[test]
-fn hash_key_to_value_walks_a_one_million_element_list() {
-    crate::test_utils::init_test_tracing();
-    with_test_heap(|| {
-        let mut tail = Value::NIL;
-        for i in (0..1_000_000).rev() {
-            tail = Value::cons(Value::fixnum(i), tail);
-        }
-        let key = tail.to_hash_key(&HashTableTest::Equal);
-        let restored = crate::hashtab::hash_key_to_value(&key);
-        assert!(
-            restored == tail,
-            "a one-million-element list key converts back to its list"
-        );
     });
 }
 
@@ -999,6 +972,104 @@ fn list_iter_terminates_on_a_circular_list() {
         None,
         "list_to_vec still reports the cycle"
     );
+}
+
+#[test]
+fn list_iter_finish_termination_distinguishes_proper_dotted_and_cyclic() {
+    let proper = Value::list(vec![Value::fixnum(1), Value::fixnum(2)]);
+    assert_eq!(
+        list_iter(proper).finish_termination(),
+        ListTermination::Proper
+    );
+    assert_eq!(
+        list_iter(Value::NIL).finish_termination(),
+        ListTermination::Proper
+    );
+
+    let dotted = Value::cons(Value::fixnum(1), Value::fixnum(99));
+    assert_eq!(
+        list_iter(dotted).finish_termination(),
+        ListTermination::Dotted(Value::fixnum(99))
+    );
+    let dotted_two = Value::cons(
+        Value::fixnum(1),
+        Value::cons(Value::fixnum(2), Value::fixnum(99)),
+    );
+    let mut iter = list_iter(dotted_two);
+    assert_eq!(iter.termination(), None);
+    assert_eq!(iter.next(), Some(Value::fixnum(1)));
+    assert_eq!(iter.termination(), None);
+    assert_eq!(
+        iter.finish_termination(),
+        ListTermination::Dotted(Value::fixnum(99))
+    );
+    assert_eq!(
+        list_iter(Value::fixnum(7)).finish_termination(),
+        ListTermination::Dotted(Value::fixnum(7))
+    );
+
+    let single_cycle = Value::cons(Value::fixnum(1), Value::NIL);
+    single_cycle.set_cdr(single_cycle);
+    assert_eq!(
+        list_iter(single_cycle).finish_termination(),
+        ListTermination::Cyclic
+    );
+
+    let c2_b = Value::cons(Value::fixnum(2), Value::NIL);
+    let c2_a = Value::cons(Value::fixnum(1), c2_b);
+    c2_b.set_cdr(c2_a);
+    assert_eq!(
+        list_iter(c2_a).finish_termination(),
+        ListTermination::Cyclic
+    );
+
+    // Lasso cycle: a -> b -> c -> b.
+    let lasso_c = Value::cons(Value::fixnum(3), Value::NIL);
+    let lasso_b = Value::cons(Value::fixnum(2), lasso_c);
+    let lasso_a = Value::cons(Value::fixnum(1), lasso_b);
+    lasso_c.set_cdr(lasso_b);
+    assert_eq!(
+        list_iter(lasso_a).finish_termination(),
+        ListTermination::Cyclic
+    );
+
+    // Non-cyclic list with repeated structurally equal entries must remain Proper.
+    let repeated = Value::list(vec![
+        Value::keyword(":a"),
+        Value::fixnum(1),
+        Value::keyword(":a"),
+        Value::fixnum(1),
+        Value::keyword(":a"),
+        Value::fixnum(1),
+    ]);
+    assert_eq!(
+        list_iter(repeated).finish_termination(),
+        ListTermination::Proper
+    );
+}
+
+#[test]
+fn cons_visited_set_uses_pointer_identity_and_handles_overflow() {
+    let mut set = ConsVisitedSet::<4>::new();
+    // 20 distinct cons cells that are all structurally `equal` `(1 . 2)`.
+    let cells: Vec<Value> = (0..20)
+        .map(|_| Value::cons(Value::fixnum(1), Value::fixnum(2)))
+        .collect();
+    for &cell in &cells {
+        let id = ConsIdentity::from_value(cell).expect("cons cell");
+        assert!(
+            set.insert(id),
+            "distinct structurally-equal cons cells must each insert as new"
+        );
+    }
+    for &cell in &cells {
+        let id = ConsIdentity::from_value(cell).expect("cons cell");
+        assert!(
+            !set.insert(id),
+            "re-inserting the same cons cell identity must return false"
+        );
+    }
+    assert!(ConsIdentity::from_value(Value::fixnum(1)).is_none());
 }
 
 #[path = "hash_probe_test.rs"]

@@ -4,8 +4,6 @@
 //! calling convention implementation, optimization passes,
 //! and assembly-like output generation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_codegen_three_address() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; AST nodes: (op left right) for binary, (num val) for literals, (var name) for vars
   ;; Three-address: (op dest src1 src2) or (assign dest src)
@@ -108,8 +104,6 @@ fn oracle_prop_codegen_three_address() {
 
 #[test]
 fn oracle_prop_codegen_register_allocation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Liveness analysis + graph coloring register allocation
   ;; Interference graph: variable pairs that are live simultaneously
@@ -209,8 +203,6 @@ fn oracle_prop_codegen_register_allocation() {
 
 #[test]
 fn oracle_prop_codegen_instruction_selection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Pattern-match IR trees to machine instructions
   ;; Patterns: (add reg imm) -> addi, (add reg reg) -> add, (load (add reg imm)) -> ld offset
@@ -302,8 +294,6 @@ fn oracle_prop_codegen_instruction_selection() {
 
 #[test]
 fn oracle_prop_codegen_stack_frame_layout() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Compute stack frame layout: locals, spills, saved registers, alignment
   (fset 'neovm--frame-align
@@ -377,8 +367,6 @@ fn oracle_prop_codegen_stack_frame_layout() {
 
 #[test]
 fn oracle_prop_codegen_calling_convention() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Simulate a calling convention:
   ;; First 6 integer args in registers (rdi, rsi, rdx, rcx, r8, r9)
@@ -472,8 +460,6 @@ fn oracle_prop_codegen_calling_convention() {
 
 #[test]
 fn oracle_prop_codegen_optimization_passes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; IR: list of three-address instructions
   ;; (op dest src1 src2) | (assign dest val) | (label L) | (goto L) | (if-false src L)
@@ -583,8 +569,6 @@ fn oracle_prop_codegen_optimization_passes() {
 
 #[test]
 fn oracle_prop_codegen_assembly_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Convert IR instructions to x86-64-like assembly text
   (fset 'neovm--asm-gen

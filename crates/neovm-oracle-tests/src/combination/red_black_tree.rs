@@ -5,8 +5,6 @@
 //! traversal, and verification of RB-tree properties: root is black,
 //! no red-red parent-child, and equal black-height on all paths.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_rbtree_insert_and_fixup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Node: (key color left right) where color is 'red or 'black, nil = black leaf
     // Insert uses standard left-leaning red-black tree algorithm (LLRB)
     let form = r#"(progn
@@ -193,8 +189,6 @@ fn oracle_prop_rbtree_insert_and_fixup() {
 
 #[test]
 fn oracle_prop_rbtree_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rb-key (lambda (n) (car n)))
   (fset 'neovm--rb-color (lambda (n) (if n (cadr n) 'black)))
@@ -341,8 +335,6 @@ fn oracle_prop_rbtree_search() {
 
 #[test]
 fn oracle_prop_rbtree_verify_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify: root is black, no red-red, equal black-height on all paths
     let form = r#"(progn
   (fset 'neovm--rb-key (lambda (n) (car n)))
@@ -533,8 +525,6 @@ fn oracle_prop_rbtree_verify_properties() {
 
 #[test]
 fn oracle_prop_rbtree_level_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rb-key (lambda (n) (car n)))
   (fset 'neovm--rb-color (lambda (n) (if n (cadr n) 'black)))
@@ -691,8 +681,6 @@ fn oracle_prop_rbtree_level_order() {
 
 #[test]
 fn oracle_prop_rbtree_range_queries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rb-key (lambda (n) (car n)))
   (fset 'neovm--rb-color (lambda (n) (if n (cadr n) 'black)))
@@ -862,8 +850,6 @@ fn oracle_prop_rbtree_range_queries() {
 
 #[test]
 fn oracle_prop_rbtree_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rb-key (lambda (n) (car n)))
   (fset 'neovm--rb-color (lambda (n) (if n (cadr n) 'black)))

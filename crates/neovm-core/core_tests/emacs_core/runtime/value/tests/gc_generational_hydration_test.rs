@@ -21,12 +21,9 @@ impl Drop for ScratchRootGuard {
 }
 
 fn pending_permanent_table(heap: &mut TaggedHeap) -> Value {
+    let key = heap.alloc_cons(Value::fixnum(7), Value::NIL);
     let mut table = LispHashTable::new(HashTableTest::Equal);
-    table.set_pending_dump_entries(vec![(
-        HashKey::EqualCons(Box::new(HashKey::Int(7)), Box::new(HashKey::Nil)),
-        Value::fixnum(11),
-        None,
-    )]);
+    table.set_pending_dump_entries(vec![(key, Value::fixnum(11))]);
     let value = heap.alloc_hash_table(table);
     let header = value.as_veclike_ptr().unwrap() as *mut crate::tagged::header::GcHeader;
     // Model a permanent table loaded before its parked entries are touched.
@@ -87,18 +84,16 @@ fn gc_generational_hydration_old_owner_keeps_key_through_minors_and_majors() {
     let mut heap = Box::new(TaggedHeap::new());
     set_tagged_heap(&mut heap);
     assert!(!heap.dump_partition_active());
+    let parked_key = heap.alloc_cons(Value::fixnum(7), Value::NIL);
+    let parked_address = parked_key.as_cons_ptr().unwrap() as usize;
     let mut table = LispHashTable::new(HashTableTest::Equal);
-    table.set_pending_dump_entries(vec![(
-        HashKey::EqualCons(Box::new(HashKey::Int(7)), Box::new(HashKey::Nil)),
-        Value::fixnum(11),
-        None,
-    )]);
+    table.set_pending_dump_entries(vec![(parked_key, Value::fixnum(11))]);
     let owner = heap.alloc_hash_table(table);
     let owner_root = ScratchRootGuard::root(owner);
     let owner_pointer =
         owner.as_veclike_ptr().unwrap() as *const crate::tagged::header::HashTableObj;
 
-    // Real full tracing reads the parked entries without materializing keys.
+    // Real full tracing reads the parked entries without hydrating the index.
     // Unlike pending_permanent_table, this Box stays on the correct collector
     // list and acquires ordinary-old age through a real completed major.
     heap.collect_rooted(std::iter::once(owner));
@@ -113,15 +108,16 @@ fn gc_generational_hydration_old_owner_keeps_key_through_minors_and_majors() {
     }
     assert_eq!(heap.remembered_log_len_for_test(), 0);
 
-    // Access through the actual API hydrates a fresh structural cons key.
-    // Save only its address and end the table borrow before any collection.
+    // Access through the actual API hydrates the index using the existing
+    // live key Value without allocating a fresh cons cell.
     let key_address = {
         let table = owner.as_hash_table().unwrap();
         assert!(!table.needs_hydration());
         let key = *table.key_snapshots().next().unwrap();
         assert!(key.is_cons());
         assert!(heap.owns_heap_value_for_test(key));
-        assert!(!heap.value_is_old_for_test(key));
+        assert!(heap.value_is_old_for_test(key));
+        assert_eq!(key.as_cons_ptr().unwrap() as usize, parked_address);
         assert_eq!(key.cons_car(), Value::fixnum(7));
         assert_eq!(key.cons_cdr(), Value::NIL);
         key.as_cons_ptr().unwrap() as usize

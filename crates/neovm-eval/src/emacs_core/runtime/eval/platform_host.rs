@@ -52,6 +52,18 @@ pub(crate) fn perform_platform_host(
                 .map(ns_color_list_entry_from_display)
                 .collect(),
         ),
+        PlatformHostRequest::MouseAbsolutePixelPosition { frame_id } => {
+            PlatformHostReply::AbsolutePointerPosition(
+                host.mouse_absolute_pixel_position(neovm_value::display_vocab::FrameId(frame_id)),
+            )
+        }
+        PlatformHostRequest::SetMouseAbsolutePixelPosition { frame_id, x, y } => {
+            PlatformHostReply::AbsolutePointerWarped(host.set_mouse_absolute_pixel_position(
+                neovm_value::display_vocab::FrameId(frame_id),
+                x,
+                y,
+            ))
+        }
         #[cfg(target_os = "macos")]
         PlatformHostRequest::NsGetResource { name } => {
             PlatformHostReply::Resource(host.ns_resource(&name))
@@ -278,6 +290,54 @@ impl Context {
                 "error",
                 vec![Value::string(
                     "platform host reply did not match ns_color_list_entries request",
+                )],
+            )),
+        }
+    }
+
+    /// Query the live OS pointer position in Emacs display coordinates relative
+    /// to `frame_id`'s display/screen, directly on main or over the hop from a
+    /// hosted worker.
+    pub fn platform_mouse_absolute_pixel_position(
+        &mut self,
+        frame_id: neovm_value::display_vocab::FrameId,
+    ) -> Result<Option<(i64, i64)>, Flow> {
+        match self.platform_host(PlatformHostRequest::MouseAbsolutePixelPosition {
+            frame_id: frame_id.0,
+        })? {
+            PlatformHostOutcome::Ran(PlatformHostReply::AbsolutePointerPosition(pos)) => Ok(pos),
+            PlatformHostOutcome::NoHost => Ok(None),
+            PlatformHostOutcome::Ran(_) => Err(signal(
+                "error",
+                vec![Value::string(
+                    "platform host reply did not match mouse_absolute_pixel_position request",
+                )],
+            )),
+        }
+    }
+
+    /// Warp the live OS pointer to Emacs display coordinates `(x, y)` relative
+    /// to `frame_id`'s display/screen, directly on main or over the hop from a
+    /// hosted worker.
+    pub fn platform_set_mouse_absolute_pixel_position(
+        &mut self,
+        frame_id: neovm_value::display_vocab::FrameId,
+        x: i64,
+        y: i64,
+    ) -> Result<bool, Flow> {
+        match self.platform_host(PlatformHostRequest::SetMouseAbsolutePixelPosition {
+            frame_id: frame_id.0,
+            x,
+            y,
+        })? {
+            PlatformHostOutcome::Ran(PlatformHostReply::AbsolutePointerWarped(warped)) => {
+                Ok(warped)
+            }
+            PlatformHostOutcome::NoHost => Ok(false),
+            PlatformHostOutcome::Ran(_) => Err(signal(
+                "error",
+                vec![Value::string(
+                    "platform host reply did not match set_mouse_absolute_pixel_position request",
                 )],
             )),
         }

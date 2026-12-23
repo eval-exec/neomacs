@@ -6,7 +6,6 @@
 //! lread.c:5150-5167 invokes mapatoms callbacks with the primitive still active.
 //! lisp/subr.el:6867-6957 defines called-interactively-p by reading Lisp frames.
 //! Byte-code construction is asserted; these rows do not claim a JIT fast hit.
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 fn check(form: &str, expected: expect_test::Expect) {
     crate::common::assert_oracle_parity_under_envs_expect(
@@ -23,7 +22,6 @@ fn check(form: &str, expected: expect_test::Expect) {
 // the intern frame; explicit NIL is present on all four public routes.
 #[test]
 fn fixed_dispatch_error_frames_keep_supplied_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r##"(progn
   (require 'bytecomp)
@@ -59,7 +57,6 @@ fn fixed_dispatch_error_frames_keep_supplied_count() {
 // a finite native entry is active.  The callback itself is not interactive.
 #[test]
 fn fixed_dispatch_callback_frames_keep_supplied_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r##"(progn
   (require 'bytecomp)
@@ -100,7 +97,6 @@ fn fixed_dispatch_callback_frames_keep_supplied_count() {
 // The in-flight call still uses intern, physical width two, and frame count one.
 #[test]
 fn fixed_dispatch_frozen_entry_width_and_original_frame_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r##"(progn
   (defvar neovm--fd-form nil)
@@ -137,7 +133,6 @@ fn fixed_dispatch_frozen_entry_width_and_original_frame_count() {
 // and explicit NIL arguments, and the batch/dynamic interactive gates.
 #[test]
 fn fixed_dispatch_real_called_interactively_frame_controls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r##"(progn
   (require 'bytecomp)
@@ -180,7 +175,6 @@ fn fixed_dispatch_real_called_interactively_frame_controls() {
 // belong to the separate lifecycle investigation, not a fabricated GNU value.
 #[test]
 fn fixed_dispatch_held_entries_keep_healthy_nil_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(let* ((frame (selected-frame))
                  (terminal (frame-terminal frame))
@@ -217,7 +211,6 @@ fn fixed_dispatch_held_entries_keep_healthy_nil_defaults() {
 // Fixed eval.c:2686-2689 therefore evaluates omitted NIL slots in that world.
 #[test]
 fn fixed_dispatch_nil_suffix_respects_lexical_nil_shadow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_under_envs_expect(
         r##"(list
   (eval '(substring "abc") '((nil . 1)))
@@ -246,7 +239,6 @@ fn fixed_dispatch_nil_suffix_respects_lexical_nil_shadow() {
 // plus live `setcdr` mutation of the shared binding cell across calls.
 #[test]
 fn fixed_dispatch_nil_suffix_multi_slot_shadow_and_live_setcdr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_under_envs_expect(
         r##"(let ((env (list (cons nil 2) (cons 'x 1))))
   (list
@@ -285,7 +277,6 @@ fn fixed_dispatch_nil_suffix_multi_slot_shadow_and_live_setcdr() {
 // error only if another physical slot tries to take its CAR.
 #[test]
 fn fixed_dispatch_live_nil_suffix_and_improper_tail_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r##"(progn
   (defvar itu-fd-boundary-code nil)
@@ -329,7 +320,6 @@ fn fixed_dispatch_live_nil_suffix_and_improper_tail_boundaries() {
 
 #[test]
 fn fixed_dispatch_wrong_arity_preserves_count_and_skips_argument_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r##"(progn
   (defvar itu-fd-arity-effects nil)

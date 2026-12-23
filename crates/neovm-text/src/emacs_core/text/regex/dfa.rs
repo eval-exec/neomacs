@@ -47,8 +47,8 @@ use super::{
     SyntaxAssertion, SyntaxCacheKey, SyntaxLookup, evaluate_syntax_assertion, extract_number,
     extract_number_u16, fail_stack_overflow_free_span, match_anychar_at, match_categoryspec_at,
     match_charset_at, match_exactn_char_at, match_syntaxspec_at, match_syntaxspecset_at,
-    matcher_overflow_pending, opcode_len, posix_class_bits_read_syntax, re_match_candidate_in,
-    re_text_char,
+    matcher_overflow_pending, opcode_len, posix_class_bits_read_case_table,
+    posix_class_bits_read_syntax, re_match_candidate_in, re_text_char,
 };
 use crate::emacs_core::syntax::SyntaxClass;
 use neovm_value::emacs_char;
@@ -233,6 +233,9 @@ pub(crate) struct Nfa {
     /// Whether the pattern tests categories (`\cC`), which the class tables
     /// then depend on.
     pub(crate) uses_categories: bool,
+    /// Whether the pattern tests POSIX `[[:upper:]]`/`[[:lower:]]`, which
+    /// depend on the active buffer's case table.
+    pub(crate) uses_case_table: bool,
     /// Whether some predicate or assertion reads the syntax table: then a
     /// `syntax-table` property can change a character's class or an
     /// assertion's answer, and the DFA reads syntax where the matcher does.
@@ -258,6 +261,9 @@ pub struct Nfa {
     /// Whether the pattern tests categories (`\cC`), which the class tables
     /// then depend on.
     pub(crate) uses_categories: bool,
+    /// Whether the pattern tests POSIX `[[:upper:]]`/`[[:lower:]]`, which
+    /// depend on the active buffer's case table.
+    pub(crate) uses_case_table: bool,
     /// Whether some predicate or assertion reads the syntax table: then a
     /// `syntax-table` property can change a character's class or an
     /// assertion's answer, and the DFA reads syntax where the matcher does.
@@ -307,6 +313,7 @@ impl Nfa {
             assertions: Assertions::empty(),
             push_sites: super::fail_stack_push_sites(&pattern.buffer),
             uses_categories: false,
+            uses_case_table: false,
             reads_syntax: false,
             bytecode,
         };
@@ -367,12 +374,13 @@ impl Nfa {
                 }
                 RegexOp::AnyChar => single(&mut nfa, Predicate::AnyChar)?,
                 RegexOp::Charset | RegexOp::CharsetNot => {
-                    if pattern
-                        .charset_class_bits
-                        .get(&pc)
-                        .is_some_and(|&bits| posix_class_bits_read_syntax(bits))
-                    {
-                        nfa.reads_syntax = true;
+                    if let Some(&bits) = pattern.charset_class_bits.get(&pc) {
+                        if posix_class_bits_read_syntax(bits) {
+                            nfa.reads_syntax = true;
+                        }
+                        if posix_class_bits_read_case_table(bits) {
+                            nfa.uses_case_table = true;
+                        }
                     }
                     single(&mut nfa, Predicate::Charset { pc: pc as u32 })?
                 }
@@ -856,6 +864,18 @@ pub(crate) struct BaseTableView<'a>(pub(crate) &'a dyn SyntaxLookup);
 pub struct BaseTableView<'a>(pub &'a dyn SyntaxLookup);
 
 impl SyntaxLookup for BaseTableView<'_> {
+    fn symbol_mode(&self) -> neovm_value::tagged::SymbolMode {
+        self.0.symbol_mode()
+    }
+
+    fn is_upper(&self, c: char) -> bool {
+        self.0.is_upper(c)
+    }
+
+    fn is_lower(&self, c: char) -> bool {
+        self.0.is_lower(c)
+    }
+
     fn emacs_char_syntax(&self, c: emacs_char::EmacsChar) -> SyntaxClass {
         self.0.emacs_char_syntax(c)
     }
@@ -1027,9 +1047,13 @@ pub(crate) struct ClassContext {
     /// The tables behind the syntax lookup, when the classes read it.
     lookup: Option<LookupClassKey>,
     /// `char_table_write_tick` when the classes read a char-table (the
-    /// syntax or category table, or a case table's non-ASCII translations),
+    /// syntax, category, or case-canon table),
     /// else 0.  The tick moves with every char-table write and allocation.
     tick: u64,
+    /// `syntax_cons_write_tick` when the classes read a syntax table, else 0,
+    /// so in-place `(setcar (aref (syntax-table) ?a) ...)` invalidates cached
+    /// DFA syntax classes immediately.
+    syntax_cons_tick: u64,
     target_multibyte: bool,
 }
 #[cfg(any(test, feature = "test-support"))]
@@ -1040,9 +1064,11 @@ pub struct ClassContext {
     /// The tables behind the syntax lookup, when the classes read it.
     lookup: Option<LookupClassKey>,
     /// `char_table_write_tick` when the classes read a char-table (the
-    /// syntax or category table, or a case table's non-ASCII translations),
+    /// syntax, category, or case-canon table),
     /// else 0.  The tick moves with every char-table write and allocation.
     pub(crate) tick: u64,
+    /// `syntax_cons_write_tick` when the classes read a syntax table, else 0.
+    pub(crate) syntax_cons_tick: u64,
     target_multibyte: bool,
 }
 
@@ -1055,7 +1081,7 @@ impl ClassContext {
         nfa: &Nfa,
         syntax: &dyn SyntaxLookup,
     ) -> Option<Self> {
-        let reads_lookup = pattern.uses_syntax || nfa.uses_categories;
+        let reads_lookup = pattern.uses_syntax || nfa.uses_categories || nfa.uses_case_table;
         let lookup = if reads_lookup {
             Some(syntax.class_cache_key()?)
         } else {
@@ -1065,11 +1091,16 @@ impl ClassContext {
             || pattern
                 .translate
                 .as_ref()
-                .is_some_and(|translate| translate.table.is_some());
+                .is_some_and(super::CaseTranslation::is_char_table);
         Some(Self {
             lookup,
             tick: if reads_char_table {
                 crate::emacs_core::chartable::char_table_write_tick()
+            } else {
+                0
+            },
+            syntax_cons_tick: if pattern.uses_syntax {
+                crate::emacs_core::chartable::syntax_cons_write_tick()
             } else {
                 0
             },

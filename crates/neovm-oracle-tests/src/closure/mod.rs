@@ -4,6 +4,8 @@ mod advanced;
 mod basic;
 mod capture_patterns;
 mod cconv_memo;
+mod constants_parity;
+mod docstring_parity;
 mod itu;
 mod lexical_comprehensive;
 mod make_closure_instance;

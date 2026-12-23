@@ -149,10 +149,8 @@ impl<'owner> CollectorClosedPhase<'owner> {
         // registered root census and only adds mark roots. The heap loan
         // ends when quiescence becomes the retained exclusion.
         let exclusion = unsafe {
-            (*heap)
-                .drain_to_quiescent(|heap| {
-                    context.seed_registered_mutator_roots_world_stopped(heap);
-                })?
+            context
+                .drain_heap_to_quiescent(heap)?
                 .exclude_concurrent_mark()?
         };
         context.gc_inhibit_depth = next;

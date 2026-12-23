@@ -3,11 +3,9 @@
 //! bool-vectors, and `sxhash` collisions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx67_hash_table_eq_vs_eql_vs_equal_with_floats_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil :v nil :v :v)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -31,7 +29,6 @@ fn div_cx67_hash_table_eq_vs_eql_vs_equal_with_floats_strings() {
 
 #[test]
 fn div_cx67_hash_table_custom_test_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -53,7 +50,6 @@ fn div_cx67_hash_table_custom_test_function() {
 
 #[test]
 fn div_cx67_hash_table_weakness_kinds_after_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((key 3 0) (value 3 0) (key-and-value 3 0) (key-or-value 3 0))""#
     ]];
@@ -74,7 +70,6 @@ fn div_cx67_hash_table_weakness_kinds_after_gc() {
 
 #[test]
 fn div_cx67_hash_table_maphash_remhash_iteration_order_independence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (8 ((0 . 0) (1 . 1) (2 . 4) (4 . 16) (5 . 25) (6 . 36) (8 . 64) (9 . 81)))""#
     ]];
@@ -97,7 +92,6 @@ fn div_cx67_hash_table_maphash_remhash_iteration_order_independence() {
 
 #[test]
 fn div_cx67_record_type_create_access_and_setf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function record-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -117,7 +111,6 @@ fn div_cx67_record_type_create_access_and_setf() {
 
 #[test]
 fn div_cx67_char_table_subtype_range_extra_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (args-out-of-range #^[:default nil neo-cx67-subtype :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default :default] 0)""#
     ]];
@@ -142,7 +135,6 @@ fn div_cx67_char_table_subtype_range_extra_slots() {
 
 #[test]
 fn div_cx67_bool_vector_bit_ops_and_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function bool-vector-intersection-and)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -166,7 +158,6 @@ fn div_cx67_bool_vector_bit_ops_and_length() {
 
 #[test]
 fn div_cx67_sxhash_equal_p_equal_hash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t (t t t) (t t) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -198,7 +189,6 @@ fn div_cx67_sxhash_equal_p_equal_hash() {
 
 #[test]
 fn div_cx67_hash_table_size_resize_threshold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (64 30 1.5 0.8125 equal nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -217,7 +207,6 @@ fn div_cx67_hash_table_size_resize_threshold() {
 
 #[test]
 fn div_cx67_obarray_intern_after_unintern_reuse_slot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function make-obarray)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -242,7 +231,6 @@ fn div_cx67_obarray_intern_after_unintern_reuse_slot() {
 
 #[test]
 fn div_cx67_char_table_map_optimized_with_overrides() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:digit . 1) (:word . 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -266,7 +254,6 @@ fn div_cx67_char_table_map_optimized_with_overrides() {
 
 #[test]
 fn div_cx67_hash_table_record_marker_overlay_undo_textprop_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

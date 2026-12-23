@@ -3,8 +3,6 @@
 //! string-join, string-trim with custom chars, string-prefix-p / string-suffix-p,
 //! upcase-initials, and complex path manipulation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_substring_negative_indices() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"world\"""#]];
     // Negative FROM counts from end
     crate::common::assert_oracle_parity_expect(r#"(substring "hello world" -5)"#, expect);
@@ -58,8 +54,6 @@ fn oracle_prop_substring_negative_indices() {
 
 #[test]
 fn oracle_prop_concat_many_args_with_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"abcde\"""#]];
     // Basic multi-arg concat
     crate::common::assert_oracle_parity_expect(r#"(concat "a" "b" "c" "d" "e")"#, expect);
@@ -106,8 +100,6 @@ fn oracle_prop_concat_many_args_with_chars() {
 
 #[test]
 fn oracle_prop_split_string_full_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hello\" \"world\")""#]];
     // Default separator (whitespace)
     crate::common::assert_oracle_parity_expect(r#"(split-string "  hello   world  ")"#, expect);
@@ -158,8 +150,6 @@ fn oracle_prop_split_string_full_params() {
 
 #[test]
 fn oracle_prop_string_join_advanced() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"a, b, c\"""#]];
     // Various separators
     crate::common::assert_oracle_parity_expect(r#"(string-join '("a" "b" "c") ", ")"#, expect);
@@ -200,8 +190,6 @@ fn oracle_prop_string_join_advanced() {
 
 #[test]
 fn oracle_prop_string_trim_custom_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     // Default trim (whitespace)
     crate::common::assert_oracle_parity_expect(r#"(string-trim " \t\n hello \t\n ")"#, expect);
@@ -254,8 +242,6 @@ fn oracle_prop_string_trim_custom_chars() {
 
 #[test]
 fn oracle_prop_string_prefix_suffix_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     // Prefix checks
     crate::common::assert_oracle_parity_expect(r#"(string-prefix-p "hel" "hello")"#, expect);
@@ -305,8 +291,6 @@ fn oracle_prop_string_prefix_suffix_p() {
 
 #[test]
 fn oracle_prop_upcase_initials() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"Hello World\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(upcase-initials "hello world")"#, expect);
     let expect = expect_test::expect![[r#""OK \"Hello\"""#]];
@@ -337,8 +321,6 @@ fn oracle_prop_upcase_initials() {
 
 #[test]
 fn oracle_prop_string_path_manipulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a path manipulation toolkit using string primitives
     let form = r####"(let ((path-split
                          (lambda (path)

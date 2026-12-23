@@ -433,11 +433,18 @@ impl LayoutEngine {
             .retain_live_frames(|frame| evaluator.frame_manager().get(frame).is_some());
         self.retained_by_frame
             .retain(|frame, _| evaluator.frame_manager().get(*frame).is_some());
+        if self
+            .cached_prepared_gui_fonts
+            .as_ref()
+            .is_some_and(|parked| evaluator.frame_manager().get(parked.key.frame_id).is_none())
+        {
+            self.invalidate_prepared_gui_fonts();
+        }
         // Five cache retains and the global order lock run only after a
         // frame that owns fontset state has actually disappeared. A live
         // redisplay pays for a small frame-id set, not the CJK caches.
         let mut watched = crate::font::fallback_order::fallback_order_frames();
-        if let Some(service) = self.font_metrics.as_ref() {
+        if let Some(service) = self.fonts.owned() {
             watched.extend(service.keyed_fontset_frames());
         }
         let frame_died = watched.into_iter().any(|frame| {
@@ -447,7 +454,7 @@ impl LayoutEngine {
                 .is_none()
         });
         if frame_died {
-            if let Some(service) = self.font_metrics.as_mut() {
+            if let Some(service) = self.fonts.owned_mut() {
                 service.prune_dead_frame_fontsets(|frame| {
                     evaluator
                         .frame_manager()
@@ -501,7 +508,9 @@ impl LayoutEngine {
             self.scroll_coverage.windows.remove(&window);
         }
         let frame = evaluator.frame_manager().selected_frame()?;
-        if self.retained_frame != Some(frame.id) || self.font_metrics.is_none() {
+        // Pixel scroll coverage measures rows with fonts: a window-system frame
+        // only, whatever else the process displays.
+        if self.retained_frame != Some(frame.id) || !self.fonts.has_concrete_fonts_for(frame) {
             self.scroll_coverage.cancel();
             return None;
         }
@@ -599,7 +608,18 @@ impl LayoutEngine {
                     if retained.key.window_start != observed.key.window_start {
                         retained.key.window_start < observed.key.window_start
                     } else if retained.key.vscroll != observed.key.vscroll {
-                        retained.key.vscroll > observed.key.vscroll
+                        observed
+                            .key
+                            .vscroll
+                            .delta_to(retained.key.vscroll)
+                            .content_shift_px()
+                            .map_or_else(
+                                || {
+                                    retained.key.vscroll.raw_vscroll()
+                                        > observed.key.vscroll.raw_vscroll()
+                                },
+                                |shift| shift.get() > 0,
+                            )
                     } else {
                         observed.moving_backward
                     }
@@ -1128,6 +1148,8 @@ impl LayoutEngine {
             }),
             presented_cursor: None,
             face_generation: retained.face_generation,
+            text_props_mutation_tick: retained.text_props_mutation_tick,
+            unchanged_modified_tick: retained.unchanged_modified_tick,
             chrome_uses_column: false,
             chrome_modified_flag: retained.chrome_modified_flag,
             chrome_fingerprints: None,
@@ -1141,7 +1163,7 @@ impl LayoutEngine {
             window = window.0, start = start.get(), row_count,
             "starting offscreen capture");
         retained.key.window_start = start.get() as i64;
-        retained.key.vscroll = 0;
+        retained.key.vscroll = retained.key.vscroll.with_zero_offset();
         self.scroll_coverage.worker.cancel();
         self.scroll_coverage.admission = None;
         self.scroll_coverage.capture = Some(Capture {
@@ -1389,6 +1411,7 @@ impl LayoutEngine {
         resolver.attach_gui_distant_cache(
             self.committed_gui_distant_cache(frame, crate::frame_face_arena::FaceEpoch::new(epoch)),
         );
+        resolver.set_font_encoding_charset_alist_from_vars(evaluator.variables());
         if let Some(opened) =
             crate::font::frame_metrics::GraphicFontSizePx::new(key.font_pixel_size)
         {
@@ -1399,13 +1422,13 @@ impl LayoutEngine {
         );
         resolver.set_current_window_id(Some(window.0));
         let base_id = stable_face_id_for_resolved(&mut capture.attempt, resolver.default_face());
-        if self.font_metrics.is_none() {
+        if !self.fonts.is_visible() {
             return Err(RowProgramError::Unsupported);
         }
-        if let Some(service) = self.font_metrics.as_mut() {
+        if let Some(service) = self.fonts.frame_fonts().into_service() {
             service.set_realized_fontset_context(frame.0, epoch);
         }
-        let default_face = DisplayRowFaceRealizer::new(&mut self.font_metrics).realize_face(
+        let default_face = DisplayRowFaceRealizer::new(self.fonts.frame_fonts()).realize_face(
             base_id,
             resolver.default_face(),
             key.char_width,
@@ -1516,7 +1539,7 @@ impl LayoutEngine {
                 .roots
                 .push(evaluator.retain_gc_roots(captured.roots));
         }
-        let mut realizer = DisplayRowFaceRealizer::new(&mut self.font_metrics);
+        let mut realizer = DisplayRowFaceRealizer::new(self.fonts.frame_fonts());
         let mut faces = vec![realizer.realize_face(
             base_id,
             resolver.default_face(),

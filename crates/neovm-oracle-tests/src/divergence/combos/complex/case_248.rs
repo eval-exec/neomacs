@@ -2,11 +2,9 @@
 //! tests covering all subsystems for maximum divergence surface coverage.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx248_mega_1_full_chaos_ultimate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function enc)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -82,7 +80,6 @@ fn div_cx248_mega_1_full_chaos_ultimate() {
 
 #[test]
 fn div_cx248_mega_2_pcase_rx_syntax_advice_register_window_format_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -133,7 +130,6 @@ fn div_cx248_mega_2_pcase_rx_syntax_advice_register_window_format_time() {
 
 #[test]
 fn div_cx248_mega_3_process_buflocal_coding_env_timer_weak_hash_textprop_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -3158,10 +3158,24 @@ fn exposed_ranges_skip_unrelated_nodes() {
         })
         .collect();
     let table = TextPropertyTable::from_interval_runs_preserving_shape(runs);
+    let mut first_live = Value::NIL;
     for index in (0..2_048).step_by(2) {
-        table.expose_properties_plist_at_char_pos(CharPos0::new(index));
+        let live = table.expose_properties_plist_at_char_pos(CharPos0::new(index));
+        if index == 0 {
+            first_live = live;
+        }
     }
 
+    // While no exposed plist has been mutated externally, the whole span is current.
+    assert!(table.plist_facts_are_current_in_range(CharRange::from_usize(0, 2_048)));
+    assert_eq!(
+        table.syntax_prop_free_run_end(CharPos0::new(1_987), CharPos0::new(2_048)),
+        CharPos0::new(2_048)
+    );
+
+    // Once an external cons mutation occurs, exposed-range queries fall back to
+    // the logarithmic tree search on the remaining unexposed gap.
+    first_live.cons_cdr().set_car(Value::fixnum(999));
     table.intervals.exposed_search_visits.set(0);
     let gap = CharRange::from_usize(1_987, 1_988);
     assert!(table.plist_facts_are_current_in_range(gap));
@@ -3193,7 +3207,10 @@ fn seated_interval_answers_bounded_exposure_queries_without_descent() {
             })
             .collect(),
     );
-    table.expose_properties_plist_at_char_pos(CharPos0::new(5));
+    let exposed_mid = table.expose_properties_plist_at_char_pos(CharPos0::new(5));
+    // Read-only exposure stays current until an external cons mutation occurs.
+    assert!(table.plist_facts_are_current_in_range(CharRange::from_usize(1, 5)));
+    exposed_mid.cons_cdr().set_car(Value::fixnum(42));
 
     // A point read has already seated the first interval. Its exclusive end
     // borders the exposed interval, which matters only once the query enters it.
@@ -3213,8 +3230,10 @@ fn seated_interval_answers_bounded_exposure_queries_without_descent() {
     );
     assert_eq!(table.intervals.exposed_search_visits.get(), 0);
 
-    // The same seat must see a newly exposed spine without a geometry edit.
-    table.expose_properties_plist_at_char_pos(CharPos0::new(1));
+    // The same seat must see a newly exposed and mutated spine without a geometry edit.
+    let exposed_first = table.expose_properties_plist_at_char_pos(CharPos0::new(1));
+    assert!(table.plist_facts_are_current_in_range(CharRange::from_usize(1, 4)));
+    exposed_first.cons_cdr().set_car(Value::fixnum(99));
     table.intervals.exposed_search_visits.set(0);
     assert!(!table.plist_facts_are_current_in_range(CharRange::from_usize(1, 4)));
     assert_eq!(table.intervals.exposed_search_visits.get(), 0);
@@ -3298,6 +3317,14 @@ fn syntax_neutral_scan_coalesces_past_a_live_spine_only_while_it_is_neutral() {
     let cap = CharPos0::new(12);
     let range = CharRange::new(pos, cap);
     let live = table.borrow().expose_properties_plist_at_char_pos(pos);
+    // Before any external mutation, an unmutated exposure stays Private.
+    assert!(matches!(
+        TextPropertyTable::syntax_scan_plists(table.borrow(), range),
+        Some(SyntaxScanPlists::Private(_))
+    ));
+    // A syntax-neutral value mutation advances the exposed-plist mutation epoch
+    // and transitions syntax admission to NeutralExposures.
+    live.cons_cdr().set_car(Value::NIL);
     if let Some(tracked) = table.borrow().intervals.tracked_plists.borrow().as_ref() {
         tracked.names.inspections.set(0);
     }
@@ -3370,7 +3397,8 @@ fn neutral_syntax_index_reuses_the_current_and_adjacent_ranges() {
         table.put_property_in_char_range(CharRange::from_usize(start, start + 1), syntax, Value::T);
     }
     table.put_property_in_char_range(CharRange::from_usize(0, 1), face, Value::T);
-    table.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    let live = table.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    live.cons_cdr().set_car(Value::NIL);
     let table = RefCell::new(table);
     let scope_range = CharRange::from_usize(0, 32);
     let Some(SyntaxScanPlists::NeutralExposures(plists)) =
@@ -3462,6 +3490,17 @@ fn syntax_ignore_rejects_current_indexed_presence_without_refreshing_plists() {
 
     let table = RefCell::new(with_syntax);
     let range = CharRange::from_usize(0, 12);
+    // Before external mutation, the unmutated exposure stays Private.
+    assert!(matches!(
+        TextPropertyTable::syntax_scan_plists(table.borrow(), range),
+        Some(SyntaxScanPlists::Private(_))
+    ));
+    // After a syntax-neutral external mutation, syntax scan admission falls
+    // back to cached NeutralExposures without repeated id loans or refreshes.
+    let live = table
+        .borrow()
+        .expose_properties_plist_at_char_pos(char_pos(1));
+    live.cons_cdr().set_car(Value::NIL);
     assert!(matches!(
         TextPropertyTable::syntax_scan_plists(table.borrow(), range),
         Some(SyntaxScanPlists::NeutralExposures(_))
@@ -3565,7 +3604,8 @@ fn admitted_syntax_run_end_keeps_the_neutral_exposure_checks() {
             Value::list(vec![face, Value::T]),
         ),
     ]);
-    table.expose_properties_plist_at_char_pos(CharPos0::new(1));
+    let live = table.expose_properties_plist_at_char_pos(CharPos0::new(1));
+    live.cons_cdr().set_car(Value::NIL);
     let table = RefCell::new(table);
     let range = CharRange::from_usize(0, 12);
     let neutral = match TextPropertyTable::syntax_scan_plists(table.borrow(), range) {
@@ -3586,4 +3626,100 @@ fn admitted_syntax_run_end_keeps_the_neutral_exposure_checks() {
         "a neutral token keeps the ordinary per-run evidence path"
     );
     assert_ne!(admitted, SyntaxPropertyRunEnd::Private(cap));
+}
+
+#[test]
+fn apply_property_plist_single_pass_matches_sequential_and_preserves_invariants() {
+    let a = Value::symbol("dired-filename");
+    let b = Value::symbol("mouse-face");
+    let c = Value::symbol("help-echo");
+    let syn = Value::symbol("syntax-table");
+    let props = [
+        (a, Value::T),
+        (b, Value::symbol("highlight")),
+        (c, Value::string("visit")),
+    ];
+
+    for application in [
+        PropertyPlistApplication::AddProperties,
+        PropertyPlistApplication::PreserveSuppliedOrder,
+    ] {
+        let mut batched = TextPropertyTable::new();
+        let mut sequential = TextPropertyTable::new();
+        let object_len = CharLen::new(20);
+        let range = CharRange::from_usize(4, 14);
+
+        let changed = batched.apply_property_plist_for_object_char_len(
+            range,
+            object_len,
+            &props,
+            application,
+        );
+        assert!(changed);
+        match application {
+            PropertyPlistApplication::AddProperties => {
+                for &(name, value) in &props {
+                    sequential.put_property_for_object_char_len(range, object_len, name, value);
+                }
+            }
+            PropertyPlistApplication::PreserveSuppliedOrder => {
+                for &(name, value) in props.iter().rev() {
+                    sequential.put_property_for_object_char_len(range, object_len, name, value);
+                }
+            }
+        }
+
+        for pos in 0..20 {
+            let p = CharPos0::new(pos);
+            let got = plist_pairs(batched.expose_properties_plist_at_char_pos(p));
+            let want = plist_pairs(sequential.expose_properties_plist_at_char_pos(p));
+            assert_eq!(got, want, "pos={pos} application={application:?}");
+        }
+
+        // Re-applying an identical distinct plist inside [6, 10) must not split
+        // the existing [4, 14) interval or report a change.
+        let runs_before = batched.intervals.runs().len();
+        let changed_again = batched.apply_property_plist_for_object_char_len(
+            CharRange::from_usize(6, 10),
+            object_len,
+            &props,
+            application,
+        );
+        assert!(!changed_again);
+        assert_eq!(batched.intervals.runs().len(), runs_before);
+    }
+
+    // Duplicate keys fall back cleanly to sequential semantics.
+    let dup_props = [(a, Value::fixnum(1)), (b, Value::T), (a, Value::fixnum(2))];
+    let mut dup_table = TextPropertyTable::new();
+    dup_table.apply_property_plist_for_object_char_len(
+        CharRange::from_usize(2, 8),
+        CharLen::new(10),
+        &dup_props,
+        PropertyPlistApplication::AddProperties,
+    );
+    assert_eq!(
+        dup_table.get_property_at_char_pos(CharPos0::new(4), a),
+        Some(Value::fixnum(2))
+    );
+    assert_eq!(
+        dup_table.get_property_at_char_pos(CharPos0::new(4), b),
+        Some(Value::T)
+    );
+
+    // Syntax-relevant property inside a distinct batch updates syntax_prop_tick
+    // and syntax_prop_run_end truthfully.
+    let mut syn_table = TextPropertyTable::new();
+    let tick_before = syn_table.syntax_prop_tick;
+    syn_table.apply_property_plist_for_object_char_len(
+        CharRange::from_usize(5, 9),
+        CharLen::new(15),
+        &[(a, Value::T), (syn, Value::T)],
+        PropertyPlistApplication::AddProperties,
+    );
+    assert!(syn_table.syntax_prop_tick > tick_before);
+    assert_eq!(
+        syn_table.syntax_prop_run_end(CharPos0::new(0), CharPos0::new(15)),
+        SyntaxPropertyRunEnd::Private(CharPos0::new(5))
+    );
 }

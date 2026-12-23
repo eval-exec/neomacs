@@ -18,9 +18,9 @@ pub mod image_probe;
 mod image_scale;
 mod image_sequence;
 pub mod media_budget;
-#[cfg(target_os = "linux")]
 pub mod native_presentation;
 pub mod renderer;
+pub mod shader_blob_cache;
 pub mod shader_surface;
 pub mod shader_surface_cache;
 mod svg;
@@ -64,10 +64,10 @@ pub use image_cache::{
 };
 pub use image_probe::{ImageProbeSource, admit, probe_image_layout};
 pub use renderer::{
-    BudgetExceeded, CompositionRing, FrameRowDamage, FullFrameTexture, GpuBudget, GpuBudgetOwner,
-    PaneBlit, PaneSource, RendererFrameEffects, RowDamageInfo, RowReuseStats, SnapshotId,
-    SnapshotLease, SnapshotPool, SnapshotResources, SnapshotSize, UnpooledTexture, WgpuRenderer,
-    WindowRowDamage, texture_bytes,
+    BudgetExceeded, CompileUrgency, CompositionRing, FrameRowDamage, FullFrameTexture, GpuBudget,
+    GpuBudgetOwner, PaneBlit, PaneSource, RenderPipelineSet, RendererFrameEffects, RowDamageInfo,
+    RowReuseStats, SnapshotId, SnapshotLease, SnapshotPool, SnapshotResources, SnapshotSize,
+    UnpooledTexture, WgpuRenderer, WindowRowDamage, texture_bytes,
 };
 pub use shader_surface::{
     SURFACE_USER_UNIFORM_SLOTS, ShaderValidationError, SurfaceContract, SurfaceUniformInit,

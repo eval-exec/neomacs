@@ -1,11 +1,9 @@
 //! Oracle parity tests for GNU `find-buffer`.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_find_buffer_uses_equal_for_buffer_local_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/buffer.c:Ffind_buffer walks live buffers and compares VALUE with
     // (buffer-local-value VARIABLE BUF) using `equal`, not object identity.
     let form = r#"

@@ -7,8 +7,6 @@
 //! `string-match-p`, `replace-regexp-in-string` with all params,
 //! `match-data`/`set-match-data`/`save-match-data` lifecycle.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -17,8 +15,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_regexp_char_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; [:alpha:] matches letters
       (string-match "[[:alpha:]]+" "hello123")
@@ -61,8 +57,6 @@ fn oracle_prop_regexp_char_classes() {
 
 #[test]
 fn oracle_prop_regexp_shy_groups_vs_numbered() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s "foobar-bazquux"))
       (list
         ;; Numbered groups: each \\(...\\) gets a number
@@ -106,8 +100,6 @@ fn oracle_prop_regexp_shy_groups_vs_numbered() {
 
 #[test]
 fn oracle_prop_regexp_backreferences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; \\1 refers to first group
       (string-match "\\(..\\)\\1" "abab")
@@ -149,8 +141,6 @@ fn oracle_prop_regexp_backreferences() {
 
 #[test]
 fn oracle_prop_regexp_alternation_with_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; Simple alternation
       (string-match "cat\\|dog" "I have a dog")
@@ -202,8 +192,6 @@ fn oracle_prop_regexp_alternation_with_groups() {
 
 #[test]
 fn oracle_prop_regexp_repetition_operators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; * (zero or more) is greedy
       (progn (string-match "a*" "aaa") (match-string 0 "aaa"))
@@ -248,8 +236,6 @@ fn oracle_prop_regexp_repetition_operators() {
 
 #[test]
 fn oracle_prop_regexp_anchors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; ^ matches beginning of string (or line in buffer)
       (string-match "^hello" "hello world")
@@ -293,8 +279,6 @@ fn oracle_prop_regexp_anchors() {
 
 #[test]
 fn oracle_prop_regexp_replace_all_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; Basic replacement
       (replace-regexp-in-string "foo" "bar" "foo baz foo")
@@ -342,8 +326,6 @@ fn oracle_prop_regexp_replace_all_params() {
 
 #[test]
 fn oracle_prop_regexp_match_data_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; match-data after string-match
       (progn
@@ -404,8 +386,6 @@ fn oracle_prop_regexp_match_data_lifecycle() {
 
 #[test]
 fn oracle_prop_regexp_word_symbol_constructs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; \\w matches word-constituent chars
       (progn (string-match "\\w+" "  hello  ") (match-string 0 "  hello  "))
@@ -443,8 +423,6 @@ fn oracle_prop_regexp_word_symbol_constructs() {
 
 #[test]
 fn oracle_prop_regexp_complex_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; Simple email-like pattern
       (let ((email-re "\\([a-zA-Z0-9.]+\\)@\\([a-zA-Z0-9.]+\\)"))
@@ -501,8 +479,6 @@ fn oracle_prop_regexp_complex_patterns() {
 
 #[test]
 fn oracle_prop_regexp_buffer_search_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "alpha beta gamma\nalpha delta epsilon\nalpha zeta eta\n")
       (goto-char (point-min))
@@ -557,8 +533,6 @@ fn oracle_prop_regexp_buffer_search_comprehensive() {
 
 #[test]
 fn oracle_prop_regexp_quote_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; Simple string, no special chars
       (regexp-quote "hello")
@@ -600,8 +574,6 @@ fn oracle_prop_regexp_quote_comprehensive() {
 
 #[test]
 fn oracle_prop_regexp_iterative_matching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; Collect all words
       (let ((s "the quick brown fox") (result nil) (pos 0))
@@ -654,8 +626,6 @@ fn oracle_prop_regexp_iterative_matching() {
 
 #[test]
 fn oracle_prop_regexp_case_fold_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; Default: case-fold-search is t for string-match
       (let ((case-fold-search t))
@@ -701,8 +671,6 @@ fn oracle_prop_regexp_case_fold_search() {
 
 #[test]
 fn oracle_prop_regexp_match_string_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; match-string 0 is whole match
       (progn

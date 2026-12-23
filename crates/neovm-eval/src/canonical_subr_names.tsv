@@ -318,6 +318,10 @@ neomacs-clipboard-get	0	-	eval	always
 neomacs-primary-selection-set	0	-	eval	always
 neomacs-primary-selection-get	0	-	eval	always
 neomacs-primary-selection-owner	0	0	eval	always
+neomacs-selection-get	0	-	eval	always
+neomacs-selection-set	0	-	eval	always
+neomacs-selection-exists-p	0	-	eval	always
+neomacs-selection-owner	0	-	eval	always
 neomacs-buffer-text-backend	0	-	eval	always
 neomacs-default-buffer-text-backend	0	-	eval	always
 neomacs-set-default-buffer-text-backend	0	-	eval	always

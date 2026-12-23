@@ -5,12 +5,9 @@
 //! replace-buffer-contents, fill-region) parity.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn compare_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (-3 t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (compare-strings "abc" nil nil "abd" nil nil)
@@ -23,8 +20,6 @@ fn compare_strings() {
 
 #[test]
 fn string_collate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s1 "apple") (s2 "banana"))
@@ -36,8 +31,6 @@ fn string_collate() {
 
 #[test]
 fn string_distance_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 1 3 3 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-distance "abc" "abc") (string-distance "abc" "abd")
@@ -49,8 +42,6 @@ fn string_distance_bytes() {
 
 #[test]
 fn string_greaterp_lessp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-greaterp "b" "a") (string-lessp "a" "b")
@@ -62,8 +53,6 @@ fn string_greaterp_lessp() {
 
 #[test]
 fn string_search_start() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 4 nil 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-search "a" "banana" 2) (string-search "na" "banana" 3)
@@ -74,8 +63,6 @@ fn string_search_start() {
 
 #[test]
 fn string_version_lessp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-version-lessp "foo2" "foo10")
@@ -88,8 +75,6 @@ fn string_version_lessp() {
 
 #[test]
 fn cl_letf_dynamic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (temp orig)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -102,8 +87,6 @@ fn cl_letf_dynamic() {
 
 #[test]
 fn push_pop_places() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 ((k 1 2)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -116,8 +99,6 @@ fn push_pop_places() {
 
 #[test]
 fn setf_get_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 (p 10))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -130,8 +111,6 @@ fn setf_get_plist() {
 
 #[test]
 fn setf_gethash_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (15 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -145,8 +124,6 @@ fn setf_gethash_function() {
 
 #[test]
 fn setf_nested_places() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((3 2) (99 88))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -160,8 +137,6 @@ fn setf_nested_places() {
 
 #[test]
 fn delete_dups_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"multiple spaces here\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -175,8 +150,6 @@ fn delete_dups_region() {
 
 #[test]
 fn fill_region_cols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"one two three\\nfour five six\\nseven\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -190,8 +163,6 @@ fn fill_region_cols() {
 
 #[test]
 fn indent_rigidly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"    line1\\n    line2\\n    line3\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -204,8 +175,6 @@ fn indent_rigidly() {
 
 #[test]
 fn region_case_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"HELLO World foo\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -218,8 +187,6 @@ fn region_case_ops() {
 
 #[test]
 fn replace_buffer_contents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"new content here\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((src (generate-new-buffer " neo-src-xxx")))
@@ -233,8 +200,6 @@ fn replace_buffer_contents() {
 
 #[test]
 fn subst_char_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"a_b_c_d\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

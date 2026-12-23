@@ -87,9 +87,7 @@ fn expected_elisp_char_list(text: &str) -> String {
 }
 
 fn neo_binary(root: &Path) -> PathBuf {
-    std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"))
+    neomacs_test_env::neomacs_binary_path(root)
 }
 
 fn write_mixed_eol_file(dir: &Path) -> PathBuf {
@@ -990,6 +988,14 @@ fn read_pipe_to_end(reader: &mut std::io::PipeReader, label: &str) -> Vec<u8> {
 }
 
 fn wayland_read_external_clipboard(socket: &Path, protocol: DataControlProtocol) -> Vec<u8> {
+    wayland_read_external_clipboard_mime(socket, protocol, None)
+}
+
+fn wayland_read_external_clipboard_mime(
+    socket: &Path,
+    protocol: DataControlProtocol,
+    required_mime: Option<&str>,
+) -> Vec<u8> {
     let conn = Connection::from_socket(UnixStream::connect(socket).unwrap()).unwrap();
     let (globals, mut queue): (_, EventQueue<WlExternalState>) =
         registry_queue_init(&conn).unwrap();
@@ -1024,10 +1030,19 @@ fn wayland_read_external_clipboard(socket: &Path, protocol: DataControlProtocol)
                 .data::<WlOfferMimes>()
                 .map(|m| m.0.lock().unwrap().clone())
                 .unwrap_or_default();
-            let chosen = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"]
-                .into_iter()
-                .find(|m| mimes.iter().any(|offered| offered == m))
-                .unwrap_or_else(|| panic!("no text MIME in Neomacs Wayland offer: {mimes:?}"));
+            let chosen = match required_mime {
+                Some(required) => {
+                    assert!(
+                        mimes.iter().any(|offered| offered == required),
+                        "Neomacs Wayland offer does not advertise {required:?}: {mimes:?}"
+                    );
+                    required
+                }
+                None => ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"]
+                    .into_iter()
+                    .find(|m| mimes.iter().any(|offered| offered == m))
+                    .unwrap_or_else(|| panic!("no text MIME in Neomacs Wayland offer: {mimes:?}")),
+            };
             let (mut reader, writer) = std::io::pipe().unwrap();
             offer.receive(chosen.to_owned(), writer.as_fd());
             drop(writer);
@@ -1054,10 +1069,19 @@ fn wayland_read_external_clipboard(socket: &Path, protocol: DataControlProtocol)
                 .data::<WlOfferMimes>()
                 .map(|m| m.0.lock().unwrap().clone())
                 .unwrap_or_default();
-            let chosen = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"]
-                .into_iter()
-                .find(|m| mimes.iter().any(|offered| offered == m))
-                .unwrap_or_else(|| panic!("no text MIME in Neomacs Wayland offer: {mimes:?}"));
+            let chosen = match required_mime {
+                Some(required) => {
+                    assert!(
+                        mimes.iter().any(|offered| offered == required),
+                        "Neomacs Wayland offer does not advertise {required:?}: {mimes:?}"
+                    );
+                    required
+                }
+                None => ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"]
+                    .into_iter()
+                    .find(|m| mimes.iter().any(|offered| offered == m))
+                    .unwrap_or_else(|| panic!("no text MIME in Neomacs Wayland offer: {mimes:?}")),
+            };
             let (mut reader, writer) = std::io::pipe().unwrap();
             offer.receive(chosen.to_owned(), writer.as_fd());
             drop(writer);
@@ -1151,7 +1175,7 @@ fn clipboard_crlf_kill_ring_and_external_round_trip_matches_gnu_on_x11() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let neo = neo_binary(&root);
     let probe_file = write_mixed_eol_file(&artifacts);
@@ -1246,7 +1270,7 @@ fn clipboard_foreign_eol_detection_matches_gnu_on_x11() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let neo = neo_binary(&root);
     let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
@@ -2017,6 +2041,62 @@ fn clipboard_weston_focused_offer_reads_external_selection_changes() {
     );
 }
 
+/// Exact custom MIME targets are advertised under their own spelling and
+/// served verbatim over a live Wayland compositor.
+#[test]
+fn clipboard_sway_advertises_and_serves_exact_custom_mime_target() {
+    const CUSTOM_MIME: &str = "application/x-neomacs-custom";
+    const CUSTOM_PAYLOAD: &[u8] = b"custom-payload";
+
+    let root = neomacs_infra::workspace_root();
+    let artifacts = neomacs_test_env::TestScratchDir::bounded("gui-clip-custom-sway")
+        .expect("create owned short-path GUI scratch");
+    let (sway, socket, _keyboard) = start_own_takeover_sway(&artifacts);
+
+    let neo_scratch = neomacs_test_env::TestScratchDir::new("gui-clip-custom-sway-probe")
+        .expect("create owned GUI scratch");
+    fs::create_dir_all(&neo_scratch).unwrap();
+    let ready = neo_scratch.join("custom.ready");
+    let go = neo_scratch.join("custom.go");
+    let (ready_t, go_t, socket_t) = (ready.clone(), go.clone(), socket.clone());
+    let reader = thread::spawn(move || {
+        wait_for_file(&ready_t, "waiting for Neomacs custom MIME selection");
+        let bytes = wayland_read_external_clipboard_mime(
+            &socket_t,
+            DataControlProtocol::Auto,
+            Some(CUSTOM_MIME),
+        );
+        fs::write(&go_t, b"done\n").expect("signal custom MIME read done");
+        bytes
+    });
+
+    let records = run_probe(
+        &root,
+        &neo_scratch,
+        GuiBackend::LinuxWayland,
+        sway.env(),
+        neo_binary(&root),
+        &ProbeEnv {
+            mode: "custom-mime-target",
+            probe_file: None,
+            expect_external_read: false,
+            publish_ready: Some(&ready),
+            publish_done: Some(&go),
+        },
+    );
+    let bytes = reader.join().expect("custom MIME reader thread");
+
+    assert_eq!(
+        bytes, CUSTOM_PAYLOAD,
+        "external Wayland client must receive bytes from the exact custom MIME target"
+    );
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 CUSTOM-LOCAL "),
+        "CLIPBOARD-951 CUSTOM-LOCAL \"custom-payload\"",
+        "local conversion for the custom MIME target must succeed: {records:#?}"
+    );
+}
+
 /// B1: after this process stores CLIPBOARD and another client replaces it, a
 /// read must return the foreign selection. Ownership comes from this
 /// process's outgoing source (`cancelled`), never from an incoming offer.
@@ -2450,85 +2530,109 @@ fn clipboard_sway_stalled_external_reader_does_not_block_display() {
     let go = neo_scratch.join("stall.go");
     let dropped = PathBuf::from(format!("{}.dropped", go.display()));
     let (ready_t, go_t, dropped_t, socket_t) = (ready.clone(), go.clone(), dropped, socket.clone());
-    let stall_thread =
-        thread::spawn(move || {
-            wait_for_file(&ready_t, "waiting for Neomacs 2 MiB store");
-            let conn = Connection::from_socket(UnixStream::connect(&socket_t).unwrap()).unwrap();
-            let (globals, mut queue): (_, wayland_client::EventQueue<WlExternalState>) =
-                wayland_client::globals::registry_queue_init(&conn).unwrap();
-            let qh = queue.handle();
-            let seat: wayland_client::protocol::wl_seat::WlSeat =
-                globals.bind(&qh, 1..=5, ()).expect("bind wl_seat");
-            let mut state = WlExternalState {
-                payload: b"",
-                ext_offers: Vec::new(),
-                ext_selection: None,
-                ext_primary: None,
-                wlr_offers: Vec::new(),
-                wlr_selection: None,
-                wlr_primary: None,
-                cancelled: false,
-            };
-            let finish_stalled_reader = |reader: std::io::PipeReader| {
-                // The pipe becoming readable is the receipt that Neomacs received
-                // the send request and filled the buffer, so the reader is stalled.
-                wait_for_pipe_readable(
-                    reader.as_fd(),
-                    &HangCap::from_secs(20),
-                    "Neomacs never started the stalled transfer",
-                );
-                fs::write(&go_t, b"go\n").expect("signal stall");
-                // Keep the read end open until Neomacs's writer idle deadline drops
-                // the writer; the pipe then reports HUP. The probe holds its process
-                // alive until this receipt, so HUP cannot come from process exit.
-                wait_for_pipe_writer_closed(
-                    reader.as_fd(),
-                    &HangCap::from_secs(30),
-                    "Neomacs never dropped the idle stalled-transfer writer",
-                );
-                fs::write(&dropped_t, b"dropped\n").expect("signal writer drop");
-                drop(reader);
-            };
-            // Ubuntu 24.04 CI ships Sway 1.9 (wlr-data-control only); newer Sway
-            // advertises ext-data-control. Bind whichever protocol the compositor
-            // actually offers, like the owner helper above.
-            let ext_try = globals
-                .bind::<ext_data_control_manager_v1::ExtDataControlManagerV1, _, _>(&qh, 1..=1, ());
-            match ext_try {
-                Ok(manager) => {
-                    let _device = manager.get_data_device(&seat, &qh, ());
-                    queue.roundtrip(&mut state).unwrap();
-                    let offer = state
-                        .ext_selection
-                        .clone()
-                        .expect("Neomacs selection offer");
-                    let (reader, writer) = std::io::pipe().unwrap();
-                    offer.receive("text/plain;charset=utf-8".to_owned(), writer.as_fd());
-                    drop(writer);
-                    conn.flush().unwrap();
-                    finish_stalled_reader(reader);
-                    conn
-                }
-                Err(_) => {
-                    let manager: zwlr_data_control_manager_v1::ZwlrDataControlManagerV1 =
-                        globals.bind(&qh, 1..=2, ()).expect(
-                            "compositor must advertise ext-data-control-v1 or zwlr-data-control-v1",
-                        );
-                    let _device = manager.get_data_device(&seat, &qh, ());
-                    queue.roundtrip(&mut state).unwrap();
-                    let offer = state
-                        .wlr_selection
-                        .clone()
-                        .expect("Neomacs selection offer");
-                    let (reader, writer) = std::io::pipe().unwrap();
-                    offer.receive("text/plain;charset=utf-8".to_owned(), writer.as_fd());
-                    drop(writer);
-                    conn.flush().unwrap();
-                    finish_stalled_reader(reader);
-                    conn
+    let stall_thread = thread::spawn(move || {
+        wait_for_file(&ready_t, "waiting for Neomacs 2 MiB store");
+        let conn = Connection::from_socket(UnixStream::connect(&socket_t).unwrap()).unwrap();
+        let (globals, mut queue): (_, wayland_client::EventQueue<WlExternalState>) =
+            wayland_client::globals::registry_queue_init(&conn).unwrap();
+        let qh = queue.handle();
+        let seat: wayland_client::protocol::wl_seat::WlSeat =
+            globals.bind(&qh, 1..=5, ()).expect("bind wl_seat");
+        let mut state = WlExternalState {
+            payload: b"",
+            ext_offers: Vec::new(),
+            ext_selection: None,
+            ext_primary: None,
+            wlr_offers: Vec::new(),
+            wlr_selection: None,
+            wlr_primary: None,
+            cancelled: false,
+        };
+        let finish_stalled_reader = |reader: std::io::PipeReader| {
+            // The pipe becoming readable is the receipt that Neomacs received
+            // the send request and filled the buffer, so the reader is stalled.
+            wait_for_pipe_readable(
+                reader.as_fd(),
+                &HangCap::from_secs(20),
+                "Neomacs never started the stalled transfer",
+            );
+            fs::write(&go_t, b"go\n").expect("signal stall");
+            // Keep the read end open until Neomacs's writer idle deadline drops
+            // the writer; the pipe then reports HUP. The probe holds its process
+            // alive until this receipt, so HUP cannot come from process exit.
+            wait_for_pipe_writer_closed(
+                reader.as_fd(),
+                &HangCap::from_secs(30),
+                "Neomacs never dropped the idle stalled-transfer writer",
+            );
+            fs::write(&dropped_t, b"dropped\n").expect("signal writer drop");
+            drop(reader);
+        };
+        // Ubuntu 24.04 CI ships Sway 1.9 (wlr-data-control only); newer Sway
+        // advertises ext-data-control. Bind whichever protocol the compositor
+        // actually offers, like the owner helper above.
+        enum StalledDataControl {
+            Ext {
+                    _manager: ext_data_control_manager_v1::ExtDataControlManagerV1,
+                    _device: wayland_protocols::ext::data_control::v1::client::ext_data_control_device_v1::ExtDataControlDeviceV1,
+                    offer: wayland_protocols::ext::data_control::v1::client::ext_data_control_offer_v1::ExtDataControlOfferV1,
+                },
+                Wlr {
+                    _manager: zwlr_data_control_manager_v1::ZwlrDataControlManagerV1,
+                    _device: wayland_protocols_wlr::data_control::v1::client::zwlr_data_control_device_v1::ZwlrDataControlDeviceV1,
+                    offer: wayland_protocols_wlr::data_control::v1::client::zwlr_data_control_offer_v1::ZwlrDataControlOfferV1,
+                },
+            }
+        impl StalledDataControl {
+            fn receive(&self, mime: String, fd: std::os::fd::BorrowedFd<'_>) {
+                match self {
+                    Self::Ext { offer, .. } => offer.receive(mime, fd),
+                    Self::Wlr { offer, .. } => offer.receive(mime, fd),
                 }
             }
-        });
+        }
+        let handle = match globals
+            .bind::<ext_data_control_manager_v1::ExtDataControlManagerV1, _, _>(&qh, 1..=1, ())
+        {
+            Ok(manager) => {
+                let device = manager.get_data_device(&seat, &qh, ());
+                queue.roundtrip(&mut state).unwrap();
+                let offer = state
+                    .ext_selection
+                    .clone()
+                    .expect("Neomacs selection offer");
+                StalledDataControl::Ext {
+                    _manager: manager,
+                    _device: device,
+                    offer,
+                }
+            }
+            Err(_) => {
+                let manager: zwlr_data_control_manager_v1::ZwlrDataControlManagerV1 =
+                    globals.bind(&qh, 1..=2, ()).expect(
+                        "compositor must advertise ext-data-control-v1 or zwlr-data-control-v1",
+                    );
+                let device = manager.get_data_device(&seat, &qh, ());
+                queue.roundtrip(&mut state).unwrap();
+                let offer = state
+                    .wlr_selection
+                    .clone()
+                    .expect("Neomacs selection offer");
+                StalledDataControl::Wlr {
+                    _manager: manager,
+                    _device: device,
+                    offer,
+                }
+            }
+        };
+        let (reader, writer) = std::io::pipe().unwrap();
+        handle.receive("text/plain;charset=utf-8".to_owned(), writer.as_fd());
+        drop(writer);
+        conn.flush().unwrap();
+        finish_stalled_reader(reader);
+        drop(handle);
+        conn
+    });
     let records = run_probe(
         &root,
         &neo_scratch,

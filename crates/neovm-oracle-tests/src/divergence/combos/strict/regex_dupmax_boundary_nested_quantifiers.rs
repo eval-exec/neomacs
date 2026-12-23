@@ -4,11 +4,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_r6_regex_dupmax_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (nil nil nil \"Invalid content of \\\\{\\\\}\" \"Invalid content of \\\\{\\\\}\")""#
     ]];
@@ -33,7 +31,6 @@ fn div_r6_regex_dupmax_boundary() {
 
 #[test]
 fn div_r6_regex_nested_quantifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0 nil 0 0 nil)""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK (0 0 nil 0 0 nil)

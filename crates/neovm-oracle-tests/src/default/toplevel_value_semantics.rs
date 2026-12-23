@@ -6,12 +6,9 @@
 //! otherwise fall back to `default-value` / `set-default`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_default_toplevel_value_let_default_and_alias_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/eval.c:default_toplevel_binding compares the requested symbol
     // with the saved specpdl symbol.  `specbind` resolves variable aliases to
     // the base symbol, so alias arguments intentionally miss that entry and

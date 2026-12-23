@@ -55,8 +55,8 @@ fn gc_tls_ownership_casetab_excludes_another_live_heap() {
 #[test]
 fn gc_tls_ownership_casetab_activation_preserves_explicit_cache_semantics() {
     let mut first = crate::test_utils::new_context();
-    let standard = builtin_standard_case_table(&mut first, vec![]).unwrap();
-    builtin_set_case_table(&mut first, vec![standard]).unwrap();
+    let standard = builtin_standard_case_table(&mut first, &[]).unwrap();
+    builtin_set_case_table(&mut first, &[standard]).unwrap();
     let canon = buffer_case_canon_table(first.edit.buffers.current_buffer().unwrap()).unwrap();
     first.setup_thread_locals();
     assert_eq!(
@@ -66,7 +66,7 @@ fn gc_tls_ownership_casetab_activation_preserves_explicit_cache_semantics() {
         canon.bits(),
         "activation populated a previously empty standard-table cache"
     );
-    builtin_set_standard_case_table(&mut first, vec![standard]).unwrap();
+    builtin_set_standard_case_table(&mut first, &[standard]).unwrap();
     assert_eq!(
         buffer_case_canon_table(first.edit.buffers.current_buffer().unwrap())
             .unwrap()
@@ -95,8 +95,8 @@ fn gc_tls_ownership_casetab_activation_preserves_explicit_cache_semantics() {
 }
 
 fn populate(ctx: &mut Context) -> Value {
-    let table = builtin_standard_case_table(ctx, vec![]).unwrap();
-    builtin_set_standard_case_table(ctx, vec![table]).unwrap()
+    let table = builtin_standard_case_table(ctx, &[]).unwrap();
+    builtin_set_standard_case_table(ctx, &[table]).unwrap()
 }
 
 fn roots(ctx: &Context) -> Vec<Value> {

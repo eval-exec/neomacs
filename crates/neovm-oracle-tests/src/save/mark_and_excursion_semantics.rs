@@ -6,12 +6,9 @@
 //! hooks according to the restored transition.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_save_mark_and_excursion_restores_point_mark_and_active_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdef")
@@ -35,8 +32,6 @@ fn oracle_save_mark_and_excursion_restores_point_mark_and_active_state() {
 
 #[test]
 fn oracle_save_mark_and_excursion_restores_marker_through_buffer_edits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "0123456789")
@@ -63,8 +58,6 @@ fn oracle_save_mark_and_excursion_restores_marker_through_buffer_edits() {
 
 #[test]
 fn oracle_save_mark_and_excursion_mark_hook_transitions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((activate-log nil)
       (deactivate-log nil))

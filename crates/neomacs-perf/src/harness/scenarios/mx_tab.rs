@@ -8,6 +8,7 @@ use std::path::Path;
 use neomacs_melpa_test_support::MelpaSandbox;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::MxTabMode;
 use crate::harness::{
     CorrectnessMismatch, EditorProvenance, HostProvenance, Measurement, MetricName, MetricUnit,
     PreparedScenario, PreparedWorkload, RunRequest, SCENARIO_RESULT_SCHEMA_VERSION, ScenarioId,
@@ -17,39 +18,13 @@ use crate::harness::{
 };
 const MX_TAB_COMPLETION_CANDIDATE_COUNT: u64 = 1024;
 
+/// Cold and steady rows share the same fixture byte for byte; only `mode`
+/// differs, which is what makes the two rows comparable.
 pub(crate) fn prepare(
     workspace_root: &Path,
     request: &RunRequest,
+    mode: MxTabMode,
     run_directory: &Path,
-) -> Result<PreparedScenario, String> {
-    prepare_with(
-        workspace_root,
-        request,
-        run_directory,
-        PreparedWorkload::MxTabCompletion,
-    )
-}
-
-/// The steady row shares the cold row's fixture byte for byte; only the
-/// workload identity differs, which is what makes the two rows comparable.
-pub(crate) fn prepare_steady(
-    workspace_root: &Path,
-    request: &RunRequest,
-    run_directory: &Path,
-) -> Result<PreparedScenario, String> {
-    prepare_with(
-        workspace_root,
-        request,
-        run_directory,
-        PreparedWorkload::MxTabCompletionSteady,
-    )
-}
-
-fn prepare_with(
-    workspace_root: &Path,
-    request: &RunRequest,
-    run_directory: &Path,
-    workload: PreparedWorkload,
 ) -> Result<PreparedScenario, String> {
     let sandbox = MelpaSandbox::new(&format!("perf-{}", request.scenario))?;
     let editor = collect_editor_provenance(request.editor(), &sandbox)?;
@@ -107,7 +82,7 @@ fn prepare_with(
         gui_weston_log: run_directory.join("weston.log"),
         gui_runtime_directory: prepare_gui_runtime_directory(workspace_root)?,
         sandbox,
-        workload,
+        workload: PreparedWorkload::MxTab(mode),
     })
 }
 

@@ -4,7 +4,7 @@
 //! Kept platform-independent so its state transitions are unit-tested on every
 //! host, while `macos_menu_bar.rs` drives AppKit `[NSApp mainMenu]` from it.
 
-use crate::thread_comm::{ClipboardCommand, ModalWaitClass, RenderCommand};
+use crate::thread_comm::{ClipboardCommand, HeldCommandClass, RenderCommand};
 use crossbeam_channel::{Receiver, TryRecvError};
 use neomacs_display_protocol::menu::{
     MenuBarGeneration, NativeMenuBarHeading, NativeMenuBarItem, NativeMenuBarPane,
@@ -418,7 +418,7 @@ pub(super) enum DeepReply {
 /// Wait for the evaluator's deep fill while the evaluator may need the
 /// clipboard worker.
 ///
-/// Only a [`ModalWaitClass::Serviced`] command is handled here, through
+/// Only a [`HeldCommandClass::Serviced`] command is handled here, through
 /// `service_clipboard`; every other command taken off `cmd_rx` is pushed on
 /// `deferred` in arrival order, for `RenderApp::process_commands` to run
 /// before it reads new channel items. Nothing is answered on the evaluator's
@@ -439,9 +439,9 @@ pub(super) fn wait_for_deep_fill(
         // two channels is seen ready first.
         loop {
             match cmd_rx.try_recv() {
-                Ok(command) => match command.classify_for_modal_wait() {
-                    ModalWaitClass::Serviced(clipboard) => service_clipboard(clipboard),
-                    ModalWaitClass::Deferred(command) => deferred.push_back(command),
+                Ok(command) => match command.classify_while_held() {
+                    HeldCommandClass::Serviced(clipboard) => service_clipboard(clipboard),
+                    HeldCommandClass::Deferred(command) => deferred.push_back(command),
                 },
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
@@ -480,7 +480,7 @@ pub(super) fn wait_for_deep_fill(
 mod tests {
     use super::*;
     use crate::thread_comm::{
-        AssetCommand, ClipboardCommand, ClipboardSelection, LifecycleCommand, ModalWaitClass,
+        AssetCommand, ClipboardCommand, ClipboardSelection, HeldCommandClass, LifecycleCommand,
         RenderCommand, VideoSessionCommand, WindowCommand,
     };
     use neomacs_display_protocol::menu::{MenuCheckState, NativeMenuBarItemKind};
@@ -1044,24 +1044,24 @@ mod tests {
 
         let (reply, _rx) = crossbeam_channel::bounded(1);
         assert!(matches!(
-            RenderCommand::Clipboard(ClipboardCommand::SetText {
+            RenderCommand::Clipboard(ClipboardCommand::ClearSelection {
                 selection: ClipboardSelection::Clipboard,
-                text: None,
                 expires_at: later,
                 reply,
             })
-            .classify_for_modal_wait(),
-            ModalWaitClass::Serviced(ClipboardCommand::SetText { .. })
+            .classify_while_held(),
+            HeldCommandClass::Serviced(ClipboardCommand::ClearSelection { .. })
         ));
         let (reply, _rx) = crossbeam_channel::bounded(1);
         assert!(matches!(
-            RenderCommand::Clipboard(ClipboardCommand::GetText {
+            RenderCommand::Clipboard(ClipboardCommand::GetSelection {
                 selection: ClipboardSelection::Primary,
+                request: neomacs_display_protocol::SelectionRequest::Targets,
                 expires_at: later,
                 reply,
             })
-            .classify_for_modal_wait(),
-            ModalWaitClass::Serviced(ClipboardCommand::GetText { .. })
+            .classify_while_held(),
+            HeldCommandClass::Serviced(ClipboardCommand::GetSelection { .. })
         ));
         let (reply, _rx) = crossbeam_channel::bounded(1);
         assert!(matches!(
@@ -1070,8 +1070,8 @@ mod tests {
                 expires_at: later,
                 reply,
             })
-            .classify_for_modal_wait(),
-            ModalWaitClass::Serviced(ClipboardCommand::GetOwnership { .. })
+            .classify_while_held(),
+            HeldCommandClass::Serviced(ClipboardCommand::GetOwnership { .. })
         ));
 
         // Reply-bearing commands the evaluator may be blocked on are deferred,
@@ -1087,9 +1087,9 @@ mod tests {
             },
             reply,
         })
-        .classify_for_modal_wait()
+        .classify_while_held()
         {
-            ModalWaitClass::Deferred(command) => command,
+            HeldCommandClass::Deferred(command) => command,
             other => panic!("NsRunFilePanel must be deferred, got {other:?}"),
         };
         match deferred {
@@ -1103,8 +1103,8 @@ mod tests {
         let (reply, _rx) = crossbeam_channel::bounded(1);
         assert!(matches!(
             RenderCommand::Asset(AssetCommand::CaptureDisplayDebugState { reply })
-                .classify_for_modal_wait(),
-            ModalWaitClass::Deferred(RenderCommand::Asset(
+                .classify_while_held(),
+            HeldCommandClass::Deferred(RenderCommand::Asset(
                 AssetCommand::CaptureDisplayDebugState { .. }
             ))
         ));
@@ -1113,8 +1113,8 @@ mod tests {
             RenderCommand::Asset(AssetCommand::Video(VideoSessionCommand::Diagnostics {
                 reply
             }))
-            .classify_for_modal_wait(),
-            ModalWaitClass::Deferred(RenderCommand::Asset(AssetCommand::Video(
+            .classify_while_held(),
+            HeldCommandClass::Deferred(RenderCommand::Asset(AssetCommand::Video(
                 VideoSessionCommand::Diagnostics { .. }
             )))
         ));
@@ -1122,21 +1122,21 @@ mod tests {
         let (ack, _ack_rx) = std::sync::mpsc::sync_channel(1);
         assert!(matches!(
             RenderCommand::Asset(AssetCommand::PublishImageCacheUsage { ack })
-                .classify_for_modal_wait(),
-            ModalWaitClass::Deferred(RenderCommand::Asset(
+                .classify_while_held(),
+            HeldCommandClass::Deferred(RenderCommand::Asset(
                 AssetCommand::PublishImageCacheUsage { .. }
             ))
         ));
         assert!(matches!(
-            RenderCommand::Lifecycle(LifecycleCommand::Shutdown).classify_for_modal_wait(),
-            ModalWaitClass::Deferred(RenderCommand::Lifecycle(LifecycleCommand::Shutdown))
+            RenderCommand::Lifecycle(LifecycleCommand::Shutdown).classify_while_held(),
+            HeldCommandClass::Deferred(RenderCommand::Lifecycle(LifecycleCommand::Shutdown))
         ));
         assert!(matches!(
             RenderCommand::Config(crate::thread_comm::ConfigCommand::SetTitlebarHeight {
                 height: 28.0
             })
-            .classify_for_modal_wait(),
-            ModalWaitClass::Deferred(RenderCommand::Config(
+            .classify_while_held(),
+            HeldCommandClass::Deferred(RenderCommand::Config(
                 crate::thread_comm::ConfigCommand::SetTitlebarHeight { height: 28.0 }
             ))
         ));

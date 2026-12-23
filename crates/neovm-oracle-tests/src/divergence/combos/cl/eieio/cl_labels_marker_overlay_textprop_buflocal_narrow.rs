@@ -4,12 +4,9 @@
 //! closures over mutable state, and higher-order function chains.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_cl_labels_recursive_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -78,8 +75,6 @@ fn combo_eieio_cl_labels_recursive_edit() {
 
 #[test]
 fn combo_eieio_cl_labels_mutual_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -147,8 +142,6 @@ fn combo_eieio_cl_labels_mutual_recursion() {
 
 #[test]
 fn combo_eieio_cl_labels_higher_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -246,8 +239,6 @@ fn combo_eieio_cl_labels_higher_order() {
 
 #[test]
 fn combo_eieio_cl_labels_closure_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -335,8 +326,6 @@ fn combo_eieio_cl_labels_closure_capture() {
 
 #[test]
 fn combo_eieio_cl_labels_map_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

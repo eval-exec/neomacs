@@ -3,8 +3,6 @@
 //! manipulation, dynamic dispatch tables, namespace simulation, and
 //! symbol lifecycle after makunbound.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_intern_soft_adv_basic_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify the full lifecycle: intern-soft nil -> intern creates -> intern-soft finds
     // Also check that multiple intern calls return eq symbols
     let form = r#"(let ((names '("neovm--isa-life-alpha-3921"
@@ -62,8 +58,6 @@ fn oracle_prop_intern_soft_adv_basic_lifecycle() {
 
 #[test]
 fn oracle_prop_intern_soft_adv_after_makunbound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // makunbound removes the value binding but the symbol remains interned.
     // fmakunbound removes function binding but symbol remains interned.
     let form = r#"(let ((name "neovm--isa-mkub-test-6714"))
@@ -107,8 +101,6 @@ fn oracle_prop_intern_soft_adv_after_makunbound() {
 
 #[test]
 fn oracle_prop_intern_soft_adv_symbol_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Intern symbols and attach properties, verify retrieval via intern-soft
     let form = r#"(let ((names '("neovm--isa-prop-x-8201"
                           "neovm--isa-prop-y-8201"
@@ -156,8 +148,6 @@ fn oracle_prop_intern_soft_adv_symbol_properties() {
 
 #[test]
 fn oracle_prop_intern_soft_adv_symbol_registry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a registry: register items with metadata, look them up,
     // enumerate registered items, remove entries.
     let form = r#"(progn
@@ -242,8 +232,6 @@ fn oracle_prop_intern_soft_adv_symbol_registry() {
 
 #[test]
 fn oracle_prop_intern_soft_adv_dispatch_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a dispatch table: map operation names to handler functions
     // using interned symbols as keys. Support fallback dispatch.
     let form = r#"(progn
@@ -316,8 +304,6 @@ fn oracle_prop_intern_soft_adv_dispatch_table() {
 
 #[test]
 fn oracle_prop_intern_soft_adv_namespace_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate namespaces by prefixing symbol names. Each namespace has its
     // own prefix. Symbols in different namespaces don't collide.
     let form = r#"(progn
@@ -415,8 +401,6 @@ fn oracle_prop_intern_soft_adv_namespace_simulation() {
 
 #[test]
 fn oracle_prop_intern_soft_adv_dynamic_names_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test with dynamically built names: concatenation, number-to-string,
     // format, and edge cases like empty string, very long names, special chars.
     let form = r#"(let ((results nil))
@@ -487,8 +471,6 @@ fn oracle_prop_intern_soft_adv_dynamic_names_edge_cases() {
 
 #[test]
 fn oracle_prop_intern_soft_adv_event_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build an event system where event types are interned symbols.
     // Listeners are stored as property lists on the event symbols.
     let form = r#"(progn

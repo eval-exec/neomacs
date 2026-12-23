@@ -224,7 +224,7 @@ fn normalize_lisp_string_start_arg_for(
 /// `(regexp-quote STRING)` -- return a regexp that matches STRING literally,
 /// quoting all special regex characters.
 #[doc(hidden)]
-pub fn builtin_regexp_quote(args: Vec<Value>) -> EvalResult {
+pub fn builtin_regexp_quote(args: &[Value]) -> EvalResult {
     crate::emacs_core::substrate_hooks::time_op(
         crate::emacs_core::substrate_hooks::TextPerfOp::RegexpQuote,
         || {
@@ -532,6 +532,45 @@ pub fn replace_match_lisp_string_with_syntax(
     // Replacing into a STRING: `\?' is tolerated as a literal (search.c:2567).
     replace_match_lisp_string_with_syntax_and_properties(
         source, newtext, fixedcase, literal, subexp, match_data, true, true, None,
+    )
+}
+
+/// Like [`replace_match_lisp_string_with_syntax`], using `current_buffer`'s
+/// case and syntax tables for GNU `Freplace_match` case analysis
+/// (`src/search.c:2430-2508`).
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn replace_match_lisp_string_with_buffer_context(
+    source: &neovm_value::heap_types::LispString,
+    newtext: &neovm_value::heap_types::LispString,
+    fixedcase: bool,
+    literal: bool,
+    subexp: usize,
+    match_data: &Option<super::regex::MatchData>,
+    current_buffer: Option<&neovm_edit::buffer::Buffer>,
+    mode: neovm_value::tagged::SymbolMode,
+) -> Result<neovm_value::heap_types::LispString, String> {
+    let buffer_ctx = current_buffer.map(|buf| {
+        (
+            crate::emacs_core::syntax::SyntaxTable::for_buffer(buf),
+            crate::emacs_core::casetab::CaseTableOverride::for_buffer_readonly_with_symbols(
+                buf, mode,
+            ),
+            mode,
+        )
+    });
+    replace_match_lisp_string_with_syntax_and_properties(
+        source,
+        newtext,
+        fixedcase,
+        literal,
+        subexp,
+        match_data,
+        true,
+        true,
+        buffer_ctx
+            .as_ref()
+            .map(|(syn, casetab, mode)| (syn, casetab, *mode)),
     )
 }
 

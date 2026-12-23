@@ -1,13 +1,9 @@
 //! Oracle parity tests for `condition-case` with thorough coverage.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_condition_case_multiple_handlers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(list
                   (condition-case err
                       (/ 1 0)
@@ -30,8 +26,6 @@ fn oracle_prop_condition_case_multiple_handlers() {
 
 #[test]
 fn oracle_prop_condition_case_no_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 3""#]];
     // When no error occurs, body value is returned
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
@@ -43,8 +37,6 @@ fn oracle_prop_condition_case_no_error() {
 
 #[test]
 fn oracle_prop_condition_case_var_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // err variable binds the error data
     let form = "(condition-case err
                   (signal 'wrong-type-argument '(numberp \"hello\"))
@@ -56,8 +48,6 @@ fn oracle_prop_condition_case_var_binding() {
 
 #[test]
 fn oracle_prop_condition_case_nil_var() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // nil as variable means don't bind
     let form = "(condition-case nil
                   (car 1)
@@ -69,8 +59,6 @@ fn oracle_prop_condition_case_nil_var() {
 
 #[test]
 fn oracle_prop_condition_case_handler_body_multiple_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Handler body can have multiple forms
     let form = "(let ((log nil))
                   (condition-case err
@@ -86,8 +74,6 @@ fn oracle_prop_condition_case_handler_body_multiple_forms() {
 
 #[test]
 fn oracle_prop_condition_case_nested_different_handlers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(condition-case outer-err
                   (condition-case inner-err
                       (progn
@@ -102,8 +88,6 @@ fn oracle_prop_condition_case_nested_different_handlers() {
 
 #[test]
 fn oracle_prop_condition_case_rethrow_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Catch, log, and re-signal
     let form = "(let ((logged nil))
                   (condition-case err
@@ -120,8 +104,6 @@ fn oracle_prop_condition_case_rethrow_pattern() {
 
 #[test]
 fn oracle_prop_condition_case_with_unwind_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((resource nil))
                   (condition-case nil
                       (unwind-protect
@@ -138,8 +120,6 @@ fn oracle_prop_condition_case_with_unwind_cleanup() {
 
 #[test]
 fn oracle_prop_condition_case_debug_on_error_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Common pattern: wrap with condition-case only sometimes
     let form = "(let ((safe-mode t))
                   (if safe-mode
@@ -153,8 +133,6 @@ fn oracle_prop_condition_case_debug_on_error_pattern() {
 
 #[test]
 fn oracle_prop_condition_case_signal_in_handler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Signal a new error from within a handler
     let form = "(condition-case outer
                   (condition-case inner

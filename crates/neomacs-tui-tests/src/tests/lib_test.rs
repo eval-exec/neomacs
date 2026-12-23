@@ -327,7 +327,7 @@ fn neomacs_binary_path_prefers_explicit_override() {
 }
 
 #[test]
-fn neomacs_binary_path_defaults_to_release_fast_binary() {
+fn neomacs_binary_path_defaults_to_release_binary() {
     let workspace = Path::new("/repo");
     let path = neomacs_binary_path_from_override(workspace, None);
 
@@ -335,8 +335,8 @@ fn neomacs_binary_path_defaults_to_release_fast_binary() {
         path,
         PathBuf::from("/repo")
             .join("target")
-            .join("release-fast")
-            .join("neomacs")
+            .join("release")
+            .join(neomacs_test_env::NEOMACS_EXE_NAME)
     );
 }
 

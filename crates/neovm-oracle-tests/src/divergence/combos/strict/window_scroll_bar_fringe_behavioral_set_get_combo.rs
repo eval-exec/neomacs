@@ -3,11 +3,8 @@
 //! set-window-fringes/window-fringes round-trips.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_window_scroll_bar_fringe_set_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((w (selected-window)))
   (delete-other-windows)
@@ -27,7 +24,6 @@ fn div_v8_window_scroll_bar_fringe_set_get() {
 
 #[test]
 fn div_v8_window_margins_asymmetric_set_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((w (selected-window)))
   (delete-other-windows)
@@ -42,7 +38,6 @@ fn div_v8_window_margins_asymmetric_set_get() {
 
 #[test]
 fn div_v8_window_hscroll_vscroll_set_pixel() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((w (selected-window)))
   (delete-other-windows)

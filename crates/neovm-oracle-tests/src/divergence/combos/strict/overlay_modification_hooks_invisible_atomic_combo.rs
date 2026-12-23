@@ -3,11 +3,8 @@
 //! firing, insert-behind/in-front-hooks, and invisible overlay + filter-buffer.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_overlay_modification_hooks_fire() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "0123456789")
@@ -27,7 +24,6 @@ fn div_v8_overlay_modification_hooks_fire() {
 
 #[test]
 fn div_v8_overlay_insert_in_front_behind_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "MIDDLE")
@@ -49,7 +45,6 @@ fn div_v8_overlay_insert_in_front_behind_hooks() {
 
 #[test]
 fn div_v8_overlay_invisible_filter_buffer_atomic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "visible HIDDEN visible")

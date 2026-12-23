@@ -320,16 +320,16 @@ impl RenderApp {
                 y,
             };
         };
-        if let Some((frame_id, local_x, local_y)) = window_state
+        if let Some(hit) = window_state
             .render
             .compositor
             .child_frames
             .hit_test(frame_x, frame_y)
         {
             PointerOwner::Child {
-                frame_id,
-                x: local_x,
-                y: local_y,
+                frame_id: hit.frame_id().get(),
+                x: hit.local_x(),
+                y: hit.local_y(),
             }
         } else {
             PointerOwner::Root {
@@ -344,10 +344,8 @@ impl RenderApp {
         x: f32,
         y: f32,
     ) -> (f32, f32, u64) {
-        if let Some((fid, local_x, local_y)) =
-            window_state.render.compositor.child_frames.hit_test(x, y)
-        {
-            (local_x, local_y, fid)
+        if let Some(hit) = window_state.render.compositor.child_frames.hit_test(x, y) {
+            (hit.local_x(), hit.local_y(), hit.frame_id().get())
         } else {
             (x, y, window_state.render.emacs_frame_id)
         }
@@ -860,7 +858,7 @@ impl RenderApp {
             return Self::pointer_target_for_frame_window(primary_state, x, y);
         }
         let primary_frame_id = self.frame_windows.primary_event_frame_id();
-        if let Some((fid, local_x, local_y)) = self
+        if let Some(hit) = self
             .frame_windows
             .primary_window()
             .expect("primary child frames")
@@ -869,7 +867,7 @@ impl RenderApp {
             .child_frames
             .hit_test(x, y)
         {
-            (local_x, local_y, fid)
+            (hit.local_x(), hit.local_y(), hit.frame_id().get())
         } else {
             (x, y, primary_frame_id)
         }
@@ -902,6 +900,7 @@ impl RenderApp {
             let mut captured_events = Vec::new();
             let mut handled_chrome = false;
             let mut delivered_mouse_button = false;
+            let mut focus_transition = None;
             #[cfg(feature = "webview")]
             let mut webview_delivery = None;
             #[cfg(feature = "webview")]
@@ -1145,6 +1144,9 @@ impl RenderApp {
                                 window_state.render.mouse_pos.1,
                             )
                         });
+                    if state == ElementState::Pressed {
+                        focus_transition = window_state.focus_from_pointer_press(target_fid);
+                    }
                     #[cfg(feature = "webview")]
                     if state == ElementState::Pressed {
                         let hit = Self::webview_target_for_frame_window(
@@ -1273,6 +1275,9 @@ impl RenderApp {
                         tracing::warn!(%view, %error, "dropping WebView pointer input");
                     }
                 }
+            }
+            if let Some(transition) = focus_transition {
+                self.apply_intra_window_focus_transition(transition);
             }
             for event in captured_events {
                 self.comms.send_input(event);
@@ -1591,6 +1596,7 @@ impl RenderApp {
         device: Option<DeviceId>,
         delta: MouseScrollDelta,
         phase: TouchPhase,
+        source: winit::event::ScrollSource,
     ) {
         if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
             let scale = window_state.scale_factor();
@@ -1634,6 +1640,9 @@ impl RenderApp {
                 _ => None,
             };
             let frame = window_state.render.frame_for_target(target_fid);
+            let policy = frame
+                .map(|frame| frame.scroll_input_policy)
+                .unwrap_or_default();
             let info = frame.and_then(|frame| {
                 frame
                     .window_infos
@@ -1649,19 +1658,27 @@ impl RenderApp {
                     .or_else(|| frame.map(|frame| frame.height))
                     .unwrap_or(1.0),
                 scale,
-                x11_factor: frame
-                    .map(|frame| frame.scroll_input_policy.x11_delta_factor)
-                    .unwrap_or(1.0),
+                policy,
                 modifiers: self.modifiers,
                 device,
             };
-            let converted = window_state
-                .render
-                .scroll_input
-                .convert(delta, scroll_target, phase);
+            let outcome =
+                window_state
+                    .render
+                    .scroll_input
+                    .convert(delta, scroll_target, phase, source);
             #[cfg(feature = "webview")]
-            let webview_delivery = webview_scroll_delta(delta, scale).and_then(|delta| {
-                Self::webview_target_for_frame_window(&window_state.render, target_fid, ev_x, ev_y)
+            let webview_delivery = outcome
+                .forwards_to_webview()
+                .then(|| webview_scroll_delta(delta, scale))
+                .flatten()
+                .and_then(|delta| {
+                    Self::webview_target_for_frame_window(
+                        &window_state.render,
+                        target_fid,
+                        ev_x,
+                        ev_y,
+                    )
                     .map(|hit| {
                         (
                             WebViewDeliveryTarget::Current(hit.view),
@@ -1672,64 +1689,76 @@ impl RenderApp {
                             },
                         )
                     })
-            });
-            if let Some(delta) = converted {
-                let action = PointerAction::Scroll {
-                    delta,
-                    modifiers: self.modifiers,
-                };
-                let input = InputEvent::PositionedPointer(PositionedPointerInput {
-                    position,
-                    target,
-                    action,
                 });
-                let (receipt, token) = self.comms.send_input_with_receipt(input);
-                if let Some(receipt) = &receipt
-                    && let Some(state) = self.frame_windows.get_by_winit_mut(window_id)
-                {
-                    state
-                        .render
-                        .compositor
-                        .input_scroll
-                        .observe_input(receipt.clone(), token);
+            match outcome {
+                super::scroll_input::ScrollOutcome::Emit(delta) => {
+                    let action = PointerAction::Scroll {
+                        delta,
+                        modifiers: self.modifiers,
+                    };
+                    let input = InputEvent::PositionedPointer(PositionedPointerInput {
+                        position,
+                        target,
+                        action,
+                    });
+                    let (receipt, token) = self.comms.send_input_with_receipt(input);
+                    if let Some(receipt) = &receipt
+                        && let Some(state) = self.frame_windows.get_by_winit_mut(window_id)
+                    {
+                        state
+                            .render
+                            .compositor
+                            .input_scroll
+                            .observe_input(receipt.clone(), token);
+                    }
+                    if let (
+                        ScrollDelta::Pixels {
+                            x: horizontal,
+                            y: vertical,
+                        },
+                        Some(receipt),
+                    ) = (delta, receipt)
+                        && self.modifiers == 0
+                        && horizontal.abs() <= vertical.abs()
+                        && let Some(state) = self.frame_windows.get_by_winit_mut(window_id)
+                        && state.render.emacs_frame_id == target_fid
+                        && matches!(
+                            state.render.compositor.layout,
+                            super::frame_compositor::layout_driver::LayoutDriver::Settled
+                        )
+                        && !state.render.compositor.transitions.has_active()
+                        && !state
+                            .render
+                            .compositor
+                            .renderer_effects
+                            .scroll_effects_active()
+                        && let Some(frame) = state.render.compositor.current_frame.as_ref()
+                        && state.render.compositor.input_scroll.push(
+                            &state.render.compositor.coverage_retention,
+                            frame,
+                            ev_x,
+                            ev_y,
+                            -vertical.round(),
+                            receipt,
+                            token,
+                        )
+                    {
+                        state.render.compositor.current_scene_generation =
+                            super::frame_state::next_scene_generation();
+                        state.render.compositor.current_row_damage = None;
+                        state.render.mark_dirty();
+                    }
                 }
-                if let (
-                    ScrollDelta::Pixels {
-                        x: horizontal,
-                        y: vertical,
-                    },
-                    Some(receipt),
-                ) = (delta, receipt)
-                    && self.modifiers == 0
-                    && horizontal.abs() <= vertical.abs()
-                    && let Some(state) = self.frame_windows.get_by_winit_mut(window_id)
-                    && state.render.emacs_frame_id == target_fid
-                    && matches!(
-                        state.render.compositor.layout,
-                        super::frame_compositor::layout_driver::LayoutDriver::Settled
-                    )
-                    && !state.render.compositor.transitions.has_active()
-                    && !state
-                        .render
-                        .compositor
-                        .renderer_effects
-                        .scroll_effects_active()
-                    && let Some(frame) = state.render.compositor.current_frame.as_ref()
-                    && state.render.compositor.input_scroll.push(
-                        &state.render.compositor.coverage_retention,
-                        frame,
-                        ev_x,
-                        ev_y,
-                        -vertical.round(),
-                        receipt,
-                        token,
-                    )
-                {
-                    state.render.compositor.current_scene_generation =
-                        super::frame_state::next_scene_generation();
-                    state.render.compositor.current_row_damage = None;
-                    state.render.mark_dirty();
+                super::scroll_input::ScrollOutcome::TouchEnd => {
+                    let input = InputEvent::PositionedPointer(PositionedPointerInput {
+                        position,
+                        target,
+                        action: PointerAction::TouchEnd,
+                    });
+                    self.comms.send_input(input);
                 }
+                super::scroll_input::ScrollOutcome::Buffered
+                | super::scroll_input::ScrollOutcome::Suppress => {}
             }
             #[cfg(feature = "webview")]
             if let Some((delivery, input)) = webview_delivery
@@ -1742,6 +1771,83 @@ impl RenderApp {
                     tracing::warn!(%view, %error, "dropping WebView scroll input");
                 }
             }
+            self.record_idle_dim_activity(window_id);
+        }
+    }
+
+    pub(super) fn handle_pinch_gesture(
+        &mut self,
+        window_id: WindowId,
+        device: Option<DeviceId>,
+        delta: f64,
+        phase: TouchPhase,
+    ) {
+        if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
+            let pointer_owner = Self::pointer_owner(
+                window_state,
+                window_state.render.mouse_pos.0,
+                window_state.render.mouse_pos.1,
+            );
+            let (ev_x, ev_y, target_fid) = pointer_owner.raw_target().unwrap_or_else(|| {
+                Self::pointer_target_for_frame_window(
+                    window_state,
+                    window_state.render.mouse_pos.0,
+                    window_state.render.mouse_pos.1,
+                )
+            });
+            let position = PointerPosition {
+                x: ev_x,
+                y: ev_y,
+                target_frame_id: target_fid,
+            };
+            // Update per-device pinch accumulation before target lookup so a
+            // transient target failure never drops a finite delta or leaves
+            // terminal/started gesture state out of sync.
+            let pinch = match window_state
+                .render
+                .pinch_input
+                .convert(device, delta, phase)
+            {
+                super::pinch_input::PinchConversion::Emit(pinch) => pinch,
+                super::pinch_input::PinchConversion::IgnoredNonFinite
+                | super::pinch_input::PinchConversion::NoActiveGesture => return,
+            };
+            let target = match Self::positioned_pointer_target(
+                &window_state.render,
+                pointer_owner,
+                position,
+            ) {
+                Ok(target) => target,
+                Err(error) => {
+                    if pinch.dx == 0.0 {
+                        window_state
+                            .render
+                            .pinch_input
+                            .mark_start_undelivered(device);
+                    }
+                    tracing::error!(
+                        ?error,
+                        target_fid,
+                        ev_x,
+                        ev_y,
+                        "dropping incoherent pinch-gesture input"
+                    );
+                    return;
+                }
+            };
+            let action = PointerAction::Pinch {
+                dx: pinch.dx,
+                dy: pinch.dy,
+                scale: pinch.scale,
+                angle: pinch.angle,
+                modifiers: self.modifiers,
+            };
+            self.comms
+                .send_input(InputEvent::PositionedPointer(PositionedPointerInput {
+                    position,
+                    target,
+                    action,
+                }));
             self.record_idle_dim_activity(window_id);
         }
     }

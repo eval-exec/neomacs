@@ -4,11 +4,8 @@
 //! char-script-chars.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_get_char_code_property_general_category() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (get-char-code-property ?A 'general-category)
       (get-char-code-property ?a 'general-category)
@@ -26,7 +23,6 @@ fn div_v8_get_char_code_property_general_category() {
 
 #[test]
 fn div_v8_get_char_code_property_numeric_script_bidi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (get-char-code-property ?5 'numeric-value)
       (get-char-code-property ?a 'numeric-value)
@@ -45,7 +41,6 @@ fn div_v8_get_char_code_property_numeric_script_bidi() {
 
 #[test]
 fn div_v8_char_script_chars_and_decimal_digit_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (consp (char-script-chars 'latin))
       (memq ?a (char-script-chars 'latin))

@@ -21,6 +21,7 @@ pub(crate) static LINE_HEIGHT: WellKnown = WellKnown::LineHeight;
 pub(crate) static LINE_SPACING: WellKnown = WellKnown::LineSpacing;
 pub(crate) static PRIORITY: WellKnown = WellKnown::Priority;
 pub(crate) static CATEGORY: WellKnown = WellKnown::Category;
+pub(crate) static CHARSET: WellKnown = WellKnown::Charset;
 pub(crate) static INVISIBLE: WellKnown = WellKnown::Invisible;
 pub(crate) static LINE_PREFIX: WellKnown = WellKnown::LinePrefix;
 pub(crate) static WRAP_PREFIX: WellKnown = WellKnown::WrapPrefix;
@@ -62,7 +63,6 @@ pub(crate) static FRINGE_INDICATOR_ALIST: WellKnown = WellKnown::FringeIndicator
 pub(crate) static USE_DEFAULT_FONT_FOR_SYMBOLS: WellKnown = WellKnown::UseDefaultFontForSymbols;
 pub(crate) static CHAR_SCRIPT_TABLE: WellKnown = WellKnown::CharScriptTable;
 pub(crate) static FRAME_ALPHA_LOWER_LIMIT: WellKnown = WellKnown::FrameAlphaLowerLimit;
-pub(crate) static X_SCROLL_EVENT_DELTA_FACTOR: WellKnown = WellKnown::XScrollEventDeltaFactor;
 pub(crate) static TAB_BAR_BUTTON_MARGIN: WellKnown = WellKnown::TabBarButtonMargin;
 pub(crate) static TAB_BAR_BUTTON_RELIEF: WellKnown = WellKnown::TabBarButtonRelief;
 

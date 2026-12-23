@@ -234,7 +234,9 @@ decoded.  If `gui-get-selection' signals an error, return nil."
                (eq type 'CLIPBOARD)
                ;; Should we unify this with gui--clipboard-selection-unchanged-p?
                (gui-backend-selection-owner-p type))
-    (let ((request-type (if (memq window-system '(x pgtk haiku))
+    (let ((request-type (if (or (memq window-system '(x pgtk haiku))
+                                (and (eq window-system 'neo)
+                                     (not (eq system-type 'windows-nt))))
                             (or x-select-request-type
                                 '(UTF8_STRING COMPOUND_TEXT STRING text/plain\;charset=utf-8))
                           'STRING))
@@ -526,16 +528,20 @@ buffers."
   :group 'x
   (if lost-selection-mode
       (progn
-        (cond ((featurep 'x) (add-hook 'x-lost-selection-functions
-                                       #'lost-selection-function))
+        (cond ((or (featurep 'x) (featurep 'neo-win)
+                   (eq window-system 'neo))
+               (add-hook 'x-lost-selection-functions
+                         #'lost-selection-function))
               ((featurep 'pgtk) (add-hook 'pgtk-lost-selection-functions
                                           #'lost-selection-function))
               ((featurep 'haiku) (add-hook 'haiku-lost-selection-functions
                                            #'lost-selection-function)))
         (add-hook 'post-select-region-hook
                   #'lost-selection-post-select-region-function))
-    (cond ((featurep 'x) (remove-hook 'x-lost-selection-functions
-                                      #'lost-selection-function))
+    (cond ((or (featurep 'x) (featurep 'neo-win)
+               (eq window-system 'neo))
+           (remove-hook 'x-lost-selection-functions
+                        #'lost-selection-function))
           ((featurep 'pgtk) (remove-hook 'pgtk-lost-selection-functions
                                          #'lost-selection-function))
           ((featurep 'haiku) (remove-hook 'haiku-lost-selection-functions

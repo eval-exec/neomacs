@@ -1,12 +1,11 @@
 use super::*;
 use crate::emacs_core::eval::GnuTimerTimestamp;
-use crate::emacs_core::subr::{FixedMin1, NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrSpec};
 use crate::emacs_core::threads::make_sleep_blocker;
 use malachite::base::num::conversion::traits::RoundingFrom;
 use malachite::base::rounding_modes::RoundingMode;
 use neovm_edit::buffer::text_props::PropertyPlistApplication;
 use neovm_edit::buffer::{CharLen, CharPos0, CharRange, EmacsByteLen, EmacsBytePos, LispCharPos1};
-use neovm_edit::emacs_core::edit_host::EditVariableRead;
 use neovm_value::args::LispArgsExt;
 use neovm_value::error::{EvalResult, Flow, LispCondition, signal};
 #[doc(hidden)]
@@ -23,12 +22,13 @@ use std::time::Duration;
 /// The production `make-indirect-buffer` descriptor, shared by core and the unit runtime.
 #[doc(hidden)]
 pub static MAKE_INDIRECT_BUFFER_SUBR: SubrSpec =
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "make-indirect-buffer",
-        NativeFn::ContextVec(|ctx, args| {
+        |ctx, a0, a1, a2, a3| {
+            let args = &[a0, a1, a2, a3][..];
             neovm_edit::emacs_core::buffer::builtin_make_indirect_buffer(ctx, args)
-        }),
-        SubrArity::new(2, Some(4)),
+        },
+        FixedMin4::Two
     ))
     .requires_eval_state()
     .interactive(
@@ -39,44 +39,51 @@ pub static MAKE_INDIRECT_BUFFER_SUBR: SubrSpec =
 
 /// The production `try-completion` descriptor, shared by core and the unit runtime.
 #[doc(hidden)]
-pub static TRY_COMPLETION_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static TRY_COMPLETION_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
     "try-completion",
-    NativeFn::ContextVec(crate::emacs_core::eval::data::minibuffer_entry::builtin_try_completion),
-    SubrArity::new(2, Some(3)),
+    |ctx, a0, a1, a2| crate::emacs_core::eval::data::minibuffer_entry::builtin_try_completion(
+        ctx,
+        &[a0, a1, a2]
+    ),
+    FixedMin3::Two
 ));
 
 /// The production `all-completions` descriptor, shared by core and the unit runtime.
 #[doc(hidden)]
-pub static ALL_COMPLETIONS_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static ALL_COMPLETIONS_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
     "all-completions",
-    NativeFn::ContextVec(crate::emacs_core::eval::data::minibuffer_entry::builtin_all_completions),
-    SubrArity::new(2, Some(3)),
+    |ctx, a0, a1, a2| {
+        crate::emacs_core::eval::data::minibuffer_entry::builtin_all_completions(ctx, &[a0, a1, a2])
+    },
+    FixedMin3::Two
 ));
 
 /// The production `test-completion` descriptor, shared by core and the unit runtime.
 #[doc(hidden)]
-pub static TEST_COMPLETION_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static TEST_COMPLETION_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
     "test-completion",
-    NativeFn::ContextVec(crate::emacs_core::eval::data::minibuffer_entry::builtin_test_completion),
-    SubrArity::new(2, Some(3)),
+    |ctx, a0, a1, a2| {
+        crate::emacs_core::eval::data::minibuffer_entry::builtin_test_completion(ctx, &[a0, a1, a2])
+    },
+    FixedMin3::Two
 ));
 
 /// The production `commandp` descriptor, shared by core and the unit runtime.
 #[doc(hidden)]
-pub static COMMANDP_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static COMMANDP_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
     "commandp",
-    NativeFn::ContextSlice(
-        crate::emacs_core::eval::interactive_registry::builtin_commandp_interactive,
-    ),
-    SubrArity::new(1, Some(2)),
+    |ctx, a0, a1| {
+        crate::emacs_core::eval::interactive_registry::builtin_commandp_interactive(ctx, &[a0, a1])
+    },
+    FixedMin2::One,
 ));
 
 /// The production `command-modes` descriptor, shared by core and the unit runtime.
 #[doc(hidden)]
-pub static COMMAND_MODES_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static COMMAND_MODES_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "command-modes",
-    NativeFn::ContextVec(crate::emacs_core::eval::interactive_registry::builtin_command_modes),
-    SubrArity::new(1, Some(1)),
+    crate::emacs_core::eval::interactive_registry::builtin_command_modes_1,
+    FixedMin1::One,
 ));
 
 /// GNU `process.c:Fwaiting_for_user_input_p`: read the command input wait state.
@@ -84,7 +91,7 @@ pub static COMMAND_MODES_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(S
 #[doc(hidden)]
 pub fn builtin_waiting_for_user_input_p_ctx(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("waiting-for-user-input-p", &args, 0)?;
     Ok(Value::bool_val(eval.waiting_for_user_input()))
@@ -102,9 +109,9 @@ pub fn single_command_key_vector_in_state(read_command_keys: &[Value]) -> Value 
 #[doc(hidden)]
 pub fn builtin_this_single_command_keys_impl(
     read_command_keys: &[Value],
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    expect_args("this-single-command-keys", &args, 0)?;
+    expect_args("this-single-command-keys", args, 0)?;
     Ok(single_command_key_vector_in_state(read_command_keys))
 }
 
@@ -112,7 +119,7 @@ pub fn builtin_this_single_command_keys_impl(
 #[doc(hidden)]
 pub fn builtin_this_single_command_keys(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_this_single_command_keys_impl(eval.read_command_keys(), args)
 }
@@ -136,7 +143,7 @@ pub fn lisp_time_output_from_context(eval: &super::eval::Context) -> Result<Lisp
 #[doc(hidden)]
 pub fn builtin_current_time_in_context(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("current-time", &args, 0)?;
     Ok(current_time_value(lisp_time_output_from_context(eval)?))
@@ -172,35 +179,34 @@ mod current_time_tests {
 }
 
 /// The shared production/unit descriptor for the existing text-owned constructor.
-/// Keep the existing ContextVec ABI and GNU chartab.c's optional initializer.
 #[doc(hidden)]
-pub static MAKE_CHAR_TABLE_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static MAKE_CHAR_TABLE_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
     "make-char-table",
-    NativeFn::ContextVec(neovm_text::emacs_core::chartable::builtin_make_char_table),
-    SubrArity::new(1, Some(2)),
+    |ctx, purpose, init| {
+        neovm_text::emacs_core::chartable::builtin_make_char_table(ctx, &[purpose, init])
+    },
+    FixedMin2::One,
 ));
 
 /// The shared production/unit descriptor for the existing edit-owned marker copy.
 /// Keep GNU marker.c's optional source/type and the existing ContextSlice ABI.
 #[doc(hidden)]
-pub static COPY_MARKER_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static COPY_MARKER_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
     "copy-marker",
-    NativeFn::ContextSlice(|ctx: &mut crate::emacs_core::eval::Context, args| {
+    |ctx: &mut crate::emacs_core::eval::Context, a0, a1| {
+        let args = &[a0, a1][..];
         neovm_edit::emacs_core::marker::builtin_copy_marker_in_buffers(&mut ctx.edit.buffers, args)
-    }),
-    SubrArity::new(0, Some(2)),
+    },
+    FixedMin2::Zero
 ));
 
 /// The original host-generic range setter shared by production and unit registration.
-/// Retain its ContextVec ABI, variable-aware errors, and lower mutation hooks.
 #[doc(hidden)]
 pub static SET_CHAR_TABLE_RANGE_SUBR: SubrSpec =
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "set-char-table-range",
-        NativeFn::ContextVec(
-            neovm_text::emacs_core::chartable::builtin_set_char_table_range_in_state
-        ),
-        SubrArity::new(3, Some(3)),
+        neovm_text::emacs_core::chartable::builtin_set_char_table_range_in_state,
+        FixedMin3::Three,
     ));
 
 /// Share the original fixed-A1 syntax-table installation descriptor.
@@ -214,19 +220,24 @@ pub static SET_SYNTAX_TABLE_SUBR: SubrSpec =
 
 /// Share the original host-generic syntax-table copy descriptor.
 #[doc(hidden)]
-pub static COPY_SYNTAX_TABLE_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
-    "copy-syntax-table",
-    NativeFn::ContextVec(neovm_text::emacs_core::syntax::builtin_copy_syntax_table_in_state),
-    SubrArity::new(0, Some(1))
-));
+pub static COPY_SYNTAX_TABLE_SUBR: SubrSpec =
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "copy-syntax-table",
+        |ctx, table| {
+            neovm_text::emacs_core::syntax::builtin_copy_syntax_table_in_state(
+                ctx,
+                std::slice::from_ref(&table),
+            )
+        },
+        FixedMin1::Zero,
+    ));
 
 /// The shared production/unit descriptor for the evaluator-owned sleep builtin.
-/// Keep GNU dispnew.c's one-or-two-argument shape and the existing ContextVec ABI.
 #[doc(hidden)]
-pub static SLEEP_FOR_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static SLEEP_FOR_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
     "sleep-for",
-    NativeFn::ContextVec(builtin_sleep_for),
-    SubrArity::new(1, Some(2)),
+    |ctx, seconds, milliseconds| builtin_sleep_for(ctx, &[seconds, milliseconds]),
+    FixedMin2::One,
 ));
 
 fn expect_sleep_number(value: &Value) -> Result<f64, Flow> {
@@ -265,12 +276,11 @@ fn sleep_duration_from_secs(seconds: f64) -> Duration {
 /// (dispnew.c): pause, reading process output, without redisplay or servicing
 /// command input. The per-slice wait is the installed WaitServiceHooks slot;
 /// production supplies the system `wait_reading_process_output` path.
-#[doc(hidden)]
 pub fn builtin_sleep_for(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    expect_min_args("sleep-for", &args, 1)?;
+    expect_min_args("sleep-for", args, 1)?;
     if args.len() > 2 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
@@ -334,7 +344,7 @@ pub fn builtin_sleep_for(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_get_pos_property(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     neovm_value::error::expect_args_range("get-pos-property", &args, 2, 3)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
@@ -365,14 +375,14 @@ pub fn builtin_get_pos_property_3(
 #[doc(hidden)]
 pub fn builtin_next_char_property_change(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_next_char_property_change_in_buffers(&eval.edit.buffers, args)
 }
 
 pub(crate) fn builtin_next_char_property_change_in_buffers(
     buffers: &neovm_edit::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("next-char-property-change", &args, 1)?;
     expect_max_args("next-char-property-change", &args, 2)?;
@@ -381,7 +391,7 @@ pub(crate) fn builtin_next_char_property_change_in_buffers(
     // return next-property-change(POS, nil, temp).
     let overlay_next = neovm_edit::emacs_core::buffer::builtin_next_overlay_change_in_buffers(
         buffers,
-        vec![args[0]],
+        &[args[0]],
     )?;
     let mut temp = overlay_next;
     if let Some(limit) = args.get(1)
@@ -395,10 +405,7 @@ pub(crate) fn builtin_next_char_property_change_in_buffers(
             temp = Value::fixnum(lim_int);
         }
     }
-    super::textprop::builtin_next_property_change_in_buffers(
-        buffers,
-        vec![args[0], Value::NIL, temp],
-    )
+    super::textprop::builtin_next_property_change_in_buffers(buffers, &[args[0], Value::NIL, temp])
 }
 
 /// `pos-bol` as registered: fixed arity 1, called straight off the bytecode
@@ -431,14 +438,14 @@ pub fn builtin_pos_eol_1(eval: &mut super::eval::Context, n: Value) -> EvalResul
 #[doc(hidden)]
 pub fn builtin_previous_property_change(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_previous_property_change_in_buffers(&eval.edit.buffers, args)
 }
 
 pub(crate) fn builtin_previous_property_change_in_buffers(
     buffers: &neovm_edit::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("previous-property-change", &args, 1)?;
     expect_max_args("previous-property-change", &args, 3)?;
@@ -522,14 +529,14 @@ pub(crate) fn builtin_previous_property_change_in_buffers(
 #[doc(hidden)]
 pub fn builtin_previous_char_property_change(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_previous_char_property_change_in_buffers(&eval.edit.buffers, args)
 }
 
 pub(crate) fn builtin_previous_char_property_change_in_buffers(
     buffers: &neovm_edit::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("previous-char-property-change", &args, 1)?;
     expect_max_args("previous-char-property-change", &args, 2)?;
@@ -538,7 +545,7 @@ pub(crate) fn builtin_previous_char_property_change_in_buffers(
     // return previous-property-change(POS, nil, temp).
     let overlay_prev = neovm_edit::emacs_core::buffer::builtin_previous_overlay_change_in_buffers(
         buffers,
-        vec![args[0]],
+        &[args[0]],
     )?;
     let mut temp = overlay_prev;
     if let Some(limit) = args.get(1)
@@ -552,13 +559,13 @@ pub(crate) fn builtin_previous_char_property_change_in_buffers(
             temp = Value::fixnum(lim_int);
         }
     }
-    builtin_previous_property_change_in_buffers(buffers, vec![args[0], Value::NIL, temp])
+    builtin_previous_property_change_in_buffers(buffers, &[args[0], Value::NIL, temp])
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_next_single_char_property_change(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     neovm_value::error::expect_args_range("next-single-char-property-change", &args, 2, 4)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
@@ -590,7 +597,7 @@ pub fn builtin_next_single_char_property_change_4(
 #[doc(hidden)]
 pub fn builtin_previous_single_char_property_change(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     neovm_edit::emacs_core::textprop::builtin_previous_single_char_property_change_in_buffers_with_symbols(
         eval.variables(),
@@ -602,7 +609,7 @@ pub fn builtin_previous_single_char_property_change(
 }
 
 #[doc(hidden)]
-pub fn builtin_defalias(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_defalias(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let plan = plan_defalias_in_obarray(eval.obarray(), &args, eval.symbol_mode())?;
     let DefaliasPlan {
         action,
@@ -677,7 +684,7 @@ pub fn builtin_defalias(eval: &mut super::eval::Context, args: Vec<Value>) -> Ev
     if let Some(docstring) = docstring {
         super::symbols::builtin_put(
             eval,
-            vec![result, Value::symbol("function-documentation"), docstring],
+            &[result, Value::symbol("function-documentation"), docstring],
         )?;
     }
     Ok(result)
@@ -755,13 +762,13 @@ pub(crate) fn plan_defalias_in_obarray(
 }
 
 #[doc(hidden)]
-pub fn builtin_provide(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_provide(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("provide", &args, 1, 2)?;
     eval.provide_value(args[0], args.get(1).cloned())
 }
 
 #[doc(hidden)]
-pub fn builtin_require(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_require(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("require", &args, 1, 3)?;
     eval.require_value(args[0], args.get(1).cloned(), args.get(2).cloned())
 }
@@ -777,7 +784,7 @@ fn eval_error_to_flow(e: super::error::EvalError) -> Flow {
 
 /// `(garbage-collect)` — run a full GC cycle and return memory statistics.
 #[doc(hidden)]
-pub fn builtin_garbage_collect(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_garbage_collect(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("garbage-collect", &args, 0)?;
     if eval.is_explicit_gc_inhibited() {
         return Ok(Value::NIL);
@@ -789,7 +796,7 @@ pub fn builtin_garbage_collect(eval: &mut super::eval::Context, args: Vec<Value>
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_load(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_load(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("load", &args, 1)?;
     // GNU lread.c:1136-1139 passes every fixed slot for the original magic
     // filename. Its later found-file handler call (lread.c:1247) is not yet
@@ -833,7 +840,7 @@ pub(crate) fn builtin_load(eval: &mut super::eval::Context, args: Vec<Value>) ->
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_eval(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_eval(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("eval", &args, 1)?;
     expect_max_args("eval", &args, 2)?;
     eval.eval_value_with_lexical_arg(args[0], args.get(1).copied())
@@ -881,7 +888,7 @@ pub fn dynamic_or_global_symbol_value(eval: &super::eval::Context, name: &str) -
 #[doc(hidden)]
 pub fn builtin_compare_buffer_substrings(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let case_fold = dynamic_or_global_symbol_value(eval, "case-fold-search")
         .map(|value| !value.is_nil())
@@ -898,14 +905,6 @@ pub fn builtin_compare_buffer_substrings(
         args,
         canon,
     )
-}
-
-pub(super) fn dynamic_or_global_symbol_value_in_state<'a, Vars: EditVariableRead<'a>>(
-    vars: Vars,
-    _dynamic: &[OrderedRuntimeBindingMap],
-    name: &str,
-) -> Option<Value> {
-    vars.value_by_name(name)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -941,14 +940,14 @@ pub(super) fn buffer_read_only_active(
 #[doc(hidden)]
 pub fn builtin_barf_if_buffer_read_only(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_barf_if_buffer_read_only_impl(eval, args)
 }
 
 pub(crate) fn builtin_barf_if_buffer_read_only_impl(
     ctx: &crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("barf-if-buffer-read-only", &args, 1)?;
     let position = match args.first() {
@@ -990,10 +989,7 @@ pub(crate) fn builtin_barf_if_buffer_read_only_impl(
 }
 
 #[doc(hidden)]
-pub fn builtin_bury_buffer_internal(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_bury_buffer_internal(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("bury-buffer-internal", &args, 1)?;
     let id = expect_buffer_id(&args[0])?;
     let mut moved = false;
@@ -1020,7 +1016,7 @@ pub fn builtin_bury_buffer_internal(
 #[doc(hidden)]
 pub fn builtin_cancel_kbd_macro_events(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("cancel-kbd-macro-events", &args, 0)?;
     eval.cancel_kbd_macro_runtime_events();
@@ -1030,7 +1026,7 @@ pub fn builtin_cancel_kbd_macro_events(
 #[doc(hidden)]
 pub fn builtin_combine_after_change_execute(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("combine-after-change-execute", &args, 0)?;
     neovm_edit::emacs_core::editfns::execute_combined_after_change(eval)?;
@@ -2089,7 +2085,7 @@ fn prin1_to_lisp_string_value_in_state_with_overrides(
 }
 
 #[doc(hidden)]
-pub fn builtin_princ(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_princ(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("princ", &args, 1)?;
     let target = resolve_print_target(eval, args.get(1));
     if print_target_is_direct(target) {
@@ -2127,7 +2123,7 @@ pub fn builtin_princ(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalR
 
 pub(crate) fn builtin_princ_impl(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let mut scope = super::print::PrintEvaluationGuard::new(ctx);
     let result = (|| {
@@ -2182,7 +2178,7 @@ pub(crate) fn builtin_princ_impl(
 }
 
 #[doc(hidden)]
-pub fn builtin_prin1(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_prin1(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("prin1", &args, 1)?;
     let target = resolve_print_target(eval, args.get(1));
     if print_target_is_direct(target) {
@@ -2234,7 +2230,7 @@ pub fn builtin_prin1(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalR
 
 pub(crate) fn builtin_prin1_impl(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let mut scope = super::print::PrintEvaluationGuard::new(ctx);
     let result = (|| {
@@ -2295,13 +2291,13 @@ pub(crate) fn builtin_prin1_impl(
 }
 
 #[doc(hidden)]
-pub fn builtin_prin1_to_string(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_prin1_to_string(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     builtin_prin1_to_string_impl(eval, args)
 }
 
 pub(crate) fn builtin_prin1_to_string_impl(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("prin1-to-string", &args, 1)?;
     let escaping = ObjectEscaping::from(args.get(1).copied().unwrap_or(Value::NIL));
@@ -2311,7 +2307,7 @@ pub(crate) fn builtin_prin1_to_string_impl(
 }
 
 #[doc(hidden)]
-pub fn builtin_print(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_print(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("print", &args, 1)?;
     let target = resolve_print_target(eval, args.get(1));
     if print_target_is_direct(target) {
@@ -2357,7 +2353,7 @@ pub fn builtin_print(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalR
 
 pub(crate) fn builtin_print_impl(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let mut scope = super::print::PrintEvaluationGuard::new(ctx);
     let result = (|| {
@@ -2476,8 +2472,8 @@ fn terpri_line_state(
 }
 
 #[doc(hidden)]
-pub fn builtin_terpri(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    if let Some(result) = builtin_terpri_impl(eval, args.clone())? {
+pub fn builtin_terpri(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    if let Some(result) = builtin_terpri_impl(eval, args)? {
         return Ok(result);
     }
     finish_terpri_in_eval(eval, &args)
@@ -2485,7 +2481,7 @@ pub fn builtin_terpri(eval: &mut super::eval::Context, args: Vec<Value>) -> Eval
 
 pub(crate) fn builtin_terpri_impl(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> Result<Option<Value>, Flow> {
     expect_max_args("terpri", &args, 2)?;
     let target = resolve_print_target_in_state(ctx, args.first());
@@ -2559,8 +2555,8 @@ fn write_char_emacs_bytes(char_code: i64) -> Option<Vec<u8>> {
 }
 
 #[doc(hidden)]
-pub fn builtin_write_char(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    if let Some(result) = builtin_write_char_impl(eval, args.clone())? {
+pub fn builtin_write_char(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    if let Some(result) = builtin_write_char_impl(eval, args)? {
         return Ok(result);
     }
     finish_write_char_in_eval(eval, &args)
@@ -2610,7 +2606,7 @@ pub(crate) fn finish_write_char_in_eval(
 
 pub(crate) fn builtin_write_char_impl(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> Result<Option<Value>, Flow> {
     expect_args_range("write-char", &args, 1, 2)?;
     let char_code = expect_fixnum(&args[0])?;
@@ -2637,7 +2633,7 @@ pub(crate) fn builtin_write_char_impl(
 }
 
 #[doc(hidden)]
-pub fn builtin_propertize(args: Vec<Value>) -> EvalResult {
+pub fn builtin_propertize(args: &[Value]) -> EvalResult {
     expect_min_args("propertize", &args, 1)?;
 
     let string = match args[0].kind() {
@@ -2705,7 +2701,7 @@ pub fn builtin_propertize(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_current_cpu_time(args: Vec<Value>) -> EvalResult {
+pub fn builtin_current_cpu_time(args: &[Value]) -> EvalResult {
     expect_args("current-cpu-time", &args, 0)?;
 
     // GNU timefns.c Fcurrent_cpu_time: (clock() . CLOCKS_PER_SEC) — CPU time
@@ -2772,7 +2768,7 @@ fn process_cpu_time_micros() -> i64 {
 #[doc(hidden)]
 pub fn builtin_current_idle_time(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("current-idle-time", &args, 0)?;
     Ok(eval.current_idle_time_value())

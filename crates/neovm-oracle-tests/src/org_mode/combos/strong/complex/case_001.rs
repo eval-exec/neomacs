@@ -2,7 +2,7 @@
 //!
 //! Every test chains multiple operations and captures intermediate state to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Build doc → parse → modify structure → reparse → compare
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn combo1_build_modify_reparse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init (\"A\" \"B\" \"C\")) (:after-move (\"B\" \"A\" \"C\")) (:after-insert (\"B\" \"A\" \"C\" \"D\")) (:after-indent ((2 \"B\") (1 \"A\") (1 \"C\") (1 \"D\"))))""#
     ]];
@@ -51,7 +50,6 @@ fn combo1_build_modify_reparse() {
 
 #[test]
 fn combo1_list_indent_checkbox() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init ((on \"A\") (off \"B\") (off \"C\") (on \"D\"))) (:after-indent ((nil off \"A\\n  - [ ] B\\n  - [ ] C\") (nil off \"B\") (nil off \"C\") (nil on \"D\"))) (:after-toggle ((nil trans) (nil on) (nil off) (nil on))))""#
     ]];
@@ -96,7 +94,6 @@ fn combo1_list_indent_checkbox() {
 
 #[test]
 fn combo1_table_build_formula() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not at a table\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -132,7 +129,6 @@ fn combo1_table_build_formula() {
 
 #[test]
 fn combo1_planning_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init nil) (:after-sched ((\"S\" nil))) (:after-dead ((\"S\" \"D\"))) (:content \"* TODO T\\nDEADLINE: <2026-01-20 Tue> SCHEDULED: <2026-01-15 Thu>\"))""#
     ]];
@@ -167,7 +163,6 @@ fn combo1_planning_modify() {
 
 #[test]
 fn combo1_tags_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init (\"existing\")) (:after-add (\"existing\" \"new\")) (:after-remove (\"new\")) (:after-toggle nil) (:content \"* T\"))""#
     ]];
@@ -201,7 +196,6 @@ fn combo1_tags_toggle() {
 
 #[test]
 fn combo1_props_crud() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init nil) (:after-put (\"1\" \"2\" \"3\")) (:after-update (\"1\" \"22\" \"3\")) (:after-delete (nil \"22\" \"3\")) (:content \"* T\\n:PROPERTIES:\\n:B:        22\\n:C:        3\\n:END:\\n\"))""#
     ]];
@@ -237,7 +231,6 @@ fn combo1_props_crud() {
 
 #[test]
 fn combo1_todo_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init nil) (:cycle #(\"TODO\" 0 4 (org-todo-head \"TODO\"))) (:cycle #(\"DONE\" 0 4 (org-todo-head \"TODO\"))) (:cycle nil) (:cycle #(\"TODO\" 0 4 (org-todo-head \"TODO\"))) (:content #(\"* TODO H\" 0 8 (org-todo-head \"TODO\"))))""#
     ]];
@@ -266,7 +259,6 @@ fn combo1_todo_cycle() {
 
 #[test]
 fn combo1_src_execute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""Evaluate this emacs-lisp code block on your system? (yes or no) OK nil""#
     ]];
@@ -295,7 +287,6 @@ fn combo1_src_execute() {
 
 #[test]
 fn combo1_links_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:links ((\"http\" \"//a.com\" \"http://a.com\") (\"file\" \"b.el\" \"file:b.el\") (\"id\" \"xxx\" \"id:xxx\") (\"mailto\" \"d@e.com\" \"mailto:d@e.com\"))) (:count 4) (:chain (link paragraph section headline org-data)))""#
     ]];
@@ -332,7 +323,6 @@ fn combo1_links_parse() {
 
 #[test]
 fn combo1_footnotes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:refs (\"1\" \"2\")) (:defs ((\"1\" \"First def\") (\"2\" \"Second def\"))) (:ref-count 2) (:def-count 2))""#
     ]];
@@ -363,7 +353,6 @@ fn combo1_footnotes() {
 
 #[test]
 fn combo1_full_distribution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -382,7 +371,6 @@ fn combo1_full_distribution() {
 
 #[test]
 fn combo1_cycle_visibility() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:overview \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\") (:content \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\") (:all \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\") (:children \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\") (:subtree \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\"))""#
     ]];
@@ -418,7 +406,6 @@ fn combo1_cycle_visibility() {
 
 #[test]
 fn combo1_move_headings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init (\"A\" \"B\" \"C\" \"D\")) (:after-down (\"A\" \"C\" \"B\" \"D\")) (:after-up (\"A\" \"B\" \"C\" \"D\")) (:after-right ((1 \"A\") (2 \"B\") (1 \"C\") (1 \"D\"))))""#
     ]];
@@ -461,7 +448,6 @@ fn combo1_move_headings() {
 
 #[test]
 fn combo1_sort_headings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Nothing to sort\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -486,7 +472,6 @@ fn combo1_sort_headings() {
 
 #[test]
 fn combo1_clone_subtree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-clone-subtree)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -514,7 +499,6 @@ fn combo1_clone_subtree() {
 
 #[test]
 fn combo1_narrow_context() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:narrowed \"** H2\\n*** H3\\nBody\") (:context \"** H2\\n*** H3\\nBody\") (:widened \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\"))""#
     ]];
@@ -546,7 +530,6 @@ fn combo1_narrow_context() {
 
 #[test]
 fn combo1_toggle_heading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init (\"H1\" \"H2\" \"H3\")) (:after-toggle ((headline \"H1\") (headline \"H3\"))) (:after-restore (\"H1\" \"H2\" \"H3\")))""#
     ]];
@@ -582,7 +565,6 @@ fn combo1_toggle_heading() {
 
 #[test]
 fn combo1_insert_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:types nil) (:count 0) (:content \"* H\\nBody\\n#+BEGIN_SRC emacs-lisp\\n(+ 1)\\n#+END_SRC\\n#+BEGIN_QUOTE\\nQuoted\\n#+END_QUOTE\\n- item1\\n- item2\\n| a | b |\\n| 1 | 2 |\"))""#
     ]];
@@ -616,7 +598,6 @@ fn combo1_insert_various() {
 
 #[test]
 fn combo1_export_verify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-export-string-as)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((html (org-export-string-as "* H\nBody *bold*" 'html t)))
@@ -633,7 +614,6 @@ fn combo1_export_verify() {
 
 #[test]
 fn combo1_map_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:all (\"A\" \"B\" \"C\" \"D\" \"WAITING E\")) (:todo (\"A\" \"B\" \"C\" \"D\" \"WAITING E\")) (:done (\"A\" \"B\" \"C\" \"D\" \"WAITING E\")))""#
     ]];

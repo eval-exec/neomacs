@@ -968,7 +968,7 @@ fn lisp_string_char_codes(s: &LispString) -> impl Iterator<Item = u32> + '_ {
 /// (uppercase first, lowercase rest).  If OBJ is a character, uppercase it.
 #[doc(hidden)]
 pub fn capitalize_with_word_pred(
-    args: Vec<Value>,
+    args: &[Value],
     is_word: impl Fn(u32) -> bool,
     casetab: &CaseTableOverride,
     encoding: CaseEncoding,
@@ -1010,9 +1010,9 @@ pub fn capitalize_with_word_pred(
 /// Pure form (used by tests); word boundaries follow the standard syntax table.
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_capitalize(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_capitalize(args: &[Value]) -> EvalResult {
     capitalize_with_word_pred(
-        args,
+        &args,
         standard_word_predicate,
         &CaseTableOverride::none(),
         CaseEncoding::Multibyte,
@@ -1023,7 +1023,7 @@ pub(crate) fn builtin_capitalize(args: Vec<Value>) -> EvalResult {
 /// a string, leaving the rest unchanged.  For a char, uppercase it.
 #[doc(hidden)]
 pub fn upcase_initials_with_word_pred(
-    args: Vec<Value>,
+    args: &[Value],
     is_word: impl Fn(u32) -> bool,
     casetab: &CaseTableOverride,
     encoding: CaseEncoding,
@@ -1065,9 +1065,9 @@ pub fn upcase_initials_with_word_pred(
 /// Pure form (used by tests); word boundaries follow the standard syntax table.
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_upcase_initials(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_upcase_initials(args: &[Value]) -> EvalResult {
     upcase_initials_with_word_pred(
-        args,
+        &args,
         standard_word_predicate,
         &CaseTableOverride::none(),
         CaseEncoding::Multibyte,
@@ -1254,6 +1254,35 @@ where
 /// syntax table drive GNU's `Freplace_match` decisions (`UPPERCASEP` /
 /// `LOWERCASEP` + `SYNTAX`). Used by the buffer replace-match path, which has
 /// both tables in scope.
+/// Apply `replace-match` case transfer using `buf`'s syntax table and active
+/// case table (falling back to the standard tables when `buf` is `None`).
+#[doc(hidden)]
+pub fn apply_replace_match_case_lisp_for_buffer(
+    replacement: &LispString,
+    matched: &LispString,
+    buf: Option<&neovm_edit::buffer::Buffer>,
+    mode: neovm_value::tagged::SymbolMode,
+) -> LispString {
+    let syntax_table = buf.map(crate::emacs_core::syntax::SyntaxTable::for_buffer);
+    let casetab = buf.map_or_else(
+        || CaseTableOverride::standard_with_symbols(mode),
+        |b| CaseTableOverride::for_buffer_readonly_with_symbols(b, mode),
+    );
+    apply_replace_match_case_lisp_cased(
+        replacement,
+        matched,
+        |ch| {
+            syntax_table.as_ref().map_or_else(
+                || crate::emacs_core::syntax::standard_syntax_class_for_char(ch),
+                |st| st.char_syntax(ch),
+            ) == crate::emacs_core::syntax::SyntaxClass::Word
+        },
+        |ch| casetab.is_upper(ch),
+        |ch| casetab.is_lower(ch),
+        &casetab,
+    )
+}
+
 pub(crate) fn apply_replace_match_case_lisp_cased<W, U, L>(
     replacement: &LispString,
     matched: &LispString,
@@ -1290,13 +1319,23 @@ pub(crate) fn replace_match_case_action_lisp<F>(
 where
     F: FnMut(char) -> bool,
 {
-    // Default (no buffer case table) path: use Unicode case, matching GNU's
-    // standard case table over the ASCII/Unicode range.
+    // Default (no buffer case table) path: follow GNU's standard case-table
+    // predicates (`uppercasep` / `lowercasep`, `src/buffer.h:1666-1677`).
     replace_match_case_action_lisp_cased(
         matched,
         is_word_char,
-        char::is_uppercase,
-        char::is_lowercase,
+        |ch| {
+            crate::emacs_core::casetab::standard_case_table_is_upper(
+                ch,
+                neovm_value::tagged::SymbolMode::Bare,
+            )
+        },
+        |ch| {
+            crate::emacs_core::casetab::standard_case_table_is_lower(
+                ch,
+                neovm_value::tagged::SymbolMode::Bare,
+            )
+        },
     )
 }
 
@@ -1379,7 +1418,7 @@ fn default_is_word_char(ch: char) -> bool {
 /// `(char-resolve-modifiers CHAR)` -- resolve modifier bits in character.
 /// Resolve shift/control modifiers into the base character where possible.
 #[doc(hidden)]
-pub fn builtin_char_resolve_modifiers(args: Vec<Value>) -> EvalResult {
+pub fn builtin_char_resolve_modifiers(args: &[Value]) -> EvalResult {
     expect_args("char-resolve-modifiers", &args, 1)?;
 
     let code = match args[0].kind() {

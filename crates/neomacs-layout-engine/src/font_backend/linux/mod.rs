@@ -3,14 +3,16 @@
 //! Fontconfig mechanics stay behind this module. Shared GNU selection policy,
 //! candidate scoring, and exact identity transport live in the parent module.
 
-mod catalog;
+pub mod family_list;
 
 use super::{
     FontBackend, FontCandidate, FontCandidateQuery, FontCandidateScope, FontCoveragePages,
     FontFamilyName, PlatformFontCandidate, PlatformFontCandidateLocator, PlatformFontMatch,
     PlatformFontMetadata,
 };
-use neomacs_display_protocol::font::{FontBackendKind, FontFileAsset, ResolvedFontIdentity};
+use neomacs_display_protocol::font::{
+    FontBackendKind, FontFileAsset, FontFilePath, ResolvedFontIdentity,
+};
 use neovm_core::face::FontWidth;
 use rustc_hash::FxHashMap;
 use std::sync::{Arc, Mutex};
@@ -52,68 +54,121 @@ impl PlatformFontCandidate {
             },
         })
     }
+}
 
-    fn finalize_fontconfig(mut self) -> Self {
-        let Some(file) = self.identity.file_path.clone() else {
-            return self;
+#[derive(Clone, Debug)]
+struct FinalizedFontconfigFace {
+    postscript_name: Option<String>,
+    named_instance_variation_coords: Vec<neomacs_display_protocol::font::FontVariationCoord>,
+}
+
+/// Fontconfig adapter for native Linux font discovery.
+#[derive(Debug, Default)]
+pub struct FontconfigBackend {
+    catalog: FontconfigCatalog,
+    /// Per-backend `FcCharSet` page snapshots for opened/inspected fonts, keyed
+    /// by `(file_path, freetype_selector)` (coverage does not depend on
+    /// variation coordinates) and cleared on every catalog generation bump.
+    opened_charsets: Mutex<FxHashMap<(FontFilePath, u32), Option<Arc<FontCoveragePages>>>>,
+    /// Per-backend base candidate lists for named-family queries (independent
+    /// of the requested character), cleared on every catalog generation bump.
+    family_candidates: Mutex<FxHashMap<(String, Vec<String>), Vec<FontCandidate>>>,
+    /// Per-backend FreeType postscript-name & named-instance variation coords
+    /// probed by `finalize_match`, keyed by `(file_path, freetype_selector)`
+    /// and cleared on every catalog generation bump so repeated face queries
+    /// never re-run `FT_Init_FreeType` (`dlsym`) + `FT_New_Face`.
+    finalized_faces: Mutex<FxHashMap<(FontFilePath, u32), FinalizedFontconfigFace>>,
+    /// Lazy per-backend union of `FC_CHARSET` pages across the catalog, built
+    /// only after an unconstrained single-character lookup returns empty so
+    /// subsequent uncovered characters skip full-catalog `FcFontList` scans.
+    catalog_coverage: Mutex<Option<Arc<FontCoveragePages>>>,
+}
+
+impl FontconfigBackend {
+    fn finalize_fontconfig_cached(
+        &self,
+        mut candidate: PlatformFontCandidate,
+    ) -> PlatformFontCandidate {
+        let Some(file) = candidate.identity.file_path.clone() else {
+            return candidate;
         };
-        let Some(face_selector) = self.identity.freetype_selector() else {
-            return self;
+        let Some(face_selector) = candidate.identity.freetype_selector() else {
+            return candidate;
         };
-        let variation_coords =
-            if self.identity.variation_coords.is_empty() && (face_selector >> 16) & 0x7fff != 0 {
-                crate::font::probe::named_instance_variation_coords(&file, face_selector)
-            } else {
-                self.identity.variation_coords.as_slice().to_vec()
-            };
-        let postscript_name = self
+        let needs_named_coords =
+            candidate.identity.variation_coords.is_empty() && (face_selector >> 16) & 0x7fff != 0;
+        let needs_ps_name = candidate.identity.postscript_name.is_none();
+        if !needs_named_coords && !needs_ps_name {
+            return candidate;
+        }
+        let cached = {
+            let guard = self
+                .finalized_faces
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.get(&(file.clone(), face_selector)).cloned()
+        };
+        let info = match cached {
+            Some(info) => info,
+            None => {
+                let info = FinalizedFontconfigFace {
+                    postscript_name: crate::font::probe::postscript_name(&file, face_selector),
+                    named_instance_variation_coords: if (face_selector >> 16) & 0x7fff != 0 {
+                        crate::font::probe::named_instance_variation_coords(&file, face_selector)
+                    } else {
+                        Vec::new()
+                    },
+                };
+                self.finalized_faces
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .insert((file.clone(), face_selector), info.clone());
+                info
+            }
+        };
+        let variation_coords = if needs_named_coords {
+            info.named_instance_variation_coords
+        } else {
+            candidate.identity.variation_coords.as_slice().to_vec()
+        };
+        let postscript_name = candidate
             .identity
             .postscript_name
             .clone()
-            .or_else(|| crate::font::probe::postscript_name(&file, face_selector));
+            .or(info.postscript_name);
         if let Some(weight) = variation_coords
             .iter()
             .find(|coord| coord.tag() == u32::from_be_bytes(*b"wght"))
             .map(|coord| coord.value().round().clamp(1.0, 1000.0) as u16)
         {
-            self.metadata.weight = Some(weight);
+            candidate.metadata.weight = Some(weight);
         }
-        self.identity =
+        candidate.identity =
             neomacs_display_protocol::font::ResolvedFontIdentity::from_file_with_variations(
                 &file,
                 face_selector,
                 postscript_name,
                 variation_coords,
             );
-        self
+        candidate
     }
 }
 
-/// Fontconfig adapter for native Linux font discovery.
-#[derive(Debug, Default)]
-pub struct FontconfigBackend {
-    catalog: catalog::FontconfigCatalogMonitor,
-    /// Per-backend `FcCharSet` page snapshots for opened/inspected fonts, keyed
-    /// by `(file_path, freetype_selector)` (coverage does not depend on
-    /// variation coordinates) and cleared on every catalog generation bump.
-    opened_charsets: Mutex<FxHashMap<(String, u32), Option<Arc<FontCoveragePages>>>>,
-    /// Per-backend base candidate lists for named-family queries (independent
-    /// of the requested character), cleared on every catalog generation bump.
-    family_candidates: Mutex<FxHashMap<(String, Vec<String>), Vec<FontCandidate>>>,
-    /// Lazy per-backend union of `FC_CHARSET` pages across the catalog, built
-    /// only after an unconstrained single-character lookup returns empty so
-    /// subsequent uncovered characters skip full-catalog `FcFontList` scans.
-    catalog_coverage: Mutex<Option<Arc<FontCoveragePages>>>,
+/// Where a backend's catalog and its change publications come from.
+#[derive(Debug)]
+enum FontconfigCatalog {
+    /// The process's Fontconfig configuration under the native monitor.
+    System(crate::font::catalog::CatalogObserver),
+    /// An immutable test catalog. It never changes and never touches the
+    /// process's native catalog or its monitor.
     #[cfg(test)]
-    source: TestFontconfigSource,
+    Fixture(crate::font::metrics::test_catalog::NativeCatalogAuthority),
 }
 
-#[cfg(test)]
-#[derive(Debug, Default)]
-enum TestFontconfigSource {
-    #[default]
-    System,
-    Fixture(crate::font::metrics::test_catalog::NativeCatalogAuthority),
+impl Default for FontconfigCatalog {
+    fn default() -> Self {
+        Self::System(crate::font::catalog::CatalogObserver::default())
+    }
 }
 
 #[cfg(test)]
@@ -122,11 +177,11 @@ impl FontconfigBackend {
         authority: crate::font::metrics::test_catalog::NativeCatalogAuthority,
     ) -> Self {
         Self {
-            catalog: Default::default(),
+            catalog: FontconfigCatalog::Fixture(authority),
             opened_charsets: Mutex::new(FxHashMap::default()),
             family_candidates: Mutex::new(FxHashMap::default()),
+            finalized_faces: Mutex::new(FxHashMap::default()),
             catalog_coverage: Mutex::new(None),
-            source: TestFontconfigSource::Fixture(authority),
         }
     }
 }
@@ -135,12 +190,12 @@ impl FontconfigBackend {
     fn identity_has_char(&self, identity: &ResolvedFontIdentity, ch: char) -> bool {
         let Some((file, selector)) = identity
             .file_path
-            .as_deref()
+            .as_ref()
             .zip(identity.freetype_selector())
         else {
             return false;
         };
-        let key = (file.to_owned(), selector);
+        let key = (file.clone(), selector);
         if let Some(cached) = self
             .opened_charsets
             .lock()
@@ -153,15 +208,15 @@ impl FontconfigBackend {
 
         let pages = crate::font::fontconfig::fc_charset_for_file_index(
             #[cfg(test)]
-            match &self.source {
-                TestFontconfigSource::System => {
+            match &self.catalog {
+                FontconfigCatalog::System(_) => {
                     crate::font::fontconfig::test_config::QueryOwner::System
                 }
-                TestFontconfigSource::Fixture(authority) => {
+                FontconfigCatalog::Fixture(authority) => {
                     crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config())
                 }
             },
-            file,
+            file.as_str(),
             selector,
         )
         .map(Arc::new);
@@ -192,11 +247,11 @@ impl FontconfigBackend {
         }
         if let Some(pages) = crate::font::fontconfig::fc_catalog_coverage_union(
             #[cfg(test)]
-            match &self.source {
-                TestFontconfigSource::System => {
+            match &self.catalog {
+                FontconfigCatalog::System(_) => {
                     crate::font::fontconfig::test_config::QueryOwner::System
                 }
-                TestFontconfigSource::Fixture(authority) => {
+                FontconfigCatalog::Fixture(authority) => {
                     crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config())
                 }
             },
@@ -223,35 +278,33 @@ impl FontconfigBackend {
         {
             return cached;
         }
-        let candidates: Vec<FontCandidate> =
-            crate::font::fontconfig::fc_list_candidates_with_charset_projection(
-                #[cfg(test)]
-                match &self.source {
-                    TestFontconfigSource::System => {
-                        crate::font::fontconfig::test_config::QueryOwner::System
-                    }
-                    TestFontconfigSource::Fixture(authority) => {
-                        crate::font::fontconfig::test_config::QueryOwner::Fixture(
-                            authority.config(),
-                        )
-                    }
-                },
-                Some(family),
-                &[],
-                languages,
-            )
-            .into_iter()
-            .filter_map(|candidate| {
-                Some(FontCandidate {
-                    matched: PlatformFontCandidate::from_fontconfig(
-                        candidate.matched,
-                        candidate.foundry,
-                        candidate.width,
-                        candidate.spacing,
-                    )?,
-                })
+        let candidates: Vec<FontCandidate> = crate::font::fontconfig::fc_list_candidates(
+            #[cfg(test)]
+            match &self.catalog {
+                FontconfigCatalog::System(_) => {
+                    crate::font::fontconfig::test_config::QueryOwner::System
+                }
+                FontconfigCatalog::Fixture(authority) => {
+                    crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config())
+                }
+            },
+            Some(family),
+            &[],
+            None,
+            languages,
+        )
+        .into_iter()
+        .filter_map(|candidate| {
+            Some(FontCandidate {
+                matched: PlatformFontCandidate::from_fontconfig(
+                    candidate.matched,
+                    candidate.foundry,
+                    candidate.width,
+                    candidate.spacing,
+                )?,
             })
-            .collect();
+        })
+        .collect();
         self.family_candidates
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -264,9 +317,9 @@ impl FontBackend for FontconfigBackend {
     #[cfg(test)]
     fn test_catalog(&self) -> crate::font::metrics::test_catalog::TestFontCatalogSource {
         use crate::font::metrics::test_catalog::TestFontCatalogSource;
-        match &self.source {
-            TestFontconfigSource::System => TestFontCatalogSource::System,
-            TestFontconfigSource::Fixture(authority) => {
+        match &self.catalog {
+            FontconfigCatalog::System(_) => TestFontCatalogSource::System,
+            FontconfigCatalog::Fixture(authority) => {
                 TestFontCatalogSource::Fixture(authority.catalog().clone())
             }
         }
@@ -274,11 +327,11 @@ impl FontBackend for FontconfigBackend {
     fn match_font_spec(&self, query: &FontCandidateQuery) -> super::FontDriverMatch {
         let matched = crate::font::fontconfig::fc_match_candidate(
             #[cfg(test)]
-            match &self.source {
-                TestFontconfigSource::System => {
+            match &self.catalog {
+                FontconfigCatalog::System(_) => {
                     crate::font::fontconfig::test_config::QueryOwner::System
                 }
-                TestFontconfigSource::Fixture(authority) => {
+                FontconfigCatalog::Fixture(authority) => {
                     crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config())
                 }
             },
@@ -303,14 +356,17 @@ impl FontBackend for FontconfigBackend {
         FontBackendKind::Fontconfig
     }
 
+    /// GNU `ftfont_list_family`: one name per Fontconfig font, duplicates
+    /// included.  A frame composes it with its other drivers
+    /// (`family_list::compose_frame_family_list`).
     fn list_families(&self) -> Vec<FontFamilyName> {
         crate::font::fontconfig::list_families(
             #[cfg(test)]
-            match &self.source {
-                TestFontconfigSource::System => {
+            match &self.catalog {
+                FontconfigCatalog::System(_) => {
                     crate::font::fontconfig::test_config::QueryOwner::System
                 }
-                TestFontconfigSource::Fixture(authority) => {
+                FontconfigCatalog::Fixture(authority) => {
                     crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config())
                 }
             },
@@ -320,11 +376,11 @@ impl FontBackend for FontconfigBackend {
     fn resolve_family(&self, family: &str) -> String {
         crate::font::fontconfig::resolve_family(
             #[cfg(test)]
-            match &self.source {
-                TestFontconfigSource::System => {
+            match &self.catalog {
+                FontconfigCatalog::System(_) => {
                     crate::font::fontconfig::test_config::QueryOwner::System
                 }
-                TestFontconfigSource::Fixture(authority) => {
+                FontconfigCatalog::Fixture(authority) => {
                     crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config())
                 }
             },
@@ -335,11 +391,11 @@ impl FontBackend for FontconfigBackend {
     fn family_prefers_monospace(&self, family: &str) -> bool {
         crate::font::fontconfig::family_prefers_monospace(
             #[cfg(test)]
-            match &self.source {
-                TestFontconfigSource::System => {
+            match &self.catalog {
+                FontconfigCatalog::System(_) => {
                     crate::font::fontconfig::test_config::QueryOwner::System
                 }
-                TestFontconfigSource::Fixture(authority) => {
+                FontconfigCatalog::Fixture(authority) => {
                     crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config())
                 }
             },
@@ -358,6 +414,7 @@ impl FontBackend for FontconfigBackend {
         }
         if let FontCandidateScope::Family(family) = &query.scope
             && query.charset_ranges.is_empty()
+            && query.any_of_chars.is_none()
             && let Some(ch) = query.required.single_char()
         {
             return self
@@ -383,18 +440,19 @@ impl FontBackend for FontconfigBackend {
                     .map(|ch| (u32::from(ch), u32::from(ch))),
             );
         }
-        let results: Vec<FontCandidate> = crate::font::fontconfig::fc_list_candidates(
+        let results: Vec<FontCandidate> = crate::font::fontconfig::fc_list_candidates_with_any_of(
             #[cfg(test)]
-            match &self.source {
-                TestFontconfigSource::System => {
+            match &self.catalog {
+                FontconfigCatalog::System(_) => {
                     crate::font::fontconfig::test_config::QueryOwner::System
                 }
-                TestFontconfigSource::Fixture(authority) => {
+                FontconfigCatalog::Fixture(authority) => {
                     crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config())
                 }
             },
             family,
             &charset_ranges,
+            query.any_of_chars.as_deref(),
             query.required.single_char().map(u32::from),
             &query.languages,
         )
@@ -424,11 +482,11 @@ impl FontBackend for FontconfigBackend {
     ) -> Vec<Option<u32>> {
         let sorted = crate::font::fontconfig::fc_sorted_families(
             #[cfg(test)]
-            match &self.source {
-                TestFontconfigSource::System => {
+            match &self.catalog {
+                FontconfigCatalog::System(_) => {
                     crate::font::fontconfig::test_config::QueryOwner::System
                 }
-                TestFontconfigSource::Fixture(authority) => {
+                FontconfigCatalog::Fixture(authority) => {
                     crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config())
                 }
             },
@@ -446,6 +504,10 @@ impl FontBackend for FontconfigBackend {
             .collect()
     }
 
+    fn charless_discovery(&self) -> super::CharlessDiscovery {
+        super::CharlessDiscovery::Full
+    }
+
     fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
         self.identity_has_char(&matched.identity, ch)
     }
@@ -455,7 +517,7 @@ impl FontBackend for FontconfigBackend {
     }
 
     fn finalize_match(&self, matched: PlatformFontCandidate) -> Option<PlatformFontMatch> {
-        matched.finalize_fontconfig().into_file_match()
+        self.finalize_fontconfig_cached(matched).into_file_match()
     }
 
     fn advance_catalog_generation(&mut self) {
@@ -467,17 +529,21 @@ impl FontBackend for FontconfigBackend {
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clear();
+        self.finalized_faces
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
         *self
             .catalog_coverage
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         crate::font::fontconfig::invalidate_catalog_caches(
             #[cfg(test)]
-            match &self.source {
-                TestFontconfigSource::System => {
+            match &self.catalog {
+                FontconfigCatalog::System(_) => {
                     crate::font::fontconfig::test_config::QueryOwner::System
                 }
-                TestFontconfigSource::Fixture(authority) => {
+                FontconfigCatalog::Fixture(authority) => {
                     crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config())
                 }
             },
@@ -485,31 +551,30 @@ impl FontBackend for FontconfigBackend {
     }
 
     fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
-        #[cfg(test)]
-        match &self.source {
-            TestFontconfigSource::System => {}
-            TestFontconfigSource::Fixture(_) => {
-                return crate::font::catalog::FontCatalogChange::Unchanged;
-            }
+        match &mut self.catalog {
+            FontconfigCatalog::System(observer) => observer.poll(),
+            #[cfg(test)]
+            FontconfigCatalog::Fixture(_) => crate::font::catalog::FontCatalogChange::Unchanged,
         }
-        self.catalog.poll()
     }
 
     fn force_refresh_catalog(&mut self) -> crate::font::catalog::FontCatalogChange {
-        #[cfg(test)]
-        match &self.source {
-            TestFontconfigSource::System => {}
-            TestFontconfigSource::Fixture(_) => {
-                self.advance_catalog_generation();
-                return crate::font::catalog::FontCatalogChange::Changed;
-            }
-        }
-        let change = self.catalog.force_refresh();
+        let change = match &mut self.catalog {
+            FontconfigCatalog::System(observer) => observer.refresh(),
+            #[cfg(test)]
+            FontconfigCatalog::Fixture(_) => crate::font::catalog::FontCatalogChange::Changed,
+        };
         self.advance_catalog_generation();
         change
     }
 
     fn published_catalog_generation(&self) -> u64 {
-        self.catalog.published_generation()
+        match &self.catalog {
+            FontconfigCatalog::System(observer) => observer.publication().get(),
+            // A fixture has no shared counter: each of its changes is its own
+            // process-wide event.
+            #[cfg(test)]
+            FontconfigCatalog::Fixture(_) => 0,
+        }
     }
 }

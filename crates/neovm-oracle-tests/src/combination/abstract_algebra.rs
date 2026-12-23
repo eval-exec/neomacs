@@ -2,7 +2,6 @@
 //! cyclic groups, permutation groups, group axiom verification, cosets,
 //! Lagrange's theorem verification, ring operations, polynomial rings.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,7 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_algebra_cyclic_group() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Z/7Z: the cyclic group of integers mod 7
   (fset 'neovm--alg-zn-op
@@ -74,7 +72,6 @@ fn oracle_prop_algebra_cyclic_group() {
 
 #[test]
 fn oracle_prop_algebra_permutation_group_s3() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Permutations as vectors: [a b c] means 0->a, 1->b, 2->c
   (fset 'neovm--alg-perm-compose
@@ -164,7 +161,6 @@ fn oracle_prop_algebra_permutation_group_s3() {
 
 #[test]
 fn oracle_prop_algebra_cosets_lagrange() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Work in Z/12Z under addition
   (fset 'neovm--alg-z12-op (lambda (a b) (% (+ a b) 12)))
@@ -243,7 +239,6 @@ fn oracle_prop_algebra_cosets_lagrange() {
 
 #[test]
 fn oracle_prop_algebra_ring_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--alg-ring-add (lambda (a b n) (% (+ a b) n)))
   (fset 'neovm--alg-ring-mul (lambda (a b n) (% (* a b) n)))
@@ -326,7 +321,6 @@ fn oracle_prop_algebra_ring_operations() {
 
 #[test]
 fn oracle_prop_algebra_polynomial_ring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Polynomial represented as list of coefficients: (a0 a1 a2 ...) = a0 + a1*x + a2*x^2 + ...
   (fset 'neovm--alg-poly-add
@@ -434,7 +428,6 @@ fn oracle_prop_algebra_polynomial_ring() {
 
 #[test]
 fn oracle_prop_algebra_group_homomorphism() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Homomorphism phi: Z/12Z -> Z/4Z defined by phi(x) = x mod 4
   (fset 'neovm--alg-phi (lambda (x) (% x 4)))
@@ -489,7 +482,6 @@ fn oracle_prop_algebra_group_homomorphism() {
 
 #[test]
 fn oracle_prop_algebra_modular_exponentiation_euler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--alg-mod-pow
     (lambda (base exp mod)

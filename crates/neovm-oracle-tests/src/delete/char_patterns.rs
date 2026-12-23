@@ -3,8 +3,6 @@
 //! KILLFLAG parameter (nil vs t), boundary errors, narrowing interactions,
 //! and complex character-by-character processing.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_delete_char_positive_n_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test delete-char with various positive N values from different positions
     let form = r#"(let ((results nil))
   ;; Delete 1 char from beginning
@@ -69,8 +65,6 @@ fn oracle_prop_delete_char_positive_n_various() {
 
 #[test]
 fn oracle_prop_delete_char_negative_n_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
   ;; Delete 1 char backward from end
   (push (with-temp-buffer
@@ -118,8 +112,6 @@ fn oracle_prop_delete_char_negative_n_various() {
 
 #[test]
 fn oracle_prop_delete_char_zero_noop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
   ;; N=0 at beginning of buffer
   (push (with-temp-buffer
@@ -162,8 +154,6 @@ fn oracle_prop_delete_char_zero_noop() {
 
 #[test]
 fn oracle_prop_delete_char_killflag_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test killflag nil and t with various N values.
     // When killflag is t, deleted text is saved to kill ring.
     let form = r#"(let ((results nil))
@@ -222,8 +212,6 @@ fn oracle_prop_delete_char_killflag_combinations() {
 
 #[test]
 fn oracle_prop_delete_char_boundary_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Trying to delete past beginning should signal an error
     let form1 = r#"(condition-case err
     (with-temp-buffer
@@ -293,8 +281,6 @@ fn oracle_prop_delete_char_boundary_errors() {
 
 #[test]
 fn oracle_prop_delete_char_with_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
   ;; Narrow to middle, delete within narrowed region
   (push (with-temp-buffer
@@ -355,8 +341,6 @@ fn oracle_prop_delete_char_with_narrowing() {
 
 #[test]
 fn oracle_prop_delete_char_processing_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Process buffer char by char: keep only alphabetic chars, delete digits and punctuation
     let form = r#"(with-temp-buffer
   (insert "h3ll0 w0rld! t35t-c4s3.")
@@ -383,8 +367,6 @@ fn oracle_prop_delete_char_processing_pipeline() {
 
 #[test]
 fn oracle_prop_delete_char_loop_with_position_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Delete every other character, tracking positions throughout
     let form = r#"(with-temp-buffer
   (insert "abcdefghij")
@@ -416,8 +398,6 @@ fn oracle_prop_delete_char_loop_with_position_tracking() {
 
 #[test]
 fn oracle_prop_delete_char_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
   ;; Delete forward through multibyte string
   (push (with-temp-buffer
@@ -456,8 +436,6 @@ fn oracle_prop_delete_char_multibyte() {
 
 #[test]
 fn oracle_prop_delete_char_interleaved_with_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "ABCDE")
   ;; Transform by deleting and inserting at various points

@@ -4,8 +4,6 @@
 //! with custom brackets, syntax-after in buffers, and DSL-like syntax
 //! table construction.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_syntax_table_parent_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Child inherits from parent but can override entries.
     // Verify parent entries visible through child, and that overrides
     // do not affect the parent.
@@ -50,8 +46,6 @@ fn oracle_prop_syntax_table_parent_inheritance() {
 
 #[test]
 fn oracle_prop_syntax_table_all_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set various chars to each syntax class and read them back.
     // Syntax class chars: space=whitespace, w=word, _=symbol, .=punctuation,
     // (=open, )=close, "=string, \=escape, /=char-quote, $=paired-delimiter,
@@ -102,8 +96,6 @@ fn oracle_prop_syntax_table_all_classes() {
 
 #[test]
 fn oracle_prop_char_syntax_modified_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify char-syntax reads from current buffer's syntax table
     let form = r#"(with-temp-buffer
                     (let ((st1 (make-syntax-table))
@@ -127,8 +119,6 @@ fn oracle_prop_char_syntax_modified_table() {
 
 #[test]
 fn oracle_prop_copy_syntax_table_independence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Modifying the copy must not affect the original.
     let form = r#"(let* ((orig (make-syntax-table))
                          (_ (modify-syntax-entry ?@ "w" orig))
@@ -157,8 +147,6 @@ fn oracle_prop_copy_syntax_table_independence() {
 
 #[test]
 fn oracle_prop_syntax_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // For each class code 0..15, get the char, convert to string,
     // parse it back, and verify the class bits match.
     let form = r#"(let ((results nil))
@@ -184,8 +172,6 @@ fn oracle_prop_syntax_roundtrip() {
 
 #[test]
 fn oracle_prop_matching_paren_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define custom bracket pairs and verify matching-paren
     let form = r#"(let ((st (make-syntax-table)))
                     ;; Define < > as brackets
@@ -217,8 +203,6 @@ fn oracle_prop_matching_paren_custom() {
 
 #[test]
 fn oracle_prop_syntax_after_buffer_context() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insert text, move around, check syntax-after at various positions
     let form = r#"(with-temp-buffer
                     (let ((st (make-syntax-table)))
@@ -250,8 +234,6 @@ fn oracle_prop_syntax_after_buffer_context() {
 
 #[test]
 fn oracle_prop_syntax_table_dsl_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a syntax table for a simple config-file DSL:
     //   # starts comments (to end of line)
     //   _ is word constituent (for identifiers like foo_bar)

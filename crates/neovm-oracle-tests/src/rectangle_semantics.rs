@@ -5,12 +5,9 @@
 //! pin programmatic rectangle APIs against GNU Emacs.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_rectangle_extract_delete_and_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'rect)
@@ -33,8 +30,6 @@ fn oracle_prop_rectangle_extract_delete_and_bounds() {
 
 #[test]
 fn oracle_prop_rectangle_fill_open_clear_string_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'rect)
@@ -73,8 +68,6 @@ fn oracle_prop_rectangle_fill_open_clear_string_insert() {
 
 #[test]
 fn oracle_prop_rectangle_tabs_short_lines_and_dimensions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'rect)
@@ -102,8 +95,6 @@ fn oracle_prop_rectangle_tabs_short_lines_and_dimensions() {
 
 #[test]
 fn oracle_prop_rectangle_insert_number_and_intersection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'rect)

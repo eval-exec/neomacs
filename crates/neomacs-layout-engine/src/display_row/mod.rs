@@ -35,9 +35,10 @@ pub(crate) use crate::display_row::render_state::{
 pub(crate) use crate::display_row::source_state::DisplayRowSourceState;
 use crate::display_source::{DisplayItemSource, LispStringSourceCursor, LispStringSourceOrigin};
 use crate::display_source_resolver::{
-    DisplaySourceFaceBasis, DisplaySourceFaceScope, DisplaySourceResolveParams,
+    CategorySymbolPropertyLookup, DisplaySourceFaceBasis, DisplaySourceFaceScope,
+    DisplaySourceResolveParams,
 };
-use crate::font::metrics::FontMetricsService;
+use crate::font::frame_fonts::FrameFonts;
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::neovm_bridge::FaceResolver;
 use crate::neovm_bridge::ResolvedFace;
@@ -208,6 +209,7 @@ pub(crate) struct DisplayRowLispStringSourceSessionRequest {
     base_face_id: FaceId,
     face_scope: DisplaySourceFaceScope,
     tty_glyphless_char_display: crate::neovm_bridge::TtyGlyphlessCharDisplay,
+    min_width_scope: crate::display_min_width::MinWidthSourceScope,
 }
 
 pub(crate) struct DisplayRowLispStringSourceRenderRequest<'a> {
@@ -300,6 +302,7 @@ impl<'a> DisplayRowLispStringSourceRequest<'a> {
         )
         .with_tty_glyphless_char_display(self.tty_glyphless_char_display)
         .with_image_scale_environment(self.image_scale_environment)
+        .with_min_width_scope(self.origin.lisp_string_min_width_scope())
     }
 
     #[cfg(test)]
@@ -375,6 +378,14 @@ impl<'a> DisplayRowLispStringSourceRenderRequest<'a> {
         self
     }
 
+    fn with_min_width_scope(
+        mut self,
+        scope: crate::display_min_width::MinWidthSourceScope,
+    ) -> Self {
+        self.session_request.min_width_scope = scope;
+        self
+    }
+
     pub(crate) fn base_face_id(&self) -> FaceId {
         self.row_request.base_face_id()
     }
@@ -412,6 +423,7 @@ impl DisplayRowLispStringSourceSessionRequest {
             base_face_id,
             face_scope,
             tty_glyphless_char_display: crate::neovm_bridge::TtyGlyphlessCharDisplay::default(),
+            min_width_scope: crate::display_min_width::MinWidthSourceScope::LispString,
         }
     }
 }
@@ -434,7 +446,8 @@ impl DisplayRowLispStringSourceSession {
             root_scope,
         )?
         .with_tty_glyphless_char_display(request.tty_glyphless_char_display)
-        .with_composition_source(request.composition_source);
+        .with_composition_source(request.composition_source)
+        .with_min_width_scope(request.min_width_scope);
         Some(Self {
             source,
             state: DisplayRowSourceState::with_face_scope(request.face_scope),
@@ -927,6 +940,7 @@ pub(crate) struct DisplayRowRenderContext<'a, 'ids> {
     automatic_composition: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
     face_resolver: &'a FaceResolver,
     display_host: Option<&'a dyn DisplayHost>,
+    category_lookup: Option<&'a dyn CategorySymbolPropertyLookup>,
     face_ids: &'ids mut FrameFaceAttempt,
     face_realizer: Option<&'a dyn Fn(&mut ResolvedFace)>,
     root_scope: StringSourceRootScope,
@@ -939,6 +953,14 @@ impl<'a, 'ids> DisplayRowRenderContext<'a, 'ids> {
         rules: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
     ) -> Self {
         self.automatic_composition = rules;
+        self
+    }
+
+    pub(crate) fn with_category_lookup(
+        mut self,
+        lookup: Option<&'a dyn CategorySymbolPropertyLookup>,
+    ) -> Self {
+        self.category_lookup = lookup;
         self
     }
 
@@ -960,6 +982,7 @@ impl<'a, 'ids> DisplayRowRenderContext<'a, 'ids> {
             automatic_composition: None,
             face_resolver,
             display_host,
+            category_lookup: None,
             face_ids,
             face_realizer: None,
             root_scope,
@@ -991,6 +1014,7 @@ impl<'a, 'ids> DisplayRowRenderContext<'a, 'ids> {
             self.display_host.map(|host| host as &'b dyn DisplayHost),
             image_scale_environment,
         )
+        .with_category_lookup(self.category_lookup)
         .with_automatic_composition(self.automatic_composition)
         .with_pending_sync_images(self.pending_sync_images)
     }
@@ -1001,7 +1025,7 @@ impl<'a, 'ids> DisplayRowRenderContext<'a, 'ids> {
 }
 
 pub(crate) struct DisplayRowRenderer<'metrics> {
-    font_metrics: &'metrics mut Option<FontMetricsService>,
+    font_metrics: FrameFonts<'metrics>,
     measurement_mode: DisplayRowMeasurementMode,
     content_kind: neovm_core::window::SnapshotContentKind,
     overline_margin: crate::types::OverlineMargin,
@@ -1029,6 +1053,14 @@ impl<'metrics, 'context, 'ids> DisplayRowRenderExecutor<'metrics, 'context, 'ids
         self
     }
 
+    pub(crate) fn with_category_lookup(
+        mut self,
+        lookup: Option<&'context dyn CategorySymbolPropertyLookup>,
+    ) -> Self {
+        self.context = self.context.with_category_lookup(lookup);
+        self
+    }
+
     pub(crate) fn with_pending_sync_images(
         mut self,
         queue: Option<&'context crate::types::PendingSyncImageQueue>,
@@ -1038,7 +1070,7 @@ impl<'metrics, 'context, 'ids> DisplayRowRenderExecutor<'metrics, 'context, 'ids
     }
 
     pub(crate) fn new(
-        font_metrics: &'metrics mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'metrics>,
         measurement_mode: DisplayRowMeasurementMode,
         overline_margin: crate::types::OverlineMargin,
         face_resolver: &'context FaceResolver,
@@ -1086,7 +1118,7 @@ impl<'metrics, 'context, 'ids> DisplayRowRenderExecutor<'metrics, 'context, 'ids
 
 impl<'metrics> DisplayRowRenderer<'metrics> {
     pub(crate) fn new(
-        font_metrics: &'metrics mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'metrics>,
         measurement_mode: DisplayRowMeasurementMode,
         overline_margin: crate::types::OverlineMargin,
     ) -> Self {
@@ -1206,7 +1238,7 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
             append_start_policy
         };
         context.face_ids().reserve_after(base_face_id);
-        let mut face_realizer = DisplayRowFaceRealizer::new(&mut *self.font_metrics);
+        let mut face_realizer = DisplayRowFaceRealizer::new(self.font_metrics.reborrow());
         let row_face = face_realizer.realize_face(
             base_face_id,
             base_face,
@@ -1312,6 +1344,73 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
         );
         let mut row_break_face = None;
         let mut resolved = crate::display_source_resolver::ResolvedDisplaySourceItem::empty();
+        let min_width_scope = source.min_width_scope();
+        let is_window_system = context.face_resolver.is_window_system();
+        let min_width_origin_x = row_layout.tab_policy.origin_x_px;
+        let min_width_max_x_offset = (render_bounds.max_x().to_f32() - min_width_origin_x).max(0.0);
+        let measurement_mode = self.measurement_mode;
+        let overline_margin = self.overline_margin;
+        let content_kind = self.content_kind;
+        let flush_min_width_run =
+            |closed: crate::display_min_width::ActiveMinWidthRun,
+             stretch_face_id: FaceId,
+             row_layout: &DisplayRowLayout,
+             row: &mut GlyphRow,
+             position: &mut DisplayRowPosition,
+             exact_integer_pen: &mut Option<ExactIntegerChromePen>,
+             row_faces: &[face_state::DisplayRowFace],
+             face_realizer: &mut DisplayRowFaceRealizer<'_>| {
+                let surface = if is_window_system {
+                    crate::display_min_width::MinWidthEvalSurface::Graphical {
+                        pixel_calc: &row_layout.pixel_calc,
+                    }
+                } else {
+                    crate::display_min_width::MinWidthEvalSurface::Terminal {
+                        pixel_calc: &row_layout.pixel_calc,
+                        char_width_px: row_layout.char_width_px,
+                    }
+                };
+                let current_x_offset = position.x_px() - min_width_origin_x;
+                let crate::display_min_width::MinWidthStretchDecision::Emit { width_px } = closed
+                    .resolve_stretch(surface, current_x_offset, min_width_max_x_offset, line_wrap)
+                else {
+                    return;
+                };
+                let stretch_item = crate::display_min_width::build_min_width_stretch_item(
+                    width_px,
+                    RenderFaceRef::FaceId(stretch_face_id),
+                );
+                let item_append_start_policy = if exact_integer_pen.is_some() {
+                    DisplayRowAppendStartPolicy::SourcePosition
+                } else {
+                    append_start_policy
+                };
+                let mut glyph_measurer = DisplayRowGlyphMeasurer::with_mode(
+                    row_faces,
+                    face_realizer.font_metrics_service_mut(),
+                    char_width,
+                    crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
+                    measurement_mode,
+                    overline_margin,
+                );
+                let mut row_writer =
+                    DisplayRowProgressWriter::with_glyph_measurer_for_area_and_start_policy(
+                        row_layout,
+                        row,
+                        &mut glyph_measurer,
+                        *position,
+                        render_bounds.max_x().to_f32(),
+                        render_bounds.text_area_origin(),
+                        area,
+                        item_append_start_policy,
+                    )
+                    .with_content_kind(content_kind);
+                let progress = row_writer.push_item(stretch_item);
+                *exact_integer_pen = exact_integer_pen
+                    .take()
+                    .and_then(|pen| pen.after_append(row, progress.end()));
+                *position = progress.end();
+            };
         let stop = loop {
             let params = context.source_resolve_params(
                 default_row_face_id,
@@ -1344,10 +1443,24 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                 row_faces.push(row_face);
             }
             let Some(item) = item else {
+                if area == GlyphArea::Text
+                    && min_width_scope.flushes_at_source_end(role)
+                    && let Some(active) = state.min_width_mut().take_active()
+                {
+                    flush_min_width_run(
+                        active,
+                        default_row_face_id,
+                        &row_layout,
+                        &mut *row,
+                        &mut position,
+                        &mut exact_integer_pen,
+                        &row_faces,
+                        &mut face_realizer,
+                    );
+                }
                 break DisplayRowRenderStop::SourceExhausted;
             };
             let item_face_id = render_face_ref_id(item.face, default_row_face_id);
-            let item_resolved_face = state.resolved_face(item_face_id).unwrap_or(base_face);
             if let RenderFaceRef::FaceId(face_id) = item.face
                 && face_id != default_row_face_id
                 && !row_faces.iter().any(|face| face.face_id == face_id)
@@ -1367,6 +1480,25 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                 }
                 row_faces.push(realized);
             }
+            if area == GlyphArea::Text && min_width_scope.tracks_transitions() {
+                let incoming_min_width = item.min_width;
+                if let Some(closed) = state.min_width_mut().take_closed_run(incoming_min_width) {
+                    flush_min_width_run(
+                        closed,
+                        item_face_id,
+                        &row_layout,
+                        &mut *row,
+                        &mut position,
+                        &mut exact_integer_pen,
+                        &row_faces,
+                        &mut face_realizer,
+                    );
+                }
+                state
+                    .min_width_mut()
+                    .enter_if_needed(incoming_min_width, position.x_px() - min_width_origin_x);
+            }
+            let item_resolved_face = state.resolved_face(item_face_id).unwrap_or(base_face);
             // Intercepted display-property newlines need the same primary
             // font geometry as ordinary string newlines, before dispatch.
             let newline_font_metrics = if matches!(item.kind, DisplayItemKind::RowBreak(_))
@@ -1499,19 +1631,32 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
             exact_integer_pen =
                 exact_integer_pen.and_then(|pen| pen.after_append(row, progress.end()));
             position = progress.end();
-            source_slots.extend(progress.slots().iter().cloned());
-            match progress.status() {
-                DisplayRowAppendStatus::Complete => {}
+            let status = progress.status();
+            let mut append_slots = |mut item_slots: Vec<builder::DisplayRowGlyphSlot>| {
+                if source_slots.is_empty() {
+                    source_slots = item_slots;
+                } else {
+                    source_slots.append(&mut item_slots);
+                }
+            };
+            match status {
+                DisplayRowAppendStatus::Complete => {
+                    append_slots(progress.into_slots());
+                }
                 DisplayRowAppendStatus::Clipped => {
                     match policy.clipped_behavior(render_item.source_item()) {
                         DisplayRowRenderClipBehavior::PreserveRemainderAndStop => {
                             state.remember_pending_item(render_item.clipped_remainder(&progress));
+                            append_slots(progress.into_slots());
                             break DisplayRowRenderStop::Clipped;
                         }
-                        DisplayRowRenderClipBehavior::Continue => {}
+                        DisplayRowRenderClipBehavior::Continue => {
+                            append_slots(progress.into_slots());
+                        }
                     }
                 }
                 DisplayRowAppendStatus::RowBreak => {
+                    append_slots(progress.into_slots());
                     let DisplayItemKind::RowBreak(row_break) = render_item.source_item().kind
                     else {
                         unreachable!("row-break status requires a row-break display item")

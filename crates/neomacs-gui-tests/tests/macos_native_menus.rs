@@ -43,9 +43,7 @@ fn run(fixture: &str, edges: bool) {
         "macOS GUI prerequisite: build scripts/build-macos-gui-driver.sh, then launch NeomacsGuiDriver.app in the desktop with socket {}",
         socket.display()
     );
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut editor = Editor(
         Command::new(binary)
             .args(["-Q", "-l"])

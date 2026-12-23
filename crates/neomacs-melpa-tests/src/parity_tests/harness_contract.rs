@@ -39,7 +39,7 @@ fn installed_autoload_activation_never_loads_the_package_source() {
 #[test]
 fn sandbox_keeps_process_state_under_the_cache_root_and_socket_paths_bounded() {
     let sandbox = MelpaSandbox::new("environment-contract").expect("create MELPA sandbox");
-    let scratch_base = neomacs_infra::melpa_cache_root();
+    let scratch_base = neomacs_melpa_test_support::checkout_sandbox_base();
 
     assert!(sandbox.root().starts_with(&scratch_base));
     assert!(sandbox.home().starts_with(sandbox.root()));
@@ -1170,9 +1170,10 @@ fn every_exact_package_has_a_complete_acyclic_source_plan() {
     // The checked-in lock is the source of truth; this expectation tracks its
     // size and is refreshed with `UPDATE_EXPECT=1` when the lock intentionally
     // gains or loses a package.  It guards against a parser that silently
-    // drops rows, not against deliberate lock changes.  831 is 799 plus the
-    // 32 emacs-taf rows added to the lock in 00f9a747d7.
-    expect_test::expect!["831"].assert_eq(&sources.len().to_string());
+    // drops rows, not against deliberate lock changes.  833 is 799 plus the
+    // 32 emacs-taf rows added to the lock in 00f9a747d7, plus the two EXWM
+    // GUI suite pins (xelb, exwm).
+    expect_test::expect!["833"].assert_eq(&sources.len().to_string());
 
     for source in sources {
         let package = source.package();

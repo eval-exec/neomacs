@@ -8,6 +8,7 @@ use std::path::Path;
 use neomacs_melpa_test_support::MelpaSandbox;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::BuiltinCallScenario;
 use crate::harness::{
     CorrectnessMismatch, EditorProvenance, HostProvenance, Measurement, MetricName,
     PreparedScenario, PreparedWorkload, RunRequest, SCENARIO_RESULT_SCHEMA_VERSION, ScenarioId,
@@ -79,7 +80,7 @@ pub(crate) fn prepare(
         gui_weston_log: run_directory.join("weston.log"),
         gui_runtime_directory: prepare_gui_runtime_directory(workspace_root)?,
         sandbox,
-        workload: PreparedWorkload::BuiltinCall,
+        workload: PreparedWorkload::FixtureOnly,
     })
 }
 
@@ -137,25 +138,83 @@ impl BuiltinCallResult {
     }
 }
 
-fn expected(scenario: ScenarioId) -> (&'static str, &'static str) {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct BuiltinCallExpectation {
+    pub(crate) alias: &'static str,
+    pub(crate) result_value: &'static str,
+}
+
+const fn expected(scenario: BuiltinCallScenario) -> BuiltinCallExpectation {
     match scenario {
-        ScenarioId::BuiltinCallPoint => ("neomacs-perf-builtin-call-zero", "1"),
-        ScenarioId::BuiltinCallStringBytes => ("neomacs-perf-builtin-call-one", "3"),
-        ScenarioId::BuiltinCallStringLessp => ("neomacs-perf-builtin-call-two", "t"),
-        ScenarioId::BuiltinCallGetTextProperty => ("neomacs-perf-builtin-call-three", "nil"),
-        ScenarioId::BuiltinCallMultibyteStringP => ("neomacs-perf-builtin-call-multibyte", "t"),
-        ScenarioId::BuiltinCallCharOrStringP => ("neomacs-perf-builtin-call-character", "t"),
-        ScenarioId::BuiltinCallMaxChar => ("neomacs-perf-builtin-call-vector-control", "1114111"),
-        _ => unreachable!("builtin call adapter requires a builtin call scenario"),
+        BuiltinCallScenario::Point => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-zero",
+            result_value: "1",
+        },
+        BuiltinCallScenario::StringBytes => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-one",
+            result_value: "3",
+        },
+        BuiltinCallScenario::StringLessp => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-two",
+            result_value: "t",
+        },
+        BuiltinCallScenario::GetTextProperty => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-three",
+            result_value: "nil",
+        },
+        BuiltinCallScenario::GetTextPropertyHit => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-get-text-property-hit",
+            result_value: "bold",
+        },
+        BuiltinCallScenario::MultibyteStringP => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-multibyte",
+            result_value: "t",
+        },
+        BuiltinCallScenario::CharOrStringP => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-character",
+            result_value: "t",
+        },
+        BuiltinCallScenario::MaxChar => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-vector-control",
+            result_value: "1114111",
+        },
+        BuiltinCallScenario::LookupKey => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-lookup-key",
+            result_value: "ignore",
+        },
+        BuiltinCallScenario::OverlayStart => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-overlay-start",
+            result_value: "2",
+        },
+        BuiltinCallScenario::CharTableRange => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-char-table-range",
+            result_value: "42",
+        },
+        BuiltinCallScenario::BoolVectorCountPopulation => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-bool-vector-count-population",
+            result_value: "256",
+        },
+        BuiltinCallScenario::BufferLiveP => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-buffer-live-p",
+            result_value: "t",
+        },
+        BuiltinCallScenario::FaceAttributeRelativeP => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-face-attribute-relative-p",
+            result_value: "t",
+        },
     }
 }
 
 pub(crate) fn validate(
     request: &RunRequest,
+    scenario: BuiltinCallScenario,
     result: &BuiltinCallResult,
 ) -> Vec<CorrectnessMismatch> {
     let r = &result.wire;
-    let (alias, value) = expected(request.scenario);
+    let BuiltinCallExpectation {
+        alias,
+        result_value: value,
+    } = expected(scenario);
     let mut mismatches = Vec::new();
     mismatch(
         &mut mismatches,

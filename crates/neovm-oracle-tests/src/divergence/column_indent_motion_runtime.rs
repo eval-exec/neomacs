@@ -5,12 +5,9 @@
 //! before/following/preceding at boundaries, count-lines edges.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn back_to_indentation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (7 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -23,8 +20,6 @@ fn back_to_indentation() {
 
 #[test]
 fn beginning_end_line_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (12 7 19 18)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -39,8 +34,6 @@ fn beginning_end_line_arg() {
 
 #[test]
 fn char_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((97 nil 97 0) (nil 99))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -53,8 +46,6 @@ fn char_boundaries() {
 
 #[test]
 fn count_lines_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 3 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -68,8 +59,6 @@ fn count_lines_edge() {
 
 #[test]
 fn current_column_tabs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (17 8 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -85,8 +74,6 @@ fn current_column_tabs() {
 
 #[test]
 fn current_column_wide() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 2 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -100,8 +87,6 @@ fn current_column_wide() {
 
 #[test]
 fn forward_line_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 3 4 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -115,8 +100,6 @@ fn forward_line_return() {
 
 #[test]
 fn vertical_motion_narrow_window_moves_one_logical_line_with_treemacs_like_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (20 20 14 2 1 43 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -154,8 +137,6 @@ fn vertical_motion_narrow_window_moves_one_logical_line_with_treemacs_like_props
 
 #[test]
 fn indent_line_to() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (8 \"\thello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -169,8 +150,6 @@ fn indent_line_to() {
 
 #[test]
 fn indent_to_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 \"x\t  \")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -183,8 +162,6 @@ fn indent_to_line() {
 
 #[test]
 fn move_to_column_force() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (8 8 20 20)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

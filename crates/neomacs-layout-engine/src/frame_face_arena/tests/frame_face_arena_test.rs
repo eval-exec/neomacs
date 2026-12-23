@@ -1221,3 +1221,85 @@ fn faces_differing_only_in_fontset_get_distinct_realization_identities() {
         "faces differing only in :fontset must not collapse onto the same FaceId"
     );
 }
+
+#[test]
+fn faces_differing_only_in_preferred_charset_get_distinct_realization_identities() {
+    let mut attempt = FrameFaceArena::default().begin_attempt();
+    let base = crate::neovm_bridge::ResolvedFace::default();
+    let mut with_iso5 = base.clone();
+    with_iso5.preferred_charset = Some(neovm_core::emacs_core::intern::intern("iso-8859-5"));
+    let mut with_koi8 = base.clone();
+    with_koi8.preferred_charset = Some(neovm_core::emacs_core::intern::intern("koi8-r"));
+    let id_base = crate::display_row::face_state::stable_face_id_for_resolved(&mut attempt, &base);
+    let id_iso5 =
+        crate::display_row::face_state::stable_face_id_for_resolved(&mut attempt, &with_iso5);
+    let id_koi8 =
+        crate::display_row::face_state::stable_face_id_for_resolved(&mut attempt, &with_koi8);
+    let id_iso5_again =
+        crate::display_row::face_state::stable_face_id_for_resolved(&mut attempt, &with_iso5);
+    assert_ne!(
+        id_base, id_iso5,
+        "faces differing only in preferred_charset must not collapse onto the same FaceId"
+    );
+    assert_ne!(
+        id_iso5, id_koi8,
+        "distinct preferred_charset values must receive distinct FaceIds"
+    );
+    assert_eq!(
+        id_iso5, id_iso5_again,
+        "repeated resolution of the same preferred_charset must reuse its stable FaceId"
+    );
+}
+
+#[test]
+fn prepare_face_into_output_marks_subsumed_published_and_merges_enrichment() {
+    let mut attempt = FrameFaceArena::default().begin_attempt();
+    let id = attempt.reserve_dynamic_face();
+
+    // 1. Publish a base face without font metrics.
+    let base = Face::new(id);
+    attempt.import_face(base.clone()).unwrap();
+
+    // 2. Preparing an enriched copy must stay Pending so publish_face merges metrics.
+    let mut enriched_14 = base.clone();
+    enriched_14.font_ascent = 14;
+    enriched_14.font_descent = 4;
+    let mut out = Vec::new();
+    attempt
+        .prepare_face_into_output(enriched_14.clone(), &mut out)
+        .unwrap();
+    assert_eq!(out[0].publication, FacePublicationState::Pending);
+    attempt.publish_face(&out[0]).unwrap();
+    assert_eq!(attempt.face(id), Some(enriched_14.clone()));
+
+    // 3. Re-preparing the metric-free base copy is permanently SubsumedInvariant
+    //    and preserves the enriched metrics.
+    out.clear();
+    attempt.prepare_face_into_output(base, &mut out).unwrap();
+    assert_eq!(out[0].publication, FacePublicationState::SubsumedInvariant);
+    attempt.publish_face(&out[0]).unwrap();
+    assert_eq!(attempt.face(id), Some(enriched_14.clone()));
+
+    // 4. Metric-bearing handle retained from import_face (ascent 14) must still
+    //    restore ascent 14 if a later import replaced ascent with 20.
+    let retained_14 = attempt.import_face(enriched_14.clone()).unwrap();
+    assert!(matches!(
+        retained_14.publication,
+        FacePublicationState::PublishedAtRevision(_)
+    ));
+    let mut enriched_20 = enriched_14.clone();
+    enriched_20.font_ascent = 20;
+    attempt.import_face(enriched_20.clone()).unwrap();
+    assert_eq!(attempt.face(id), Some(enriched_20));
+
+    attempt.publish_face(&retained_14).unwrap();
+    assert_eq!(
+        attempt.face(id),
+        Some(enriched_14),
+        "re-publishing a retained metric-bearing handle must restore its metrics after a replacement"
+    );
+
+    // 5. A foreign attempt still rejects a SubsumedInvariant handle from another attempt.
+    let mut foreign = FrameFaceArena::default().begin_attempt();
+    assert!(foreign.publish_face(&out[0]).is_err());
+}

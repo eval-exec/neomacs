@@ -54,7 +54,6 @@ fn selected_keyboard_parked_heap_values_survive_gc_and_clone_independently() {
 #[test]
 fn selected_keyboard_deleted_owner_cannot_restore_a_reused_terminal_number() {
     let keyboard = alloc_kboard_objfwd(Value::NIL);
-    keyboard.use_selected_keyboard();
     keyboard.select_keyboard(0, Value::symbol("neo"));
     let deleted = keyboard.binding_owner().unwrap();
     keyboard.select_keyboard(1, Value::NIL);
@@ -66,4 +65,57 @@ fn selected_keyboard_deleted_owner_cannot_restore_a_reused_terminal_number() {
         None
     );
     assert_eq!(keyboard.get(), Value::symbol("neo"));
+}
+
+/// GNU `kset_*` on a keyboard other than the selected frame's
+/// (`KVAR (kb, ...)`): the store reaches only that keyboard, opening its slot
+/// when it has none, and never the active word of another one.
+#[test]
+fn keyboard_store_reaches_only_the_named_keyboard() {
+    let keyboard = alloc_kboard_objfwd(Value::NIL);
+    keyboard.select_keyboard(0, Value::symbol("zero"));
+    keyboard.store_for_keyboard(1, Value::symbol("one"));
+    assert_eq!(keyboard.get(), Value::symbol("zero"));
+    assert_eq!(
+        keyboard.binding_owner().map(|owner| owner.terminal()),
+        Some(0)
+    );
+    keyboard.store_for_keyboard(0, Value::symbol("zero-again"));
+    assert_eq!(keyboard.get(), Value::symbol("zero-again"));
+    assert_eq!(
+        keyboard.value_for_keyboard_with(1, || Value::symbol("unused")),
+        Value::symbol("one")
+    );
+    keyboard.store_for_keyboard(1, Value::symbol("one-again"));
+    assert_eq!(
+        keyboard.select_keyboard_with(1, || Value::symbol("unused")),
+        Value::symbol("one-again")
+    );
+    assert_eq!(
+        keyboard.select_keyboard_with(0, || Value::symbol("unused")),
+        Value::symbol("zero-again")
+    );
+}
+
+/// Every `DEFVAR_KBOARD` variable is forwarded to per-keyboard slots, and
+/// each answers for the selected frame's keyboard once that changes.
+#[test]
+fn every_keyboard_variable_has_per_keyboard_slots() {
+    use neovm_value::forward::KeyboardVariable;
+    let eval = crate::test_utils::new_context();
+    for &variable in KeyboardVariable::VARIANTS {
+        let keyboard = eval
+            .obarray()
+            .forwarder(variable.symbol())
+            .and_then(|fwd| fwd.as_kboard_obj_fwd())
+            .unwrap_or_else(|| panic!("{} is keyboard-forwarded", variable.name()));
+        let before = keyboard.get();
+        keyboard.select_keyboard(9, Value::symbol("other-keyboard"));
+        assert_eq!(keyboard.get(), Value::symbol("other-keyboard"));
+        keyboard.select_keyboard(0, Value::NIL);
+        keyboard.forget_keyboard(9);
+        if variable.init().claims_installed_value() {
+            assert_eq!(keyboard.get(), before, "{}", variable.name());
+        }
+    }
 }

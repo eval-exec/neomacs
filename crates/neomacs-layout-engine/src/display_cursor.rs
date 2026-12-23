@@ -4,7 +4,7 @@ use crate::display_row::geometry::DisplayRowTextPosition;
 use crate::display_row::width::DisplayRowCharWidthPolicy;
 use crate::display_source::DisplayPropertyReplacementCursorPolicy;
 use crate::types::{VisualCursorSpec, WindowParams};
-use crate::unicode::{decode_utf8, is_cluster_extender, is_wide_char};
+use crate::unicode::{EmacsTextSlice, is_cluster_extender, is_wide_char};
 use crate::window_output::{
     RowMetricsSnapshot, TextWindowCursor, TextWindowCursorRole, TextWindowCursorSlots,
     TextWindowDecorativeCursor, TextWindowOutputTarget, WindowOutputEmitter,
@@ -1150,7 +1150,7 @@ impl CapturedCursorInfo {
     pub(crate) fn resolved_slot_width(
         &self,
         style: CursorStyle,
-        text: &[u8],
+        text: EmacsTextSlice<'_>,
         params: &WindowParams,
     ) -> f32 {
         if let Some(slot_width) = self.slot_width {
@@ -1776,7 +1776,7 @@ pub(crate) enum CapturedTextWindowCursorPublishOutcome {
 #[derive(Clone, Copy)]
 pub(crate) struct CapturedTextWindowCursorPublishContext<'a> {
     params: &'a WindowParams,
-    text: &'a [u8],
+    text: EmacsTextSlice<'a>,
     display_text_row_base: usize,
     text_area_left: f32,
     window_top: f32,
@@ -1792,7 +1792,7 @@ impl<'a> CapturedTextWindowCursorPublishContext<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         params: &'a WindowParams,
-        text: &'a [u8],
+        text: EmacsTextSlice<'a>,
         display_text_row_base: usize,
         text_area_left: f32,
         window_top: f32,
@@ -2146,7 +2146,7 @@ pub(crate) enum CursorSlotWidthPolicy {
 
 pub(crate) struct CursorSlotWidthRequest<'a> {
     style: CursorStyle,
-    text: &'a [u8],
+    text: EmacsTextSlice<'a>,
     byte_idx: usize,
     col: i32,
     tab_width: i32,
@@ -2157,7 +2157,7 @@ pub(crate) struct CursorSlotWidthRequest<'a> {
 impl<'a> CursorSlotWidthRequest<'a> {
     pub(crate) fn from_window_params(
         style: CursorStyle,
-        text: &'a [u8],
+        text: EmacsTextSlice<'a>,
         byte_idx: usize,
         col: i32,
         params: &'a WindowParams,
@@ -2174,11 +2174,14 @@ impl<'a> CursorSlotWidthRequest<'a> {
     }
 
     pub(crate) fn point_columns(&self) -> usize {
-        if self.byte_idx >= self.text.len() {
+        let Some((character, _)) = self.text.decode_at(self.byte_idx) else {
             return 1;
-        }
-
-        let (ch, _) = decode_utf8(&self.text[self.byte_idx..]);
+        };
+        let Some(ch) = character.as_rust_char() else {
+            // Eight-bit raw byte or non-Unicode Emacs char renders as octal
+            // (`\NNN`); the cursor sits on the first glyph cell (`\`), width 1.
+            return 1;
+        };
         match ch {
             '\t' => {
                 let col_usize = self.col.max(0) as usize;
@@ -2197,13 +2200,15 @@ impl<'a> CursorSlotWidthRequest<'a> {
             CursorStyle::Bar(width) => CursorSlotWidthPolicy::ExplicitPixels(width),
             CursorStyle::Hbar(_) => CursorSlotWidthPolicy::GlyphColumns(self.point_columns()),
             CursorStyle::FilledBox | CursorStyle::Hollow => {
-                if !self.x_stretch_cursor && self.byte_idx < self.text.len() {
-                    let (ch, _) = decode_utf8(&self.text[self.byte_idx..]);
-                    if ch == '\t' {
-                        return CursorSlotWidthPolicy::TabClamp {
-                            frame_char_width: self.frame_char_width,
-                        };
-                    }
+                if !self.x_stretch_cursor
+                    && self
+                        .text
+                        .decode_at(self.byte_idx)
+                        .is_some_and(|(character, _)| character.as_rust_char() == Some('\t'))
+                {
+                    return CursorSlotWidthPolicy::TabClamp {
+                        frame_char_width: self.frame_char_width,
+                    };
                 }
                 CursorSlotWidthPolicy::GlyphColumns(self.point_columns())
             }

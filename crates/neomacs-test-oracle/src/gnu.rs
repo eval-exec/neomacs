@@ -1,10 +1,13 @@
 //! The checked GNU Emacs resolver shared by live oracle comparisons.
 //!
-//! `NEOVM_FORCE_ORACLE_PATH` is the only executable input. The resolver never
-//! searches PATH and never accepts the unattested opt-out. It checks the release
-//! and dump, the installed recipe manifest through `check-gnu-oracle.sh`, and
-//! the preloaded Lisp doc-slot shape. Historical executable hashes identify a
-//! previous build, so a same-source rebuild is not rejected for changing them.
+//! `GNU_EMACS_ORACLE_BIN` is the single executable override; when unset or
+//! empty, the resolver defaults to
+//! `<workspace_root>/tmp/gnu-emacs-oracle/bin/emacs` (`emacs.exe` on Windows).
+//! The resolver never searches PATH and never accepts the unattested opt-out.
+//! It checks the release and dump, the installed recipe manifest through
+//! `check-gnu-oracle.sh`, and the preloaded Lisp doc-slot shape. Historical
+//! executable hashes identify a previous build, so a same-source rebuild is
+//! not rejected for changing them.
 //!
 //! [`gnu_oracle`] always requires GNU, including when a GUI or TUI comparison
 //! runs under the default snapshot mode. Only [`try_gnu_oracle_for_mode`] lets
@@ -20,8 +23,8 @@ use neomacs_test_env::{CanonicalEnvironment, CanonicalProfile};
 #[path = "gnu_tests.rs"]
 mod tests;
 
-/// The explicit filesystem path of the GNU executable to check.
-pub const ENV_OVERRIDE: &str = "NEOVM_FORCE_ORACLE_PATH";
+/// The explicit filesystem path override for the GNU Emacs oracle executable.
+pub const ENV_OVERRIDE: &str = neomacs_test_env::GNU_EMACS_ORACLE_BIN_ENV;
 
 /// The one recipe that builds the reference oracle.
 pub const BUILD_SCRIPT: &str = "scripts/ci/build-gnu-oracle.sh";
@@ -117,19 +120,25 @@ impl GnuOracle {
                 neomacs_parity_reference::OPT_OUT_VAR
             )));
         }
-        let requested = std::env::var_os(ENV_OVERRIDE)
-            .filter(|path| !path.is_empty())
-            .ok_or_else(|| {
-                refusal(format!(
-                    "{ENV_OVERRIDE} must name a nonempty filesystem path; PATH is not searched"
-                ))
-            })?;
+        let pin = load_manifest().map_err(|error| refusal(error.to_string()))?;
+        let root = manifest_path()
+            .parent()
+            .and_then(|path| std::fs::canonicalize(path).ok())
+            .ok_or_else(|| refusal("cannot locate the workspace beside parity-reference.toml"))?;
+        let resolved = neomacs_test_env::resolve_gnu_oracle_binary(&root);
         // Canonicalize before the lower-level attestor, which also serves
         // unrelated callers and permits bare command names on PATH.
-        let executable = std::fs::canonicalize(PathBuf::from(&requested)).map_err(|error| {
-            refusal(format!(
-                "{ENV_OVERRIDE}={requested:?} cannot be resolved as a filesystem path: {error}"
-            ))
+        let executable = std::fs::canonicalize(resolved.path()).map_err(|error| {
+            match resolved.source() {
+                neomacs_test_env::GnuOracleBinarySource::EnvOverride => refusal(format!(
+                    "{ENV_OVERRIDE}={:?} cannot be resolved as a filesystem path (PATH is not searched): {error}",
+                    resolved.path()
+                )),
+                neomacs_test_env::GnuOracleBinarySource::WorkspaceTmpDefault => refusal(format!(
+                    "{ENV_OVERRIDE} is unset or empty and the default oracle {} cannot be resolved (PATH is not searched): {error}",
+                    resolved.path().display()
+                )),
+            }
         })?;
         let reference =
             neomacs_parity_reference::attest(&executable, AttestationDepth::Fingerprint)
@@ -137,11 +146,6 @@ impl GnuOracle {
         if !reference.is_attested() {
             return Err(refusal("the lower-level reference is UNATTESTED"));
         }
-        let pin = load_manifest().map_err(|error| refusal(error.to_string()))?;
-        let root = manifest_path()
-            .parent()
-            .and_then(|path| std::fs::canonicalize(path).ok())
-            .ok_or_else(|| refusal("cannot locate the workspace beside parity-reference.toml"))?;
         let prefix = executable.parent().and_then(Path::parent).ok_or_else(|| {
             refusal(format!(
                 "{} has no installation prefix",
@@ -165,12 +169,26 @@ impl GnuOracle {
         // it here: account, locale and EMACSLOADPATH cannot alter the probe.
         let environment = CanonicalEnvironment::new(CanonicalProfile::Tui, home, temporary, &root)
             .map_err(|error| refusal(format!("canonical oracle probe environment: {error}")))?;
+        // Run the embedded checker from a file, not `bash -c`: an MSYS `bash`
+        // rebuilds argv from the Windows command line and drops the double
+        // quotes inside script text passed as an argument.
+        let checker_file = directory.path().join("check-gnu-oracle.sh");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "scratch input in this probe's private temp directory, not a publication"
+        )]
+        std::fs::write(&checker_file, checker).map_err(|error| {
+            refusal(format!(
+                "write {CHECK_SCRIPT} to {}: {error}",
+                checker_file.display()
+            ))
+        })?;
         let check = environment
             .command("bash")
-            .args(["-c", checker, CHECK_SCRIPT])
-            .arg(&executable)
+            .arg(BashPathArg::of(&checker_file).as_os_str())
+            .arg(BashPathArg::of(&executable).as_os_str())
             .arg(&pin.emacs_version)
-            .arg(&installed_manifest)
+            .arg(BashPathArg::of(&installed_manifest).as_os_str())
             .arg(&pin.mirror_commit)
             .output()
             .map_err(|error| refusal(format!("run {CHECK_SCRIPT}: {error}")))?;
@@ -191,6 +209,44 @@ impl GnuOracle {
             recipe_check_output,
         })
     }
+}
+
+/// A filesystem path spelled as an argument the checker's `bash` reads back as
+/// the same path.
+///
+/// On Windows that `bash` is an MSYS2 or Cygwin program, whose runtime
+/// rebuilds `argv` from the native command line and treats a backslash as an
+/// escape, so `C:\Users\x` arrives as `C:Usersx`.  `canonicalize` also returns
+/// verbatim paths (`\\?\C:\...`), which MSYS does not map.  Forward slashes
+/// in the ordinary drive (`C:/...`) or UNC (`//server/share/...`) form are
+/// read unchanged.  Elsewhere the path is passed as it is.
+struct BashPathArg(std::ffi::OsString);
+
+impl BashPathArg {
+    fn of(path: &Path) -> Self {
+        if cfg!(windows) {
+            Self(msys_path_spelling(&path.to_string_lossy()).into())
+        } else {
+            Self(path.as_os_str().to_owned())
+        }
+    }
+
+    fn as_os_str(&self) -> &std::ffi::OsStr {
+        &self.0
+    }
+}
+
+/// The MSYS-readable spelling of a Windows path: no verbatim prefix, forward
+/// slashes.
+fn msys_path_spelling(path: &str) -> String {
+    let ordinary = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(drive) = path.strip_prefix(r"\\?\") {
+        drive.to_owned()
+    } else {
+        path.to_owned()
+    };
+    ordinary.replace('\\', "/")
 }
 
 /// Resolve once per process, returning a diagnostic instead of panicking.
@@ -279,9 +335,10 @@ fn check_doc_identity(program: &Path, pinned_version: &str, probe: &str) -> Resu
 }
 
 fn refusal(detail: impl std::fmt::Display) -> String {
+    let exe = neomacs_test_env::GNU_EMACS_EXE_NAME;
     format!(
         "no checked GNU Emacs oracle could be resolved: {detail}.\n\
-         Comparisons require {ENV_OVERRIDE}=<prefix>/bin/emacs; an unattested editor cannot substitute.\n\
+         Comparisons require {ENV_OVERRIDE}=<prefix>/bin/{exe} (or a checked build at ./tmp/gnu-emacs-oracle/bin/{exe}); an unattested editor cannot substitute.\n\
          Build the pinned oracle with {BUILD_SCRIPT} <mirror_commit> <prefix>, \
          then check it with {CHECK_SCRIPT}."
     )

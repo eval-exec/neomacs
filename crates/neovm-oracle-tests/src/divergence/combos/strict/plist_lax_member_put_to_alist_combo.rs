@@ -3,11 +3,8 @@
 //! setf on plist-get.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_plist_get_member_put_lax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((p (copy-sequence '(a 1 b 2 c 3))))
   (list (plist-get p 'b)
@@ -23,7 +20,6 @@ fn div_v8_plist_get_member_put_lax() {
 
 #[test]
 fn div_v8_lax_plist_get_put_dotted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((lp (copy-sequence '((a . 1) (b . 2) (c . 3)))))
   (list (lax-plist-get lp 'b)
@@ -38,7 +34,6 @@ fn div_v8_lax_plist_get_put_dotted() {
 
 #[test]
 fn div_v8_plist_to_alist_alist_to_plist_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((p '(a 1 b 2 c 3))
        (al (plist-to-alist p))

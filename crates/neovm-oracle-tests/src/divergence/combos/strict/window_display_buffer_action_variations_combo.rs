@@ -3,11 +3,8 @@
 //! and display-buffer-alist custom action.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_display_buffer_pop_to_buffer_action() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-pop*")))
   (unwind-protect
@@ -24,7 +21,6 @@ fn div_v8_display_buffer_pop_to_buffer_action() {
 
 #[test]
 fn div_v8_display_buffer_use_some_window_action() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b1 (get-buffer-create " *probe-dba1*"))
       (b2 (get-buffer-create " *probe-dba2*")))
@@ -46,7 +42,6 @@ fn div_v8_display_buffer_use_some_window_action() {
 
 #[test]
 fn div_v8_display_buffer_alist_custom_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-override*"))
       (saved display-buffer-overriding-action))

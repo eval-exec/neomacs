@@ -3,11 +3,9 @@
 //! `redisplay` state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx179_timer_creation_and_cancel() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:fired))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -23,7 +21,6 @@ fn div_cx179_timer_creation_and_cancel() {
 
 #[test]
 fn div_cx179_repeat_timer_fires_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -50,7 +47,6 @@ fn div_cx179_repeat_timer_fires_multiple() {
 
 #[test]
 fn div_cx179_idle_timer_does_not_fire_during_busy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -68,7 +64,6 @@ fn div_cx179_idle_timer_does_not_fire_during_busy() {
 
 #[test]
 fn div_cx179_input_pending_p_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -83,7 +78,6 @@ fn div_cx179_input_pending_p_query() {
 
 #[test]
 fn div_cx179_sit_for_returns_t() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -97,7 +91,6 @@ fn div_cx179_sit_for_returns_t() {
 
 #[test]
 fn div_cx179_timer_list_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -115,7 +108,6 @@ fn div_cx179_timer_list_query() {
 
 #[test]
 fn div_cx179_idle_timer_list_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -133,7 +125,6 @@ fn div_cx179_idle_timer_list_query() {
 
 #[test]
 fn div_cx179_timer_predicate_and_metadata() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -150,7 +141,6 @@ fn div_cx179_timer_predicate_and_metadata() {
 
 #[test]
 fn div_cx179_with_timeout_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -166,7 +156,6 @@ fn div_cx179_with_timeout_availability() {
 
 #[test]
 fn div_cx179_timer_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

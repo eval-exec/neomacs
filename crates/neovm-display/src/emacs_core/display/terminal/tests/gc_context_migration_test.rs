@@ -8,7 +8,7 @@ fn gc_tls_ownership_terminal_values_survive_owner_collection_and_reactivation() 
     let key = Value::symbol("terminal-gc-moved-parameter");
     let child = Value::string("terminal payload belongs to its Context");
     let payload = Value::vector(vec![child]);
-    builtin_set_terminal_parameter(&mut ctx, vec![handle, key, payload]).unwrap();
+    builtin_set_terminal_parameter(&mut ctx, &[handle, key, payload]).unwrap();
     let expected = [handle.bits(), payload.bits(), child.bits()];
     let parked_ctx = ctx.park_for_test();
 
@@ -28,7 +28,7 @@ fn gc_tls_ownership_terminal_values_survive_owner_collection_and_reactivation() 
     let handle = terminal_handle_value();
     assert_eq!(handle.bits(), expected[0]);
     assert_eq!(
-        builtin_terminal_parameter(&mut ctx, vec![handle, key])
+        builtin_terminal_parameter(&mut ctx, &[handle, key])
             .unwrap()
             .bits(),
         expected[1]
@@ -37,7 +37,7 @@ fn gc_tls_ownership_terminal_values_survive_owner_collection_and_reactivation() 
     let restored_handle = terminal_handle_value();
     assert_eq!(restored_handle.bits(), expected[0]);
     assert_eq!(
-        builtin_terminal_parameter(&mut ctx, vec![restored_handle, key])
+        builtin_terminal_parameter(&mut ctx, &[restored_handle, key])
             .unwrap()
             .bits(),
         expected[1]
@@ -55,12 +55,12 @@ fn gc_tls_ownership_terminal_handle_reset_keeps_same_heap_parameters() {
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
     let key = Value::symbol("terminal-gc-reset-parameter");
     let payload = Value::vector(vec![Value::fixnum(42)]);
-    builtin_set_terminal_parameter(&mut ctx, vec![Value::NIL, key, payload]).unwrap();
+    builtin_set_terminal_parameter(&mut ctx, &[Value::NIL, key, payload]).unwrap();
     reset_terminal_handle();
     ctx.gc_collect_exact();
     assert!(ctx.tagged_heap().owns_heap_value_for_test(payload));
     assert_eq!(
-        builtin_terminal_parameter(&mut ctx, vec![Value::NIL, key])
+        builtin_terminal_parameter(&mut ctx, &[Value::NIL, key])
             .unwrap()
             .bits(),
         payload.bits()

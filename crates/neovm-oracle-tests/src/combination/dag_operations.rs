@@ -3,8 +3,6 @@
 //! all paths between two nodes, DAG-based task scheduling with dependencies,
 //! and transitive reduction.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_dag_representation_and_queries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // DAG represented as adjacency list in a hash table.
     // Nodes have labels and optional weights stored in a separate table.
     let form = r#"(progn
@@ -117,8 +113,6 @@ fn oracle_prop_dag_representation_and_queries() {
 
 #[test]
 fn oracle_prop_dag_topological_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--dag-topo-dfs
     (lambda (adj-table)
@@ -212,8 +206,6 @@ fn oracle_prop_dag_topological_ordering() {
 
 #[test]
 fn oracle_prop_dag_longest_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--dag-longest-path
     (lambda (adj-table weights)
@@ -315,8 +307,6 @@ fn oracle_prop_dag_longest_path() {
 
 #[test]
 fn oracle_prop_dag_all_paths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--dag-all-paths
     (lambda (adj-table start end)
@@ -382,8 +372,6 @@ fn oracle_prop_dag_all_paths() {
 
 #[test]
 fn oracle_prop_dag_task_scheduling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--dag-schedule
     (lambda (tasks)
@@ -481,8 +469,6 @@ fn oracle_prop_dag_task_scheduling() {
 
 #[test]
 fn oracle_prop_dag_transitive_reduction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--dag-trans-reduce
     (lambda (adj-table)
@@ -584,8 +570,6 @@ fn oracle_prop_dag_transitive_reduction() {
 
 #[test]
 fn oracle_prop_dag_depth_and_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute the depth (longest path from any source to any sink)
     // and width (maximum number of nodes at the same level) of a DAG
     let form = r#"(progn

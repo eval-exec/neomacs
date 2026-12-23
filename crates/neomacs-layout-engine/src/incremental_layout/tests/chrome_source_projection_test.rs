@@ -23,6 +23,7 @@ fn inputs() -> ChromeRowInputs {
             crate::incremental_layout::chrome_memo::ChromeCompositionRules::Absent,
         face_change_count: 0,
         char_table_revision: neovm_core::window::CharTableLayoutRevision::default(),
+        symbol_property_revision: neovm_core::emacs_core::symbol::SymbolPropertyRevision::default(),
         media_generation: 0,
         symbol_values: Box::new([]),
     }

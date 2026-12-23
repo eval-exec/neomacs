@@ -4,12 +4,9 @@
 //! hash is bounded (`SXHASH_MAX_DEPTH` 3, `SXHASH_MAX_LEN` 7, src/fns.c
 //! `sxhash_obj`/`sxhash_list`), and a table entry stores only hash, key and
 //! value (src/lisp.h `Lisp_Hash_Table`), so `puthash`/`gethash`/`remhash`
-//! compare live key objects with a bounded hash.  Neomacs also keeps a
-//! structural key snapshot beside each entry for iteration, dumping and
-//! switch plans; this pins that budget-truncating that snapshot leaves
-//! membership, replacement, count, iteration and removal identical to GNU.
-
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
+//! compare live key objects with a bounded hash.  Neomacs now indexes live
+//! `Value`s identically with a 16-byte `IndexEntry { hash, slot }` and never
+//! materializes structural `HashKey` trees per entry.
 
 use crate::common::assert_oracle_parity_expect;
 
@@ -20,8 +17,6 @@ const SHARED_DAG: &str = r#"(let ((v 1))
 
 #[test]
 fn oracle_prop_hash_table_equal_shared_dag_membership() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make (lambda ()
                                 (let ((v 1))
                                   (dotimes (_ 30) (setq v (cons v v)))
@@ -50,8 +45,6 @@ fn oracle_prop_hash_table_equal_shared_dag_membership() {
 
 #[test]
 fn oracle_prop_hash_table_equal_shared_dag_snapshot_helpers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The same object graph through the iteration helpers that walk every
     // stored entry, plus the table's reported test.
     let form = format!(
@@ -68,4 +61,28 @@ fn oracle_prop_hash_table_equal_shared_dag_snapshot_helpers() {
     );
     let expect = expect_test::expect![[r#""OK (43 1 (43) equal)""#]];
     assert_oracle_parity_expect(&form, expect);
+}
+
+#[test]
+fn oracle_prop_hash_table_equal_huge_vector_and_dag_590() {
+    let form = r#"(let* ((dag 1)
+                         (ht (make-hash-table :test 'equal))
+                         (v (make-vector 50000 7))
+                         (v2 (make-vector 50000 7)))
+                    (dotimes (_ 40) (setq dag (cons dag dag)))
+                    (puthash dag 'dag-ok ht)
+                    (puthash v 'vec-ok ht)
+                    (let* ((r1 (gethash dag ht))
+                           (r2 (gethash v2 ht))
+                           (cnt1 (hash-table-count ht))
+                           (cp (copy-hash-table ht)))
+                      (remhash v2 ht)
+                      (list r1 r2 cnt1
+                            (gethash v ht 'gone)
+                            (hash-table-count ht)
+                            (gethash v cp)
+                            (gethash dag cp)
+                            (hash-table-count cp))))"#;
+    let expect = expect_test::expect![[r#""OK (dag-ok vec-ok 2 gone 1 vec-ok dag-ok 2)""#]];
+    assert_oracle_parity_expect(form, expect);
 }

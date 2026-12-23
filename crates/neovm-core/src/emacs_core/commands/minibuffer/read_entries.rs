@@ -20,7 +20,7 @@ use std::io::Write;
 use strum::{EnumString, IntoStaticStr};
 
 use super::window_state::{
-    activate_minibuffer_window, find_or_create_minibuffer_buffer_in_state,
+    acquire_minibuffer_in_state, activate_minibuffer_window,
     install_minibuffer_ambient_directory_in_state, minibuffer_ambient_directory_in_state,
     record_active_minibuffer_selection, run_minibuffer_mode_if_bound,
 };
@@ -187,7 +187,7 @@ impl MinibufferCommandOutcome {
 /// - Any other object is a READCHARFUN: call it with no arguments for each
 ///   character, and with one character to push that character back
 ///   (GNU `src/lread.c:323-327`, `486-496`).
-pub fn builtin_read(ctx: &mut crate::emacs_core::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_read(ctx: &mut crate::emacs_core::eval::Context, args: &[Value]) -> EvalResult {
     builtin_read_impl(ctx, args, false)
 }
 
@@ -238,12 +238,129 @@ impl ResolvedReadStream {
     }
 }
 
+/// Closed outcome of the zero-allocation buffer ASCII fixnum reader fast path.
+///
+/// Any non-trivial token (comments, signs, floats, bignums, symbols, strings,
+/// lists, EOF-only whitespace, or non-ASCII bytes) falls back cleanly to the
+/// general live buffer reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BufferReadFastOutcome {
+    Fixnum { value: i64, next_pos: EmacsBytePos },
+    Fallback,
+}
+
+#[inline]
+const fn is_lisp_ascii_whitespace(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0C)
+}
+
+/// ASCII bytes that unambiguously terminate a decimal integer token in GNU
+/// `read1` (`src/lread.c`) without being consumed into the token (i.e. GNU
+/// `UNREAD`s the delimiter so point stays AT it).
+///
+/// Deliberately excludes `.` (trailing dot integer or float), `e`/`E`
+/// (exponent), `\` (symbol escape), `#`, and all symbol constituents so any
+/// ambiguous form falls back to the general reader.
+#[inline]
+const fn is_unambiguous_fixnum_delimiter(byte: u8) -> bool {
+    matches!(
+        byte,
+        b' ' | b'\t' | b'\n' | b'\r' | 0x0C | b'(' | b')' | b'[' | b']' | b'"' | b';'
+    )
+}
+
+/// Fast path for `(read BUFFER)` when point sits at optional ASCII whitespace
+/// followed by an unsigned 1..=18-digit decimal integer terminated by EOF or an
+/// unambiguous Lisp delimiter.
+///
+/// 18 decimal digits (`<= 999_999_999_999_999_999`) are strictly below
+/// `MOST_POSITIVE_FIXNUM` (`(1 << 61) - 1 = 2_305_843_009_213_693_951`), so
+/// the result is guaranteed to fit in a tagged fixnum without overflow and can
+/// never be a symbol (hence `read-symbol-shorthands` and `locate_syms` cannot
+/// affect it).
+fn try_read_ascii_fixnum_from_buffer(
+    buf: &crate::buffer::Buffer,
+    start: EmacsBytePos,
+    end: EmacsBytePos,
+) -> BufferReadFastOutcome {
+    #[derive(Clone, Copy)]
+    enum State {
+        LeadingWhitespace,
+        Digits { value: i64, digits: u8 },
+    }
+
+    let mut state = State::LeadingWhitespace;
+    let mut cursor = start.get();
+    let mut terminated: Option<(i64, usize)> = None;
+    let mut failed = false;
+
+    let _ =
+        buf.try_for_each_emacs_byte_range_chunk::<()>(EmacsByteRange::new(start, end), |chunk| {
+            for &byte in chunk {
+                match state {
+                    State::LeadingWhitespace => {
+                        if is_lisp_ascii_whitespace(byte) {
+                            cursor += 1;
+                        } else if byte.is_ascii_digit() {
+                            state = State::Digits {
+                                value: i64::from(byte - b'0'),
+                                digits: 1,
+                            };
+                            cursor += 1;
+                        } else {
+                            failed = true;
+                            return Err(());
+                        }
+                    }
+                    State::Digits { value, digits } => {
+                        if byte.is_ascii_digit() {
+                            if digits >= 18 {
+                                failed = true;
+                                return Err(());
+                            }
+                            state = State::Digits {
+                                value: value * 10 + i64::from(byte - b'0'),
+                                digits: digits + 1,
+                            };
+                            cursor += 1;
+                        } else if is_unambiguous_fixnum_delimiter(byte) {
+                            // Leave point AT the delimiter byte, matching GNU `UNREAD(c)`.
+                            terminated = Some((value, cursor));
+                            return Err(());
+                        } else {
+                            failed = true;
+                            return Err(());
+                        }
+                    }
+                }
+            }
+            Ok(())
+        });
+
+    if failed {
+        return BufferReadFastOutcome::Fallback;
+    }
+    if let Some((value, next_pos)) = terminated {
+        return BufferReadFastOutcome::Fixnum {
+            value,
+            next_pos: EmacsBytePos::new(next_pos),
+        };
+    }
+    match state {
+        State::Digits { value, .. } => BufferReadFastOutcome::Fixnum {
+            value,
+            next_pos: EmacsBytePos::new(cursor),
+        },
+        State::LeadingWhitespace => BufferReadFastOutcome::Fallback,
+    }
+}
+
 /// Shared implementation for `read` and `read-positioning-symbols`.
 /// In positioned mode, every interned symbol (except nil) is
 /// wrapped in a `symbol-with-pos` object carrying GNU's read-character offset.
 pub fn builtin_read_impl(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
     locate_syms: bool,
 ) -> EvalResult {
     let symbol_position_mode = SymbolPositionMode::from(locate_syms);
@@ -256,7 +373,6 @@ pub fn builtin_read_impl(
         args[0]
     };
 
-    let shorthands = current_read_symbol_shorthands(ctx);
     match ResolvedReadStream::classify(stream, ctx.load_read_stream_token) {
         ResolvedReadStream::Empty => {
             // In batch/non-interactive runs, stdin-backed read signals EOF.
@@ -267,9 +383,10 @@ pub fn builtin_read_impl(
         }
         ResolvedReadStream::String(stream) => {
             // Read from string
+            let shorthands = current_read_symbol_shorthands(ctx);
             let result = read_from_string_impl_inner(
                 ctx,
-                vec![stream],
+                &vec![stream],
                 symbol_position_mode,
                 shorthands.as_ref(),
                 ctx.symbol_mode(),
@@ -285,69 +402,62 @@ pub fn builtin_read_impl(
             }
         }
         ResolvedReadStream::Marker(stream) => {
-            let Some((Some(buf_id), Some(position), _)) =
-                crate::emacs_core::marker::marker_logical_fields(&stream)
-            else {
-                return Err(ReadSourceObject::Anonymous.end_of_file_error());
-            };
-
-            let (read_result, new_position) = {
-                let buf = ctx
-                    .edit
-                    .buffers
-                    .get(buf_id)
-                    .ok_or_else(|| ReadSourceObject::Anonymous.end_of_file_error())?;
-                let start = buf.char_pos_to_emacs_byte_pos_clamped(position.to_char_pos());
+            let (buf_id, start, end) = {
+                let marker_data = stream.as_marker_data().ok_or_else(|| {
+                    signal(
+                        LispCondition::Error,
+                        vec![Value::string("Marker does not point anywhere")],
+                    )
+                })?;
+                let buf_id = marker_data.buffer_id().ok_or_else(|| {
+                    signal(
+                        LispCondition::Error,
+                        vec![Value::string("Marker does not point anywhere")],
+                    )
+                })?;
+                let buf = ctx.edit.buffers.get(buf_id).ok_or_else(|| {
+                    signal(
+                        LispCondition::Error,
+                        vec![Value::string("Marker does not point anywhere")],
+                    )
+                })?;
+                let max_pos = crate::buffer::EmacsBytePos::new(buf.total_emacs_byte_len().get());
+                let start = marker_data.bytepos.min(max_pos);
                 let end = buf.accessible_emacs_byte_region().end();
                 if start >= end {
                     return Err(ReadSourceObject::Anonymous.end_of_file_error());
                 }
-
-                match crate::emacs_core::value_reader::read_one_from_buffer_with_locate_syms_with_symbols(
-                    buf,
-                    EmacsByteRange::new(start, end),
-                    crate::emacs_core::value_reader::BufferReadcharOffsetOrigin::Zero,
-                    symbol_position_mode,
-                    ctx.variables(),
-                    shorthands.as_ref(),
-                    ctx.symbol_mode(),
-                ) {
-                    Ok((value, new_byte_position)) => (
-                        Ok(value),
-                        buf.emacs_byte_pos_to_lisp_char_pos(new_byte_position),
-                    ),
-                    Err(error) => {
-                        // GNU's source_marker_get/unget updates the marker as
-                        // each character is consumed, including on a reader
-                        // error.  The value reader reports that consumed byte
-                        // position, so publish it before propagating the
-                        // matching Lisp signal.
-                        let new_byte_position =
-                            crate::buffer::EmacsBytePos::new(error.position).min(end);
-                        let new_position = buf.emacs_byte_pos_to_lisp_char_pos(new_byte_position);
-                        // A marker identifies its cursor but GNU does not add
-                        // buffer line/column context to reader signals for it.
-                        // Keep marker errors source-less, like string streams.
-                        (Err({
-                            crate::emacs_core::reader::reset_obarray_after_reader_error(ctx, &error);
-                            signal_reader_error_from_string(error)
-                        }), new_position)
-                    }
-                }
+                (buf_id, start, end)
             };
 
-            crate::emacs_core::marker::builtin_set_marker_in_buffers(
-                &mut ctx.edit.buffers,
-                &[
-                    stream,
-                    Value::fixnum(new_position.as_i64()),
-                    Value::make_buffer(buf_id),
-                ],
-            )?;
-            let value =
-                read_result?.ok_or_else(|| ReadSourceObject::Anonymous.end_of_file_error())?;
-            crate::emacs_core::reader::publish_read_symbols(ctx, value);
-            Ok(value)
+            let marker_roots = ctx.save_specpdl_roots();
+            ctx.push_specpdl_root(stream);
+            let live_result = crate::emacs_core::value_reader::read_one_from_buffer_live(
+                ctx,
+                buf_id,
+                EmacsByteRange::new(start, end),
+                crate::emacs_core::value_reader::BufferReadcharOffsetOrigin::Zero,
+                symbol_position_mode,
+                crate::emacs_core::value_reader::LiveShorthands::Live,
+                crate::emacs_core::value_reader::LiveStreamSync::Marker { marker: stream },
+            );
+            ctx.restore_specpdl_roots(marker_roots);
+
+            match live_result {
+                Ok((maybe_value, _)) => {
+                    let value = maybe_value
+                        .ok_or_else(|| ReadSourceObject::Anonymous.end_of_file_error())?;
+                    crate::emacs_core::reader::publish_read_symbols(ctx, value);
+                    Ok(value)
+                }
+                Err(crate::emacs_core::value_reader::LiveReadError::Read(error)) => {
+                    crate::emacs_core::reader::reset_obarray_after_reader_error(ctx, &error);
+                    Err(signal_reader_error_from_string(error))
+                }
+                Err(crate::emacs_core::value_reader::LiveReadError::CallbackFlow {
+                    flow, ..
+                }) => Err(flow),
+            }
         }
         ResolvedReadStream::Buffer(buf_id) => {
             // GNU reads a buffer stream through `readchar`, which advances
@@ -360,55 +470,63 @@ pub fn builtin_read_impl(
             // over a buffer that is routinely incomplete mid-edit, and makes
             // progress only because the failed read still moved point.
             // Restoring point on error spun that loop forever (issue #375).
-            let outcome = {
-                let buf =
-                    ctx.edit.buffers.get(buf_id).ok_or_else(|| {
+            let (start, end, fast_fixnum) =
+                {
+                    let buf = ctx.edit.buffers.get(buf_id).ok_or_else(|| {
                         signal("error", vec![Value::string("Buffer does not exist")])
                     })?;
 
-                let start = buf.point_emacs_byte_pos();
-                let end = buf.accessible_emacs_byte_region().end();
-                if start >= end {
-                    return Err(
-                        ReadSourceObject::Buffer(Value::make_buffer(buf_id)).end_of_file_error()
-                    );
-                }
-
-                match crate::emacs_core::value_reader::read_one_from_buffer_with_locate_syms_with_symbols(
-                        buf,
-                        EmacsByteRange::new(start, end),
-                        crate::emacs_core::value_reader::BufferReadcharOffsetOrigin::BufferPoint,
-                        symbol_position_mode,
-                        ctx.variables(),
-                        shorthands.as_ref(),
-                        ctx.symbol_mode(),
-                    ) {
-                        Ok(result) => Ok(result),
-                        Err(e) => {
-                            // Every `ReadError` records `position: self.pos`, the
-                            // reader's own stop offset, in the same absolute Emacs
-                            // byte space the success path hands to `goto`.  Clamped
-                            // to the accessible end like the marker arm above, so a
-                            // stop offset at the boundary cannot land past it.
-                            let stopped_at = EmacsBytePos::new(e.position).min(end);
-                            Err((e, stopped_at))
-                        }
+                    let start = buf.point_emacs_byte_pos();
+                    let end = buf.accessible_emacs_byte_region().end();
+                    if start >= end {
+                        return Err(ReadSourceObject::Buffer(Value::make_buffer(buf_id))
+                            .end_of_file_error());
                     }
-            };
+                    let fast_fixnum = try_read_ascii_fixnum_from_buffer(buf, start, end);
+                    (start, end, fast_fixnum)
+                };
 
-            let (maybe_value, new_pt) = match outcome {
-                Ok(result) => result,
-                Err((error, stopped_at)) => {
-                    let _ = &mut ctx
-                        .edit
-                        .buffers
-                        .goto_buffer_emacs_byte_pos(buf_id, stopped_at);
-                    crate::emacs_core::reader::reset_obarray_after_reader_error(ctx, &error);
-                    return Err(signal_reader_error_from_buffer(ctx, buf_id, error));
-                }
-            };
+            if let BufferReadFastOutcome::Fixnum { value, next_pos } = fast_fixnum {
+                let _ = ctx
+                    .edit
+                    .buffers
+                    .goto_buffer_emacs_byte_pos(buf_id, next_pos);
+                return Ok(Value::fixnum(value));
+            }
 
-            let _ = &mut ctx.edit.buffers.goto_buffer_emacs_byte_pos(buf_id, new_pt);
+            let (maybe_value, new_pt) =
+                match crate::emacs_core::value_reader::read_one_from_buffer_live(
+                    ctx,
+                    buf_id,
+                    EmacsByteRange::new(start, end),
+                    crate::emacs_core::value_reader::BufferReadcharOffsetOrigin::BufferPoint,
+                    symbol_position_mode,
+                    crate::emacs_core::value_reader::LiveShorthands::Live,
+                    crate::emacs_core::value_reader::LiveStreamSync::BufferPoint(buf_id),
+                ) {
+                    Ok(result) => result,
+                    Err(crate::emacs_core::value_reader::LiveReadError::Read(error)) => {
+                        let current_end = ctx
+                            .edit
+                            .buffers
+                            .get(buf_id)
+                            .map(|buf| buf.accessible_emacs_byte_region().end())
+                            .unwrap_or(end);
+                        let stopped_at = EmacsBytePos::new(error.position).min(current_end);
+                        let _ = ctx
+                            .edit
+                            .buffers
+                            .goto_buffer_emacs_byte_pos(buf_id, stopped_at);
+                        crate::emacs_core::reader::reset_obarray_after_reader_error(ctx, &error);
+                        return Err(signal_reader_error_from_buffer(ctx, buf_id, error));
+                    }
+                    Err(crate::emacs_core::value_reader::LiveReadError::CallbackFlow {
+                        flow,
+                        ..
+                    }) => return Err(flow),
+                };
+
+            let _ = ctx.edit.buffers.goto_buffer_emacs_byte_pos(buf_id, new_pt);
             let value = maybe_value.ok_or_else(|| {
                 ReadSourceObject::Buffer(Value::make_buffer(buf_id)).end_of_file_error()
             })?;
@@ -429,11 +547,12 @@ pub fn builtin_read_impl(
             // all) and parse it as a single Lisp expression. neomacs previously
             // signaled `end-of-file` outright, so a piped `echo '(+ 1 2)' |
             // neomacs --batch --eval '(print (read))'` couldn't read its input.
+            let shorthands = current_read_symbol_shorthands(ctx);
             let prompt = Value::string("Lisp expression: ");
-            let input = builtin_read_from_minibuffer(ctx, vec![prompt])?;
+            let input = builtin_read_from_minibuffer(ctx, &[prompt])?;
             let result = read_from_string_impl_inner(
                 ctx,
-                vec![input],
+                &vec![input],
                 symbol_position_mode,
                 shorthands.as_ref(),
                 ctx.symbol_mode(),
@@ -457,7 +576,7 @@ pub fn builtin_read_impl(
 /// and returns the user's input when they press RET (exit-minibuffer).
 /// In batch mode, reads one line from standard input and applies the same
 /// READ/DEFAULT result processing as an interactive minibuffer read.
-pub(crate) fn builtin_read_from_minibuffer(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_read_from_minibuffer(eval: &mut Context, args: &[Value]) -> EvalResult {
     if let Some(result) = builtin_read_from_minibuffer_in_runtime(eval, &args)? {
         return Ok(result);
     }
@@ -706,7 +825,7 @@ pub(super) fn apply_empty_string_default(val: Value, default: Value) -> Value {
 /// `(read-string PROMPT &optional INITIAL HISTORY DEFAULT INHERIT-INPUT-METHOD)`
 ///
 /// Read a string from the minibuffer.  Delegates to `read-from-minibuffer`.
-pub(crate) fn builtin_read_string(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_read_string(eval: &mut Context, args: &[Value]) -> EvalResult {
     if let Some(result) = builtin_read_string_in_runtime(eval, &args)? {
         return Ok(result);
     }
@@ -803,7 +922,7 @@ const COMPLETING_READ_MAX_ARGS: usize = 8;
 /// In interactive mode, delegates to read-from-minibuffer with
 /// minibuffer-local-completion-map (or minibuffer-local-must-match-map
 /// if REQUIRE-MATCH is non-nil).
-pub(crate) fn builtin_completing_read(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_completing_read(eval: &mut Context, args: &[Value]) -> EvalResult {
     validate_completing_read_arity(&args)?;
     if let Some(function) = completing_read_function_value(eval) {
         return eval.apply(function, completing_read_function_args(args));
@@ -816,7 +935,8 @@ pub(crate) fn builtin_completing_read(eval: &mut Context, args: Vec<Value>) -> E
 }
 
 pub(crate) fn finish_completing_read_in_eval(eval: &mut Context, args: &[Value]) -> EvalResult {
-    let minibuffer_args = completing_read_minibuffer_args(eval.variables(), args);
+    let minibuffer_args =
+        completing_read_minibuffer_args(eval.variables(), eval.edit.buffers.current_buffer(), args);
     let collection = args[1];
     let predicate = args.get(2).copied().unwrap_or(Value::NIL);
     let require_match = args.get(3).copied().unwrap_or(Value::NIL);
@@ -879,13 +999,15 @@ pub(crate) fn validate_completing_read_arity(args: &[Value]) -> Result<(), Flow>
     Ok(())
 }
 
-fn completing_read_function_args(mut args: Vec<Value>) -> Vec<Value> {
+fn completing_read_function_args(args: &[Value]) -> Vec<Value> {
     // GNU's fixed-arity Fcompleting_read receives nil for omitted optional
     // arguments, then calls completing-read-function with all eight values.
     // Keep that adapter interface stable even though Neomacs builtins receive
     // only the arguments supplied by the Lisp caller.
-    args.resize(COMPLETING_READ_MAX_ARGS, Value::NIL);
-    args
+    let mut padded = Vec::with_capacity(COMPLETING_READ_MAX_ARGS);
+    padded.extend_from_slice(args);
+    padded.resize(COMPLETING_READ_MAX_ARGS, Value::NIL);
+    padded
 }
 
 pub(crate) fn completing_read_function_value(eval: &Context) -> Option<Value> {
@@ -983,6 +1105,23 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
             .prepare_entry(recursive_policy)
             .map_err(MinibufferEntryRejection::into_flow)?;
 
+    // GNU `read_minibuf' (src/minibuf.c:715-716): the read takes input only
+    // from the minibuffer frame's keyboard until it ends.
+    if let Some(mini_frame) = shared
+        .frame_manager()
+        .selected_frame()
+        .map(|frame| {
+            frame
+                .minibuffer_window
+                .and_then(|window| shared.frame_manager().find_window_frame_id(window))
+                .unwrap_or(frame.id)
+        })
+    {
+        shared.lock_input_to_single_kboard(
+            crate::emacs_core::eval::SingleKboardScope::MinibufferRead(mini_frame),
+        )?;
+    }
+
     // Save state.  GNU read_minibuf saves Vcurrent_prefix_arg in
     // minibuf_save_list and restores it during read_minibuf_unwind;
     // minibuffer commands may clobber it while reading input.
@@ -1008,7 +1147,9 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
         .unwrap_or(Value::from_sym_id(intern("minibuffer-history")));
     let saved_minibuffer_history_position = shared.builtin_var_value_by_name("minibuffer-history-position")
         .unwrap_or(Value::NIL);
-    let recursive_depth = shared.recursive_command_loop_depth();
+    // GNU `get_minibuffer` records `command_loop_level` for the depth it
+    // hands out (`src/minibuf.c:1043`), before any hook can run.
+    let command_loop_level = shared.command_loop_level();
 
     // GNU read_minibuf initializes an unbound requested history in the
     // caller's runtime environment before switching to the minibuffer and
@@ -1020,10 +1161,9 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
     let ambient_directory = minibuffer_ambient_directory_in_state(&shared.edit.buffers);
 
     let minibuf_depth = entry_permit.depth();
-    if let Some(existing) = shared.edit.buffers.find_buffer_by_name(&format!(" *Minibuf-{minibuf_depth}*")) {
-        super::redisplay::publish_expired_buffer(shared, existing);
-    }
-    let minibuf_id = find_or_create_minibuffer_buffer_in_state(shared, minibuf_depth);
+    let minibuffer =
+        acquire_minibuffer_in_state(shared, entry_permit.minibuffer_depth());
+    let minibuf_id = minibuffer.buffer();
 
     let active_window_state = activate_minibuffer_window(shared, minibuf_id, entry_permit.level());
     match shared.native_unwind_action_mut(buffer_unwind) {
@@ -1098,16 +1238,14 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
             .map(|frame| frame.selected_window)
     );
 
-    {
-        let state = shared.minibuffers_mut().enter_with_permit(
-            entry_permit,
-            minibuf_id,
-            &prompt,
-            initial_input.as_ref(),
-            history_spec.history_name,
-        );
-        state.command_loop_depth = recursive_depth;
-    }
+    shared.minibuffers_mut().enter_with_permit(
+        entry_permit,
+        minibuffer,
+        command_loop_level,
+        &prompt,
+        initial_input.as_ref(),
+        history_spec.history_name,
+    );
 
     // GNU `read_minibuf' clears the echo area HERE -- `clear_message (1, 1)'
     // at src/minibuf.c:894, after the prompt and any initial input are in the
@@ -1158,7 +1296,6 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
                 super::minibuffer_contents_lisp_string_in_state(
                     shared.variables(),
                     &shared.edit.buffers,
-                    &shared.minibuffers(),
                     preserve_text_properties,
                 )?,
             ))
@@ -1180,7 +1317,10 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
             .as_lisp_string()
             .expect("an accepted minibuffer command must return its contents")
             .clone();
-        if history_add_new_input_enabled(shared.variables())
+        if history_add_new_input_enabled(
+            shared.variables(),
+            shared.edit.buffers.current_buffer(),
+        )
             && let Some(history_name) = history_spec.history_name
             && let Some(history_entry) = minibuffer_history_entry(&result_text, default_val)
         {
@@ -1202,7 +1342,11 @@ pub(crate) fn finish_completing_read_in_vm_runtime(
     if let Some(result) = builtin_completing_read_in_runtime(shared, args)? {
         return Ok(result);
     }
-    let minibuffer_args = completing_read_minibuffer_args(shared.variables(), args);
+    let minibuffer_args = completing_read_minibuffer_args(
+        shared.variables(),
+        shared.edit.buffers.current_buffer(),
+        args,
+    );
     let collection = args[1];
     let predicate = args.get(2).copied().unwrap_or(Value::NIL);
     let require_match = args.get(3).copied().unwrap_or(Value::NIL);
@@ -1277,6 +1421,7 @@ fn install_completing_read_minibuffer_locals(
 
 pub(crate) fn completing_read_minibuffer_args(
     vars: VariableView<'_>,
+    buf: Option<&crate::buffer::Buffer>,
     args: &[Value],
 ) -> [Value; 7] {
     let prompt = args[0];
@@ -1287,10 +1432,10 @@ pub(crate) fn completing_read_minibuffer_args(
     let inherit = args.get(7).copied().unwrap_or(Value::NIL);
 
     let keymap = if !require_match.is_nil() {
-        vars.value_by_name("minibuffer-local-must-match-map")
+        vars.value_in_buffer(buf, intern("minibuffer-local-must-match-map"))
             .unwrap_or(Value::NIL)
     } else {
-        vars.value_by_name("minibuffer-local-completion-map")
+        vars.value_in_buffer(buf, intern("minibuffer-local-completion-map"))
             .unwrap_or(Value::NIL)
     };
 
@@ -1310,7 +1455,7 @@ pub(crate) fn completing_read_minibuffer_args(
 /// Ask user a yes-or-no question requiring "yes" or "no" typed in full.
 /// In interactive mode, uses read-from-minibuffer.
 /// In batch mode, signals end-of-file.
-pub(crate) fn builtin_yes_or_no_p(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_yes_or_no_p(eval: &mut Context, args: &[Value]) -> EvalResult {
     validate_yes_or_no_p_args(&args)?;
     if let Some(result) = yes_or_no_p_dialog_result(eval, &args)? {
         return Ok(result);
@@ -1427,7 +1572,7 @@ fn yes_or_no_p_dialog_result(eval: &mut Context, args: &[Value]) -> Result<Optio
             Value::cons(Value::string("No"), Value::NIL),
         ]),
     );
-    crate::emacs_core::display::builtin_x_popup_dialog(eval, vec![Value::T, menu, Value::NIL])
+    crate::emacs_core::display::builtin_x_popup_dialog(eval, &[Value::T, menu, Value::NIL])
         .map(Some)
 }
 
@@ -1455,7 +1600,7 @@ fn yes_or_no_p_should_use_dialog(runtime: &impl KeyboardInputRuntime) -> bool {
 /// `completion-ignore-case' to t and delegates to `completing-read', then
 /// interns the (non-empty) result.  In batch mode `completing-read' writes the
 /// prompt to stdout and signals `end-of-file' on empty stdin, matching GNU.
-pub(crate) fn builtin_read_coding_system(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_read_coding_system(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("read-coding-system", &args, 1)?;
     expect_max_args("read-coding-system", &args, 2)?;
     if !args[0].is_string() {
@@ -1472,10 +1617,7 @@ pub(crate) fn builtin_read_coding_system(eval: &mut Context, args: Vec<Value>) -
 /// Like `read-coding-system' but rejects null input.  GNU loops in Lisp until a
 /// non-empty coding system is read; in batch mode the underlying
 /// `completing-read' signals `end-of-file' before any such check.
-pub(crate) fn builtin_read_non_nil_coding_system(
-    eval: &mut Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_read_non_nil_coding_system(eval: &mut Context, args: &[Value]) -> EvalResult {
     if args.len() != 1 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
@@ -1528,7 +1670,7 @@ fn read_coding_system_via_completing_read(
     // (e.g. end-of-file on empty stdin in batch mode).
     let count = eval.specpdl().len();
     eval.try_specbind_or_unwind_to(count, intern("completion-ignore-case"), Value::T)?;
-    let val = builtin_completing_read(eval, completing_args);
+    let val = builtin_completing_read(eval, &completing_args);
     let val = eval.unbind_to_with_result(count, val)?;
     let Some(name) = eval.lisp_string(val) else {
         return Ok(Value::NIL);
@@ -1539,4 +1681,96 @@ fn read_coding_system_via_completing_read(
     Ok(Value::from_sym_id(intern(
         (crate::emacs_core::emacs_char::to_utf8_lossy(name.as_bytes())).as_ref(),
     )))
+}
+
+#[cfg(test)]
+mod ascii_fixnum_fast_path_tests {
+    use super::*;
+    use crate::buffer::{BufferId, BufferManager};
+
+    fn make_buffer(content: &str) -> (BufferManager, BufferId) {
+        crate::test_utils::init_test_tracing();
+        let mut mgr = BufferManager::new();
+        let id = mgr.create_buffer(" *read-test*");
+        let buf = mgr.get_mut(id).expect("buffer created");
+        buf.insert(content);
+        buf.goto_emacs_byte_pos(EmacsBytePos::ZERO);
+        (mgr, id)
+    }
+
+    #[test]
+    fn reads_unsigned_ascii_fixnums_and_stops_at_delimiter() {
+        for (input, expected_val, expected_next) in [
+            ("42 rest", 42, 2),
+            ("   \t\n0)", 0, 6),
+            ("999999999999999999;", 999_999_999_999_999_999, 18),
+            ("  00123", 123, 7),
+            ("7[x]", 7, 1),
+            ("8\"s\"", 8, 1),
+        ] {
+            let (mgr, id) = make_buffer(input);
+            let buf = mgr.get(id).expect("buffer exists");
+            let got = try_read_ascii_fixnum_from_buffer(
+                buf,
+                EmacsBytePos::ZERO,
+                buf.accessible_emacs_byte_region().end(),
+            );
+            assert_eq!(
+                got,
+                BufferReadFastOutcome::Fixnum {
+                    value: expected_val,
+                    next_pos: EmacsBytePos::new(expected_next),
+                },
+                "input={input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn falls_back_on_ambiguous_or_overflow_tokens() {
+        for input in [
+            "",
+            "   \t\n",
+            "-42 ",
+            "+42 ",
+            "42. ",
+            "42.5 ",
+            "1e5 ",
+            "123foo ",
+            "123\\ ",
+            "1000000000000000000 ", // 19 digits -> fallback
+            "; 42\n42 ",
+            "#x10 ",
+        ] {
+            let (mgr, id) = make_buffer(input);
+            let buf = mgr.get(id).expect("buffer exists");
+            let got = try_read_ascii_fixnum_from_buffer(
+                buf,
+                EmacsBytePos::ZERO,
+                buf.accessible_emacs_byte_region().end(),
+            );
+            assert_eq!(got, BufferReadFastOutcome::Fallback, "input={input:?}");
+        }
+    }
+
+    #[test]
+    fn handles_digits_crossing_buffer_gap() {
+        let (mut mgr, id) = make_buffer("  123789 next");
+        let buf = mgr.get_mut(id).expect("buffer exists");
+        // Insert in the middle of the digits so the buffer gap splits the token.
+        buf.goto_emacs_byte_pos(EmacsBytePos::new(5));
+        buf.insert("456");
+        let got = try_read_ascii_fixnum_from_buffer(
+            buf,
+            EmacsBytePos::ZERO,
+            buf.accessible_emacs_byte_region().end(),
+        );
+        assert_eq!(
+            got,
+            BufferReadFastOutcome::Fixnum {
+                value: 123_456_789,
+                next_pos: EmacsBytePos::new(11),
+            }
+        );
+    }
 }

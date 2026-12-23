@@ -5,8 +5,6 @@
 //! (balanced parentheses, nested expressions), arithmetic expression
 //! parsing, and S-expression parsing -- all using a combinator framework.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_parser_comb_basic_parsers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parser = function that takes (input pos) and returns (value . new-pos) or nil on failure.
     // Implement literal, char-class, and any-char parsers.
     let form = r#"(progn
@@ -98,8 +94,6 @@ fn oracle_prop_parser_comb_basic_parsers() {
 
 #[test]
 fn oracle_prop_parser_comb_combinators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build combinators that compose parsers into more complex parsers.
     let form = r#"(progn
   ;; Primitive parsers
@@ -215,8 +209,6 @@ fn oracle_prop_parser_comb_combinators() {
 
 #[test]
 fn oracle_prop_parser_comb_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // map: transform the result of a successful parse without changing position.
     // Compose with other combinators to build number/identifier parsers.
     let form = r#"(progn
@@ -338,8 +330,6 @@ fn oracle_prop_parser_comb_map() {
 
 #[test]
 fn oracle_prop_parser_comb_recursive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use a lazy/deferred parser approach to handle recursion:
     // p-expr references itself via a symbol that is resolved at parse time.
     let form = r#"(progn
@@ -476,8 +466,6 @@ fn oracle_prop_parser_comb_recursive() {
 
 #[test]
 fn oracle_prop_parser_comb_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full arithmetic expression parser using combinator style:
     //   expr = term (('+' | '-') term)*
     //   term = factor (('*' | '/') factor)*
@@ -613,8 +601,6 @@ fn oracle_prop_parser_comb_arithmetic() {
 
 #[test]
 fn oracle_prop_parser_comb_sexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // S-expression parser built from combinators:
     //   sexp = atom | list
     //   atom = number | symbol
@@ -735,8 +721,6 @@ fn oracle_prop_parser_comb_sexp() {
 
 #[test]
 fn oracle_prop_parser_comb_csv() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // CSV parser using combinator-like approach:
     //   row = field (',' field)*
     //   field = quoted-field | unquoted-field

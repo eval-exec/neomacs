@@ -1,10 +1,8 @@
 /// Batch 512: further key description divergence characterization.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx512_key_desc_meta() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"M-x\" \"M-c\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (single-key-description ?\M-x) (single-key-description ?\M-c))
@@ -15,7 +13,6 @@ fn div_cx512_key_desc_meta() {
 
 #[test]
 fn div_cx512_key_desc_ctrl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"C-x\" \"C-c\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (single-key-description ?\C-x) (single-key-description ?\C-c))
@@ -26,7 +23,6 @@ fn div_cx512_key_desc_ctrl() {
 
 #[test]
 fn div_cx512_key_desc_shift() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"S-a\" \"S-z\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (single-key-description ?\S-a) (single-key-description ?\S-z))
@@ -37,7 +33,6 @@ fn div_cx512_key_desc_shift() {
 
 #[test]
 fn div_cx512_key_desc_meta_ctrl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"C-M-x\" \"C-M-c\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (single-key-description ?\M-\C-x) (single-key-description ?\M-\C-c))
@@ -48,7 +43,6 @@ fn div_cx512_key_desc_meta_ctrl() {
 
 #[test]
 fn div_cx512_key_desc_hyper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"H-x\" \"H-a\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (single-key-description ?\H-x) (single-key-description ?\H-a))
@@ -59,7 +53,6 @@ fn div_cx512_key_desc_hyper() {
 
 #[test]
 fn div_cx512_key_desc_super() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"s-x\" \"s-a\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (single-key-description ?\s-x) (single-key-description ?\s-a))
@@ -70,7 +63,6 @@ fn div_cx512_key_desc_super() {
 
 #[test]
 fn div_cx512_key_desc_alt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"A-x\" \"A-a\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (single-key-description ?\A-x) (single-key-description ?\A-a))
@@ -81,7 +73,6 @@ fn div_cx512_key_desc_alt() {
 
 #[test]
 fn div_cx512_key_desc_punctuation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"M-!\" \"M-?\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (single-key-description ?\M-!)
@@ -92,7 +83,6 @@ fn div_cx512_key_desc_punctuation() {
 
 #[test]
 fn div_cx512_key_desc_function_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"KEY must be an integer, cons, symbol, or string\")""#
     ]];
@@ -108,7 +98,6 @@ fn div_cx512_key_desc_function_keys() {
 
 #[test]
 fn div_cx512_key_desc_mouse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"KEY must be an integer, cons, symbol, or string\")""#
     ]];
@@ -123,7 +112,6 @@ fn div_cx512_key_desc_mouse() {
 
 #[test]
 fn div_cx512_key_desc_combos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"KEY must be an integer, cons, symbol, or string\")""#
     ]];
@@ -138,7 +126,6 @@ fn div_cx512_key_desc_combos() {
 
 #[test]
 fn div_cx512_char_to_string_modifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument characterp 134217848)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (char-to-string ?\M-x)
@@ -151,7 +138,6 @@ fn div_cx512_char_to_string_modifiers() {
 
 #[test]
 fn div_cx512_text_char_desc_modifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument characterp 134217848)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (text-char-description ?\M-x)
@@ -164,7 +150,6 @@ fn div_cx512_text_char_desc_modifiers() {
 
 #[test]
 fn div_cx512_key_binding_event() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (120 (meta) 134217848)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (event-basic-type ?\M-x)
@@ -177,7 +162,6 @@ fn div_cx512_key_binding_event() {
 
 #[test]
 fn div_cx512_event_convert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 134217848 134217734)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (event-convert-list '(control ?f))

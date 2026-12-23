@@ -8,8 +8,6 @@
 //! interpreted code past the default threshold, so it compiles against the
 //! feedback its interpreted calls recorded.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// Record call targets, and compile source slots from them.
 const SOURCE_SLOT_ENV: &[(&str, &str)] = &[
     ("NEOVM_JIT_FEEDBACK", "use"),
@@ -23,7 +21,6 @@ const SOURCE_SLOT_ENV: &[(&str, &str)] = &[
 /// with the call's own arguments, then the caller's frame.
 #[test]
 fn oracle_jit_source_slot_calls_frames_and_instances() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar neovm--ss-seen nil)
   (defalias 'neovm--ss-call (byte-compile (lambda (f x) (funcall f x))))
@@ -64,7 +61,6 @@ fn oracle_jit_source_slot_calls_frames_and_instances() {
 /// does, with GNU's error, and the session runs on.
 #[test]
 fn oracle_jit_source_slot_depth_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defalias 'neovm--ssd-call (byte-compile (lambda (f n) (funcall f f n))))
   (defalias 'neovm--ssd-make
@@ -87,7 +83,6 @@ fn oracle_jit_source_slot_depth_limit() {
 /// the recorded source at the slot's site: GNU's errors and bindings.
 #[test]
 fn oracle_jit_source_slot_argument_counts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defalias 'neovm--ssa-call1 (byte-compile (lambda (f x) (funcall f x))))
   (defalias 'neovm--ssa-call2 (byte-compile (lambda (f x y) (funcall f x y))))

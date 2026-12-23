@@ -141,7 +141,7 @@ pub(crate) fn expect_optional_live_window_designator(
 
 pub(crate) fn builtin_run_window_configuration_change_hook(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("run-window-configuration-change-hook", &args, 1)?;
     // NOTE: GNU's `run_window_configuration_change_hook` (window.c) does NOT
@@ -159,7 +159,7 @@ pub(crate) fn builtin_run_window_configuration_change_hook(
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let frame = match args.first().copied().unwrap_or(Value::NIL).kind() {
         ValueKind::Nil => {
-            crate::emacs_core::window_cmds::selected_frame_impl(frames, &mut buffers, vec![])?
+            crate::emacs_core::window_cmds::selected_frame_impl(frames, &mut buffers, &[])?
         }
         _value => args.first().copied().unwrap_or(Value::NIL),
     };
@@ -175,7 +175,7 @@ pub(crate) fn builtin_run_window_configuration_change_hook(
 /// display/xdisp with the other GNU `run_window_scroll_functions` callers.
 pub(crate) fn builtin_run_window_scroll_functions(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("run-window-scroll-functions", &args, 1)?;
     if let Some(window) = args.first() {
@@ -1055,14 +1055,14 @@ fn window_snapshots_layout_equal(
         }
 }
 
-pub(crate) fn builtin_window_configuration_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_window_configuration_p(args: &[Value]) -> EvalResult {
     expect_args("window-configuration-p", &args, 1)?;
     // GNU: t exactly for the window-configuration pseudovector -- a pure tag
     // check, independent of the saved contents.
     Ok(Value::bool_val(args[0].is_window_configuration()))
 }
 
-pub(crate) fn builtin_window_configuration_frame(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_window_configuration_frame(args: &[Value]) -> EvalResult {
     expect_args("window-configuration-frame", &args, 1)?;
     window_configuration_frame_from_value(&args[0]).ok_or_else(|| {
         signal(
@@ -1072,7 +1072,7 @@ pub(crate) fn builtin_window_configuration_frame(args: Vec<Value>) -> EvalResult
     })
 }
 
-pub(crate) fn builtin_window_configuration_equal_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_window_configuration_equal_p(args: &[Value]) -> EvalResult {
     expect_args("window-configuration-equal-p", &args, 2)?;
     let Some((_, serial_a)) = window_configuration_parts_from_value(&args[0]) else {
         return Err(signal(
@@ -1109,7 +1109,7 @@ pub(crate) fn builtin_window_configuration_equal_p(args: Vec<Value>) -> EvalResu
 #[inline(never)]
 pub(crate) fn builtin_current_window_configuration(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_max_args("current-window-configuration", &args, 1)?;
@@ -1121,13 +1121,13 @@ pub(crate) fn builtin_current_window_configuration(
         )?;
         if frame.is_nil() {
             let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-            crate::emacs_core::window_cmds::selected_frame_impl(frames, &mut buffers, vec![])?
+            crate::emacs_core::window_cmds::selected_frame_impl(frames, &mut buffers, &[])?
         } else {
             *frame
         }
     } else {
         let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-        crate::emacs_core::window_cmds::selected_frame_impl(frames, &mut buffers, vec![])?
+        crate::emacs_core::window_cmds::selected_frame_impl(frames, &mut buffers, &[])?
     };
 
     if !frame.is_frame() {
@@ -1192,7 +1192,7 @@ pub(crate) fn builtin_current_window_configuration(
 
 pub(crate) fn builtin_set_window_configuration(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("set-window-configuration", &args, 1, 3)?;
     let options = WindowConfigurationRestoreOptions::from_lisp_args(&args);
@@ -1313,7 +1313,7 @@ pub(crate) fn set_window_configuration_with_options(
             let substitute = crate::emacs_core::buffer_ops::other_buffer_impl_in_state(
                 frames,
                 &mut buffers,
-                vec![avoid, Value::NIL, Value::NIL],
+                &[avoid, Value::NIL, Value::NIL],
             )
             .ok()
             .and_then(|value| value.as_buffer_id());

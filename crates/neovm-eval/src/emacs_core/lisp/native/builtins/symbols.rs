@@ -128,7 +128,7 @@ impl MacroexpandRuntime for super::eval::Context {
     fn autoload_do_load_macro(&mut self, autoload: Value, head: Value) -> Result<(), Flow> {
         let _ = super::autoload::builtin_autoload_do_load(
             self,
-            vec![autoload, head, Value::symbol("macro")],
+            &[autoload, head, Value::symbol("macro")],
         )?;
         Ok(())
     }
@@ -263,7 +263,7 @@ pub(crate) fn would_create_variable_alias_cycle_in_obarray(
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_boundp(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_boundp(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("boundp", &args, 1)?;
     builtin_boundp_1(eval, args[0])
 }
@@ -314,7 +314,7 @@ fn host_projected_boundp(
 }
 
 #[doc(hidden)]
-pub fn builtin_obarrayp(args: Vec<Value>) -> EvalResult {
+pub fn builtin_obarrayp(args: &[Value]) -> EvalResult {
     expect_args("obarrayp", &args, 1)?;
     Ok(Value::bool_val(is_obarray_value(args[0])))
 }
@@ -323,7 +323,7 @@ pub fn builtin_obarrayp(args: Vec<Value>) -> EvalResult {
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_special_variable_p(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("special-variable-p", &args, 1)?;
     builtin_special_variable_p_1(eval, args[0])
@@ -344,7 +344,7 @@ typed_subr! {
 #[doc(hidden)]
 pub fn builtin_internal_define_uninitialized_variable(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("internal--define-uninitialized-variable", &args, 1, 2)?;
     let symbol = SymId::from_value(eval, args[0])?;
@@ -382,8 +382,8 @@ pub fn builtin_internal_define_uninitialized_variable(
 }
 
 #[doc(hidden)]
-pub fn builtin_defvaralias(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    let state_change = defvaralias_impl(eval, args.clone())?;
+pub fn builtin_defvaralias(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    let state_change = defvaralias_impl(eval, args)?;
     // GNU order (`eval.c:Fdefvaralias`): after validation and possible value
     // migration, notify watchers while NEW-ALIAS is still in its old state;
     // only then install the alias edge and write variable-documentation.
@@ -407,7 +407,7 @@ pub fn builtin_defvaralias(eval: &mut super::eval::Context, args: Vec<Value>) ->
     ));
     builtin_put(
         eval,
-        vec![
+        &[
             args[0],
             Value::symbol("variable-documentation"),
             state_change.docstring,
@@ -478,7 +478,7 @@ pub(crate) struct DefvaraliasStateChange {
 
 pub(crate) fn defvaralias_impl(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> Result<DefvaraliasStateChange, Flow> {
     expect_args_range("defvaralias", &args, 2, 3)?;
     let new_symbol = SymId::from_value(ctx, args[0])?;
@@ -560,7 +560,7 @@ pub(crate) fn install_defvaralias_state(
 }
 
 #[doc(hidden)]
-pub fn builtin_indirect_variable(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_indirect_variable(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("indirect-variable", &args, 1)?;
     let obarray = eval.obarray();
     let Some(symbol) = symbol_id(&args[0], eval.symbol_mode()) else {
@@ -573,7 +573,7 @@ pub fn builtin_indirect_variable(eval: &mut super::eval::Context, args: Vec<Valu
 #[doc(hidden)]
 pub fn builtin_internal_delete_indirect_variable(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("internal-delete-indirect-variable", &args, 1)?;
     let symbol = SymId::from_value(eval, args[0])?;
@@ -600,7 +600,7 @@ pub fn builtin_internal_delete_indirect_variable(
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_fboundp(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_fboundp(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("fboundp", &args, 1)?;
     builtin_fboundp_1(eval, args[0])
 }
@@ -614,10 +614,7 @@ typed_subr! {
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_symbol_value(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_symbol_value(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("symbol-value", &args, 1)?;
     builtin_symbol_value_1(eval, args[0])
 }
@@ -638,7 +635,7 @@ pub fn builtin_symbol_value_1(eval: &mut super::eval::Context, symbol_value: Val
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_symbol_function(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("symbol-function", &args, 1)?;
     symbol_function_impl_1_checked(eval.obarray(), args[0], eval.symbols_with_pos_enabled)
@@ -691,13 +688,18 @@ pub(crate) fn symbol_function_by_id(obarray: &Obarray, symbol: SymId) -> EvalRes
 }
 
 #[doc(hidden)]
-pub fn builtin_func_arity(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_func_arity(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    expect_args("func-arity", &args, 1)?;
+    builtin_func_arity_1(eval, args[0])
+}
+
+#[doc(hidden)]
+pub fn builtin_func_arity_1(eval: &mut super::eval::Context, arg0_raw: Value) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     let obarray = eval.obarray();
-    expect_args("func-arity", &args, 1)?;
 
     // Unwrap symbol-with-pos transparently for symbol name extraction.
-    let arg0 = eval.unwrap_symbol(args[0]);
+    let arg0 = eval.unwrap_symbol(arg0_raw);
     if let Some(name) = arg0.as_symbol_name(symbol_mode) {
         if let Some(function) =
             resolve_indirect_symbol_by_id_in_obarray(obarray, intern(name)).map(|(_, value)| value)
@@ -711,7 +713,7 @@ pub fn builtin_func_arity(eval: &mut super::eval::Context, args: Vec<Value>) -> 
             if super::subr_info::subr_dispatch_kind_from_value(&function).is_some_and(|kind| {
                 kind == neovm_value::tagged::header::SubrDispatchKind::SpecialForm
             }) {
-                return super::subr_info::builtin_func_arity_ctx(eval, vec![function]);
+                return super::subr_info::builtin_func_arity_ctx(eval, &[function]);
             }
             if let Some(arity) = dispatch_symbol_func_arity_override_in_obarray(
                 obarray,
@@ -721,7 +723,7 @@ pub fn builtin_func_arity(eval: &mut super::eval::Context, args: Vec<Value>) -> 
             ) {
                 return Ok(arity);
             }
-            return super::subr_info::builtin_func_arity_ctx(eval, vec![function]);
+            return super::subr_info::builtin_func_arity_ctx(eval, &[function]);
         }
         return Err(signal(
             LispCondition::VoidFunction,
@@ -729,7 +731,7 @@ pub fn builtin_func_arity(eval: &mut super::eval::Context, args: Vec<Value>) -> 
         ));
     }
 
-    super::subr_info::builtin_func_arity_ctx(eval, vec![args[0]])
+    super::subr_info::builtin_func_arity_ctx(eval, &[arg0_raw])
 }
 
 fn dispatch_symbol_func_arity_override_in_obarray(
@@ -752,7 +754,7 @@ fn dispatch_symbol_func_arity_override_in_obarray(
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_set(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_set(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("set", &args, 2)?;
     builtin_set_2(eval, args[0], args[1])
 }
@@ -784,7 +786,7 @@ pub fn builtin_set_2(
 }
 
 #[doc(hidden)]
-pub fn builtin_fset(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_fset(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("fset", &args, 2)?;
     builtin_fset_2(eval, args[0], args[1])
 }
@@ -894,15 +896,20 @@ pub(crate) fn would_create_function_alias_cycle_in_obarray(
 }
 
 #[doc(hidden)]
-pub fn builtin_makunbound(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_makunbound(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("makunbound", &args, 1)?;
-    let symbol = SymId::from_value(eval, args[0])?;
+    builtin_makunbound_1(eval, args[0])
+}
+
+#[doc(hidden)]
+pub fn builtin_makunbound_1(eval: &mut super::eval::Context, sym_arg: Value) -> EvalResult {
+    let symbol = SymId::from_value(eval, sym_arg)?;
     // GNU `Fmakunbound` (`src/data.c:776-789`). An alias inherits its
     // target's `trapped_write` (`Fdefvaralias`), so an alias of a constant
     // is a constant too.
     let resolved = resolve_variable_alias_id(eval, symbol)?;
     if eval.obarray().is_constant_id(resolved) {
-        return Err(signal(LispCondition::SettingConstant, vec![args[0]]));
+        return Err(signal(LispCondition::SettingConstant, vec![sym_arg]));
     }
     eval.note_macro_expansion_mutation();
     if eval.obarray().is_alias_id(symbol) {
@@ -912,7 +919,7 @@ pub fn builtin_makunbound(eval: &mut super::eval::Context, args: Vec<Value>) -> 
         eval.obarray_mut().delete_variable_alias_id(symbol);
         eval.makunbound_runtime_binding_by_id(symbol);
         eval.invalidate_display_var_fingerprint_memo();
-        return Ok(args[0]);
+        return Ok(sym_arg);
     }
     // `Fset (symbol, Qunbound)`: the watchers first, then `set_internal`'s
     // store on the arm they left, which refuses to void a built-in.
@@ -922,39 +929,39 @@ pub fn builtin_makunbound(eval: &mut super::eval::Context, args: Vec<Value>) -> 
         Value::UNBOUND,
         neovm_value::symbol::SetInternalBind::Set,
     )?;
-    Ok(args[0])
+    Ok(sym_arg)
 }
 
 #[doc(hidden)]
-pub fn builtin_defvar_1(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_defvar_1(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("defvar-1", &args, 2, 3)?;
     let symbol = SymId::from_value(eval, args[0])?;
     let documentation = args.get(2).copied().unwrap_or(Value::NIL);
     let was_bound = super::super::data::default_boundp(eval, vec![args[0]])?.is_truthy();
 
     if documentation.is_nil() {
-        builtin_internal_define_uninitialized_variable(eval, vec![args[0]])?;
+        builtin_internal_define_uninitialized_variable(eval, &[args[0]])?;
     } else {
-        builtin_internal_define_uninitialized_variable(eval, vec![args[0], documentation])?;
+        builtin_internal_define_uninitialized_variable(eval, &[args[0], documentation])?;
     }
 
     if !was_bound {
-        crate::emacs_core::eval::set_default_toplevel_value(eval, vec![args[0], args[1]])?;
+        crate::emacs_core::eval::set_default_toplevel_value(eval, &[args[0], args[1]])?;
     }
 
     Ok(Value::from_sym_id(symbol))
 }
 
 #[doc(hidden)]
-pub fn builtin_defconst_1(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_defconst_1(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("defconst-1", &args, 2, 3)?;
     let symbol = SymId::from_value(eval, args[0])?;
     let documentation = args.get(2).copied().unwrap_or(Value::NIL);
 
     if documentation.is_nil() {
-        builtin_internal_define_uninitialized_variable(eval, vec![args[0]])?;
+        builtin_internal_define_uninitialized_variable(eval, &[args[0]])?;
     } else {
-        builtin_internal_define_uninitialized_variable(eval, vec![args[0], documentation])?;
+        builtin_internal_define_uninitialized_variable(eval, &[args[0], documentation])?;
     }
 
     super::super::data::set_default(eval, vec![args[0], args[1]])?;
@@ -966,11 +973,16 @@ pub fn builtin_defconst_1(eval: &mut super::eval::Context, args: Vec<Value>) -> 
 }
 
 #[doc(hidden)]
-pub fn builtin_fmakunbound(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_fmakunbound(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("fmakunbound", &args, 1)?;
-    let symbol = SymId::from_value(eval, args[0])?;
-    if args[0].is_nil() || symbol == intern("t") {
-        return Err(signal(LispCondition::SettingConstant, vec![args[0]]));
+    builtin_fmakunbound_1(eval, args[0])
+}
+
+#[doc(hidden)]
+pub fn builtin_fmakunbound_1(eval: &mut super::eval::Context, sym_arg: Value) -> EvalResult {
+    let symbol = SymId::from_value(eval, sym_arg)?;
+    if sym_arg.is_nil() || symbol == intern("t") {
+        return Err(signal(LispCondition::SettingConstant, vec![sym_arg]));
     }
     eval.note_macro_expansion_mutation();
     let prev_fn = eval.obarray().symbol_function_id(symbol);
@@ -984,11 +996,11 @@ pub fn builtin_fmakunbound(eval: &mut super::eval::Context, args: Vec<Value>) ->
         None,
         eval.symbol_mode(),
     );
-    Ok(args[0])
+    Ok(sym_arg)
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_get(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_get(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("get", &args, 2)?;
     builtin_get_2(eval, args[0], args[1])
 }
@@ -1024,7 +1036,10 @@ pub fn symbol_property_get(
     // follows defvaralias and reads the slot `specbind` writes, so a let-bound
     // override is honored.
     let obarray = eval.obarray();
-    let overrides = eval.variable_value_or_nil(overriding_plist_environment_symbol());
+    let overrides = eval.variable_value_or_nil_without_buffer(
+        neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+        overriding_plist_environment_symbol(),
+    );
     if overrides.is_cons()
         && let Some(plist) = assq_cdr_swp(&symbol_value, overrides, symbols_with_pos_enabled)
         && let Some(propval) =
@@ -1046,7 +1061,7 @@ pub fn symbol_property_get(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_put(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     ctx.note_macro_expansion_mutation();
     let symbols_with_pos_enabled = ctx.symbols_with_pos_enabled;
@@ -1080,7 +1095,7 @@ pub fn builtin_put_3(
 
 pub(crate) fn put_in_obarray(
     obarray: &mut Obarray,
-    args: Vec<Value>,
+    args: &[Value],
     symbols_with_pos_enabled: bool,
 ) -> EvalResult {
     expect_args("put", &args, 3)?;
@@ -1111,17 +1126,23 @@ pub(crate) fn put_in_obarray_values(
     Ok(value)
 }
 
+#[inline]
 #[doc(hidden)]
-pub fn builtin_symbol_plist_fn(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    expect_args("symbol-plist", &args, 1)?;
-    let symbol = SymId::from_value(eval, args[0])?;
+pub fn builtin_symbol_plist_1(eval: &mut super::eval::Context, sym_arg: Value) -> EvalResult {
+    let symbol = SymId::from_value(eval, sym_arg)?;
     Ok(eval.obarray().symbol_plist_id(symbol))
+}
+
+#[doc(hidden)]
+pub fn builtin_symbol_plist_fn(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    expect_args("symbol-plist", &args, 1)?;
+    builtin_symbol_plist_1(eval, args[0])
 }
 
 #[doc(hidden)]
 pub fn builtin_register_code_conversion_map(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     let symbols_with_pos_enabled = eval.symbols_with_pos_enabled;
@@ -1143,10 +1164,8 @@ pub fn builtin_register_code_conversion_map(
         neovm_value::plist::plist_check(plist)?;
     }
 
-    let map_id = super::ccl::builtin_register_code_conversion_map_impl_with_symbols(
-        args.clone(),
-        symbol_mode,
-    )?;
+    let map_id =
+        super::ccl::builtin_register_code_conversion_map_impl_with_symbols(args, symbol_mode)?;
 
     // SAFETY: registration is complete; this noncalling phase only publishes
     // its two property Values and leaves no raw manager/interior authority.
@@ -1154,12 +1173,12 @@ pub fn builtin_register_code_conversion_map(
         eval.obarray.with_legacy_value_write(|obarray| {
             let _ = put_in_obarray(
                 obarray,
-                vec![args[0], Value::symbol("code-conversion-map"), args[1]],
+                &[args[0], Value::symbol("code-conversion-map"), args[1]],
                 symbols_with_pos_enabled,
             )?;
             put_in_obarray(
                 obarray,
-                vec![args[0], Value::symbol("code-conversion-map-id"), map_id],
+                &[args[0], Value::symbol("code-conversion-map-id"), map_id],
                 symbols_with_pos_enabled,
             )
         })
@@ -1192,7 +1211,7 @@ fn symbol_has_valid_ccl_program_idx(
 }
 
 #[doc(hidden)]
-pub fn builtin_ccl_program_p(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_ccl_program_p(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     let obarray = eval.obarray();
     if args.len() == 1 && args[0].is_symbol(symbol_mode) {
@@ -1204,16 +1223,16 @@ pub fn builtin_ccl_program_p(eval: &mut super::eval::Context, args: Vec<Value>) 
 }
 
 #[doc(hidden)]
-pub fn builtin_ccl_execute(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_ccl_execute(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     let obarray = eval.obarray();
     if args.first().is_some_and(|v| v.is_symbol(symbol_mode))
         && !symbol_has_valid_ccl_program_idx_in_obarray(obarray, &args[0], symbol_mode)?
     {
-        let mut forced = args.clone();
+        let mut forced = args.to_vec();
         forced[0] = Value::fixnum(0);
         return super::ccl::with_ccl_obarray(eval.variables(), || {
-            super::ccl::builtin_ccl_execute_impl_with_symbols(forced, symbol_mode)
+            super::ccl::builtin_ccl_execute_impl_with_symbols(&forced, symbol_mode)
         });
     }
     super::ccl::with_ccl_obarray(eval.variables(), || {
@@ -1224,17 +1243,17 @@ pub fn builtin_ccl_execute(eval: &mut super::eval::Context, args: Vec<Value>) ->
 #[doc(hidden)]
 pub fn builtin_ccl_execute_on_string(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     let obarray = eval.obarray();
     if args.first().is_some_and(|v| v.is_symbol(symbol_mode))
         && !symbol_has_valid_ccl_program_idx_in_obarray(obarray, &args[0], symbol_mode)?
     {
-        let mut forced = args.clone();
+        let mut forced = args.to_vec();
         forced[0] = Value::fixnum(0);
         return super::ccl::with_ccl_obarray(eval.variables(), || {
-            super::ccl::builtin_ccl_execute_on_string_impl_with_symbols(forced, symbol_mode)
+            super::ccl::builtin_ccl_execute_on_string_impl_with_symbols(&forced, symbol_mode)
         });
     }
     super::ccl::with_ccl_obarray(eval.variables(), || {
@@ -1243,18 +1262,14 @@ pub fn builtin_ccl_execute_on_string(
 }
 
 #[doc(hidden)]
-pub fn builtin_register_ccl_program(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_register_ccl_program(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     let symbols_with_pos_enabled = eval.symbols_with_pos_enabled;
     let was_registered = args
         .first()
         .and_then(|v| v.as_symbol_id(symbol_mode))
         .is_some_and(super::ccl::is_registered_ccl_program);
-    let program_id =
-        super::ccl::builtin_register_ccl_program_impl_with_symbols(args.clone(), symbol_mode)?;
+    let program_id = super::ccl::builtin_register_ccl_program_impl_with_symbols(args, symbol_mode)?;
 
     if was_registered {
         return Ok(program_id);
@@ -1266,7 +1281,7 @@ pub fn builtin_register_ccl_program(
         eval.obarray.with_legacy_value_write(|obarray| {
             put_in_obarray(
                 obarray,
-                vec![args[0], Value::symbol("ccl-program-idx"), program_id],
+                &[args[0], Value::symbol("ccl-program-idx"), program_id],
                 symbols_with_pos_enabled,
             )
         })
@@ -1281,13 +1296,22 @@ pub fn builtin_register_ccl_program(
     Ok(program_id)
 }
 
+#[inline]
 #[doc(hidden)]
-pub fn builtin_setplist(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    expect_args("setplist", &args, 2)?;
-    let symbol = SymId::from_value(eval, args[0])?;
-    let plist = args[1];
+pub fn builtin_setplist_2(
+    eval: &mut super::eval::Context,
+    sym_arg: Value,
+    plist: Value,
+) -> EvalResult {
+    let symbol = SymId::from_value(eval, sym_arg)?;
     eval.obarray_mut().set_symbol_plist_id(symbol, plist);
     Ok(plist)
+}
+
+#[doc(hidden)]
+pub fn builtin_setplist(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    expect_args("setplist", &args, 2)?;
+    builtin_setplist_2(eval, args[0], args[1])
 }
 
 fn macroexpand_environment_binding_by_id(
@@ -1446,7 +1470,7 @@ fn macroexpand_once_with_environment<R: MacroexpandRuntime>(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_macroexpand_with_runtime<R: MacroexpandRuntime>(
     runtime: &mut R,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_macroexpand_slice_with_runtime(runtime, &args)
 }
@@ -1467,15 +1491,7 @@ pub(crate) fn builtin_macroexpand_slice_with_runtime<R: MacroexpandRuntime>(
     }
 }
 
-#[doc(hidden)]
-pub fn builtin_macroexpand(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_macroexpand_slice(eval, &args)
-}
-
-pub(crate) fn builtin_macroexpand_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_macroexpand(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     builtin_macroexpand_slice_with_runtime(eval, args)
 }
 
@@ -1485,7 +1501,7 @@ pub(crate) fn builtin_macroexpand_slice(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_indirect_function(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     neovm_value::error::expect_args_range("indirect-function", &args, 1, 2)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
@@ -1889,9 +1905,14 @@ fn effective_obarray_arg(eval: &super::eval::Context, args: &[Value]) -> Value {
 }
 
 #[doc(hidden)]
-pub fn builtin_intern_fn(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    expect_min_args("intern", &args, 1)?;
-    expect_max_args("intern", &args, 2)?;
+pub fn builtin_intern_fn(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    builtin_intern_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_intern_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    expect_min_args("intern", args, 1)?;
+    expect_max_args("intern", args, 2)?;
     // Debug: validate string arg before access
     if args[0].is_string() {
         let ptr = args[0].as_string_ptr().unwrap();
@@ -1925,12 +1946,32 @@ pub fn builtin_intern_fn(eval: &mut super::eval::Context, args: Vec<Value>) -> E
     }
     let name = eval.expect_lisp_string(args[0])?;
     let rewritten = intern_shorthand_name(eval, name).map_err(shorthand_character_count_error)?;
+    let effective_obarray = effective_obarray_arg(eval, &args);
+    intern_name_into_obarray(eval, args[0], rewritten, effective_obarray)
+}
+
+/// GNU C `intern (str)` (`lread.c:intern_1`): intern a name into the
+/// *current* value of `obarray` (`Vobarray`), without the reader's
+/// shorthands, which only `Fintern` applies.  Drivers such as the font
+/// backends' `list_family` intern this way.
+pub fn intern_in_current_obarray(eval: &mut super::eval::Context, name_value: Value) -> EvalResult {
+    let obarray = current_lisp_obarray_value(eval);
+    intern_name_into_obarray(eval, name_value, None, obarray)
+}
+
+/// Intern NAME_ARG (a Lisp string), or REWRITTEN when the reader's
+/// shorthands renamed it, into EFFECTIVE_OBARRAY.
+fn intern_name_into_obarray(
+    eval: &mut super::eval::Context,
+    name_arg: Value,
+    rewritten: Option<RewrittenSymbolName>,
+    effective_obarray: Value,
+) -> EvalResult {
+    let name = eval.expect_lisp_string(name_arg)?;
     let query = rewritten
         .as_ref()
         .map(RewrittenSymbolName::as_query)
         .unwrap_or_else(|| neovm_value::intern::SymbolNameQuery::from(name));
-
-    let effective_obarray = effective_obarray_arg(eval, &args);
 
     // Custom obarray path
     if !is_global_obarray_proxy(eval, &effective_obarray) {
@@ -1971,7 +2012,7 @@ pub fn builtin_intern_fn(eval: &mut super::eval::Context, args: Vec<Value>) -> E
         // object's representation.
         let name_value = rewritten
             .map(|name| Value::heap_string(name.into_lisp_string()))
-            .unwrap_or(args[0]);
+            .unwrap_or(name_arg);
         // The obarray object's buckets hold the symbol, so it lives as long
         // as some Lisp value reaches it, like GNU's.
         let sym = Value::from_sym_id(
@@ -1997,7 +2038,7 @@ pub fn builtin_intern_fn(eval: &mut super::eval::Context, args: Vec<Value>) -> E
     // GNU duplicate canonical spellings arising at that boundary.
     let name_value = rewritten
         .map(|name| Value::heap_string(name.into_lisp_string()))
-        .unwrap_or(args[0]);
+        .unwrap_or(name_arg);
     let sym = eval.obarray_mut().intern_member_lisp_value(name_value);
     Ok(Value::from_sym_id(sym))
 }
@@ -2352,7 +2393,7 @@ pub(crate) fn intern_soft_impl(eval: &mut super::eval::Context, args: &[Value]) 
 }
 
 #[doc(hidden)]
-pub fn builtin_obarray_make(args: Vec<Value>) -> EvalResult {
+pub fn builtin_obarray_make(args: &[Value]) -> EvalResult {
     expect_args_range("obarray-make", &args, 0, 1)?;
     let size =
         neovm_value::alloc::ObarrayBits::try_from(args.first().copied().unwrap_or(Value::NIL))?;
@@ -2549,17 +2590,22 @@ pub(crate) fn note_obarray_symbol_removed(value: Value) {
 }
 
 #[doc(hidden)]
-pub fn builtin_obarray_clear(args: Vec<Value>) -> EvalResult {
-    expect_args("obarray-clear", &args, 1)?;
-    let obarray_val = expect_obarray_vector_id(&args[0])?;
+#[doc(hidden)]
+pub fn builtin_obarray_clear_1(obarray_arg: Value) -> EvalResult {
+    let obarray_val = expect_obarray_vector_id(&obarray_arg)?;
     let vec_len = obarray_len(obarray_val).unwrap_or(0);
     let _ = replace_obarray_buckets(obarray_val, vec![Value::NIL; vec_len]);
     let _ = obarray_val.with_obarray_mut(|obj| obj.count = 0);
     Ok(Value::NIL)
 }
 
+pub fn builtin_obarray_clear(args: &[Value]) -> EvalResult {
+    expect_args("obarray-clear", &args, 1)?;
+    builtin_obarray_clear_1(args[0])
+}
+
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_minibuffer_innermost_command_loop_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_minibuffer_innermost_command_loop_p(args: &[Value]) -> EvalResult {
     expect_args_range("minibuffer-innermost-command-loop-p", &args, 0, 1)?;
     Ok(Value::NIL)
 }
@@ -2567,7 +2613,7 @@ pub(crate) fn builtin_minibuffer_innermost_command_loop_p(args: Vec<Value>) -> E
 #[doc(hidden)]
 pub fn builtin_raise_frame(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("raise-frame", &args, 0, 1)?;
     if let Some(frame) = args.first()
@@ -2591,7 +2637,7 @@ pub fn builtin_raise_frame(
 #[doc(hidden)]
 pub fn builtin_redisplay(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("redisplay", &args, 0, 1)?;
     // GNU `Fredisplay` (`src/dispnew.c:7021-7034`):
@@ -2623,12 +2669,12 @@ pub fn builtin_redisplay(
 }
 
 #[doc(hidden)]
-pub fn builtin_suspend_emacs(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_suspend_emacs(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     super::eval::lifecycle::suspend_emacs(eval, args)
 }
 
 #[doc(hidden)]
-pub fn builtin_rename_buffer(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_rename_buffer(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("rename-buffer", &args, 1, 2)?;
     let requested_name = args[0];
     let name = expect_string_lossy(&requested_name)?;
@@ -2703,7 +2749,7 @@ pub fn builtin_rename_buffer(eval: &mut super::eval::Context, args: Vec<Value>) 
 #[doc(hidden)]
 pub fn builtin_set_buffer_major_mode(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-buffer-major-mode", &args, 1)?;
     let buffer_id = expect_buffer_id(&args[0])?;
@@ -2754,10 +2800,7 @@ pub fn builtin_set_buffer_major_mode(
 }
 
 #[doc(hidden)]
-pub fn builtin_set_buffer_redisplay(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_set_buffer_redisplay(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("set-buffer-redisplay", &args, 4)?;
     // GNU xdisp.c:928 ignores watcher WHERE and marks current_buffer,
     // even when it is undisplayed. This is SOME, not global ALL.
@@ -2776,13 +2819,13 @@ pub fn builtin_set_buffer_redisplay(
 }
 
 #[doc(hidden)]
-pub fn builtin_re_describe_compiled(args: Vec<Value>) -> EvalResult {
+pub fn builtin_re_describe_compiled(args: &[Value]) -> EvalResult {
     expect_args_range("re--describe-compiled", &args, 1, 2)?;
     Ok(Value::NIL)
 }
 
 #[doc(hidden)]
-pub fn builtin_map_charset_chars(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_map_charset_chars(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args_range("map-charset-chars", &args, 2, 5)?;
     let charset = args[1].as_symbol_name(symbol_mode).ok_or_else(|| {
@@ -2818,8 +2861,7 @@ pub fn builtin_map_charset_chars(eval: &mut super::eval::Context, args: Vec<Valu
 
 // map-keymap and map-keymap-internal are now eval-backed in keymaps.rs
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_mapbacktrace(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_mapbacktrace(args: &[Value]) -> EvalResult {
     expect_args_range("mapbacktrace", &args, 1, 2)?;
     match args[0].kind() {
         ValueKind::Nil | ValueKind::T => {
@@ -2839,18 +2881,23 @@ pub(crate) fn builtin_mapbacktrace(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_make_record(args: Vec<Value>) -> EvalResult {
-    expect_args("make-record", &args, 3)?;
+#[doc(hidden)]
+pub fn builtin_make_record_3(type_arg: Value, length_arg: Value, init: Value) -> EvalResult {
     use neovm_value::alloc::{AllocLen, RecordLen, reserved_values};
-    let length = RecordLen::try_from(args[1])?;
+    let length = RecordLen::try_from(length_arg)?;
     let mut items = reserved_values(length)?;
-    items.resize(length.capacity(), args[2]);
-    items[0] = args[0];
+    items.resize(length.capacity(), init);
+    items[0] = type_arg;
     Ok(Value::make_record(items))
 }
 
+pub fn builtin_make_record(args: &[Value]) -> EvalResult {
+    expect_args("make-record", &args, 3)?;
+    builtin_make_record_3(args[0], args[1], args[2])
+}
+
 #[doc(hidden)]
-pub fn builtin_marker_last_position(args: Vec<Value>) -> EvalResult {
+pub fn builtin_marker_last_position(args: &[Value]) -> EvalResult {
     expect_args("marker-last-position", &args, 1)?;
     if !super::marker::is_marker(&args[0]) {
         return Err(signal(
@@ -2885,7 +2932,7 @@ pub fn builtin_marker_last_position(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_newline_cache_check(args: Vec<Value>) -> EvalResult {
+pub fn builtin_newline_cache_check(args: &[Value]) -> EvalResult {
     expect_args_range("newline-cache-check", &args, 0, 1)?;
     if let Some(buffer) = args.first()
         && !buffer.is_nil()
@@ -2900,13 +2947,13 @@ pub fn builtin_newline_cache_check(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_menu_or_popup_active_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_menu_or_popup_active_p(args: &[Value]) -> EvalResult {
     expect_args("menu-or-popup-active-p", &args, 0)?;
     Ok(Value::NIL)
 }
 
 #[doc(hidden)]
-pub fn builtin_native_comp_available_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_native_comp_available_p(args: &[Value]) -> EvalResult {
     expect_args("native-comp-available-p", &args, 0)?;
     Ok(Value::NIL)
 }
@@ -2974,8 +3021,8 @@ fn opened_font_cache_lookup(cache: Value, key: Value) -> Option<Value> {
 }
 
 #[doc(hidden)]
-pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    use crate::emacs_core::eval::{FontOpenEntityRequest, FontOpeningSize};
+pub fn builtin_open_font(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    use crate::emacs_core::eval::{FontOpenEntityRequest, FontOpeningSize, NonPositivePixelSize};
     use neovm_value::display_vocab::FontEntityHandle;
 
     expect_args_range("open-font", &args, 1, 3)?;
@@ -3026,14 +3073,15 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> E
         ));
     }
 
-    // GNU `Fopen_font`: NIL size forwards the entity's own size operand
-    // (0 for scalable entities); an explicit integer is a pixel operand, an
-    // explicit float is a point size converted through the frame resolution.
-    // Operand 0 becomes 120; a negative operand reaches the driver, which
-    // opens its smallest usable strike unless the +15 probe window cannot
-    // reach a manageable size (then the open returns nil).  The object's
-    // `:size` keeps the operand GNU stored, which can differ from the pixel
-    // size the driver actually opened.
+    // GNU `Fopen_font` (`src/font.c:5244-5266`) validates the size operand:
+    // NIL forwards the entity's size, an integer is pixels, a float is
+    // points converted through the frame resolution, and an explicit 0
+    // becomes 120. `font_open_entity` (`src/font.c:2943-2944`) then opens a
+    // fixed-size entity at its own size whatever the operand. That final
+    // pixel size is what the object's `:size` reports and what the
+    // per-entity cache is keyed by, so `(eq (open-font e 0) (open-font e 120))`
+    // holds as in GNU. A size of zero or less reaches the native driver
+    // unchanged (`FontOpeningSize::DriverChosen`).
     #[derive(Clone, Copy)]
     enum SizeRequest {
         EntityDefault,
@@ -3041,16 +3089,16 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> E
         Float(f64),
     }
     let size_argument = args.get(1).copied().filter(|value| !value.is_nil());
-    let (size_key, request) = match size_argument {
-        None => (Value::NIL, SizeRequest::EntityDefault),
+    let request = match size_argument {
+        None => SizeRequest::EntityDefault,
         Some(value) if value.is_fixnum() => {
             let size = value.as_fixnum().expect("fixnum");
             if !(i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&size) {
                 return Err(signal(LispCondition::ArgsOutOfRange, vec![entity, value]));
             }
-            (value, SizeRequest::Integer(size))
+            SizeRequest::Integer(size)
         }
-        Some(value) if value.is_float() => (value, SizeRequest::Float(value.xfloat())),
+        Some(value) if value.is_float() => SizeRequest::Float(value.xfloat()),
         Some(value) => {
             return Err(signal(
                 LispCondition::WrongTypeArgument,
@@ -3058,48 +3106,58 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> E
             ));
         }
     };
+    let entity_size = font_entity_field(&entity_fields, "size", symbol_mode)
+        .and_then(|value| value.as_fixnum())
+        .unwrap_or(0);
 
-    let resolve_operand = |operand: i64| -> Result<Option<(FontOpeningSize, i64)>, Flow> {
-        let operand = if operand == 0 { 120 } else { operand };
-        if operand < -15 {
-            // font_open_entity probes psize .. psize+15; none is manageable.
-            return Ok(None);
-        }
-        let opening = if operand > 0 {
-            FontOpeningSize::Pixels(
-                std::num::NonZeroU32::new(operand as u32).expect("positive operand"),
-            )
-        } else {
-            FontOpeningSize::SmallestUsable
-        };
-        Ok(Some((opening, operand)))
-    };
-
-    let mut resolved = match request {
-        SizeRequest::EntityDefault => {
-            let entity_size = font_entity_field(&entity_fields, "size", symbol_mode)
-                .and_then(|value| value.as_fixnum())
-                .unwrap_or(0);
-            // NIL size does not take the explicit-argument 0 -> 120 rule.
-            let opening = u32::try_from(entity_size)
-                .ok()
-                .filter(|size| *size > 0)
-                .and_then(std::num::NonZeroU32::new)
-                .map(FontOpeningSize::Pixels)
-                .unwrap_or(FontOpeningSize::SmallestUsable);
-            Some((opening, entity_size))
-        }
-        SizeRequest::Integer(operand) => resolve_operand(operand)?,
-        SizeRequest::Float(_) => None,
-    };
-    if !matches!(request, SizeRequest::Float(_)) && resolved.is_none() {
+    // The host opens (directly on main, over the font hop from a hosted
+    // Green worker, S3b.1 class 1b-v); this thread builds the font object.
+    if !eval.has_frame_host_route() {
         return Ok(Value::NIL);
     }
+    let operand = match request {
+        SizeRequest::EntityDefault => entity_size,
+        SizeRequest::Integer(operand) => operand,
+        SizeRequest::Float(points) => {
+            let Some(operand) = eval
+                .font_open_point_pixels_where_hosted(points)?
+                .map_err(|error| signal("error", vec![Value::string(error)]))?
+            else {
+                return Ok(Value::NIL);
+            };
+            if !(i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&operand) {
+                return Err(signal(LispCondition::ArgsOutOfRange, vec![entity, args[1]]));
+            }
+            operand
+        }
+    };
+    let operand = match request {
+        // NIL size does not take the explicit-argument 0 -> 120 rule.
+        SizeRequest::EntityDefault => operand,
+        SizeRequest::Integer(_) | SizeRequest::Float(_) if operand == 0 => 120,
+        SizeRequest::Integer(_) | SizeRequest::Float(_) => operand,
+    };
+    let pixel_size = if entity_size != 0 {
+        entity_size
+    } else {
+        operand
+    };
+    let opening_size = match NonPositivePixelSize::new(pixel_size) {
+        Some(size) => FontOpeningSize::DriverChosen(size),
+        None => FontOpeningSize::Pixels(
+            u32::try_from(pixel_size)
+                .ok()
+                .and_then(std::num::NonZeroU32::new)
+                .unwrap_or(std::num::NonZeroU32::MAX),
+        ),
+    };
+    let size_key = Value::fixnum(pixel_size);
+    let reported_size = pixel_size;
 
     // GNU reuses the opened font object cached on its entity for the same
-    // pixel size, so `(eq (open-font e 20) (open-font e 20))` is t. Keep the
-    // same per-entity cache in a hidden entity property, which also roots the
-    // Value for the garbage collector exactly as long as the entity lives.
+    // pixel size. Keep the same per-entity cache in a hidden entity property,
+    // which also roots the Value for the garbage collector exactly as long as
+    // the entity lives.
     let cache = font_entity_field(&entity_fields, "neomacs-opened-fonts", symbol_mode)
         .unwrap_or(Value::NIL);
     if let Some(opened) = opened_font_cache_lookup(cache, size_key) {
@@ -3110,27 +3168,6 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> E
         .and_then(|value| value.as_int())
         .and_then(|value| u32::try_from(value).ok())
         .and_then(FontEntityHandle::new);
-    // The host opens (directly on main, over the font hop from a hosted
-    // Green worker, S3b.1 class 1b-v); this thread builds the font object.
-    if !eval.has_frame_host_route() {
-        return Ok(Value::NIL);
-    }
-    if let SizeRequest::Float(points) = request {
-        let Some(operand) = eval
-            .font_open_point_pixels_where_hosted(points)?
-            .map_err(|error| signal("error", vec![Value::string(error)]))?
-        else {
-            return Ok(Value::NIL);
-        };
-        if !(i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&operand) {
-            return Err(signal(LispCondition::ArgsOutOfRange, vec![entity, args[1]]));
-        }
-        resolved = resolve_operand(operand)?;
-        if resolved.is_none() {
-            return Ok(Value::NIL);
-        }
-    }
-    let (opening_size, reported_size) = resolved.expect("open-font operand resolved");
     let opened = eval
         .open_font_entity_where_hosted(FontOpenEntityRequest {
             frame_id,
@@ -3170,7 +3207,7 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> E
 }
 
 #[doc(hidden)]
-pub fn builtin_object_intervals(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_object_intervals(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("object-intervals", &args, 1)?;
     let intervals = if args[0].is_string() {
         let len = args[0]
@@ -3211,7 +3248,7 @@ pub fn builtin_object_intervals(eval: &mut super::eval::Context, args: Vec<Value
 }
 
 #[doc(hidden)]
-pub fn builtin_optimize_char_table(args: Vec<Value>, symbol_mode: SymbolMode) -> EvalResult {
+pub fn builtin_optimize_char_table(args: &[Value], symbol_mode: SymbolMode) -> EvalResult {
     expect_args_range("optimize-char-table", &args, 1, 2)?;
     let test = match args.get(1) {
         None => super::chartable::OptimizeCharTableTest::Equal,
@@ -3228,7 +3265,7 @@ pub fn builtin_optimize_char_table(args: Vec<Value>, symbol_mode: SymbolMode) ->
 }
 
 #[doc(hidden)]
-pub fn builtin_profiler_cpu_log(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_profiler_cpu_log(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("profiler-cpu-log", &args, 0)?;
     Ok(ctx.profiler_cpu_log().unwrap_or(Value::NIL))
 }
@@ -3236,14 +3273,14 @@ pub fn builtin_profiler_cpu_log(ctx: &mut super::eval::Context, args: Vec<Value>
 #[doc(hidden)]
 pub fn builtin_profiler_cpu_running_p(
     ctx: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("profiler-cpu-running-p", &args, 0)?;
     Ok(Value::bool(ctx.profiler_cpu_running()))
 }
 
 #[doc(hidden)]
-pub fn builtin_profiler_cpu_start(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_profiler_cpu_start(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("profiler-cpu-start", &args, 1)?;
     if ctx.profiler_cpu_running() {
         return Err(signal(
@@ -3269,13 +3306,13 @@ pub fn builtin_profiler_cpu_start(ctx: &mut super::eval::Context, args: Vec<Valu
 }
 
 #[doc(hidden)]
-pub fn builtin_profiler_cpu_stop(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_profiler_cpu_stop(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("profiler-cpu-stop", &args, 0)?;
     Ok(Value::bool(ctx.profiler_cpu_stop()))
 }
 
 #[doc(hidden)]
-pub fn builtin_profiler_memory_log(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_profiler_memory_log(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("profiler-memory-log", &args, 0)?;
     Ok(ctx.profiler_memory_log().unwrap_or(Value::NIL))
 }
@@ -3283,17 +3320,14 @@ pub fn builtin_profiler_memory_log(ctx: &mut super::eval::Context, args: Vec<Val
 #[doc(hidden)]
 pub fn builtin_profiler_memory_running_p(
     ctx: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("profiler-memory-running-p", &args, 0)?;
     Ok(Value::bool(ctx.profiler_memory_running()))
 }
 
 #[doc(hidden)]
-pub fn builtin_profiler_memory_start(
-    ctx: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_profiler_memory_start(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("profiler-memory-start", &args, 0)?;
     if !ctx.profiler_memory_start() {
         Err(signal(
@@ -3306,22 +3340,19 @@ pub fn builtin_profiler_memory_start(
 }
 
 #[doc(hidden)]
-pub fn builtin_profiler_memory_stop(
-    ctx: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_profiler_memory_stop(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("profiler-memory-stop", &args, 0)?;
     Ok(Value::bool(ctx.profiler_memory_stop()))
 }
 
 #[doc(hidden)]
-pub fn builtin_pdumper_stats(args: Vec<Value>) -> EvalResult {
+pub fn builtin_pdumper_stats(args: &[Value]) -> EvalResult {
     expect_args("pdumper-stats", &args, 0)?;
     Ok(crate::emacs_core::pdump::runtime::pdumper_stats_value().unwrap_or(Value::NIL))
 }
 
 #[doc(hidden)]
-pub fn builtin_position_symbol(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_position_symbol(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("position-symbol", &args, 2)?;
     let sym = if args[0].is_bare_symbol() {
         args[0]
@@ -3353,14 +3384,14 @@ pub fn builtin_position_symbol(ctx: &mut super::eval::Context, args: Vec<Value>)
 }
 
 #[doc(hidden)]
-pub fn builtin_record(args: Vec<Value>) -> EvalResult {
+pub fn builtin_record(args: &[Value]) -> EvalResult {
     if args.is_empty() {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
             vec![Value::symbol("record"), Value::fixnum(0)],
         ));
     }
-    Ok(Value::make_record(args))
+    Ok(Value::make_record(args.to_vec()))
 }
 
 #[doc(hidden)]
@@ -3369,7 +3400,7 @@ pub fn builtin_recordp_1(_eval: &mut super::eval::Context, arg: Value) -> EvalRe
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_redirect_frame_focus(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_redirect_frame_focus(args: &[Value]) -> EvalResult {
     expect_args_range("redirect-frame-focus", &args, 1, 2)?;
     if !args[0].is_nil() && !args[0].is_frame() {
         return Err(signal(
@@ -3390,7 +3421,7 @@ pub(crate) fn builtin_redirect_frame_focus(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_remove_pos_from_symbol(args: Vec<Value>) -> EvalResult {
+pub fn builtin_remove_pos_from_symbol(args: &[Value]) -> EvalResult {
     expect_args("remove-pos-from-symbol", &args, 1)?;
     if args[0].is_symbol_with_pos() {
         Ok(args[0].as_symbol_with_pos_sym().unwrap())
@@ -3402,7 +3433,7 @@ pub fn builtin_remove_pos_from_symbol(args: Vec<Value>) -> EvalResult {
 #[doc(hidden)]
 pub fn builtin_set_this_command_keys(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set--this-command-keys", &args, 1)?;
     // Same shape as `getenv-internal`: the setter takes `&mut Context`, so the
@@ -3414,7 +3445,7 @@ pub fn builtin_set_this_command_keys(
 }
 
 #[doc(hidden)]
-pub fn builtin_set_charset_plist(args: Vec<Value>, symbol_mode: SymbolMode) -> EvalResult {
+pub fn builtin_set_charset_plist(args: &[Value], symbol_mode: SymbolMode) -> EvalResult {
     expect_args("set-charset-plist", &args, 2)?;
     let name = match symbol_mode.unwrap(args[0]).kind() {
         ValueKind::Symbol(id) => id,
@@ -3441,7 +3472,7 @@ pub fn builtin_set_charset_plist(args: Vec<Value>, symbol_mode: SymbolMode) -> E
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_set_frame_window_state_change(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_set_frame_window_state_change(args: &[Value]) -> EvalResult {
     expect_args_range("set-frame-window-state-change", &args, 0, 2)?;
     if let Some(frame) = args.first()
         && !frame.is_nil()
@@ -3488,7 +3519,7 @@ fn is_known_fringe_bitmap(name: &str) -> bool {
 #[doc(hidden)]
 pub fn builtin_set_fringe_bitmap_face(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = ctx.symbol_mode();
     expect_args_range("set-fringe-bitmap-face", &args, 1, 2)?;
@@ -3520,7 +3551,7 @@ pub fn builtin_set_fringe_bitmap_face(
 #[doc(hidden)]
 pub fn builtin_set_minibuffer_window(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-minibuffer-window", &args, 1)?;
     match args[0].kind() {
@@ -3551,7 +3582,7 @@ pub fn builtin_set_minibuffer_window(
 }
 
 #[doc(hidden)]
-pub fn builtin_string_distance(args: Vec<Value>) -> EvalResult {
+pub fn builtin_string_distance(args: &[Value]) -> EvalResult {
     expect_args_range("string-distance", &args, 2, 3)?;
     let s1 = args[0].as_lisp_string().ok_or_else(|| {
         signal(
@@ -3622,27 +3653,84 @@ fn levenshtein_distance_bytes(a: &[u8], b: &[u8]) -> usize {
 }
 
 #[doc(hidden)]
-pub fn builtin_subr_native_lambda_list(args: Vec<Value>) -> EvalResult {
+pub fn builtin_subr_native_lambda_list(args: &[Value]) -> EvalResult {
     expect_args("subr-native-lambda-list", &args, 1)?;
     Ok(Value::NIL)
 }
 
 #[doc(hidden)]
-pub fn builtin_subr_type(args: Vec<Value>) -> EvalResult {
+pub fn builtin_subr_type(args: &[Value]) -> EvalResult {
     expect_args("subr-type", &args, 1)?;
     Ok(Value::NIL)
 }
 
+/// Known tool-bar styles recognized by GNU `Ftool_bar_get_system_style`
+/// (`src/xsettings.c:1345-1361`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KnownToolBarStyle {
+    Image,
+    Text,
+    Both,
+    BothHoriz,
+    TextImageHoriz,
+}
+
+impl KnownToolBarStyle {
+    /// Match against canonical interned symbol IDs only (GNU `EQ`), so
+    /// uninterned symbols like `(make-symbol "text")` do not match while
+    /// positioned symbols match when `symbols-with-pos-enabled` is non-nil.
+    fn from_value(value: Value, mode: SymbolMode) -> Option<Self> {
+        let sym_id = value.as_symbol_id(mode)?;
+        if sym_id == intern("image") {
+            Some(Self::Image)
+        } else if sym_id == intern("text") {
+            Some(Self::Text)
+        } else if sym_id == intern("both") {
+            Some(Self::Both)
+        } else if sym_id == intern("both-horiz") {
+            Some(Self::BothHoriz)
+        } else if sym_id == intern("text-image-horiz") {
+            Some(Self::TextImageHoriz)
+        } else {
+            None
+        }
+    }
+
+    fn default_symbol() -> Value {
+        match Self::Image {
+            Self::Image => Value::symbol("image"),
+            Self::Text => Value::symbol("text"),
+            Self::Both => Value::symbol("both"),
+            Self::BothHoriz => Value::symbol("both-horiz"),
+            Self::TextImageHoriz => Value::symbol("text-image-horiz"),
+        }
+    }
+}
+
 #[doc(hidden)]
-pub fn builtin_tool_bar_get_system_style(args: Vec<Value>) -> EvalResult {
+pub fn builtin_tool_bar_get_system_style(
+    eval: &crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args("tool-bar-get-system-style", &args, 0)?;
-    Ok(Value::NIL)
+    match eval.find_symbol_value_by_id(intern("tool-bar-style"))? {
+        super::eval::SymbolValueLookup::Bound(value)
+            if KnownToolBarStyle::from_value(value, eval.symbol_mode()).is_some() =>
+        {
+            // Return the original value (preserving `symbol-with-pos` wrapper),
+            // matching GNU `return Vtool_bar_style` (`src/xsettings.c:1357`).
+            Ok(value)
+        }
+        super::eval::SymbolValueLookup::Bound(_) | super::eval::SymbolValueLookup::Unbound => {
+            Ok(KnownToolBarStyle::default_symbol())
+        }
+    }
 }
 
 #[doc(hidden)]
 pub fn builtin_transpose_regions(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("transpose-regions", &args, 4, 5)?;
     let current_id = eval
@@ -3775,40 +3863,36 @@ pub fn builtin_transpose_regions(
 }
 
 #[doc(hidden)]
-pub fn builtin_tty_output_buffer_size(args: Vec<Value>) -> EvalResult {
+pub fn builtin_tty_output_buffer_size(args: &[Value]) -> EvalResult {
     expect_args_range("tty--output-buffer-size", &args, 0, 1)?;
     Ok(Value::fixnum(0))
 }
 
 #[doc(hidden)]
-pub fn builtin_tty_set_output_buffer_size(args: Vec<Value>) -> EvalResult {
+pub fn builtin_tty_set_output_buffer_size(args: &[Value]) -> EvalResult {
     expect_args_range("tty--set-output-buffer-size", &args, 1, 2)?;
     Ok(Value::NIL)
 }
 
 #[doc(hidden)]
-pub fn builtin_tty_suppress_bold_inverse_default_colors(args: Vec<Value>) -> EvalResult {
+pub fn builtin_tty_suppress_bold_inverse_default_colors(args: &[Value]) -> EvalResult {
     expect_args("tty-suppress-bold-inverse-default-colors", &args, 1)?;
     Ok(Value::NIL)
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_unicode_property_table_internal(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_unicode_property_table_internal(args: &[Value]) -> EvalResult {
     expect_args("unicode-property-table-internal", &args, 1)?;
     Ok(Value::NIL)
 }
 
 #[doc(hidden)]
-pub fn builtin_unix_sync(args: Vec<Value>) -> EvalResult {
+pub fn builtin_unix_sync(args: &[Value]) -> EvalResult {
     expect_args("unix-sync", &args, 0)?;
     Ok(Value::NIL)
 }
 
 #[doc(hidden)]
-pub fn builtin_value_lt(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_value_lt(eval: &mut crate::emacs_core::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("value<", &args, 2)?;
     match compare_value_lt(eval, &args[0], &args[1])? {
         std::cmp::Ordering::Less => Ok(Value::T),
@@ -4209,7 +4293,7 @@ fn symbol_name_for_value_lt(
 fn projected_variable_binding_locus(
     ctx: &mut crate::emacs_core::eval::Context,
     resolved: SymId,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     ctx.with_revealed_projection(resolved, |ctx| builtin_variable_binding_locus(ctx, args))
 }
@@ -4217,7 +4301,7 @@ fn projected_variable_binding_locus(
 #[doc(hidden)]
 pub fn builtin_variable_binding_locus(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("variable-binding-locus", &args, 1)?;
     let symbol = SymId::from_value(ctx, args[0])?;
@@ -4249,10 +4333,7 @@ pub fn builtin_variable_binding_locus(
                 {
                     use neovm_value::forward::LispFwdType;
                     if matches!(fwd.ty(), LispFwdType::KboardObj) {
-                        return crate::emacs_core::eval::lifecycle::frame_terminal_value(
-                            ctx,
-                            vec![],
-                        );
+                        return crate::emacs_core::eval::lifecycle::frame_terminal_value(ctx, &[]);
                     }
                 }
                 if let Some(buf) = ctx.edit.buffers.current_buffer() {
@@ -4288,25 +4369,25 @@ pub fn builtin_variable_binding_locus(
 }
 
 #[doc(hidden)]
-pub fn builtin_x_begin_drag(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_begin_drag(args: &[Value]) -> EvalResult {
     expect_args_range("x-begin-drag", &args, 1, 6)?;
     Ok(Value::NIL)
 }
 
 #[doc(hidden)]
-pub fn builtin_x_double_buffered_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_double_buffered_p(args: &[Value]) -> EvalResult {
     expect_args_range("x-double-buffered-p", &args, 0, 1)?;
     Ok(Value::NIL)
 }
 
 #[doc(hidden)]
-pub fn builtin_x_menu_bar_open_internal(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_menu_bar_open_internal(args: &[Value]) -> EvalResult {
     expect_args_range("x-menu-bar-open-internal", &args, 0, 1)?;
     Ok(Value::NIL)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_innermost_minibuffer_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_innermost_minibuffer_p(args: &[Value]) -> EvalResult {
     expect_args_range("innermost-minibuffer-p", &args, 0, 1)?;
     Ok(Value::NIL)
 }
@@ -4533,7 +4614,7 @@ pub(crate) fn plan_interactive_form_in_state(
 /// (including oclosures via genfun dispatch), bytecode, autoloads, and
 /// quoted lambda forms.
 #[doc(hidden)]
-pub fn builtin_interactive_form(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_interactive_form(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args("interactive-form", &args, 1)?;
     let cmd = args[0];
@@ -4672,9 +4753,9 @@ pub fn builtin_interactive_form(eval: &mut super::eval::Context, args: Vec<Value
             } else {
                 Value::NIL
             };
-            let loaded = super::autoload::builtin_autoload_do_load(eval, vec![fun, funname])?;
+            let loaded = super::autoload::builtin_autoload_do_load(eval, &[fun, funname])?;
             // Retry with the loaded definition
-            builtin_interactive_form(eval, vec![loaded])
+            builtin_interactive_form(eval, &[loaded])
         }
 
         // GNU (data.c:1190-1202): lambda list (cons starting with `lambda`)
@@ -4711,7 +4792,7 @@ pub fn builtin_interactive_form(eval: &mut super::eval::Context, args: Vec<Value
 fn projected_local_variable_if_set_p(
     ctx: &mut crate::emacs_core::eval::Context,
     resolved: SymId,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     ctx.with_revealed_projection(resolved, |ctx| builtin_local_variable_if_set_p(ctx, args))
 }
@@ -4719,7 +4800,7 @@ fn projected_local_variable_if_set_p(
 #[doc(hidden)]
 pub fn builtin_local_variable_if_set_p(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("local-variable-if-set-p", &args, 1, 2)?;
     let symbol = SymId::from_value(ctx, args[0])?;
@@ -4766,7 +4847,7 @@ pub fn builtin_local_variable_if_set_p(
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_lock_buffer(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_lock_buffer(args: &[Value]) -> EvalResult {
     expect_args_range("lock-buffer", &args, 0, 1)?;
     if let Some(filename) = args.first()
         && !filename.is_nil()
@@ -4777,7 +4858,7 @@ pub(crate) fn builtin_lock_buffer(args: Vec<Value>) -> EvalResult {
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_lock_file(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_lock_file(args: &[Value]) -> EvalResult {
     expect_args("lock-file", &args, 1)?;
     let _ = expect_lisp_string(&args[0])?;
     Ok(Value::NIL)
@@ -4793,7 +4874,7 @@ pub(crate) fn reset_symbols_thread_locals() {
 }
 
 #[doc(hidden)]
-pub fn builtin_lossage_size(args: Vec<Value>) -> EvalResult {
+pub fn builtin_lossage_size(args: &[Value]) -> EvalResult {
     expect_args_range("lossage-size", &args, 0, 1)?;
 
     if let Some(value) = args.first()
@@ -4827,23 +4908,20 @@ pub fn builtin_lossage_size(args: Vec<Value>) -> EvalResult {
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_unlock_buffer(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_unlock_buffer(args: &[Value]) -> EvalResult {
     expect_args("unlock-buffer", &args, 0)?;
     Ok(Value::NIL)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_unlock_file(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_unlock_file(args: &[Value]) -> EvalResult {
     expect_args("unlock-file", &args, 1)?;
     let _ = expect_lisp_string(&args[0])?;
     Ok(Value::NIL)
 }
 
 #[doc(hidden)]
-pub fn builtin_internal_track_mouse(
-    ctx: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_internal_track_mouse(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("internal--track-mouse", &args, 1)?;
     let specpdl_count = ctx.specpdl.len();
     ctx.try_specbind_or_unwind_to(specpdl_count, intern("track-mouse"), Value::T)?;
@@ -4902,7 +4980,7 @@ fn strip_internal_buffer_completions(completions: Value, total_buffers: usize) -
 #[doc(hidden)]
 pub fn builtin_internal_complete_buffer(
     ctx: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("internal-complete-buffer", &args, 3)?;
     let string = args[0].as_lisp_string().cloned().ok_or_else(|| {
@@ -4918,14 +4996,14 @@ pub fn builtin_internal_complete_buffer(
     if flag.is_nil() {
         return crate::emacs_core::eval::lifecycle::try_completion(
             ctx,
-            vec![args[0], buffer_alist, predicate],
+            &[args[0], buffer_alist, predicate],
         );
     }
 
     if eq_value_swp(&flag, &Value::T, ctx.symbols_with_pos_enabled) {
         let completions = crate::emacs_core::eval::lifecycle::all_completions(
             ctx,
-            vec![args[0], buffer_alist, predicate],
+            &[args[0], buffer_alist, predicate],
         )?;
         if string.schars() > 0 {
             return Ok(completions);
@@ -4943,7 +5021,7 @@ pub fn builtin_internal_complete_buffer(
     ) {
         return crate::emacs_core::eval::lifecycle::test_completion(
             ctx,
-            vec![args[0], buffer_alist, predicate],
+            &[args[0], buffer_alist, predicate],
         );
     }
 
@@ -5012,18 +5090,18 @@ fn syntax_descriptor_parts(value: Value) -> Option<(i64, Value)> {
 #[doc(hidden)]
 pub fn builtin_internal_describe_syntax_value(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("internal-describe-syntax-value", &args, 1)?;
     let syntax = args[0];
     let text = if syntax.is_nil() {
         "default".to_string()
-    } else if super::chartable::builtin_char_table_p(vec![syntax])?.is_truthy() {
+    } else if super::chartable::builtin_char_table_p(syntax)?.is_truthy() {
         "deeper char-table ...".to_string()
     } else if let Some((syntax_code, matching)) = syntax_descriptor_parts(syntax) {
         let Some(class) = neovm_text::emacs_core::syntax::SyntaxClass::from_code(syntax_code)
         else {
-            neovm_edit::emacs_core::buffer::builtin_insert(eval, vec![Value::string("invalid")])?;
+            neovm_edit::emacs_core::buffer::builtin_insert(eval, &[Value::string("invalid")])?;
             return Ok(syntax);
         };
         let flags =
@@ -5035,7 +5113,7 @@ pub fn builtin_internal_describe_syntax_value(
         } else if let Some(ch) = matching.as_fixnum().and_then(|n| char::from_u32(n as u32)) {
             out.push(ch);
         } else {
-            neovm_edit::emacs_core::buffer::builtin_insert(eval, vec![Value::string("invalid")])?;
+            neovm_edit::emacs_core::buffer::builtin_insert(eval, &[Value::string("invalid")])?;
             return Ok(syntax);
         }
         if flags.contains(neovm_text::emacs_core::syntax::SyntaxFlags::COMMENT_START_FIRST) {
@@ -5107,14 +5185,14 @@ pub fn builtin_internal_describe_syntax_value(
     } else {
         "invalid".to_string()
     };
-    neovm_edit::emacs_core::buffer::builtin_insert(eval, vec![Value::string(text)])?;
+    neovm_edit::emacs_core::buffer::builtin_insert(eval, &[Value::string(text)])?;
     Ok(syntax)
 }
 
 #[doc(hidden)]
 pub fn builtin_internal_event_symbol_parse_modifiers(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("internal-event-symbol-parse-modifiers", &args, 1)?;
     let symbol = SymId::from_value(eval, args[0])?;
@@ -5491,7 +5569,7 @@ fn event_symbol_elements(base: Value, modifiers_bits: u32) -> Value {
 #[doc(hidden)]
 pub fn builtin_internal_handle_focus_in(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args("internal-handle-focus-in", &args, 1)?;
@@ -5535,7 +5613,7 @@ pub fn builtin_internal_handle_focus_in(
 #[doc(hidden)]
 pub fn builtin_internal_make_var_non_special(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("internal-make-var-non-special", &args, 1)?;
     let symbol = expect_symbol_id(&args[0], eval.symbol_mode())?;
@@ -5545,13 +5623,13 @@ pub fn builtin_internal_make_var_non_special(
 }
 
 #[doc(hidden)]
-pub fn builtin_internal_stack_stats(args: Vec<Value>) -> EvalResult {
+pub fn builtin_internal_stack_stats(args: &[Value]) -> EvalResult {
     expect_args("internal-stack-stats", &args, 0)?;
     Ok(Value::NIL)
 }
 
 #[doc(hidden)]
-pub fn builtin_internal_subr_documentation(args: Vec<Value>) -> EvalResult {
+pub fn builtin_internal_subr_documentation(args: &[Value]) -> EvalResult {
     expect_args("internal-subr-documentation", &args, 1)?;
     // Mirrors GNU `Fsubr_documentation' (`src/doc.c:383-400'). GNU
     // returns a fixnum byte offset into etc/DOC; neomacs stores docs
@@ -5573,13 +5651,13 @@ pub fn builtin_internal_subr_documentation(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_malloc_info(args: Vec<Value>) -> EvalResult {
+pub fn builtin_malloc_info(args: &[Value]) -> EvalResult {
     expect_args("malloc-info", &args, 0)?;
     Ok(Value::NIL)
 }
 
 #[doc(hidden)]
-pub fn builtin_malloc_trim(args: Vec<Value>) -> EvalResult {
+pub fn builtin_malloc_trim(args: &[Value]) -> EvalResult {
     expect_args_range("malloc-trim", &args, 0, 1)?;
     if let Some(pad) = args.first()
         && !pad.is_nil()
@@ -5589,16 +5667,103 @@ pub fn builtin_malloc_trim(args: Vec<Value>) -> EvalResult {
     Ok(Value::T)
 }
 
+/// System RAM and swap counters in KiB, matching GNU `Fmemory_info`
+/// (`src/alloc.c:7118-7172`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SystemMemoryKiB {
+    total_ram: u128,
+    free_ram: u128,
+    total_swap: u128,
+    free_swap: u128,
+}
+
+impl SystemMemoryKiB {
+    fn query() -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: `libc::sysinfo` writes all fields of `sysinfo` on success (return value 0).
+            let mut si = std::mem::MaybeUninit::<libc::sysinfo>::zeroed();
+            if unsafe { libc::sysinfo(si.as_mut_ptr()) } != 0 {
+                return None;
+            }
+            let si = unsafe { si.assume_init() };
+            let units = u128::from(si.mem_unit.max(1));
+            Some(Self {
+                total_ram: u128::from(si.totalram) * units / 1024,
+                free_ram: u128::from(si.freeram) * units / 1024,
+                total_swap: u128::from(si.totalswap) * units / 1024,
+                free_swap: u128::from(si.freeswap) * units / 1024,
+            })
+        }
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::SystemInformation::{
+                GlobalMemoryStatusEx, MEMORYSTATUSEX,
+            };
+            let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+            status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+            // SAFETY: `dwLength` is initialized to `size_of::<MEMORYSTATUSEX>()`.
+            if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+                return None;
+            }
+            Some(Self {
+                total_ram: u128::from(status.ullTotalPhys) / 1024,
+                free_ram: u128::from(status.ullAvailPhys) / 1024,
+                total_swap: u128::from(status.ullTotalPageFile) / 1024,
+                free_swap: u128::from(status.ullAvailPageFile) / 1024,
+            })
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            None
+        }
+    }
+
+    fn into_lisp_list(self) -> Value {
+        let to_int = |v: u128| Value::make_integer(malachite::Integer::from(v));
+        Value::list(vec![
+            to_int(self.total_ram),
+            to_int(self.free_ram),
+            to_int(self.total_swap),
+            to_int(self.free_swap),
+        ])
+    }
+}
+
 #[doc(hidden)]
-pub fn builtin_memory_info(args: Vec<Value>) -> EvalResult {
+pub fn builtin_memory_info(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args("memory-info", &args, 0)?;
-    let counts = Value::memory_use_counts_snapshot();
-    Ok(Value::list(vec![
-        Value::fixnum(counts[0]),
-        Value::fixnum(counts[1]),
-        Value::fixnum(counts[2]),
-        Value::fixnum(counts[3]),
-    ]))
+    // GNU `src/alloc.c:7127-7131` unconditionally calls
+    // `Ffind_file_name_handler (BVAR (current_buffer, directory), Qmemory_info)`,
+    // which enforces `CHECK_STRING (filename)` (`src/fileio.c:388`) even when
+    // `file-name-handler-alist` is nil.
+    let dir = match eval.find_symbol_value_by_id(intern("default-directory"))? {
+        super::eval::SymbolValueLookup::Bound(val) => val,
+        super::eval::SymbolValueLookup::Unbound => Value::NIL,
+    };
+    if !dir.is_string() {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("stringp"), dir],
+        ));
+    }
+    let has_handlers = matches!(
+        eval.find_symbol_value_by_id(intern("file-name-handler-alist"))?,
+        super::eval::SymbolValueLookup::Bound(v) if v.is_truthy()
+    );
+    if has_handlers {
+        let op = Value::symbol("memory-info");
+        let handler = eval.apply(Value::symbol("find-file-name-handler"), vec![dir, op])?;
+        if handler.is_truthy() {
+            return eval.apply(handler, vec![op]);
+        }
+    }
+    Ok(SystemMemoryKiB::query()
+        .map(SystemMemoryKiB::into_lisp_list)
+        .unwrap_or(Value::NIL))
 }
 
 // `memory-limit' is not here.  GNU dropped the C `Fmemory_limit' after
@@ -5609,25 +5774,25 @@ pub fn builtin_memory_info(args: Vec<Value>) -> EvalResult {
 // (DIVERGENCES.md 152).
 
 #[doc(hidden)]
-pub fn builtin_dump_emacs_portable_sort_predicate(args: Vec<Value>) -> EvalResult {
+pub fn builtin_dump_emacs_portable_sort_predicate(args: &[Value]) -> EvalResult {
     expect_args("dump-emacs-portable--sort-predicate", &args, 2)?;
     Ok(Value::NIL)
 }
 
 #[doc(hidden)]
-pub fn builtin_dump_emacs_portable_sort_predicate_copied(args: Vec<Value>) -> EvalResult {
+pub fn builtin_dump_emacs_portable_sort_predicate_copied(args: &[Value]) -> EvalResult {
     expect_args("dump-emacs-portable--sort-predicate-copied", &args, 2)?;
     Ok(Value::NIL)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_decode_coding_region(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_decode_coding_region(args: &[Value]) -> EvalResult {
     expect_args_range("decode-coding-region", &args, 3, 4)?;
     Ok(Value::NIL)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_encode_coding_region(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_encode_coding_region(args: &[Value]) -> EvalResult {
     expect_args_range("encode-coding-region", &args, 3, 4)?;
     Ok(Value::NIL)
 }
@@ -5635,7 +5800,7 @@ pub(crate) fn builtin_encode_coding_region(args: Vec<Value>) -> EvalResult {
 #[doc(hidden)]
 pub fn builtin_find_operation_coding_system(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     if args.is_empty() {
@@ -5736,7 +5901,7 @@ pub fn builtin_find_operation_coding_system(
             let key = elt.cons_car();
             let matched = if target.is_string() && key.is_string() {
                 let result =
-                    super::search::builtin_string_match(eval, vec![key, target, Value::fixnum(0)])?;
+                    super::search::builtin_string_match(eval, &[key, target, Value::fixnum(0)])?;
                 !result.is_nil()
             } else {
                 target.is_fixnum() && neovm_value::value::eq_value(&target, &key)
@@ -5752,7 +5917,7 @@ pub fn builtin_find_operation_coding_system(
                 }
                 if !neovm_text::emacs_core::coding::builtin_coding_system_p(
                     &eval.coding_systems,
-                    vec![val],
+                    &[val],
                     symbol_mode,
                 )?
                 .is_nil()
@@ -5760,7 +5925,7 @@ pub fn builtin_find_operation_coding_system(
                     return Ok(Value::cons(val, val));
                 }
                 if !builtin_fboundp_1(eval, val)?.is_nil() {
-                    let callback_args = Value::list(args.clone());
+                    let callback_args = Value::list(args.to_vec());
                     let returned = eval.apply(val, vec![callback_args])?;
                     let symbol_mode = eval.symbol_mode();
                     if returned.is_cons() {
@@ -5769,7 +5934,7 @@ pub fn builtin_find_operation_coding_system(
                     if returned.is_symbol(symbol_mode)
                         && !neovm_text::emacs_core::coding::builtin_coding_system_p(
                             &eval.coding_systems,
-                            vec![returned],
+                            &[returned],
                             symbol_mode,
                         )?
                         .is_nil()
@@ -5787,7 +5952,7 @@ pub fn builtin_find_operation_coding_system(
 }
 
 #[doc(hidden)]
-pub fn builtin_handler_bind_1(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_handler_bind_1(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     if args.is_empty() {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
@@ -5808,7 +5973,7 @@ pub fn builtin_handler_bind_1(eval: &mut super::eval::Context, args: Vec<Value>)
     }
 
     let scope = eval.save_specpdl_roots();
-    for value in &args {
+    for value in args {
         eval.push_specpdl_root(*value);
     }
 
@@ -5841,7 +6006,7 @@ pub fn builtin_handler_bind_1(eval: &mut super::eval::Context, args: Vec<Value>)
 }
 
 #[doc(hidden)]
-pub fn builtin_keymap_prompt(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_keymap_prompt(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("keymap-prompt", &args, 1)?;
     let map = crate::emacs_core::eval::keymap_lookup::get_keymap_in_obarray(
         eval.obarray(),
@@ -5911,7 +6076,7 @@ pub(crate) fn plan_kill_emacs_request(
 }
 
 #[doc(hidden)]
-pub fn builtin_kill_emacs(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_kill_emacs(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let request = plan_kill_emacs_request(&args)?;
     eval.shutdown_with_hooks(request)
 }
@@ -5926,7 +6091,7 @@ pub fn builtin_kill_emacs(eval: &mut super::eval::Context, args: Vec<Value>) -> 
 #[doc(hidden)]
 pub fn builtin_lread_substitute_object_in_subtree(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("lread--substitute-object-in-subtree", &args, 3)?;
     crate::emacs_core::value_reader::substitute_object_in_subtree(
@@ -5938,7 +6103,7 @@ pub fn builtin_lread_substitute_object_in_subtree(
 }
 
 #[doc(hidden)]
-pub fn builtin_make_byte_code(args: Vec<Value>) -> EvalResult {
+pub fn builtin_make_byte_code(args: &[Value]) -> EvalResult {
     if args.len() < 4 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
@@ -5950,19 +6115,22 @@ pub fn builtin_make_byte_code(args: Vec<Value>) -> EvalResult {
     }
 
     let function = make_byte_code_from_slots(&args)?;
-    adopt_make_byte_code_slot_objects(function, args[1], args[2]);
+    adopt_make_byte_code_slot_objects(function, args[1], args[2], args.get(4).copied());
     Ok(function)
 }
 
 /// GNU's `make-byte-code` result IS a vector of its arguments, so
-/// `(aref f 1)` and `(aref f 2)` are the very string and vector passed in.
+/// `(aref f 1)`, `(aref f 2)`, and `(aref f 4)` are the very objects passed in.
 /// Keep them as the function's slot objects (`Value::bytecode_slot_object`):
-/// the string always (its bytes are the function's), the vector only when
-/// its elements are exactly the pool the function runs from (construction
-/// converts nested compiled literals, which would make them differ). Neither
-/// is read by code afterwards, so a later `aset` into them is still not seen
-/// by the function (P3.2 L4b).
-fn adopt_make_byte_code_slot_objects(function: Value, code: Value, constants: Value) {
+/// the code string always (its bytes are the function's), the constants vector
+/// when its elements match the decoded pool (so subsequent `aset` mutations
+/// are live for execution), and any string docstring when `doc_form` is absent.
+fn adopt_make_byte_code_slot_objects(
+    function: Value,
+    code: Value,
+    constants: Value,
+    doc_string: Option<Value>,
+) {
     use neovm_value::tagged::mutate::install_bytecode_slot_object;
     let Some(bc) = function.get_bytecode_data() else {
         return;
@@ -5977,6 +6145,12 @@ fn adopt_make_byte_code_slot_objects(function: Value, code: Value, constants: Va
         })
     {
         install_bytecode_slot_object(function, ByteCodeSlotObject::Constants, constants);
+    }
+    if let Some(doc) = doc_string
+        && doc.is_string()
+        && bc.doc_form.is_none()
+    {
+        install_bytecode_slot_object(function, ByteCodeSlotObject::DocString, doc);
     }
 }
 
@@ -6420,7 +6594,7 @@ pub(crate) fn make_interpreted_closure_from_parts_unchecked(
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_make_char(args: Vec<Value>, symbol_mode: SymbolMode) -> EvalResult {
+pub(crate) fn builtin_make_char(args: &[Value], symbol_mode: SymbolMode) -> EvalResult {
     expect_args_range("make-char", &args, 1, 5)?;
     let Some(charset) = args[0].as_symbol_name(symbol_mode) else {
         return Err(signal(
@@ -6515,7 +6689,7 @@ pub fn builtin_make_closure(args: &[Value]) -> EvalResult {
             unsafe { new_bc.mark_ops_sealed() };
             new_bc.refresh_stack_verification();
         }
-        return Ok(share_prototype_code(
+        return Ok(share_prototype_slots(
             *prototype,
             Value::make_bytecode(new_bc),
         ));
@@ -6526,46 +6700,77 @@ pub fn builtin_make_closure(args: &[Value]) -> EvalResult {
 
     // GNU .elc: a fresh constant vector (GNU copies it per call too — the
     // captured prefix is per instance), built in one pass: the captured
-    // values, then the prototype's tail.
-    let proto_constants = proto.constants().as_slice();
-    if closure_vars.len() > proto_constants.len() {
+    // values, then the prototype's live tail (reading `slot_objects.constants`
+    // when installed so prior `aset` mutations to the prototype's constants
+    // vector propagate, matching GNU `Fmake_closure`, `src/alloc.c:3587-3604`).
+    let live_proto_val = prototype.bytecode_live_constants_vector();
+    let live_proto_vec = live_proto_val.as_ref().and_then(|v| v.as_vector_data());
+    let proto_len = live_proto_vec
+        .as_ref()
+        .map_or_else(|| proto.constants().len(), |v| v.len());
+    if closure_vars.len() > proto_len {
         return Err(signal(
             "error",
             vec![Value::string("Closure vars do not fit in constvec")],
         ));
     }
-    let mut constants = Vec::with_capacity(proto_constants.len());
+    let mut constants = Vec::with_capacity(proto_len);
     constants.extend_from_slice(closure_vars);
-    constants.extend_from_slice(&proto_constants[closure_vars.len()..]);
+    if let Some(live) = live_proto_vec {
+        constants.extend(live.iter().skip(closure_vars.len()));
+    } else {
+        constants.extend_from_slice(&proto.constants().as_slice()[closure_vars.len()..]);
+    }
     // The instance shares the prototype's tiering state (jit::Runtime);
     // record how many leading constant slots are per-instance so a shared
     // native leaf reads them through the executing callee instead of baking
     // the prototype's `V0..Vn` placeholders — and drop any leaf compiled
-    // under a narrower prefix.
+    // under a narrower prefix. If the prototype's constants vector was
+    // mutated, cover the entire pool so sibling instances with different
+    // tails never bake each other's tail constants.
     #[cfg(feature = "jit")]
-    if let Some(id) = proto.jit_runtime().note_patched_prefix(closure_vars.len()) {
-        crate::emacs_core::jit::cache::evict_compiled(id);
+    {
+        let patched_width = if prototype.bytecode_constants_mutated() {
+            proto_len
+        } else {
+            closure_vars.len()
+        };
+        if let Some(id) = proto.jit_runtime().note_patched_prefix(patched_width) {
+            crate::emacs_core::jit::cache::evict_compiled(id);
+        }
     }
 
     // GNU copies the prototype's slots into the instance, so the two share
-    // one code string: create the prototype's now if nothing read it yet.
+    // one code string and one docstring object: materialize the prototype's
+    // now if nothing read them yet.
     let code = prototype
         .bytecode_slot_object(ByteCodeSlotObject::Code)
         .unwrap_or(Value::NIL);
-    Ok(Value::make_bytecode_instance(proto, constants.into(), code))
+    let doc_string = if proto.doc_form.is_none() && proto.docstring.is_some() {
+        prototype
+            .bytecode_slot_object(ByteCodeSlotObject::DocString)
+            .unwrap_or(Value::NIL)
+    } else {
+        Value::NIL
+    };
+    Ok(Value::make_bytecode_instance(
+        proto,
+        constants.into(),
+        code,
+        doc_string,
+    ))
 }
 
 /// A `make-closure` instance built outside the in-place writer, given its
-/// prototype's code-string object (GNU copies the slot, so the two are `eq`).
-fn share_prototype_code(prototype: Value, instance: Value) -> Value {
-    if let Some(code) = prototype.bytecode_slot_object(ByteCodeSlotObject::Code)
-        && !code.is_nil()
-    {
-        neovm_value::tagged::mutate::install_bytecode_slot_object(
-            instance,
-            ByteCodeSlotObject::Code,
-            code,
-        );
+/// prototype's shared slot objects (`Code` and `DocString`, which GNU copies
+/// so instance and prototype are `eq`).
+fn share_prototype_slots(prototype: Value, instance: Value) -> Value {
+    for slot in [ByteCodeSlotObject::Code, ByteCodeSlotObject::DocString] {
+        if let Some(obj) = prototype.bytecode_slot_object(slot)
+            && !obj.is_nil()
+        {
+            neovm_value::tagged::mutate::install_bytecode_slot_object(instance, slot, obj);
+        }
     }
     instance
 }
@@ -6628,18 +6833,39 @@ fn make_closure_by_clone(
     closure_vars: &[Value],
 ) -> EvalResult {
     let mut new_bc = proto.clone();
-    if closure_vars.len() > new_bc.constants().len() {
-        return Err(signal(
-            "error",
-            vec![Value::string("Closure vars do not fit in constvec")],
-        ));
+    let live_proto_val = prototype.bytecode_live_constants_vector();
+    if let Some(live) = live_proto_val.as_ref().and_then(|v| v.as_vector_data()) {
+        if closure_vars.len() > live.len() {
+            return Err(signal(
+                "error",
+                vec![Value::string("Closure vars do not fit in constvec")],
+            ));
+        }
+        let mut constants = Vec::with_capacity(live.len());
+        constants.extend_from_slice(closure_vars);
+        constants.extend(live.iter().skip(closure_vars.len()));
+        new_bc.overwrite_constant_prefix(&constants);
+    } else {
+        if closure_vars.len() > new_bc.constants().len() {
+            return Err(signal(
+                "error",
+                vec![Value::string("Closure vars do not fit in constvec")],
+            ));
+        }
+        new_bc.overwrite_constant_prefix(closure_vars);
     }
-    new_bc.overwrite_constant_prefix(closure_vars);
     #[cfg(feature = "jit")]
-    if let Some(id) = new_bc.jit_runtime().note_patched_prefix(closure_vars.len()) {
-        crate::emacs_core::jit::cache::evict_compiled(id);
+    {
+        let patched_width = if prototype.bytecode_constants_mutated() {
+            new_bc.constants().len()
+        } else {
+            closure_vars.len()
+        };
+        if let Some(id) = new_bc.jit_runtime().note_patched_prefix(patched_width) {
+            crate::emacs_core::jit::cache::evict_compiled(id);
+        }
     }
-    Ok(share_prototype_code(
+    Ok(share_prototype_slots(
         prototype,
         Value::make_bytecode(new_bc),
     ))
@@ -6678,10 +6904,7 @@ fn replace_env_alist_values(env: Value, closure_vars: &[Value]) -> Value {
 }
 
 #[doc(hidden)]
-pub fn builtin_make_finalizer(
-    ctx: &mut super::super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_make_finalizer(ctx: &mut super::super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("make-finalizer", &args, 1)?;
     // GNU `Fmake_finalizer` (src/alloc.c) starts with
     // CHECK_TYPE (FUNCTIONP (function), Qfunctionp, function): the argument is
@@ -6699,7 +6922,7 @@ pub fn builtin_make_finalizer(
 }
 
 #[doc(hidden)]
-pub fn builtin_make_interpreted_closure(args: Vec<Value>) -> EvalResult {
+pub fn builtin_make_interpreted_closure(args: &[Value]) -> EvalResult {
     expect_args_range("make-interpreted-closure", &args, 3, 5)?;
     make_interpreted_closure_from_parts(&args[0], &args[1], &args[2], args.get(3), args.get(4))
 }
@@ -6746,15 +6969,18 @@ fn is_global_obarray_proxy_in_state(
     vars: crate::emacs_core::eval::VariableView<'_>,
     value: &Value,
 ) -> bool {
-    vars.value_by_name("obarray")
-        .is_some_and(|proxy| proxy.bits() == value.bits())
+    vars.value_by_name_without_buffer(
+        neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+        "obarray",
+    )
+    .is_some_and(|proxy| proxy.bits() == value.bits())
 }
 
 /// (mapatoms FUNCTION &optional OBARRAY) — call FUNCTION with each interned symbol.
 #[doc(hidden)]
-pub fn builtin_mapatoms(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_mapatoms(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let roots = eval.save_specpdl_roots();
-    for arg in &args {
+    for arg in args {
         eval.push_specpdl_root(*arg);
     }
     let result = (|| -> EvalResult {
@@ -6783,7 +7009,7 @@ fn effective_mapatoms_obarray_arg(eval: &super::eval::Context, args: &[Value]) -
 
 pub(crate) fn collect_mapatoms_symbols(
     eval: &super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> Result<(Value, Vec<Value>), Flow> {
     expect_min_args("mapatoms", &args, 1)?;
     expect_max_args("mapatoms", &args, 2)?;
@@ -6818,7 +7044,7 @@ pub(crate) fn collect_mapatoms_symbols(
 
 /// (unintern NAME OBARRAY) — remove symbol from obarray.
 #[doc(hidden)]
-pub fn builtin_unintern(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_unintern(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     // GNU `Sunintern` is `2, 2`: OBARRAY is mandatory (may be nil).
     expect_min_args("unintern", &args, 2)?;

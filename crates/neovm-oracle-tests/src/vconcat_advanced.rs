@@ -2,8 +2,6 @@
 //! no args, single list/vector/string, mixed types, nil args, element type
 //! preservation, and complex patterns like matrix flattening and interleaving.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_vconcat_no_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       (vconcat)
       (equal (vconcat) [])
@@ -37,8 +33,6 @@ fn oracle_prop_vconcat_no_args() {
 
 #[test]
 fn oracle_prop_vconcat_single_arg_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; Single vector (identity-like)
       (vconcat [1 2 3])
@@ -75,8 +69,6 @@ fn oracle_prop_vconcat_single_arg_types() {
 
 #[test]
 fn oracle_prop_vconcat_mixed_type_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; Vector + list
       (vconcat [1 2] '(3 4))
@@ -113,8 +105,6 @@ fn oracle_prop_vconcat_mixed_type_args() {
 
 #[test]
 fn oracle_prop_vconcat_element_type_preservation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((v (vconcat [1 2.5 "str" nil t] '(sym (nested list)) [?a])))
       (list
         ;; Check each element type
@@ -154,8 +144,6 @@ fn oracle_prop_vconcat_element_type_preservation() {
 
 #[test]
 fn oracle_prop_vconcat_nil_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; nil alone
       (vconcat nil)
@@ -185,8 +173,6 @@ fn oracle_prop_vconcat_nil_handling() {
 
 #[test]
 fn oracle_prop_vconcat_matrix_flattening() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-make-matrix
     (lambda (rows cols)
@@ -262,8 +248,6 @@ fn oracle_prop_vconcat_matrix_flattening() {
 
 #[test]
 fn oracle_prop_vconcat_interleave_deinterleave() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-interleave-n
     (lambda (vectors)
@@ -326,8 +310,6 @@ fn oracle_prop_vconcat_interleave_deinterleave() {
 
 #[test]
 fn oracle_prop_vconcat_run_length_encoding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-rle-encode
     (lambda (vec)

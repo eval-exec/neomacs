@@ -5,8 +5,6 @@
 //! cl-search, cl-mismatch, cl-subseq, cl-substitute, cl-substitute-if,
 //! cl-remove-duplicates, cl-set-difference, cl-intersection, cl-union, cl-adjoin.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cl_lib_comp_reduce_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -48,8 +44,6 @@ fn oracle_prop_cl_lib_comp_reduce_comprehensive() {
 
 #[test]
 fn oracle_prop_cl_lib_comp_quantifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -85,8 +79,6 @@ fn oracle_prop_cl_lib_comp_quantifiers() {
 
 #[test]
 fn oracle_prop_cl_lib_comp_count_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -118,8 +110,6 @@ fn oracle_prop_cl_lib_comp_count_comprehensive() {
 
 #[test]
 fn oracle_prop_cl_lib_comp_find_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -156,8 +146,6 @@ fn oracle_prop_cl_lib_comp_find_comprehensive() {
 
 #[test]
 fn oracle_prop_cl_lib_comp_position_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -192,8 +180,6 @@ fn oracle_prop_cl_lib_comp_position_comprehensive() {
 
 #[test]
 fn oracle_prop_cl_lib_comp_search_mismatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -227,8 +213,6 @@ fn oracle_prop_cl_lib_comp_search_mismatch() {
 
 #[test]
 fn oracle_prop_cl_lib_comp_subseq_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -265,8 +249,6 @@ fn oracle_prop_cl_lib_comp_subseq_comprehensive() {
 
 #[test]
 fn oracle_prop_cl_lib_comp_substitute_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -306,8 +288,6 @@ fn oracle_prop_cl_lib_comp_substitute_comprehensive() {
 
 #[test]
 fn oracle_prop_cl_lib_comp_remove_duplicates_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -343,8 +323,6 @@ fn oracle_prop_cl_lib_comp_remove_duplicates_comprehensive() {
 
 #[test]
 fn oracle_prop_cl_lib_comp_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set operations may return elements in any order, so we sort results
     let form = r#"(progn
   (require 'cl-lib)
@@ -389,8 +367,6 @@ fn oracle_prop_cl_lib_comp_set_operations() {
 
 #[test]
 fn oracle_prop_cl_lib_comp_adjoin_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -424,8 +400,6 @@ fn oracle_prop_cl_lib_comp_adjoin_comprehensive() {
 
 #[test]
 fn oracle_prop_cl_lib_comp_reduce_frequency_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   ;; Use cl-reduce to build a frequency alist from a list of symbols

@@ -4,12 +4,9 @@
 //! map-into hash/alist, cl-loop hash-keys using hash-values.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn char_fold_more() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'char-fold)
@@ -23,8 +20,6 @@ fn char_fold_more() {
 
 #[test]
 fn cl_loop_collect_hash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"x\" . 1) (\"y\" . 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -38,8 +33,6 @@ fn cl_loop_collect_hash() {
 
 #[test]
 fn cl_loop_keymap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -53,8 +46,6 @@ fn cl_loop_keymap() {
 
 #[test]
 fn keymap_set_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (cmd-a nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (let ((m (make-sparse-keymap)))
@@ -66,8 +57,6 @@ fn keymap_set_lookup() {
 
 #[test]
 fn keymap_which_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t cmd-x)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((m (make-sparse-keymap)))
@@ -79,8 +68,6 @@ fn keymap_which_key() {
 
 #[test]
 fn map_into_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#s(hash-table test equal data (a 1 b 2)) ((:a . 1) (:b . 2)))""#
     ]];
@@ -94,8 +81,6 @@ fn map_into_let() {
 
 #[test]
 fn sort_coding_systems() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (listp (sort-coding-systems (list 'utf-8 'latin-1))) (error (cons (quote ERR) (car e))))"##,
@@ -105,8 +90,6 @@ fn sort_coding_systems() {
 
 #[test]
 fn string_collate_locale() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (list (and (string-collate-lessp "apple" "banana" "en_US.UTF-8") t)
@@ -118,8 +101,6 @@ fn string_collate_locale() {
 
 #[test]
 fn text_prop_search_pred() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 5 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'text-property-search)
@@ -135,8 +116,6 @@ fn text_prop_search_pred() {
 
 #[test]
 fn where_is_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 3""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((m (make-sparse-keymap)))

@@ -1,7 +1,6 @@
 //! Oracle parity tests for `fillarray` — fills arrays (vectors, strings,
 //! bool-vectors) with a value in place.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -10,8 +9,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_fillarray_vector_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Fill a fresh vector with a single value and verify every element
     let form = r#"(let ((v (make-vector 6 0)))
                     (fillarray v 42)
@@ -27,8 +24,6 @@ fn oracle_prop_fillarray_vector_basic() {
 
 #[test]
 fn oracle_prop_fillarray_string_with_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s (copy-sequence "abcdef")))
                     (fillarray s ?z)
                     s)"#;
@@ -42,8 +37,6 @@ fn oracle_prop_fillarray_string_with_char() {
 
 #[test]
 fn oracle_prop_fillarray_bool_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Fill with t then check, fill with nil then check
     let form = r#"(let ((bv (make-bool-vector 8 nil)))
                     (fillarray bv t)
@@ -69,8 +62,6 @@ fn oracle_prop_fillarray_bool_vector() {
 
 #[test]
 fn oracle_prop_fillarray_overwrite_existing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Vector already has diverse content; fillarray overwrites all
     let form = r#"(let ((v (vector 'a 'b 'c 100 200 nil t "hello")))
                     (fillarray v 'replaced)
@@ -90,8 +81,6 @@ fn oracle_prop_fillarray_overwrite_existing() {
 
 #[test]
 fn oracle_prop_fillarray_returns_same_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `eq` must be t: fillarray returns the very same object it mutated
     let form = r#"(let ((v (make-vector 4 0)))
                     (let ((result (fillarray v 99)))
@@ -108,8 +97,6 @@ fn oracle_prop_fillarray_returns_same_object() {
 
 #[test]
 fn oracle_prop_fillarray_selective_then_reset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a histogram in a vector, read it, then fillarray to zero it out
     let form = r#"(let ((histogram (make-vector 10 0))
                         (data '(3 1 4 1 5 9 2 6 5 3 5 0 0 7 8 9 9)))
@@ -139,8 +126,6 @@ fn oracle_prop_fillarray_selective_then_reset() {
 
 #[test]
 fn oracle_prop_fillarray_clear_sparse_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a sparse association table in a vector (using cons cells),
     // then clear it with fillarray
     let form = r#"(let ((table (make-vector 8 nil)))
@@ -166,8 +151,6 @@ fn oracle_prop_fillarray_clear_sparse_table() {
 
 #[test]
 fn oracle_prop_fillarray_string_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s (make-string 5 ?a)))
                     (fillarray s ?x)
                     (list s (length s) (aref s 0) (aref s 4)))"#;

@@ -1,7 +1,5 @@
 //! Oracle parity tests for `char-after`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{
@@ -10,8 +8,6 @@ use crate::common::{
 
 #[test]
 fn oracle_prop_char_after_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 97""#]];
     let (oracle_at_point, neovm_at_point) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (erase-buffer) (insert "abc") (goto-char 1) (char-after))"#,
@@ -29,8 +25,6 @@ fn oracle_prop_char_after_basics() {
 
 #[test]
 fn oracle_prop_char_after_nil_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (oracle_nonpositive, neovm_nonpositive) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (erase-buffer) (insert "abc") (char-after 0))"#,
@@ -48,8 +42,6 @@ fn oracle_prop_char_after_nil_cases() {
 
 #[test]
 fn oracle_prop_char_after_wrong_type_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument integer-or-marker-p \"x\")""#]];
     let (oracle, neovm) =
         crate::common::eval_oracle_and_neovm_expect(r#"(char-after "x")"#, expect);
@@ -58,8 +50,6 @@ fn oracle_prop_char_after_wrong_type_error() {
 
 #[test]
 fn oracle_prop_char_after_bignum_position_saturates_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs editfns.c:Fchar_after uses buffer.c:fix_position for explicit
     // integer POS, so huge bignums saturate and then fall outside BEGV..ZV.
     let form = r#"(with-temp-buffer
@@ -78,8 +68,6 @@ proptest! {
         b in b'a'..=b'z',
         first in any::<bool>(),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let left = a as char;
         let right = b as char;
         let pos = if first { 1 } else { 2 };

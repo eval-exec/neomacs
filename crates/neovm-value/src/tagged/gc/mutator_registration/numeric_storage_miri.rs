@@ -33,8 +33,6 @@ fn publish_table(catalog: &ConsCatalog, owner: MutatorKey) {
         HashTableTest::Eq,
         4,
         None,
-        1.5,
-        0.8125,
     )));
     let table = catalog.link_hash_table(owner, object).unwrap();
     assert_ne!(table, TaggedValue::NIL);

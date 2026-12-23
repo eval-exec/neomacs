@@ -3,11 +3,9 @@
 //! complex relative paths, file-truename with symlinks.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx94_file_truename_simple_no_symlinks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"simple.txt\" t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -30,7 +28,6 @@ fn div_cx94_file_truename_simple_no_symlinks() {
 
 #[test]
 fn div_cx94_file_symlink_resolution_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"real.txt\" \"real.txt\" t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -60,7 +57,6 @@ fn div_cx94_file_symlink_resolution_round_trip() {
 
 #[test]
 fn div_cx94_directory_files_recursively_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (4 (\"a1.txt\" \"a2.txt\" \"b1.txt\" \"g1.txt\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -90,7 +86,6 @@ fn div_cx94_directory_files_recursively_nested() {
 
 #[test]
 fn div_cx94_locate_dominating_file_finds_in_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -113,7 +108,6 @@ fn div_cx94_locate_dominating_file_finds_in_parent() {
 
 #[test]
 fn div_cx94_file_name_concat_chains() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"/home/user/doc/file.txt\" \"/home/user\" \"rel/path/to/file\" \"/trailing/path\" \"/trailing-slash/\")""#
     ]];
@@ -131,7 +125,6 @@ fn div_cx94_file_name_concat_chains() {
 
 #[test]
 fn div_cx94_expand_file_name_with_dots_in_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"/home/user/foo\" \"/home/foo\" \"/foo\" \"/home/foo\" \"/home/user/foo/baz\" \"/home/user/foo/.bar\" \"/home/user/foo/bar./baz\")""#
     ]];
@@ -153,7 +146,6 @@ fn div_cx94_expand_file_name_with_dots_in_path() {
 
 #[test]
 fn div_cx94_directory_files_match_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"alpha.txt\" \"beta.txt\") (\"alpha.txt\" \"beta.txt\" \"delta.log\" \"gamma.dat\"))""#
     ]];
@@ -175,7 +167,6 @@ fn div_cx94_directory_files_match_predicate() {
 
 #[test]
 fn div_cx94_file_attributes_with_symlink() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil \"real.dat\" \"real.dat\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -203,7 +194,6 @@ fn div_cx94_file_attributes_with_symlink() {
 
 #[test]
 fn div_cx94_set_file_times_and_check_file_newer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -225,7 +215,6 @@ fn div_cx94_set_file_times_and_check_file_newer() {
 
 #[test]
 fn div_cx94_copy_file_recursive_directory() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -249,7 +238,6 @@ fn div_cx94_copy_file_recursive_directory() {
 
 #[test]
 fn div_cx94_directory_empty_p_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -269,7 +257,6 @@ fn div_cx94_directory_empty_p_predicates() {
 
 #[test]
 fn div_cx94_directory_watcher_with_marker_overlay_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Changes to be undone are outside visible portion of buffer\")""#
     ]];

@@ -206,6 +206,355 @@ fn precise_scroll_is_a_lisp_wheel_command_with_pixel_payload() {
 }
 
 #[test]
+fn pinch_event_builds_gnu_list_with_event_kind_and_basic_type() {
+    let mut eval = crate::test_utils::new_context();
+    let buffer = eval.buffer_manager_mut().create_buffer("pinch-test");
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("pinch-test", 800, 600, buffer);
+    let event = eval
+        .handle_read_char_input_event(
+            InputEvent::Pinch {
+                dx: 0.0,
+                dy: 0.0,
+                scale: 1.25,
+                angle: 0.0,
+                x: 30.0,
+                y: 40.0,
+                modifiers: Modifiers::default(),
+                target_frame_id: frame.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .unwrap()
+        .expect("pinch event must reach key binding dispatch");
+    let parts = neovm_value::value::list_to_vec(&event).unwrap();
+    assert_eq!(
+        parts.len(),
+        6,
+        "GNU pinch event: (pinch POSITION DX DY SCALE ANGLE)"
+    );
+    assert_eq!(parts[0].as_bare_symbol_name(), Some("pinch"));
+    assert_eq!(parts[2].as_float(), Some(0.0));
+    assert_eq!(parts[3].as_float(), Some(0.0));
+    assert_eq!(parts[4].as_float(), Some(1.25));
+    assert_eq!(parts[5].as_float(), Some(0.0));
+
+    // Position must be a valid posn list whose first element is the window,
+    // matching `(posn-window (nth 1 event))` in `text-scale-pinch`.
+    let posn = neovm_value::value::list_to_vec(&parts[1]).unwrap();
+    assert!(posn.len() >= 4);
+    assert!(posn[0].as_window_id().is_some());
+
+    // GNU `modify_event_symbol` sets `event-kind` = `pinch` and
+    // `event-symbol-elements` = `(pinch)` so `(event-basic-type event)` is `pinch`.
+    assert_eq!(
+        eval.eval_str("(get 'pinch 'event-kind)").unwrap(),
+        Value::symbol("pinch")
+    );
+    assert_eq!(
+        eval.eval_str("(car (get 'pinch 'event-symbol-elements))")
+            .unwrap(),
+        Value::symbol("pinch")
+    );
+
+    // Modified pinch event: `C-S-pinch` keeps `event-kind` = `pinch` and
+    // `event-symbol-elements` starting with `pinch`.
+    let modified = eval
+        .handle_read_char_input_event(
+            InputEvent::Pinch {
+                dx: 0.01,
+                dy: 0.0,
+                scale: 1.5,
+                angle: 0.0,
+                x: 30.0,
+                y: 40.0,
+                modifiers: Modifiers {
+                    ctrl: true,
+                    shift: true,
+                    ..Modifiers::default()
+                },
+                target_frame_id: frame.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .unwrap()
+        .expect("modified pinch event must reach key binding dispatch");
+    let mod_parts = neovm_value::value::list_to_vec(&modified).unwrap();
+    let mod_head = mod_parts[0].as_bare_symbol_name().unwrap();
+    assert_eq!(mod_head, "C-S-pinch");
+    assert_eq!(
+        eval.eval_str("(get 'C-S-pinch 'event-kind)").unwrap(),
+        Value::symbol("pinch")
+    );
+    assert_eq!(
+        eval.eval_str("(car (get 'C-S-pinch 'event-symbol-elements))")
+            .unwrap(),
+        Value::symbol("pinch")
+    );
+
+    // Non-positive or non-finite scale is ignored.
+    for bad_scale in [0.0, -0.5, f64::NAN, f64::INFINITY] {
+        let dropped = eval
+            .handle_read_char_input_event(
+                InputEvent::Pinch {
+                    dx: 0.0,
+                    dy: 0.0,
+                    scale: bad_scale,
+                    angle: 0.0,
+                    x: 30.0,
+                    y: 40.0,
+                    modifiers: Modifiers::default(),
+                    target_frame_id: frame.0,
+                },
+                TtyInputDecoding::KeyboardCodingSystem,
+            )
+            .unwrap();
+        assert!(dropped.is_none(), "bad scale {bad_scale:?} must be dropped");
+    }
+}
+
+#[test]
+fn touch_end_event_builds_gnu_list_matching_keyboard_c() {
+    let mut eval = crate::test_utils::new_context();
+    let buffer = eval.buffer_manager_mut().create_buffer("touch-end-test");
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("touch-end-test", 800, 600, buffer);
+    let event = eval
+        .handle_read_char_input_event(
+            InputEvent::TouchEnd {
+                x: 24.0,
+                y: 36.0,
+                target_frame_id: frame.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .unwrap()
+        .expect("touch-end event must reach key binding dispatch");
+    let parts = neovm_value::value::list_to_vec(&event).unwrap();
+    assert_eq!(parts.len(), 2, "GNU TOUCH_END_EVENT: (touch-end POSITION)");
+    assert_eq!(parts[0].as_bare_symbol_name(), Some("touch-end"));
+
+    let posn = neovm_value::value::list_to_vec(&parts[1]).unwrap();
+    assert!(posn.len() >= 4);
+    assert!(posn[0].as_window_id().is_some());
+
+    // GNU keyboard.c:6878 returns `(touch-end POSITION)` with `event-kind` nil.
+    assert_eq!(
+        eval.eval_str("(get 'touch-end 'event-kind)").unwrap(),
+        Value::NIL
+    );
+
+    // GNU keyboard.c:6872-6873: touch-end queued for a deleted frame is dropped.
+    assert!(
+        eval.handle_read_char_input_event(
+            InputEvent::TouchEnd {
+                x: 24.0,
+                y: 36.0,
+                target_frame_id: frame.0 + 9999,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .unwrap()
+        .is_none(),
+        "touch-end for a deleted frame must be consumed without emitting a Lisp event"
+    );
+}
+
+#[test]
+fn pinch_event_uses_canonical_modifier_prefixes() {
+    let mut eval = crate::test_utils::new_context();
+    let buffer = eval.buffer_manager_mut().create_buffer("pinch-mods-test");
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("pinch-mods-test", 800, 600, buffer);
+
+    let cases = [
+        (
+            Modifiers {
+                alt: true,
+                ..Modifiers::default()
+            },
+            "A-pinch",
+            "(pinch alt)",
+        ),
+        (
+            Modifiers {
+                shift: true,
+                hyper: true,
+                ..Modifiers::default()
+            },
+            "H-S-pinch",
+            "(pinch shift hyper)",
+        ),
+        (
+            Modifiers {
+                ctrl: true,
+                meta: true,
+                shift: true,
+                super_: true,
+                hyper: true,
+                alt: true,
+            },
+            "A-C-H-M-S-s-pinch",
+            "(pinch meta control shift hyper super alt)",
+        ),
+    ];
+
+    for (modifiers, expected_head, expected_elements) in cases {
+        let event = eval
+            .handle_read_char_input_event(
+                InputEvent::Pinch {
+                    dx: 0.01,
+                    dy: -0.02,
+                    scale: 1.5,
+                    angle: 0.25,
+                    x: 30.0,
+                    y: 40.0,
+                    modifiers,
+                    target_frame_id: frame.0,
+                },
+                TtyInputDecoding::KeyboardCodingSystem,
+            )
+            .unwrap()
+            .expect("modified pinch event must reach key binding dispatch");
+        let parts = neovm_value::value::list_to_vec(&event).unwrap();
+        let head = parts[0].as_bare_symbol_name().unwrap();
+        assert_eq!(head, expected_head);
+        assert_eq!(
+            eval.eval_str(&format!("(get '{expected_head} 'event-kind)"))
+                .unwrap(),
+            Value::symbol("pinch")
+        );
+        assert_eq!(
+            eval.eval_str(&format!(
+                "(equal (get '{expected_head} 'event-symbol-elements) '{expected_elements})"
+            ))
+            .unwrap(),
+            Value::T
+        );
+    }
+}
+
+#[test]
+fn mouse_wheel_and_pixel_scroll_events_use_canonical_modifier_prefixes() {
+    let mut eval = crate::test_utils::new_context();
+    let buffer = eval.buffer_manager_mut().create_buffer("mouse-mods-test");
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("mouse-mods-test", 800, 600, buffer);
+
+    let all_mods = Modifiers {
+        ctrl: true,
+        meta: true,
+        shift: true,
+        super_: true,
+        hyper: true,
+        alt: true,
+    };
+    let hyper_meta = Modifiers {
+        hyper: true,
+        meta: true,
+        ..Modifiers::default()
+    };
+    let alt_only = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+
+    let cases = [
+        (alt_only, "A-"),
+        (hyper_meta, "H-M-"),
+        (all_mods, "A-C-H-M-S-s-"),
+    ];
+
+    for (idx, (modifiers, expected_prefix)) in cases.into_iter().enumerate() {
+        let x = 20.0 + (idx as f32) * 50.0;
+        let mut formatted = String::new();
+        Context::append_modifier_prefix(&modifiers, &mut formatted);
+        assert_eq!(formatted, expected_prefix);
+
+        let press = eval
+            .handle_read_char_input_event(
+                InputEvent::MousePress {
+                    button: MouseButton::Left,
+                    x,
+                    y: 30.0,
+                    modifiers,
+                    target_frame_id: frame.0,
+                },
+                TtyInputDecoding::KeyboardCodingSystem,
+            )
+            .unwrap()
+            .expect("modified mouse press must reach key binding dispatch");
+        let press_parts = neovm_value::value::list_to_vec(&press).unwrap();
+        let expected_press = format!("{expected_prefix}down-mouse-1");
+        assert_eq!(
+            press_parts[0].as_bare_symbol_name(),
+            Some(expected_press.as_str())
+        );
+        assert_eq!(
+            eval.eval_str(&format!("(get '{expected_press} 'event-kind)"))
+                .unwrap(),
+            Value::symbol("mouse-click")
+        );
+
+        let wheel = eval
+            .handle_read_char_input_event(
+                InputEvent::MouseScroll {
+                    delta_x: 0.0,
+                    delta_y: 1.0,
+                    x: 20.0,
+                    y: 30.0,
+                    modifiers,
+                    target_frame_id: frame.0,
+                },
+                TtyInputDecoding::KeyboardCodingSystem,
+            )
+            .unwrap()
+            .expect("modified mouse wheel must reach key binding dispatch");
+        let wheel_parts = neovm_value::value::list_to_vec(&wheel).unwrap();
+        let expected_wheel = format!("{expected_prefix}wheel-up");
+        assert_eq!(
+            wheel_parts[0].as_bare_symbol_name(),
+            Some(expected_wheel.as_str())
+        );
+        assert_eq!(
+            eval.eval_str(&format!("(get '{expected_wheel} 'event-kind)"))
+                .unwrap(),
+            Value::symbol("mouse-click")
+        );
+
+        let pixel = eval
+            .handle_read_char_input_event(
+                InputEvent::PixelScroll {
+                    delta_x: 0.0,
+                    delta_y: -12.0,
+                    x: 20.0,
+                    y: 30.0,
+                    modifiers,
+                    target_frame_id: frame.0,
+                },
+                TtyInputDecoding::KeyboardCodingSystem,
+            )
+            .unwrap()
+            .expect("modified pixel scroll must reach key binding dispatch");
+        let pixel_parts = neovm_value::value::list_to_vec(&pixel).unwrap();
+        let expected_pixel = format!("{expected_prefix}wheel-down");
+        assert_eq!(
+            pixel_parts[0].as_bare_symbol_name(),
+            Some(expected_pixel.as_str())
+        );
+        assert_eq!(
+            eval.eval_str(&format!("(get '{expected_pixel} 'event-kind)"))
+                .unwrap(),
+            Value::symbol("mouse-click")
+        );
+    }
+}
+
+#[test]
 fn help_prefix_echo_faces_semantic_key_bindings() {
     let mut eval = crate::test_utils::new_context();
     eval.assign("help-char", Value::fixnum(8));
@@ -616,14 +965,13 @@ fn presented_region_drives_exact_gnu_mouse_position_and_rejects_stale_observatio
         .get_mut(buffer)
         .unwrap()
         .insert("abcdefg");
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(7),
-            Value::fixnum(8),
-            Value::symbol("help-echo"),
-            Value::string("semantic tip"),
-        ],
+        Value::fixnum(7),
+        Value::fixnum(8),
+        Value::symbol("help-echo"),
+        Value::string("semantic tip"),
+        Value::NIL,
     )
     .unwrap();
     let frame_id = eval
@@ -1212,7 +1560,7 @@ fn pointer_before_retirement_resolves_before_snapshot_is_released() {
     );
 
     assert_eq!(
-        builtin_input_pending_p(&mut eval, vec![]).expect("retirement service"),
+        builtin_input_pending_p(&mut eval, &[]).expect("retirement service"),
         Value::NIL
     );
     assert_eq!(
@@ -1555,6 +1903,39 @@ fn native_nonkey_read_event_returns_the_plain_symbol() {
 }
 
 #[test]
+fn application_open_file_read_event_queues_paths_in_lisp_order() {
+    let mut eval = crate::test_utils::runtime_startup_context();
+    eval.set_variable("ns-input-file", Value::NIL);
+    let tx = HostInputPublisher::install(&mut eval);
+    let paths = ["/tmp/first file.txt", "/tmp/文 #%.txt"];
+    for path in paths {
+        tx.send(InputEvent::NativeNonKey {
+            kind: NativeNonKeyKind::OpenFile(path.into()),
+            emacs_frame_id: 0,
+        })
+        .expect("queue document open event");
+    }
+    for _ in paths {
+        let event = eval
+            .eval_str("(read-event)")
+            .expect("read document open event");
+        assert_eq!(event.as_bare_symbol_name(), Some("ns-open-file"));
+    }
+    let pending = eval
+        .eval_symbol("ns-input-file")
+        .expect("pending document paths");
+    let pending = neovm_value::value::list_to_vec(&pending).expect("document path list");
+    let pending: Vec<_> = pending
+        .into_iter()
+        .map(|path| {
+            path.as_runtime_string_owned()
+                .expect("document path string")
+        })
+        .collect();
+    assert_eq!(pending, paths);
+}
+
+#[test]
 fn command_loop_enqueue_read() {
     crate::test_utils::init_test_tracing();
     let _ctx = crate::test_utils::new_context();
@@ -1621,6 +2002,38 @@ fn keyboard_runtime_preserves_kboard_state_per_terminal() {
 }
 
 #[test]
+fn deleting_the_current_kboard_makes_the_successor_current_without_parking_it() {
+    crate::test_utils::init_test_tracing();
+    reset_keyboard_test_terminals();
+    ensure_keyboard_test_terminal(7);
+    let mut runtime = KeyboardRuntime::new();
+    runtime.unread_event(Value::fixnum(1));
+    runtime.select_terminal(7);
+    runtime.unread_event(Value::fixnum(7));
+
+    // GNU `delete_kboard`: the deleted current keyboard hands over to the
+    // selected frame's, here the initial terminal's parked board.
+    runtime.delete_terminal_kboard(7, TERMINAL_ID);
+    assert_eq!(runtime.active_terminal_id(), TERMINAL_ID);
+    assert_eq!(
+        runtime.kboard.unread_events.pop_front(),
+        Some(Value::fixnum(1)),
+        "the successor's own board becomes current"
+    );
+    assert!(
+        runtime.parked_terminal_ids().is_empty(),
+        "no board of the deleted terminal is parked"
+    );
+
+    // Deleting a parked board leaves the current one alone.
+    runtime.select_terminal(7);
+    runtime.select_terminal(TERMINAL_ID);
+    runtime.delete_terminal_kboard(7, TERMINAL_ID);
+    assert_eq!(runtime.active_terminal_id(), TERMINAL_ID);
+    assert!(runtime.parked_terminal_ids().is_empty());
+}
+
+#[test]
 fn keyboard_runtime_polls_parked_kboards_after_active_one() {
     crate::test_utils::init_test_tracing();
     reset_keyboard_test_terminals();
@@ -1664,25 +2077,48 @@ fn keyboard_runtime_reports_pending_input_across_parked_kboards() {
     );
 }
 
+/// GNU `store_kbd_macro_char` (`src/macros.c:180-199`) records only while
+/// the current keyboard's `defining-kbd-macro` slot is non-nil, so a Lisp
+/// binding of the slot suspends recording; `end_kbd_macro` makes the
+/// finalized events the slot `last-kbd-macro`.
 #[test]
 fn keyboard_macro_recording() {
     crate::test_utils::init_test_tracing();
-    let _ctx = crate::test_utils::new_context();
-    let mut cl = CommandLoop::new();
-    cl.start_kbd_macro();
+    let mut ev = crate::test_utils::new_context();
+    ev.start_kbd_macro_runtime(&[]).expect("start recording");
+    assert!(ev.defining_kbd_macro());
 
-    cl.enqueue_event(InputEvent::key_press(KeyEvent::char('h')));
-    cl.enqueue_event(InputEvent::key_press(KeyEvent::char('i')));
+    ev.store_kbd_macro_runtime_event(Value::fixnum('h' as i64));
+    let kb = ev.current_kboard();
+    ev.kset(
+        kb,
+        crate::emacs_core::forward::KeyboardVariable::DefiningKbdMacro,
+        Value::NIL,
+    );
+    ev.store_kbd_macro_runtime_event(Value::fixnum('x' as i64));
+    ev.kset(
+        kb,
+        crate::emacs_core::forward::KeyboardVariable::DefiningKbdMacro,
+        Value::T,
+    );
+    ev.store_kbd_macro_runtime_event(Value::fixnum('i' as i64));
 
-    cl.read_key_event(); // 'h' — recorded
-    cl.read_key_event(); // 'i' — recorded
-
-    cl.finalize_kbd_macro_chars();
-    let recorded = cl.end_kbd_macro();
-    assert_eq!(recorded.len(), 2);
-    assert_eq!(cl.keyboard.kboard.kbd_macro_end, 2);
+    ev.finalize_kbd_macro_runtime_chars();
+    let recorded = ev.end_kbd_macro_runtime().expect("end recording");
+    assert_eq!(
+        recorded,
+        vec![Value::fixnum('h' as i64), Value::fixnum('i' as i64)]
+    );
+    assert!(!ev.defining_kbd_macro());
+    assert_eq!(
+        ev.last_kbd_macro()
+            .as_vector_data()
+            .map(|events| events.to_vec()),
+        Some(recorded.clone())
+    );
 
     // Replay.
+    let cl = ev.command_loop_mut();
     cl.begin_executing_kbd_macro(recorded);
     let e1 = cl.read_key_event().unwrap();
     assert_eq!(e1, Value::fixnum('h' as i64));
@@ -2407,14 +2843,13 @@ fn geometry_only_echo_area_hit_cannot_publish_live_minibuffer_help_echo() {
         .get_mut(minibuffer_buffer)
         .expect("minibuffer buffer")
         .insert("abcdefghij");
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(7),
-            Value::fixnum(8),
-            Value::symbol("help-echo"),
-            Value::string("unrelated live minibuffer help"),
-        ],
+        Value::fixnum(7),
+        Value::fixnum(8),
+        Value::symbol("help-echo"),
+        Value::string("unrelated live minibuffer help"),
+        Value::NIL,
     )
     .expect("seed unrelated live-buffer help");
 
@@ -3991,5 +4426,341 @@ fn deleting_a_frame_drops_the_table_displayed_for_it() {
     assert!(
         !visited(&eval).contains(&sym),
         "nothing of a deleted frame's table is traced"
+    );
+}
+
+#[test]
+fn interactive_popup_selection_keeps_internal_menu_event_out_of_command_keys() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::runtime_startup_context();
+    eval.set_variable("noninteractive", Value::NIL);
+    let result = eval
+        .eval_str(
+            r#"(let ((map (make-sparse-keymap))
+                      (menu-map (make-sparse-keymap)))
+                 (define-key menu-map [item] #'ignore)
+                 (define-key map [down-mouse-3] menu-map)
+                 (use-local-map map)
+                 (setq menu-prompting t)
+                 (fset 'x-popup-menu
+                       (lambda (_pos _menu)
+                         (setq unread-command-events (list '(menu-selection 0)))
+                         (read-key-sequence nil)
+                         '(item)))
+                 (setq unread-command-events
+                       (list (list 'down-mouse-3
+                                   (list (selected-window) 1 (cons 0 0) 0))))
+                 (let ((keys (read-key-sequence nil))
+                       (flat (lambda (seq)
+                               (mapcar (lambda (x) (if (consp x) (car x) x))
+                                       (append seq nil)))))
+                   (list (funcall flat keys)
+                         (funcall flat (this-command-keys-vector))
+                         (funcall flat (this-single-command-raw-keys)))))"#,
+        )
+        .expect("popup selection read");
+    assert_eq!(
+        crate::emacs_core::print_value(&result),
+        "((down-mouse-3 item) (down-mouse-3 item) (down-mouse-3 item))"
+    );
+}
+
+#[test]
+fn deleted_window_in_active_presentation_never_leaks_to_mouse_edge_help_or_glyph() {
+    use crate::window::WindowDisplaySnapshot;
+    use neomacs_display_protocol::frame_glyphs::PresentedWindowRegions;
+    use neomacs_display_protocol::{
+        DisplayWindowId, FrameRect, PresentationId, PresentedHitIndex, PresentedHitQuery,
+        PresentedHitRegion, PresentedRegionKind, PresentedTextPosition, Rect,
+    };
+
+    let mut eval = crate::test_utils::new_context();
+    let buffer = eval
+        .buffer_manager_mut()
+        .create_buffer("deleted-presented-window");
+    eval.buffer_manager_mut().set_current(buffer);
+    eval.buffer_manager_mut()
+        .get_mut(buffer)
+        .expect("buf")
+        .insert("hello world");
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(6),
+        Value::symbol("help-echo"),
+        Value::string("stale tip"),
+        Value::NIL,
+    )
+    .expect("put help-echo");
+
+    let frame_id =
+        eval.frame_manager_mut()
+            .create_frame("deleted-presented-window", 400, 200, buffer);
+    let surviving_wid = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    eval.eval_str("(set-window-new-pixel nil 200)")
+        .expect("stage old window new-pixel");
+    let split_val = crate::emacs_core::window_cmds::builtin_split_window_internal(
+        &mut eval,
+        &[
+            Value::NIL,
+            Value::fixnum(200),
+            Value::symbol("right"),
+            Value::NIL,
+        ],
+    )
+    .expect("split right");
+    let deleted_wid = crate::window::WindowId(split_val.as_window_id().expect("window id"));
+    assert_ne!(surviving_wid, deleted_wid);
+
+    let presentation = crate::window::geometry::PresentationId::new(11);
+    let proto_pres = PresentationId::new(11);
+    let left_regions = PresentedWindowRegions {
+        outer: Rect::new(0.0, 0.0, 200.0, 180.0),
+        text_body: Rect::new(0.0, 0.0, 192.0, 160.0),
+        ..Default::default()
+    };
+    let right_regions = PresentedWindowRegions {
+        outer: Rect::new(200.0, 0.0, 200.0, 180.0),
+        text_body: Rect::new(200.0, 0.0, 192.0, 160.0),
+        right_divider: Some(Rect::new(392.0, 0.0, 8.0, 180.0)),
+        ..Default::default()
+    };
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.set_window_system(Some(Value::symbol("neo")));
+        neovm_display::test_support::authority::prepare_and_activate_display_presentation_for_test(
+            frame,
+            presentation,
+            vec![
+                WindowDisplaySnapshot {
+                    point_rows: None,
+                    window_id: surviving_wid,
+                    regions: left_regions,
+                    regions_materialized: true,
+                    ..Default::default()
+                },
+                WindowDisplaySnapshot {
+                    point_rows: None,
+                    window_id: deleted_wid,
+                    regions: right_regions,
+                    regions_materialized: true,
+                    ..Default::default()
+                },
+            ],
+        )
+        .expect("activate presentation");
+    }
+
+    let deleted_proto = DisplayWindowId::new(deleted_wid.0 as i64);
+    let hit_index = PresentedHitIndex::from_parts(
+        proto_pres,
+        vec![
+            PresentedHitRegion::new(
+                Some(deleted_proto),
+                PresentedRegionKind::TextBody,
+                FrameRect::new(200.0, 0.0, 192.0, 160.0).unwrap(),
+                10,
+            ),
+            PresentedHitRegion::new(
+                Some(deleted_proto),
+                PresentedRegionKind::RightDivider,
+                FrameRect::new(392.0, 0.0, 8.0, 180.0).unwrap(),
+                20,
+            ),
+        ],
+        vec![PresentedTextPosition::new(
+            deleted_proto,
+            FrameRect::new(250.0, 40.0, 13.0, 21.0).unwrap(),
+            2,
+            0,
+            1,
+        )],
+    )
+    .expect("hit index");
+    let body_hit = hit_index
+        .resolve(PresentedHitQuery::new(settled_point(
+            proto_pres, 255.0, 50.0,
+        )))
+        .expect("resolve body")
+        .expect("body hit");
+    let divider_hit = hit_index
+        .resolve(PresentedHitQuery::new(settled_point(
+            proto_pres, 395.0, 50.0,
+        )))
+        .expect("resolve divider")
+        .expect("divider hit");
+
+    // Delete the right window WITHOUT activating a new presentation (inhibit-redisplay).
+    eval.apply(Value::symbol("delete-window-internal"), vec![split_val])
+        .expect("delete right window");
+    assert!(
+        eval.frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .find_window(deleted_wid)
+            .is_none(),
+        "deleted window must no longer exist in frame's live window tree"
+    );
+
+    // 1. Mouse click on the deleted window's old text body must resolve to the
+    //    surviving live window, NEVER the deleted window.
+    eval.command_loop_mut()
+        .keyboard
+        .kboard
+        .presented_mouse_observation = Some(PresentedMouseObservation {
+        presentation: 11,
+        hit: Some(body_hit),
+        x: 255.0,
+        y: 50.0,
+        frame_id: frame_id.0,
+    });
+    let frame_ref = eval.frame_manager().get(frame_id).expect("frame");
+    assert!(
+        crate::emacs_core::Context::make_presented_mouse_position(
+            frame_ref, frame_id.0, 255.0, 50.0, &eval
+        )
+        .is_none(),
+        "make_presented_mouse_position must reject hits on deleted windows"
+    );
+    let posn = crate::emacs_core::Context::make_mouse_position(255.0, 50.0, frame_id.0, &eval);
+    let parts = neovm_value::value::list_to_vec(&posn).expect("posn list");
+    assert_eq!(
+        parts[0],
+        Value::make_window(surviving_wid.0),
+        "fallback mouse posn must resolve to the surviving live window"
+    );
+    assert_ne!(parts[0], split_val);
+
+    // 2. Help-echo on the deleted window's text body must return None.
+    assert!(
+        eval.resolve_text_area_help_echo_event(frame_id, 255, 50)
+            .is_none(),
+        "help-echo must not resolve against a deleted presented window"
+    );
+
+    // 3. Tracked MouseMove on the deleted window's text body must ignore the
+    //    deleted window's 13x21 glyph rect (falling back to the frame cell
+    //    grid) and emit a mouse-movement posn naming the surviving live window.
+    eval.eval_str("(setq track-mouse t)")
+        .expect("enable track-mouse");
+    let move_event = eval
+        .handle_read_char_input_event(
+            InputEvent::MouseMove {
+                x: 255.0,
+                y: 50.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: frame_id.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("mouse move result")
+        .expect("mouse-movement event");
+    let move_posn =
+        neovm_value::value::list_to_vec(&move_event.cons_cdr().cons_car()).expect("move posn list");
+    assert_eq!(move_posn[0], Value::make_window(surviving_wid.0));
+    let glyph = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .last_mouse_glyph
+        .expect("recorded cell-grid glyph");
+    assert_ne!(
+        (glyph.x, glyph.y, glyph.width, glyph.height),
+        (250, 40, 13, 21),
+        "last_mouse_glyph must not adopt a deleted window's presented glyph bounds"
+    );
+
+    // 4. MousePress on the deleted window's divider must neither start a
+    //    window-edge drag nor emit the deleted window in down-mouse-1.
+    eval.command_loop_mut()
+        .keyboard
+        .kboard
+        .presented_mouse_observation = Some(PresentedMouseObservation {
+        presentation: 11,
+        hit: Some(divider_hit),
+        x: 395.0,
+        y: 50.0,
+        frame_id: frame_id.0,
+    });
+    let press_event = eval
+        .handle_read_char_input_event(
+            InputEvent::MousePress {
+                button: MouseButton::Left,
+                x: 395.0,
+                y: 50.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: frame_id.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("mouse press result")
+        .expect("down-mouse-1 event");
+    let press_parts = neovm_value::value::list_to_vec(&press_event).expect("press event");
+    let press_posn = neovm_value::value::list_to_vec(&press_parts[1]).expect("press posn");
+    assert_eq!(
+        press_posn[0],
+        Value::make_window(surviving_wid.0),
+        "down-mouse-1 on a deleted window's old divider must resolve to the surviving live window"
+    );
+    assert!(
+        !eval.presentation_origin().suppresses_layout_motion(),
+        "grabbed_window_edge must not start an edge drag on a deleted window"
+    );
+}
+
+#[test]
+fn top_level_command_loop_resets_inhibit_quit_after_user_error_and_keyboard_quit() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::runtime_startup_context();
+    eval.set_variable("noninteractive", Value::NIL);
+    eval.eval_str(
+        r#"(progn
+             (defvar test-1271-results nil)
+             (defun test-1271-user-error ()
+               (interactive)
+               (user-error "synthetic command error"))
+             (defun test-1271-check-after-error ()
+               (interactive)
+               (push (list 'after-error inhibit-quit (default-value 'inhibit-quit) quit-flag)
+                     test-1271-results))
+             (defun test-1271-quit ()
+               (interactive)
+               (keyboard-quit))
+             (defun test-1271-check-after-quit ()
+               (interactive)
+               (push (list 'after-quit inhibit-quit (default-value 'inhibit-quit) quit-flag)
+                     test-1271-results)
+               (throw 'exit nil))
+             (global-set-key [f6] #'test-1271-user-error)
+             (global-set-key [f7] #'test-1271-check-after-error)
+             (global-set-key [f8] #'test-1271-quit)
+             (global-set-key [f9] #'test-1271-check-after-quit))"#,
+    )
+    .expect("setup 1271 commands");
+
+    // Queue real key events through the host input channel so `cmd_error`
+    // clearing `unread-command-events` does not drop the follow-up commands.
+    let tx = HostInputPublisher::install(&mut eval);
+    for fnum in [6u8, 7, 8, 9] {
+        tx.send(InputEvent::KeyPress {
+            key: KeyEvent::named(NamedKey::F(fnum)),
+            emacs_frame_id: 0,
+        })
+        .expect("queue test key");
+    }
+    drop(tx);
+    // Run one recursive-edit command loop (calls `command_loop_2` directly).
+    eval.recursive_edit_inner()
+        .expect("recursive-edit exits cleanly");
+    let results = eval
+        .eval_str("(nreverse test-1271-results)")
+        .expect("read results");
+    assert_eq!(
+        crate::emacs_core::print_value(&results),
+        "((after-error nil nil nil) (after-quit nil nil nil))"
     );
 }

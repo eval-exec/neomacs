@@ -925,7 +925,7 @@ fn cursor_only_replay_skips_category_composition_and_no_sites_display_when_scans
         engine.layout_frame_rust(&mut eval, frame_id);
         activate_last_engine_presentation(&mut eval, &engine, frame_id);
         assert!(
-            engine.cursor_only_window_ids.contains(&window),
+            engine.verbatim_body_replays.contains_key(&window),
             "point-only move inside viewport must take CursorOnlyReplay"
         );
     }
@@ -998,7 +998,7 @@ fn cursor_only_replay_reuses_cached_body_font_realization_bit_for_bit() {
         engine.layout_frame_rust(&mut eval, frame_id);
         activate_last_engine_presentation(&mut eval, &engine, frame_id);
         assert!(
-            engine.cursor_only_window_ids.contains(&window),
+            engine.verbatim_body_replays.contains_key(&window),
             "point-only move inside viewport must take CursorOnlyReplay"
         );
     }
@@ -1028,7 +1028,7 @@ fn cursor_only_replay_reuses_cached_body_font_realization_bit_for_bit() {
     for face in uncached_state.faces.values_mut() {
         face.default_resolved_font_id = None;
     }
-    crate::font::metrics::realize_frame_fonts(&mut uncached_state, &mut engine.font_metrics);
+    crate::font::metrics::realize_frame_fonts(&mut uncached_state, engine.test_frame_fonts());
     assert_eq!(
         cached_state.fonts, uncached_state.fonts,
         "fonts must match uncached realize_frame_fonts bit-for-bit"
@@ -1081,7 +1081,7 @@ fn cursor_only_replay_dedupes_retained_key_builds_and_caches_menu_bar_shapes() {
         engine.layout_frame_rust(&mut eval, frame_id);
         activate_last_engine_presentation(&mut eval, &engine, frame_id);
         assert!(
-            engine.cursor_only_window_ids.contains(&window),
+            engine.verbatim_body_replays.contains_key(&window),
             "point-only move inside viewport must take CursorOnlyReplay"
         );
     }
@@ -1119,7 +1119,7 @@ fn cursor_only_replay_dedupes_retained_key_builds_and_caches_menu_bar_shapes() {
         engine.layout_frame_rust(&mut eval, frame_id);
         activate_last_engine_presentation(&mut eval, &engine, frame_id);
         assert!(
-            engine.cursor_only_window_ids.contains(&window),
+            engine.verbatim_body_replays.contains_key(&window),
             "point-only move inside viewport must take CursorOnlyReplay in compact bar mode"
         );
     }
@@ -1128,4 +1128,169 @@ fn cursor_only_replay_dedupes_retained_key_builds_and_caches_menu_bar_shapes() {
         compact_shapes, 0,
         "unchanged compact-bar headings must hit cache instead of re-shaping every frame (shaped {compact_shapes})"
     );
+}
+
+/// GH #840 Wave 5: Normal redisplay scrolls merge newly resolved viewport spans
+/// into the validated per-window `retained_composition_advances` map in place
+/// (bounded at 4,096 with farthest-from-viewport eviction) instead of dropping
+/// off-snapshot spans, so scrolling down and back up reuses validated widths
+/// with zero composition misses while buffer edits and face remapping still
+/// invalidate immediately.
+#[test]
+fn normal_redisplay_scroll_retains_validated_advances_across_revisits_and_invalidates_on_edit() {
+    let (mut eval, frame_id, window_id, _) =
+        setup_composition_query_fixture("wave5-scroll-retain", 120, 0);
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    // Pass 1: top of buffer (line 1).
+    engine.layout_frame_rust(&mut eval, frame_id);
+    activate_last_engine_presentation(&mut eval, &engine, frame_id);
+
+    // Scroll far down past the initial snapshot window so off-snapshot spans
+    // would previously have been discarded.
+    eval.eval_str(
+        "(progn
+           (goto-char (point-min))
+           (forward-line 80)
+           (set-window-start (selected-window) (point))
+           (set-window-point (selected-window) (point)))",
+    )
+    .expect("scroll down to line 81");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    activate_last_engine_presentation(&mut eval, &engine, frame_id);
+
+    // Scroll back to top of buffer: every span on lines 1..20 must hit the
+    // retained validated cache with ZERO misses.
+    engine.composition_resolve_misses = 0;
+    eval.eval_str(
+        "(progn
+           (goto-char (point-min))
+           (set-window-start (selected-window) (point-min))
+           (set-window-point (selected-window) (point-min)))",
+    )
+    .expect("scroll back to top");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    activate_last_engine_presentation(&mut eval, &engine, frame_id);
+    assert_eq!(
+        engine.composition_resolve_misses, 0,
+        "revisiting validated scrolled-past lines must reuse retained composition advances with 0 misses"
+    );
+
+    // Editing the buffer MUST invalidate the retained advances and re-resolve.
+    engine.composition_resolve_misses = 0;
+    eval.eval_str("(save-excursion (goto-char (point-max)) (insert \"x\"))")
+        .expect("edit buffer");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    activate_last_engine_presentation(&mut eval, &engine, frame_id);
+    assert!(
+        engine.composition_resolve_misses > 0,
+        "buffer edit must invalidate retained composition advances across scrolls"
+    );
+    let _ = window_id;
+}
+
+/// GH #840 Wave 5: Single-pass line-batched automatic composition resolution
+/// must produce the exact same resolved advances as per-target
+/// `find-composition-internal` on lines containing multiple combining spans,
+/// stored `composition` properties, and non-composable control characters.
+#[test]
+fn batched_line_composition_resolution_matches_per_target_find_composition_internal() {
+    use neovm_core::emacs_core::edit_host::EditHost;
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    crate::test_composition::install_rules(&mut eval);
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("wave5-batch-parity", 640, 240, buf_id);
+    let _ = frame_id;
+
+    // Line 1: 4 automatic compositions on one line.
+    // Line 2: automatic composition + stored `composition` property + another automatic composition.
+    // Line 3: automatic composition + control char (\x01, non-composable) + automatic composition.
+    eval.eval_str(
+        "(progn
+           (erase-buffer)
+           (insert \"cafe\u{0301} e\u{0301}lan re\u{0301}sume\u{0301}\\n\")
+           (insert \"cafe\u{0301} stored e\u{0301}lan\\n\")
+           (insert \"cafe\u{0301}\u{0001}e\u{0301}lan\\n\")
+           (goto-char (point-min))
+           (search-forward \"stored\")
+           (compose-region-internal (match-beginning 0) (match-end 0) \"S\")
+           (goto-char (point-min)))",
+    )
+    .expect("seed parity buffer");
+
+    let table = eval.visible_variable_value_or_nil("composition-function-table");
+    let (spans, text_len) = {
+        let buf = eval.buffer_manager().get(buf_id).expect("buffer");
+        let text = buf.buffer_string();
+        let spans =
+            neovm_core::emacs_core::composite::automatic_composition_spans(buf, table, &text);
+        (spans, text.chars().count())
+    };
+    assert!(
+        spans.len() >= 7,
+        "expected >= 7 automatic composition spans across 3 lines, got {} (len={text_len})",
+        spans.len()
+    );
+    let targets: Vec<usize> = spans.iter().map(|s| s.start()).collect();
+
+    // Baseline: per-target `find-composition-internal`.
+    let mut expected: Vec<(usize, Value)> = Vec::new();
+    let _ = eval.with_current_buffer_scope(buf_id, |eval| {
+        for &start in &targets {
+            let pos = Value::fixnum(start as i64 + 1);
+            if let Ok(result) = neovm_core::emacs_core::composite::find_composition_internal(
+                eval,
+                &[pos, Value::NIL, Value::NIL, Value::NIL],
+            ) && result.is_cons()
+                && result.cons_car().as_int() == Some(start as i64 + 1)
+            {
+                let rest = result.cons_cdr();
+                if rest.is_cons() {
+                    let gstring = rest.cons_cdr().cons_car();
+                    if gstring.is_vector() {
+                        let gstring = eval.composition_gstring_put_cache(gstring);
+                        expected.push((start, gstring));
+                    }
+                }
+            }
+        }
+        Ok(Value::NIL)
+    });
+
+    // Batched: `resolve_automatic_composition_gstrings_in_buffer` inside one
+    // composition font pass.
+    let mut actual: Vec<(usize, Value)> = Vec::new();
+    let _ = eval.with_current_buffer_scope(buf_id, |eval| {
+        let mut pass = neovm_core::emacs_core::font::composition_font_pass();
+        neovm_core::emacs_core::composite::resolve_automatic_composition_gstrings_in_buffer(
+            eval,
+            &mut pass,
+            &targets,
+            |eval, start, gstring| {
+                let gstring = eval.composition_gstring_put_cache(gstring);
+                actual.push((start, gstring));
+            },
+        );
+        Ok(Value::NIL)
+    });
+
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "batched resolver must resolve the exact same count of spans as per-target find-composition-internal"
+    );
+    for ((act_start, act_gs), (exp_start, exp_gs)) in actual.iter().zip(expected.iter()) {
+        assert_eq!(act_start, exp_start, "matched span start must match");
+        assert!(
+            neovm_core::emacs_core::value::equal_value(act_gs, exp_gs, 0),
+            "resolved gstring at {act_start} must be `equal` to per-target find-composition-internal"
+        );
+    }
 }

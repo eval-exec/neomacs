@@ -3,8 +3,6 @@
 //! list monoid (append), sum/product monoids, monoid fold (mconcat),
 //! endomorphism monoid (function composition), and free monoid.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_monoid_definition_and_laws() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define a monoid as (op . identity), then verify the three monoid laws:
     //   1. Left identity:  op(e, x) = x
     //   2. Right identity: op(x, e) = x
@@ -81,8 +77,6 @@ fn oracle_prop_monoid_definition_and_laws() {
 
 #[test]
 fn oracle_prop_monoid_string_concatenation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // String monoid used for building formatted output through folding.
     let form = r#"(progn
   (fset 'neovm--str-mconcat
@@ -133,8 +127,6 @@ fn oracle_prop_monoid_string_concatenation() {
 
 #[test]
 fn oracle_prop_monoid_list_append() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // List monoid used for flattening nested structures and collecting results.
     let form = r#"(progn
   ;; mconcat for list monoid: flatten a list of lists
@@ -191,8 +183,6 @@ fn oracle_prop_monoid_list_append() {
 
 #[test]
 fn oracle_prop_monoid_sum_product() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sum monoid (+ , 0) and Product monoid (* , 1) with generic mconcat.
     let form = r#"(progn
   ;; Generic mconcat: given (op . identity) and a list, fold
@@ -252,8 +242,6 @@ fn oracle_prop_monoid_sum_product() {
 
 #[test]
 fn oracle_prop_monoid_endomorphism_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Endomorphism monoid: functions from A->A under composition.
     // op = compose, identity = id function.
     // mconcat builds a pipeline of transformations.
@@ -321,8 +309,6 @@ fn oracle_prop_monoid_endomorphism_composition() {
 
 #[test]
 fn oracle_prop_monoid_free_monoid() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The free monoid over an alphabet is the set of all finite sequences
     // of alphabet symbols, with concatenation as the operation and the empty
     // sequence as identity.  We implement it as lists.
@@ -394,8 +380,6 @@ fn oracle_prop_monoid_free_monoid() {
 
 #[test]
 fn oracle_prop_monoid_aggregation_report() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use multiple monoids simultaneously to aggregate statistics from a
     // list of records.  Each record is (name score grade).
     let form = r#"(progn

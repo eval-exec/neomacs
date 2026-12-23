@@ -3,11 +3,8 @@
 //! enriched text face property round-trip.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_format_encode_decode_enriched_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'enriched)
 (require 'format)
@@ -24,7 +21,6 @@ fn div_v8_format_encode_decode_enriched_roundtrip() {
 
 #[test]
 fn div_v8_enriched_face_property_encode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'enriched)
 (require 'format)
@@ -41,7 +37,6 @@ fn div_v8_enriched_face_property_encode() {
 
 #[test]
 fn div_v8_format_decode_detect_enriched() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'enriched)
 (require 'format)

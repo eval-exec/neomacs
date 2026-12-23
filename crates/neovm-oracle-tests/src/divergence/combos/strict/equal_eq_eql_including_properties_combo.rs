@@ -4,11 +4,8 @@
 //! equality of conses.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_equal_structural_nested_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (equal '(1 2 3) '(1 2 3))
       (equal '(1 2 3) '(1 2 4))
@@ -28,7 +25,6 @@ fn div_v8_equal_structural_nested_types() {
 
 #[test]
 fn div_v8_eq_eql_identity_numeric_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (eq 'a 'a)
       (eq (cons 1 2) (cons 1 2))
@@ -51,7 +47,6 @@ fn div_v8_eq_eql_identity_numeric_edges() {
 
 #[test]
 fn div_v8_equal_including_properties_identity_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (equal-including-properties (propertize "x" 'face 'bold)
                                   (propertize "x" 'face 'bold))

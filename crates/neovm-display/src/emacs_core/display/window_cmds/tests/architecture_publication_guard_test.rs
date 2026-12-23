@@ -218,7 +218,7 @@ const ALLOWED: &[Allowed] = &[
     item(
         "window::display",
         "neovm_eval::emacs_core::eval::Context",
-        &["fresh_window_display_snapshot_for"],
+        &["fresh_window_display_snapshot_for_span"],
         &["redisplay_snapshot"],
     ),
     item(
@@ -242,7 +242,13 @@ const ALLOWED: &[Allowed] = &[
     item(
         "window::display",
         "neovm_eval::emacs_core::eval::Context",
-        &["retained_position_rows_fresh_ignoring_point"],
+        &["fresh_published_redisplay_snapshot_for_motion_span"],
+        &["shared_redisplay_snapshot"],
+    ),
+    item(
+        "window::display",
+        "neovm_eval::emacs_core::eval::Context",
+        &["retained_position_rows_fresh_ignoring_point_for_span"],
         &["redisplay_snapshot"],
     ),
     item(

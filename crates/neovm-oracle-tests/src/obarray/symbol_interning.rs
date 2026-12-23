@@ -4,8 +4,6 @@
 //! symbol identity, symbol-name roundtrips, custom symbol tables,
 //! and symbol-based enum patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_obarray_intern_vs_intern_soft() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // intern creates the symbol if absent; intern-soft returns nil.
     // After intern, intern-soft should find it.
     // Use a unique prefix to avoid pollution from other tests.
@@ -48,8 +44,6 @@ fn oracle_prop_obarray_intern_vs_intern_soft() {
 
 #[test]
 fn oracle_prop_obarray_intern_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Interning the same name twice returns the exact same object (eq).
     // Also test that the quoted symbol is eq to the interned one.
     let form = r#"(let ((s1 (intern "car"))
@@ -71,8 +65,6 @@ fn oracle_prop_obarray_intern_identity() {
 
 #[test]
 fn oracle_prop_obarray_intern_reuses_name_string_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
       (let* ((obarray (make-vector 17 0))
              (name (copy-sequence "abc"))
@@ -95,8 +87,6 @@ fn oracle_prop_obarray_intern_reuses_name_string_object() {
 
 #[test]
 fn oracle_prop_obarray_make_symbol_vs_intern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // make-symbol creates uninterned symbols: same name, different identity.
     // intern creates interned symbols: same name, same identity.
     let form = r#"(let ((name "neovm--osi-msvi-test-4427"))
@@ -131,8 +121,6 @@ fn oracle_prop_obarray_make_symbol_vs_intern() {
 
 #[test]
 fn oracle_prop_obarray_symbol_name_roundtrip_special() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test symbol-name on various interned symbols, including those with
     // special characters, numbers, hyphens, and underscores.
     let form = r#"(let ((names '("foo" "bar-baz" "a_b_c" "x1y2z3"
@@ -158,8 +146,6 @@ fn oracle_prop_obarray_symbol_name_roundtrip_special() {
 
 #[test]
 fn oracle_prop_obarray_intern_soft_nil_for_absent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Systematically test intern-soft with definitely-absent names.
     // Also test that after intern, intern-soft finds it, and that
     // the returned symbol has the expected properties.
@@ -191,8 +177,6 @@ fn oracle_prop_obarray_intern_soft_nil_for_absent() {
 
 #[test]
 fn oracle_prop_obarray_uninterned_isolation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Setting value/function on uninterned symbol does NOT affect interned one.
     let form = r#"(let ((name "neovm--osi-isolation-5534"))
                     (let ((interned (intern name))
@@ -222,8 +206,6 @@ fn oracle_prop_obarray_uninterned_isolation() {
 
 #[test]
 fn oracle_prop_obarray_custom_symbol_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a custom "namespace" using a hash table mapping names
     // to uninterned symbols. This gives isolated symbol spaces.
     let form = r#"(let ((ns-table (make-hash-table :test 'equal)))
@@ -279,8 +261,6 @@ fn oracle_prop_obarray_custom_symbol_table() {
 
 #[test]
 fn oracle_prop_obarray_symbol_enum_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build an enum system: define valid values, validate membership,
     // map enum values to descriptions, support next/prev traversal.
     let form = r#"(let ((enum-values nil)

@@ -28,6 +28,7 @@ mod capture;
 mod dispatch;
 mod launcher;
 mod passthrough;
+mod prepared;
 mod provenance;
 pub(crate) mod scenarios;
 
@@ -44,11 +45,7 @@ pub(crate) use capture::PerfCapture;
 use capture::PerfCapture;
 #[cfg(test)]
 use dispatch::ScenarioResult;
-use dispatch::{
-    INPUT_LATENCY_BUDGET_US, PreparedScenario, PreparedWorkload, ScenarioOutcome, ScenarioStatus,
-    deserialize_optional_error, mismatch, nearest_rank, parse_scenario_result, prepare_scenario,
-    require_positive_phase, result_verdict, scenario_outcome,
-};
+use dispatch::{parse_scenario_result, prepare_scenario, result_verdict};
 #[cfg(test)]
 pub(crate) use launcher::configure_benchmark_environment;
 pub(crate) use launcher::configure_benchmark_environment_from;
@@ -62,6 +59,7 @@ use launcher::{
 pub(crate) use passthrough::benchmark_passthrough_environment;
 #[cfg(test)]
 pub(crate) use passthrough::passthrough_from;
+use prepared::{PreparedScenario, PreparedWorkload};
 use provenance::{
     GrammarProvenance, HarnessProvenance, PackageProvenance, collect_harness_provenance,
 };
@@ -71,6 +69,10 @@ pub(crate) use provenance::{
 };
 #[cfg(test)]
 pub(crate) use provenance::{validate_harness_build, validate_harness_revision};
+use scenarios::{
+    INPUT_LATENCY_BUDGET_US, ScenarioOutcome, ScenarioStatus, deserialize_optional_error, mismatch,
+    nearest_rank, require_positive_phase, scenario_outcome,
+};
 #[cfg(test)]
 pub(crate) use verdict::perf_data_sample_count;
 pub(crate) use verdict::profile_verdict;
@@ -244,6 +246,16 @@ impl RunRequest {
         {
             return Err("org-journal-typing requires the GUI frontend (--frontend gui)".to_owned());
         }
+        if matches!(
+            self.scenario,
+            ScenarioId::ImagePreview | ScenarioId::GuiStartup
+        ) && !matches!(self.frontend(), Frontend::Gui { .. })
+        {
+            return Err(format!(
+                "{} requires the GUI frontend (--frontend gui)",
+                self.scenario
+            ));
+        }
         match (self.scenario, self.video_file.as_ref()) {
             (ScenarioId::SustainedNativeVideo, None) => Err(
                 "sustained-native-video requires --video-file pointing to a readable video"
@@ -255,28 +267,17 @@ impl RunRequest {
                 path.display()
             )),
         }?;
-        match (self.scenario, self.journal_file.as_ref()) {
-            (
-                ScenarioId::OrgJournalOpen
-                | ScenarioId::OrgJournalOpenCompiled
-                | ScenarioId::OrgJournalTyping,
-                Some(path),
-            ) if path.is_file() => Ok(()),
-            (
-                ScenarioId::OrgJournalOpen
-                | ScenarioId::OrgJournalOpenCompiled
-                | ScenarioId::OrgJournalTyping,
-                Some(path),
-            ) => Err(format!(
+        match (self.scenario.target(), self.journal_file.as_ref()) {
+            (crate::catalog::ScenarioTarget::OrgJournal(_), Some(path)) if path.is_file() => Ok(()),
+            (crate::catalog::ScenarioTarget::OrgJournal(_), Some(path)) => Err(format!(
                 "{} requires an existing readable journal file at {}",
                 self.scenario,
                 path.display()
             )),
-            (ScenarioId::OrgJournalOpen | ScenarioId::OrgJournalOpenCompiled, None) | (_, None) => {
-                Ok(())
-            }
-            (scenario, Some(path)) => Err(format!(
-                "scenario {scenario} does not accept journal input {}",
+            (_, None) => Ok(()),
+            (_, Some(path)) => Err(format!(
+                "scenario {} does not accept journal input {}",
+                self.scenario,
                 path.display()
             )),
         }
@@ -473,7 +474,6 @@ impl PerfHarness {
     /// it. Keeping validation and artifact publication together prevents an
     /// adapter from turning a mismatch into a valid sample.
     #[cfg(test)]
-
     pub(crate) fn record_fixture_result(
         &self,
         request: &RunRequest,
@@ -575,6 +575,9 @@ impl PerfHarness {
                     None => frontend,
                 },
             };
+            if let Err(message) = prepared.prepare_launch(&mut command) {
+                return context.infrastructure_failure(message, files);
+            }
             let process_started = Instant::now();
             let execution = if profile.is_some() || counters.is_some() {
                 group_output_with_timeout(&mut command, request.timeout)

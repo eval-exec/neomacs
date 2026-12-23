@@ -3,11 +3,8 @@
 //! cl-loop with conditional sum/count/finally-return hash.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v3_font_matching_and_charset_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (font-family-list)
       (sort (charset-priority-list) #'string<)
@@ -25,7 +22,6 @@ fn div_v3_font_matching_and_charset_priority() {
 
 #[test]
 fn div_v3_process_stderr_routing_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((out-buf (generate-new-buffer " *probe-psr-out*"))
       (err-buf (generate-new-buffer " *probe-psr-err*")))
@@ -63,7 +59,6 @@ fn div_v3_process_stderr_routing_variants() {
 
 #[test]
 fn div_v3_cl_loop_conditional_sum_count_finally() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((h (make-hash-table :test 'equal)))
   (puthash "a" 5 h)
@@ -87,7 +82,6 @@ fn div_v3_cl_loop_conditional_sum_count_finally() {
 
 #[test]
 fn div_v3_window_margins_fringes_body_width_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-wmfb*")))
   (unwind-protect
@@ -120,7 +114,6 @@ fn div_v3_window_margins_fringes_body_width_combo() {
 
 #[test]
 fn div_v3_eieio_slot_default_and_initform_evaluation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (cl-defclass probe-slot-eval ()

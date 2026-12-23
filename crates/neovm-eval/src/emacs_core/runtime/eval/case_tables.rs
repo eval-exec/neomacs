@@ -7,7 +7,7 @@
 //!
 //! Frequency (E4 proof — every slot is read once per case-sensitive operation
 //! at a hoisted call site, never inside a per-char matcher loop):
-//! - `builtin_string_match_slice` (search.rs) reads `canon` before compiling
+//! - `builtin_string_match` (search.rs) reads `canon` before compiling
 //!   the matcher and before the search loop;
 //! - `string_match_fast` (search.rs) reads `canon` once for its whole fast
 //!   path;

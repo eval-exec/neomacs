@@ -3,8 +3,6 @@
 //! closure equality, interactive spec, lambda docstrings, closure-based
 //! module systems, and method resolution chains.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_oclosure_adv_capture_rest_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A closure factory captures &rest args from the outer scope and
     // later combines them with its own &rest args.
     let form = r#"(let ((make-prefixed-logger
@@ -55,8 +51,6 @@ fn oracle_prop_oclosure_adv_capture_rest_args() {
 
 #[test]
 fn oracle_prop_oclosure_adv_optional_params_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Closures with &optional parameters where default logic lives
     // inside the body (Elisp &optional defaults to nil).
     let form = r#"(let ((make-range
@@ -89,8 +83,6 @@ fn oracle_prop_oclosure_adv_optional_params_defaults() {
 
 #[test]
 fn oracle_prop_oclosure_adv_first_class_storage() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Store closures in a list and a hash table, retrieve and call them.
     let form = r#"(let ((ops (list
                       (cons 'double (lambda (x) (* x 2)))
@@ -128,8 +120,6 @@ fn oracle_prop_oclosure_adv_first_class_storage() {
 
 #[test]
 fn oracle_prop_oclosure_adv_closure_equality() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two closures created by the same code are NOT eq. Even re-calling
     // the same factory yields distinct closure objects.
     let form = r#"(let ((make-adder (lambda (n) (lambda (x) (+ x n)))))
@@ -159,8 +149,6 @@ fn oracle_prop_oclosure_adv_closure_equality() {
 
 #[test]
 fn oracle_prop_oclosure_adv_interactive_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Lambdas with (interactive) are commands; without are not.
     // commandp reflects this.
     let form = r#"(let ((plain-fn (lambda (x) (+ x 1)))
@@ -195,8 +183,6 @@ fn oracle_prop_oclosure_adv_interactive_spec() {
 
 #[test]
 fn oracle_prop_oclosure_adv_lambda_docstring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Lambdas can have docstrings; they don't affect evaluation but
     // can be observed via documentation function (if available) or
     // by inspecting the lambda structure.
@@ -237,8 +223,6 @@ fn oracle_prop_oclosure_adv_lambda_docstring() {
 
 #[test]
 fn oracle_prop_oclosure_adv_module_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a module: private state and helper functions are captured
     // in closure scope; only the "public API" is returned as an alist.
     let form = r#"(let ((make-math-module
@@ -322,8 +306,6 @@ fn oracle_prop_oclosure_adv_module_system() {
 
 #[test]
 fn oracle_prop_oclosure_adv_method_resolution_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate C3 linearization-like method resolution using a chain
     // of closure "classes". Each "class" is a closure that takes a
     // method name and either handles it or delegates to its parent.

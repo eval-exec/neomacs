@@ -2,12 +2,9 @@
 //! Tests boolean vector operations with set semantics.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_bool_vector_create_and_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t t nil 10)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -24,8 +21,6 @@ fn deficiency_bool_vector_create_and_access() {
 
 #[test]
 fn deficiency_bool_vector_union_intersection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((t t t nil t t t nil) (nil nil t nil nil nil t nil) (t nil nil nil t nil nil nil))""#
     ]];
@@ -47,8 +42,6 @@ fn deficiency_bool_vector_union_intersection() {
 
 #[test]
 fn deficiency_bool_vector_complement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function bool-vector-complement)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -63,8 +56,6 @@ fn deficiency_bool_vector_complement() {
 
 #[test]
 fn deficiency_bool_vector_subsetp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -81,8 +72,6 @@ fn deficiency_bool_vector_subsetp() {
 
 #[test]
 fn deficiency_bool_vector_xor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil nil nil nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -98,8 +87,6 @@ fn deficiency_bool_vector_xor() {
 
 #[test]
 fn deficiency_bool_vector_population_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function bool-vector-count-matches)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -113,8 +100,6 @@ fn deficiency_bool_vector_population_count() {
 
 #[test]
 fn deficiency_bool_vector_from_list_and_back() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (8 (t nil t t nil nil t nil) t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -129,8 +114,6 @@ fn deficiency_bool_vector_from_list_and_back() {
 
 #[test]
 fn deficiency_bool_vector_not_in_place() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -144,8 +127,6 @@ fn deficiency_bool_vector_not_in_place() {
 
 #[test]
 fn deficiency_bool_vector_large_intersection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-evenp)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -163,8 +144,6 @@ fn deficiency_bool_vector_large_intersection() {
 
 #[test]
 fn deficiency_bool_vector_empty_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function bool-vector-count-matches)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

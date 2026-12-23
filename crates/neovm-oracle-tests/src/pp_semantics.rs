@@ -5,12 +5,9 @@
 //! trailing newline behavior.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_pp_to_string_basic_objects_and_trailing_newline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'pp)
@@ -29,8 +26,6 @@ fn oracle_prop_pp_to_string_basic_objects_and_trailing_newline() {
 
 #[test]
 fn oracle_prop_pp_escape_newlines_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'pp)
@@ -47,8 +42,6 @@ fn oracle_prop_pp_escape_newlines_binding() {
 
 #[test]
 fn oracle_prop_pp_to_string_custom_function_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'pp)
@@ -67,8 +60,6 @@ fn oracle_prop_pp_to_string_custom_function_dispatch() {
 
 #[test]
 fn oracle_prop_pp_buffer_multiple_objects_and_comments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'pp)

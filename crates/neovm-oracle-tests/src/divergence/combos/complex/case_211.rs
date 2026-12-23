@@ -2,11 +2,9 @@
 //! `emoji-glyph-map` / `char-has-emoji-presentation-p` queries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx211_emoji_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx211_emoji_availability() {
 
 #[test]
 fn div_cx211_emoji_presentation_selector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -40,7 +37,6 @@ fn div_cx211_emoji_presentation_selector() {
 
 #[test]
 fn div_cx211_emoji_in_buffer_with_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Before 😀 after 🎉 end 🌍\" 22 31 (ascii ascii ascii ascii ascii ascii ascii unicode ascii ascii ascii ascii ascii ascii ascii unicode ascii ascii ascii ascii ascii unicode))""#
     ]];
@@ -59,7 +55,6 @@ fn div_cx211_emoji_in_buffer_with_display() {
 
 #[test]
 fn div_cx211_emoji_width_and_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 3 12 (2 2 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -75,7 +70,6 @@ fn div_cx211_emoji_width_and_display() {
 
 #[test]
 fn div_cx211_variation_selector_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((65038 unicode-bmp 0) (65039 unicode-bmp 0) (8205 unicode-bmp 0) (8419 unicode-bmp 0))""#
     ]];
@@ -90,7 +84,6 @@ fn div_cx211_variation_selector_chars() {
 
 #[test]
 fn div_cx211_zwj_sequence_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (5 18 6 (unicode unicode-bmp unicode unicode-bmp unicode))""#
     ]];
@@ -108,7 +101,6 @@ fn div_cx211_zwj_sequence_handling() {
 
 #[test]
 fn div_cx211_emoji_keycap_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 7 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -123,7 +115,6 @@ fn div_cx211_emoji_keycap_sequence() {
 
 #[test]
 fn div_cx211_emoji_regexp_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 5 6 12 12 13)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -139,7 +130,6 @@ fn div_cx211_emoji_regexp_match() {
 
 #[test]
 fn div_cx211_emoji_format_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (15 21 \"\\\"Hello 😀 World 🎉\\\"\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -157,7 +147,6 @@ fn div_cx211_emoji_format_round_trip() {
 
 #[test]
 fn div_cx211_emoji_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Changes to be undone are outside visible portion of buffer\")""#
     ]];

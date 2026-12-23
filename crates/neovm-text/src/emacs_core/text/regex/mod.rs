@@ -119,10 +119,110 @@ fn buffer_syntax_lookup_with_word_boundary(
     let category_table = crate::emacs_core::category::active_category_table_for_buffer(Some(buf))
         .ok()
         .filter(|table| !table.is_nil());
+    let case_table =
+        crate::emacs_core::casetab::CaseTableOverride::for_buffer_readonly_with_symbols(
+            buf,
+            word_boundary.symbol_mode(),
+        );
     BufferSyntaxLookup {
         syntax_table: crate::emacs_core::syntax::SyntaxTable::for_buffer(buf),
         category_table,
         word_boundary,
+        case_table,
+    }
+}
+
+/// Position-independent syntax lookup backed by a pre-resolved 128-byte flat
+/// ASCII class array (`FlatAsciiSyntaxTable`).
+///
+/// Used for plain buffer and plain string regex searches (when properties are
+/// ignored or absent and no lazy propertize frontier is armed): ASCII
+/// classification is a single byte load in both `SymbolMode::Bare` and
+/// `SymbolMode::Positioned`, with zero per-call `SyntaxPropByteRun` or
+/// `PropRunCells` overhead.
+struct FlatAsciiBufferSyntaxLookup<'a> {
+    base: BufferSyntaxLookup,
+    ascii: &'a crate::emacs_core::syntax::FlatAsciiSyntaxTable,
+}
+
+impl SyntaxLookup for FlatAsciiBufferSyntaxLookup<'_> {
+    #[inline]
+    fn symbol_mode(&self) -> SymbolMode {
+        self.base.symbol_mode()
+    }
+
+    #[inline]
+    fn is_upper(&self, c: char) -> bool {
+        self.base.is_upper(c)
+    }
+
+    #[inline]
+    fn is_lower(&self, c: char) -> bool {
+        self.base.is_lower(c)
+    }
+
+    #[inline]
+    fn emacs_char_syntax(
+        &self,
+        c: neovm_value::emacs_char::EmacsChar,
+    ) -> crate::emacs_core::syntax::SyntaxClass {
+        let code = c.code();
+        if code < 128 {
+            return self.ascii.classes[code as usize];
+        }
+        self.base.emacs_char_syntax(c)
+    }
+
+    #[inline]
+    fn emacs_char_syntax_at(
+        &self,
+        c: neovm_value::emacs_char::EmacsChar,
+        _input_pos: usize,
+    ) -> crate::emacs_core::syntax::SyntaxClass {
+        self.emacs_char_syntax(c)
+    }
+
+    #[inline]
+    fn emacs_word_boundary_between(
+        &self,
+        c1: neovm_value::emacs_char::EmacsChar,
+        c2: neovm_value::emacs_char::EmacsChar,
+    ) -> bool {
+        self.base.emacs_word_boundary_between(c1, c2)
+    }
+
+    #[inline]
+    fn char_syntax(&self, c: char) -> crate::emacs_core::syntax::SyntaxClass {
+        let code = c as u32;
+        if code < 128 {
+            return self.ascii.classes[code as usize];
+        }
+        self.base.char_syntax(c)
+    }
+
+    #[inline]
+    fn char_syntax_at(&self, c: char, _input_pos: usize) -> crate::emacs_core::syntax::SyntaxClass {
+        self.char_syntax(c)
+    }
+
+    fn char_has_category(&self, c: char, cat: u8) -> bool {
+        self.base.char_has_category(c, cat)
+    }
+
+    fn word_boundary_between(&self, c1: char, c2: char) -> bool {
+        self.base.word_boundary_between(c1, c2)
+    }
+
+    fn cache_key(&self) -> SyntaxCacheKey {
+        self.base.cache_key()
+    }
+
+    fn class_cache_key(&self) -> Option<regex_emacs::LookupClassKey> {
+        self.base.class_cache_key()
+    }
+
+    fn position_dependent(&self) -> bool {
+        false
     }
 }
 
@@ -135,6 +235,7 @@ fn buffer_syntax_lookup_with_word_boundary(
 /// searched string's.
 struct BufferRegexpSyntaxLookup<'a> {
     base: BufferSyntaxLookup,
+    ascii: &'a crate::emacs_core::syntax::FlatAsciiSyntaxTable,
     buffer: &'a Buffer,
     input_start: EmacsBytePos,
     /// One property-run cache for the whole match. GNU arms the same `gl_state`
@@ -179,10 +280,22 @@ impl SyntaxLookup for BufferRegexpSyntaxLookup<'_> {
         self.base.symbol_mode()
     }
 
+    fn is_upper(&self, c: char) -> bool {
+        self.base.is_upper(c)
+    }
+
+    fn is_lower(&self, c: char) -> bool {
+        self.base.is_lower(c)
+    }
+
     fn emacs_char_syntax(
         &self,
         c: neovm_value::emacs_char::EmacsChar,
     ) -> crate::emacs_core::syntax::SyntaxClass {
+        let code = c.code();
+        if code < 128 {
+            return self.ascii.classes[code as usize];
+        }
         self.base.emacs_char_syntax(c)
     }
 
@@ -194,6 +307,22 @@ impl SyntaxLookup for BufferRegexpSyntaxLookup<'_> {
         let abs = EmacsBytePos::new(self.input_start.get().saturating_add(input_pos));
         if let Some(frontier) = self.frontier {
             frontier.note_read(abs);
+        }
+        let code = c.code();
+        if code < 128 {
+            if let Some(prop) = self
+                .property_lookup
+                .syntax_table_prop_at_emacs_byte(self.buffer, abs)
+                && let Some(entry) =
+                    crate::emacs_core::syntax::syntax_entry_from_syntax_property_with_symbols(
+                        prop,
+                        code as u8 as char,
+                        self.symbol_mode(),
+                    )
+            {
+                return entry.class;
+            }
+            return self.ascii.classes[code as usize];
         }
         crate::emacs_core::syntax::regexp_syntax_class_for_emacs_char_at_buffer_byte(
             self.buffer,
@@ -214,6 +343,10 @@ impl SyntaxLookup for BufferRegexpSyntaxLookup<'_> {
     }
 
     fn char_syntax(&self, c: char) -> crate::emacs_core::syntax::SyntaxClass {
+        let code = c as u32;
+        if code < 128 {
+            return self.ascii.classes[code as usize];
+        }
         self.base.char_syntax(c)
     }
 
@@ -221,6 +354,22 @@ impl SyntaxLookup for BufferRegexpSyntaxLookup<'_> {
         let abs = EmacsBytePos::new(self.input_start.get().saturating_add(input_pos));
         if let Some(frontier) = &self.frontier {
             frontier.note_read(abs);
+        }
+        let code = c as u32;
+        if code < 128 {
+            if let Some(prop) = self
+                .property_lookup
+                .syntax_table_prop_at_emacs_byte(self.buffer, abs)
+                && let Some(entry) =
+                    crate::emacs_core::syntax::syntax_entry_from_syntax_property_with_symbols(
+                        prop,
+                        c,
+                        self.symbol_mode(),
+                    )
+            {
+                return entry.class;
+            }
+            return self.ascii.classes[code as usize];
         }
         crate::emacs_core::syntax::regexp_syntax_class_at_emacs_byte_with_symbols(
             self.buffer,
@@ -285,6 +434,7 @@ impl SyntaxLookup for BufferRegexpSyntaxLookup<'_> {
 /// origin shift is needed here, unlike the buffer wrapper above.
 pub(crate) struct StringRegexpSyntaxLookup<'a> {
     base: BufferSyntaxLookup,
+    ascii: &'a crate::emacs_core::syntax::FlatAsciiSyntaxTable,
     property_lookup: crate::emacs_core::syntax::StringSyntaxPropByteRun<'a>,
 }
 
@@ -303,17 +453,37 @@ pub fn with_string_syntax_lookup<'a, R>(
     syntax_properties: crate::emacs_core::syntax::SyntaxProperties<'a>,
     with_lookup: impl for<'scan> FnOnce(&'scan dyn SyntaxLookup) -> R,
 ) -> Result<R, crate::emacs_core::syntax::StringSyntaxPositionError> {
+    with_string_syntax_lookup_opt_ascii(base, source, syntax_properties, true, with_lookup)
+}
+
+/// Variant of [`with_string_syntax_lookup`] for callers that already know
+/// whether the compiled pattern uses syntax opcodes: skips resolving the
+/// persistent flat ASCII table when `uses_syntax` is false.
+#[inline]
+#[doc(hidden)]
+pub fn with_string_syntax_lookup_for_pattern<'a, R>(
+    base: Option<BufferSyntaxLookup>,
+    source: crate::emacs_core::syntax::StringSyntaxPositionSource<'a>,
+    syntax_properties: crate::emacs_core::syntax::SyntaxProperties<'a>,
+    uses_syntax: bool,
+    with_lookup: impl for<'scan> FnOnce(&'scan dyn SyntaxLookup) -> R,
+) -> Result<R, crate::emacs_core::syntax::StringSyntaxPositionError> {
+    with_string_syntax_lookup_opt_ascii(base, source, syntax_properties, uses_syntax, with_lookup)
+}
+
+#[inline]
+fn with_string_syntax_lookup_opt_ascii<'a, R>(
+    base: Option<BufferSyntaxLookup>,
+    source: crate::emacs_core::syntax::StringSyntaxPositionSource<'a>,
+    syntax_properties: crate::emacs_core::syntax::SyntaxProperties<'a>,
+    use_flat_ascii: bool,
+    with_lookup: impl for<'scan> FnOnce(&'scan dyn SyntaxLookup) -> R,
+) -> Result<R, crate::emacs_core::syntax::StringSyntaxPositionError> {
     let Some(base) = base else {
         return Ok(with_lookup(&DefaultSyntaxLookup));
     };
-    match syntax_properties {
-        crate::emacs_core::syntax::SyntaxProperties::Ignore
-        | crate::emacs_core::syntax::SyntaxProperties::PositionedIgnore => {
-            // GNU syntax.h:154–167 skips object coordinates when properties are ignored.
-            return Ok(with_lookup(&base));
-        }
-        crate::emacs_core::syntax::SyntaxProperties::Honor(_)
-        | crate::emacs_core::syntax::SyntaxProperties::PositionedHonor(_) => {}
+    if !use_flat_ascii && !syntax_properties.honors_properties() {
+        return Ok(with_lookup(&base));
     }
     let string = source.string();
     let intervals = string.intervals();
@@ -321,11 +491,22 @@ pub fn with_string_syntax_lookup<'a, R>(
         == neovm_value::heap_types::StringCharacterCountKind::Supplied
         && string.is_multibyte()
         && string.schars() != string.sbytes();
-    if intervals.is_empty() && !supplied_nonidentity {
-        return Ok(with_lookup(&base));
+    if !syntax_properties.honors_properties() || (intervals.is_empty() && !supplied_nonidentity) {
+        // GNU syntax.h:154–167 skips object coordinates when properties are
+        // ignored or absent.
+        let syntax_table = base.syntax_table;
+        return Ok(crate::emacs_core::syntax::with_flat_ascii_syntax_table(
+            &syntax_table,
+            |ascii| {
+                let fast = FlatAsciiBufferSyntaxLookup { base, ascii };
+                with_lookup(&fast)
+            },
+        ));
     }
+    let ascii = crate::emacs_core::syntax::flat_ascii_syntax_table(&base.syntax_table);
     with_string_property_syntax_lookup(
         base,
+        &ascii,
         source,
         syntax_properties,
         intervals.as_table(),
@@ -341,6 +522,7 @@ pub fn with_string_syntax_lookup<'a, R>(
 #[inline(never)]
 fn with_string_property_syntax_lookup<'a, R>(
     base: BufferSyntaxLookup,
+    ascii: &'a crate::emacs_core::syntax::FlatAsciiSyntaxTable,
     source: crate::emacs_core::syntax::StringSyntaxPositionSource<'a>,
     syntax_properties: crate::emacs_core::syntax::SyntaxProperties<'a>,
     intervals: Option<&'a neovm_edit::buffer::TextPropertyTable>,
@@ -352,6 +534,7 @@ fn with_string_property_syntax_lookup<'a, R>(
             source,
             intervals,
         ),
+        ascii,
         base,
     };
     let result = with_lookup(&lookup);
@@ -368,6 +551,14 @@ impl SyntaxLookup for StringRegexpSyntaxLookup<'_> {
         self.base.symbol_mode()
     }
 
+    fn is_upper(&self, c: char) -> bool {
+        self.base.is_upper(c)
+    }
+
+    fn is_lower(&self, c: char) -> bool {
+        self.base.is_lower(c)
+    }
+
     fn boundary_syntax_mode(&self) -> regex_emacs::BoundarySyntaxMode {
         self.property_lookup.boundary_syntax_mode()
     }
@@ -376,6 +567,10 @@ impl SyntaxLookup for StringRegexpSyntaxLookup<'_> {
         &self,
         c: neovm_value::emacs_char::EmacsChar,
     ) -> crate::emacs_core::syntax::SyntaxClass {
+        let code = c.code();
+        if code < 128 {
+            return self.ascii.classes[code as usize];
+        }
         self.base.emacs_char_syntax(c)
     }
 
@@ -384,6 +579,22 @@ impl SyntaxLookup for StringRegexpSyntaxLookup<'_> {
         c: neovm_value::emacs_char::EmacsChar,
         input_pos: usize,
     ) -> crate::emacs_core::syntax::SyntaxClass {
+        let code = c.code();
+        if code < 128 {
+            if let Some(prop) = self
+                .property_lookup
+                .syntax_table_prop_at_string_byte(input_pos)
+                && let Some(entry) =
+                    crate::emacs_core::syntax::syntax_entry_from_syntax_property_with_symbols(
+                        prop,
+                        code as u8 as char,
+                        self.symbol_mode(),
+                    )
+            {
+                return entry.class;
+            }
+            return self.ascii.classes[code as usize];
+        }
         crate::emacs_core::syntax::regexp_syntax_class_for_emacs_char_at_string_byte(
             &self.base.syntax_table,
             c,
@@ -414,10 +625,30 @@ impl SyntaxLookup for StringRegexpSyntaxLookup<'_> {
     }
 
     fn char_syntax(&self, c: char) -> crate::emacs_core::syntax::SyntaxClass {
+        let code = c as u32;
+        if code < 128 {
+            return self.ascii.classes[code as usize];
+        }
         self.base.char_syntax(c)
     }
 
     fn char_syntax_at(&self, c: char, input_pos: usize) -> crate::emacs_core::syntax::SyntaxClass {
+        let code = c as u32;
+        if code < 128 {
+            if let Some(prop) = self
+                .property_lookup
+                .syntax_table_prop_at_string_byte(input_pos)
+                && let Some(entry) =
+                    crate::emacs_core::syntax::syntax_entry_from_syntax_property_with_symbols(
+                        prop,
+                        c,
+                        self.symbol_mode(),
+                    )
+            {
+                return entry.class;
+            }
+            return self.ascii.classes[code as usize];
+        }
         crate::emacs_core::syntax::regexp_syntax_class_at_string_byte_with_symbols(
             &self.base.syntax_table,
             c,
@@ -450,11 +681,14 @@ impl SyntaxLookup for StringRegexpSyntaxLookup<'_> {
 
 fn buffer_regexp_syntax_lookup<'a>(
     buf: &'a Buffer,
+    base: BufferSyntaxLookup,
+    ascii: &'a crate::emacs_core::syntax::FlatAsciiSyntaxTable,
     input_start: EmacsBytePos,
     context: BufferRegexpMatchContext<'a>,
 ) -> BufferRegexpSyntaxLookup<'a> {
     BufferRegexpSyntaxLookup {
-        base: buffer_syntax_lookup_with_word_boundary(buf, context.word_boundary),
+        base,
+        ascii,
         buffer: buf,
         input_start,
         property_lookup: crate::emacs_core::syntax::SyntaxPropByteRun::new(
@@ -462,6 +696,117 @@ fn buffer_regexp_syntax_lookup<'a>(
         ),
         frontier: context.frontier,
     }
+}
+
+/// Execute a buffer regexp search using the narrowest `SyntaxLookup` required
+/// by `compiled` and `match_context`:
+/// - `!compiled.uses_syntax`: plain `BufferSyntaxLookup` (zero ASCII cache
+///   fetch, zero `SyntaxPropByteRun`).
+/// - Properties ignored (or empty buffer intervals) and no lazy propertize
+///   frontier: `FlatAsciiBufferSyntaxLookup` (one flat ASCII lookup per call,
+///   zero `SyntaxPropByteRun`).
+/// - Active `syntax-table` properties or armed frontier: full
+///   `BufferRegexpSyntaxLookup` sharing the same flat ASCII table.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn re_search_buffer_with_match_context(
+    buf: &Buffer,
+    compiled: &CompiledPattern,
+    accessible: EmacsByteRange,
+    start: EmacsBytePos,
+    limit: EmacsBytePos,
+    forward: bool,
+    match_context: BufferRegexpMatchContext<'_>,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Option<(EmacsBytePos, MatchRegisters)> {
+    let base = buffer_syntax_lookup_with_word_boundary(buf, match_context.word_boundary);
+    if !compiled.uses_syntax {
+        return re_search_buffer_regexp_with_quit(
+            buf,
+            compiled,
+            accessible,
+            start,
+            limit,
+            forward,
+            |_| base,
+            quit_ctrl,
+        );
+    }
+    if (!match_context.syntax_properties.honors_properties() || buf.text_props_is_empty())
+        && match_context.frontier.is_none()
+    {
+        let syntax_table = base.syntax_table;
+        return crate::emacs_core::syntax::with_flat_ascii_syntax_table(&syntax_table, |ascii| {
+            re_search_buffer_regexp_with_quit(
+                buf,
+                compiled,
+                accessible,
+                start,
+                limit,
+                forward,
+                |_| FlatAsciiBufferSyntaxLookup { base, ascii },
+                quit_ctrl,
+            )
+        });
+    }
+    let ascii = crate::emacs_core::syntax::flat_ascii_syntax_table(&base.syntax_table);
+    re_search_buffer_regexp_with_quit(
+        buf,
+        compiled,
+        accessible,
+        start,
+        limit,
+        forward,
+        |input_start| buffer_regexp_syntax_lookup(buf, base, &ascii, input_start, match_context),
+        quit_ctrl,
+    )
+}
+
+/// Anchored `looking-at` counterpart of [`re_search_buffer_with_match_context`].
+#[inline]
+fn re_match_buffer_with_match_context(
+    buf: &Buffer,
+    compiled: &CompiledPattern,
+    accessible: EmacsByteRange,
+    point_pos: EmacsBytePos,
+    match_context: BufferRegexpMatchContext<'_>,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Option<(EmacsBytePos, MatchRegisters)> {
+    let base = buffer_syntax_lookup_with_word_boundary(buf, match_context.word_boundary);
+    if !compiled.uses_syntax {
+        return re_match_buffer_regexp_with_quit(
+            buf,
+            compiled,
+            accessible,
+            point_pos,
+            |_| base,
+            quit_ctrl,
+        );
+    }
+    if (!match_context.syntax_properties.honors_properties() || buf.text_props_is_empty())
+        && match_context.frontier.is_none()
+    {
+        let syntax_table = base.syntax_table;
+        return crate::emacs_core::syntax::with_flat_ascii_syntax_table(&syntax_table, |ascii| {
+            re_match_buffer_regexp_with_quit(
+                buf,
+                compiled,
+                accessible,
+                point_pos,
+                |_| FlatAsciiBufferSyntaxLookup { base, ascii },
+                quit_ctrl,
+            )
+        });
+    }
+    let ascii = crate::emacs_core::syntax::flat_ascii_syntax_table(&base.syntax_table);
+    re_match_buffer_regexp_with_quit(
+        buf,
+        compiled,
+        accessible,
+        point_pos,
+        |input_start| buffer_regexp_syntax_lookup(buf, base, &ascii, input_start, match_context),
+        quit_ctrl,
+    )
 }
 
 /// Convert GNU engine registers into private buffer/string-relative Emacs-byte
@@ -606,6 +951,7 @@ struct LispRegexPatternCacheEntry {
     pattern_multibyte: bool,
     target_key: RegexTargetKey,
     pattern: Vec<u8>,
+    whitespace_regexp: Option<Box<[u8]>>,
     syntax_key: Option<SyntaxCacheKey>,
     compiled: Rc<CompiledPattern>,
 }
@@ -619,6 +965,7 @@ pub struct LispRegexPatternCacheEntry {
     pattern_multibyte: bool,
     target_key: RegexTargetKey,
     pattern: Vec<u8>,
+    whitespace_regexp: Option<Box<[u8]>>,
     syntax_key: Option<SyntaxCacheKey>,
     pub(crate) compiled: Rc<CompiledPattern>,
 }
@@ -634,6 +981,7 @@ const _: () = {
         pattern_multibyte: bool,
         target_multibyte: bool,
         pattern: Vec<u8>,
+        whitespace_regexp: Option<Box<[u8]>>,
         syntax_key: Option<SyntaxCacheKey>,
         compiled: Rc<CompiledPattern>,
     }
@@ -1105,12 +1453,35 @@ pub fn compile_string_search_pattern(
     translation_table: Option<neovm_value::value::Value>,
     syntax: &dyn SyntaxLookup,
 ) -> Result<Rc<CompiledPattern>, String> {
-    compile_lisp_pattern_with_posix_translation(
+    compile_string_search_pattern_with_whitespace(
+        pattern,
+        string,
+        case_fold,
+        posix,
+        translation_table,
+        None,
+        syntax,
+    )
+}
+
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn compile_string_search_pattern_with_whitespace(
+    pattern: &LispString,
+    string: &LispString,
+    case_fold: bool,
+    posix: bool,
+    translation_table: Option<neovm_value::value::Value>,
+    whitespace_regexp: Option<&[u8]>,
+    syntax: &dyn SyntaxLookup,
+) -> Result<Rc<CompiledPattern>, String> {
+    compile_lisp_pattern_with_posix_translation_and_whitespace(
         pattern,
         case_fold,
         posix,
         string.is_multibyte(),
         translation_table,
+        whitespace_regexp,
         syntax,
     )
 }
@@ -2679,9 +3050,12 @@ fn trivial_regexp_p(pattern: &[u8]) -> bool {
                     return false;
                 };
                 match next {
+                    // Exact GNU `trivial_regexp_p` (`src/search.c:1108-1135`):
+                    // `\n`, `\t`, `\r` are NOT special in Emacs regexps and
+                    // match literal `'n'`, `'t'`, `'r'`.
                     b'|' | b'(' | b')' | b'`' | b'\'' | b'b' | b'B' | b'<' | b'>' | b'w' | b'W'
                     | b's' | b'S' | b'=' | b'{' | b'}' | b'_' | b'c' | b'C' | b'1' | b'2'
-                    | b'3' | b'4' | b'5' | b'6' | b'7' | b'8' | b'9' | b'n' | b't' | b'r' => {
+                    | b'3' | b'4' | b'5' | b'6' | b'7' | b'8' | b'9' => {
                         return false;
                     }
                     _ => {}
@@ -2694,11 +3068,82 @@ fn trivial_regexp_p(pattern: &[u8]) -> bool {
     true
 }
 
+/// Result of classifying a trivial regexp (matching GNU `trivial_regexp_p` in
+/// `src/search.c:1108-1135`) for literal buffer search dispatch
+/// (`src/search.c:1533-1538`).
+#[doc(hidden)]
+pub enum TrivialRegexpLiteral {
+    /// Pattern contains no backslash escapes; the caller can search with the
+    /// original `Value` directly without allocating.
+    Unchanged,
+    /// Pattern contained backslash escapes that were unescaped into a literal
+    /// `LispString` preserving the original multibyte/unibyte flag.
+    Unescaped(LispString),
+}
+
+/// Classify and, when needed, unescape a trivial regexp into a literal
+/// `LispString` preserving the pattern's multibyte/unibyte flag, so literal
+/// search can coerce it to the target buffer's multibyteness
+/// (`src/search.c:1319-1343, 1533-1538`).
+#[doc(hidden)]
+pub fn trivial_regexp_literal_lisp(pattern: &LispString) -> Option<TrivialRegexpLiteral> {
+    let bytes = pattern.as_bytes();
+    let mut has_backslash = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'.' | b'*' | b'+' | b'?' | b'[' | b'^' | b'$' => return None,
+            b'\\' => {
+                has_backslash = true;
+                i += 1;
+                let &next = bytes.get(i)?;
+                match next {
+                    b'|' | b'(' | b')' | b'`' | b'\'' | b'b' | b'B' | b'<' | b'>' | b'w' | b'W'
+                    | b's' | b'S' | b'=' | b'{' | b'}' | b'_' | b'c' | b'C' | b'1' | b'2'
+                    | b'3' | b'4' | b'5' | b'6' | b'7' | b'8' | b'9' => return None,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if !has_backslash {
+        return Some(TrivialRegexpLiteral::Unchanged);
+    }
+    if !pattern.is_multibyte() {
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut pos = 0;
+        while pos < bytes.len() {
+            if bytes[pos] == b'\\' {
+                pos += 1;
+                if pos >= bytes.len() {
+                    return None;
+                }
+                out.push(bytes[pos]);
+                pos += 1;
+            } else {
+                out.push(bytes[pos]);
+                pos += 1;
+            }
+        }
+        return Some(TrivialRegexpLiteral::Unescaped(LispString::from_unibyte(
+            out,
+        )));
+    }
+    unescape_trivial_regexp_multibyte(bytes)
+        .map(LispString::from_emacs_bytes)
+        .map(TrivialRegexpLiteral::Unescaped)
+}
+
 fn literal_from_trivial_regexp(pattern: &[u8]) -> Option<Vec<u8>> {
     if !trivial_regexp_p(pattern) {
         return None;
     }
+    unescape_trivial_regexp_multibyte(pattern)
+}
 
+fn unescape_trivial_regexp_multibyte(pattern: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(pattern.len());
     let mut pos = 0;
     while pos < pattern.len() {
@@ -2881,12 +3326,33 @@ fn compile_lisp_pattern_with_posix_translation(
     case_fold: bool,
     posix: bool,
     target_multibyte: bool,
+    translation_table: Option<neovm_value::value::Value>,
+    syntax: &dyn SyntaxLookup,
+) -> Result<Rc<CompiledPattern>, String> {
+    compile_lisp_pattern_with_posix_translation_and_whitespace(
+        pattern,
+        case_fold,
+        posix,
+        target_multibyte,
+        translation_table,
+        None,
+        syntax,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compile_lisp_pattern_with_posix_translation_and_whitespace(
+    pattern: &LispString,
+    case_fold: bool,
+    posix: bool,
+    target_multibyte: bool,
     // The case-canon CHAR-TABLE, not a built CaseTranslation: a
     // CaseTranslation is a 1KB memo the cache-hit path never reads, and
     // building + cloning one per search call was ~170 Ir of pure waste.
     // The compiled pattern (cached) owns the built translation instead,
     // so its memo warms across calls.
     translation_table: Option<neovm_value::value::Value>,
+    whitespace_regexp: Option<&[u8]>,
     syntax: &dyn SyntaxLookup,
 ) -> Result<Rc<CompiledPattern>, String> {
     // The standard translation's cache key is a constant (its table is
@@ -2916,6 +3382,7 @@ fn compile_lisp_pattern_with_posix_translation(
                         && entry.translation_key == translation_key
                         && entry.pattern_multibyte == pattern.is_multibyte()
                         && entry.target_key == target_key
+                        && entry.whitespace_regexp.as_deref() == whitespace_regexp
                         && syntax_key_matches(entry.syntax_key, syntax_key)
                         && entry.pattern.as_slice() == bytes
                 };
@@ -2939,8 +3406,13 @@ fn compile_lisp_pattern_with_posix_translation(
     let mut compiled = crate::emacs_core::substrate_hooks::time_op(
         crate::emacs_core::substrate_hooks::TextPerfOp::RegexCompileMiss,
         || {
-            regex_emacs::regex_compile_lisp_with_translation(pattern, posix, effective_translation)
-                .map_err(|e| e.message)
+            regex_emacs::regex_compile_lisp_with_options(
+                pattern,
+                posix,
+                effective_translation,
+                whitespace_regexp,
+            )
+            .map_err(|e| e.message)
         },
     )?;
     compiled.target_multibyte = target_multibyte;
@@ -2964,6 +3436,7 @@ fn compile_lisp_pattern_with_posix_translation(
                 pattern_multibyte: pattern.is_multibyte(),
                 target_key,
                 pattern: pattern.as_bytes().to_vec(),
+                whitespace_regexp: whitespace_regexp.map(Box::<[u8]>::from),
                 syntax_key: entry_syntax_key,
                 compiled: compiled.clone(),
             }),
@@ -2973,20 +3446,6 @@ fn compile_lisp_pattern_with_posix_translation(
     Ok(compiled)
 }
 
-/// Classify a Lisp regexp using the same compilation and cache path as a
-/// subsequent buffer search, returned together with the compiled pattern
-/// the classification was read from.
-///
-/// GNU's matcher can call `internal--syntax-propertize` lazily from
-/// `UPDATE_SYNTAX_TABLE_*`.  Neomacs cannot run re-entrant Lisp while its Rust
-/// matcher holds a buffer borrow, so evaluator-facing search builtins use this
-/// classification to prepare syntax properties before entering the matcher.
-///
-/// Handing back the compiled pattern lets a caller that goes on to match pass
-/// it straight to `looking_at_compiled` instead of probing the pattern cache
-/// a second time (~300 Ir per probe; `looking-at` did it twice per call).
-/// GNU's `Flooking_at` compiles once (`compile_pattern`) and matches with
-/// that.
 #[doc(hidden)]
 pub fn buffer_regexp_syntax_dependency_compiled_with_symbols(
     buf: &Buffer,
@@ -2995,16 +3454,31 @@ pub fn buffer_regexp_syntax_dependency_compiled_with_symbols(
     posix: bool,
     mode: SymbolMode,
 ) -> Result<(BufferRegexpSyntaxDependency, Rc<CompiledPattern>), String> {
+    buffer_regexp_syntax_dependency_compiled_with_symbols_and_whitespace(
+        buf, pattern, case_fold, posix, None, mode,
+    )
+}
+
+#[doc(hidden)]
+pub fn buffer_regexp_syntax_dependency_compiled_with_symbols_and_whitespace(
+    buf: &Buffer,
+    pattern: &LispString,
+    case_fold: bool,
+    posix: bool,
+    whitespace_regexp: Option<&[u8]>,
+    mode: SymbolMode,
+) -> Result<(BufferRegexpSyntaxDependency, Rc<CompiledPattern>), String> {
     let syntax = buffer_syntax_lookup_with_word_boundary(
         buf,
         regex_emacs::WordBoundaryLookup::default().with_symbol_mode(mode),
     );
-    let compiled = compile_lisp_pattern_with_posix_translation(
+    let compiled = compile_lisp_pattern_with_posix_translation_and_whitespace(
         pattern,
         case_fold,
         posix,
         buf.get_multibyte(),
         buffer_search_translation_table_with_symbols(buf, case_fold, mode),
+        whitespace_regexp,
         &syntax,
     )?;
     let dependency = if compiled.uses_syntax {
@@ -3015,10 +3489,6 @@ pub fn buffer_regexp_syntax_dependency_compiled_with_symbols(
     Ok((dependency, compiled))
 }
 
-/// The [`buffer_regexp_syntax_dependency_compiled_with_symbols`] classification plus the
-/// pattern's finite maximum per-attempt span in characters (`None` when
-/// unbounded), for callers that can propertize a bounded window instead of
-/// the whole tail.
 #[doc(hidden)]
 pub fn buffer_regexp_syntax_dependency_and_span(
     buf: &Buffer,
@@ -3026,13 +3496,25 @@ pub fn buffer_regexp_syntax_dependency_and_span(
     case_fold: bool,
     posix: bool,
 ) -> Result<(BufferRegexpSyntaxDependency, Option<usize>), String> {
+    buffer_regexp_syntax_dependency_and_span_with_whitespace(buf, pattern, case_fold, posix, None)
+}
+
+#[doc(hidden)]
+pub fn buffer_regexp_syntax_dependency_and_span_with_whitespace(
+    buf: &Buffer,
+    pattern: &LispString,
+    case_fold: bool,
+    posix: bool,
+    whitespace_regexp: Option<&[u8]>,
+) -> Result<(BufferRegexpSyntaxDependency, Option<usize>), String> {
     let syntax = buffer_syntax_lookup(buf);
-    let compiled = compile_lisp_pattern_with_posix_translation(
+    let compiled = compile_lisp_pattern_with_posix_translation_and_whitespace(
         pattern,
         case_fold,
         posix,
         buf.get_multibyte(),
         buffer_search_translation_table(buf, case_fold),
+        whitespace_regexp,
         &syntax,
     )?;
     let dependency = if compiled.uses_syntax {
@@ -4691,6 +5173,35 @@ pub fn re_search_forward_lisp_with_posix_into(
 
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
+pub fn re_search_forward_lisp_with_posix_and_whitespace(
+    buf: &Buffer,
+    pattern: &LispString,
+    bound: Option<usize>,
+    noerror: bool,
+    case_fold: bool,
+    posix: bool,
+    whitespace_regexp: Option<&[u8]>,
+    match_context: BufferRegexpMatchContext<'_>,
+) -> Result<Option<BufferSearchSuccess>, String> {
+    let mut regs = SearchRegisters::default();
+    let mut quit_ctrl = RegexQuitControl::default();
+    let point = re_search_forward_lisp_with_posix_and_whitespace_into_with_quit(
+        buf,
+        pattern,
+        bound,
+        noerror,
+        case_fold,
+        posix,
+        whitespace_regexp,
+        match_context,
+        &mut regs,
+        &mut quit_ctrl,
+    )?;
+    Ok(point.map(|point| BufferSearchSuccess::new(buf, point, regs.into_engine_match_data())))
+}
+
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
 pub fn re_search_forward_lisp_with_posix_into_with_quit(
     buf: &Buffer,
     pattern: &LispString,
@@ -4698,6 +5209,34 @@ pub fn re_search_forward_lisp_with_posix_into_with_quit(
     noerror: bool,
     case_fold: bool,
     posix: bool,
+    match_context: BufferRegexpMatchContext<'_>,
+    out: &mut SearchRegisters,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Result<Option<EmacsBytePos>, String> {
+    re_search_forward_lisp_with_posix_and_whitespace_into_with_quit(
+        buf,
+        pattern,
+        bound,
+        noerror,
+        case_fold,
+        posix,
+        None,
+        match_context,
+        out,
+        quit_ctrl,
+    )
+}
+
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn re_search_forward_lisp_with_posix_and_whitespace_into_with_quit(
+    buf: &Buffer,
+    pattern: &LispString,
+    bound: Option<usize>,
+    noerror: bool,
+    case_fold: bool,
+    posix: bool,
+    whitespace_regexp: Option<&[u8]>,
     match_context: BufferRegexpMatchContext<'_>,
     out: &mut SearchRegisters,
     quit_ctrl: &mut RegexQuitControl,
@@ -4719,24 +5258,25 @@ pub fn re_search_forward_lisp_with_posix_into_with_quit(
         return Err("Search failed".to_string());
     }
 
-    let syn = buffer_regexp_syntax_lookup(buf, accessible.start(), match_context);
-    let compiled = compile_lisp_pattern_with_posix_translation(
+    let syn = buffer_syntax_lookup_with_word_boundary(buf, match_context.word_boundary);
+    let compiled = compile_lisp_pattern_with_posix_translation_and_whitespace(
         pattern,
         case_fold,
         posix,
         buf.get_multibyte(),
         buffer_search_translation_table_with_symbols(buf, case_fold, syn.symbol_mode()),
+        whitespace_regexp,
         &syn,
     )?;
 
-    let search_result = re_search_buffer_regexp_with_quit(
+    let search_result = re_search_buffer_with_match_context(
         buf,
         compiled.as_ref(),
         accessible.range(),
         start,
         limit,
         true,
-        |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        match_context,
         quit_ctrl,
     );
     if search_result.is_none() && regex_emacs::take_matcher_overflow() {
@@ -4803,14 +5343,14 @@ pub fn re_search_forward_compiled_into_with_quit(
         return Err("Search failed".to_string());
     }
 
-    let search_result = re_search_buffer_regexp_with_quit(
+    let search_result = re_search_buffer_with_match_context(
         buf,
         compiled,
         accessible.range(),
         start,
         limit,
         true,
-        |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        match_context,
         quit_ctrl,
     );
     if search_result.is_none() && regex_emacs::take_matcher_overflow() {
@@ -4865,6 +5405,34 @@ pub fn re_search_backward_lisp_with_posix_into_with_quit(
     out: &mut SearchRegisters,
     quit_ctrl: &mut RegexQuitControl,
 ) -> Result<Option<EmacsBytePos>, String> {
+    re_search_backward_lisp_with_posix_and_whitespace_into_with_quit(
+        buf,
+        pattern,
+        bound,
+        noerror,
+        case_fold,
+        posix,
+        None,
+        match_context,
+        out,
+        quit_ctrl,
+    )
+}
+
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn re_search_backward_lisp_with_posix_and_whitespace_into_with_quit(
+    buf: &Buffer,
+    pattern: &LispString,
+    bound: Option<usize>,
+    noerror: bool,
+    case_fold: bool,
+    posix: bool,
+    whitespace_regexp: Option<&[u8]>,
+    match_context: BufferRegexpMatchContext<'_>,
+    out: &mut SearchRegisters,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Result<Option<EmacsBytePos>, String> {
     // GNU `re-search-backward` likewise uses buffer byte positions
     // throughout, not character positions.
     let end = buf.point_emacs_byte_pos();
@@ -4881,24 +5449,25 @@ pub fn re_search_backward_lisp_with_posix_into_with_quit(
         return Err("Search failed".to_string());
     }
 
-    let syn = buffer_regexp_syntax_lookup(buf, accessible.start(), match_context);
-    let compiled = compile_lisp_pattern_with_posix_translation(
+    let syn = buffer_syntax_lookup_with_word_boundary(buf, match_context.word_boundary);
+    let compiled = compile_lisp_pattern_with_posix_translation_and_whitespace(
         pattern,
         case_fold,
         posix,
         buf.get_multibyte(),
         buffer_search_translation_table_with_symbols(buf, case_fold, syn.symbol_mode()),
+        whitespace_regexp,
         &syn,
     )?;
 
-    let search_result = re_search_buffer_regexp_with_quit(
+    let search_result = re_search_buffer_with_match_context(
         buf,
         compiled.as_ref(),
         accessible.range(),
         end,
         limit,
         false,
-        |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        match_context,
         quit_ctrl,
     );
     if search_result.is_none() && regex_emacs::take_matcher_overflow() {
@@ -4963,14 +5532,14 @@ pub fn re_search_backward_compiled_into_with_quit(
         return Err("Search failed".to_string());
     }
 
-    let search_result = re_search_buffer_regexp_with_quit(
+    let search_result = re_search_buffer_with_match_context(
         buf,
         compiled,
         accessible.range(),
         end,
         limit,
         false,
-        |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        match_context,
         quit_ctrl,
     );
     if search_result.is_none() && regex_emacs::take_matcher_overflow() {
@@ -5092,6 +5661,27 @@ pub fn looking_at_lisp_with_posix_with_quit(
     match_context: BufferRegexpMatchContext<'_>,
     quit_ctrl: &mut RegexQuitControl,
 ) -> Result<Option<MatchData>, String> {
+    looking_at_lisp_with_posix_and_whitespace_with_quit(
+        buf,
+        pattern,
+        case_fold,
+        posix,
+        None,
+        match_context,
+        quit_ctrl,
+    )
+}
+
+#[doc(hidden)]
+pub fn looking_at_lisp_with_posix_and_whitespace_with_quit(
+    buf: &Buffer,
+    pattern: &LispString,
+    case_fold: bool,
+    posix: bool,
+    whitespace_regexp: Option<&[u8]>,
+    match_context: BufferRegexpMatchContext<'_>,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Result<Option<MatchData>, String> {
     // GNU `Flooking_at` (`src/search.c:fast_looking_at`) operates on
     // byte offsets throughout: `BEGV_BYTE`, `PT_BYTE`, `ZV_BYTE`, and
     // the matcher's start/limit are all byte positions into the raw
@@ -5106,22 +5696,23 @@ pub fn looking_at_lisp_with_posix_with_quit(
         return Ok(None);
     }
 
-    let syn = buffer_regexp_syntax_lookup(buf, accessible.start(), match_context);
-    let compiled = compile_lisp_pattern_with_posix_translation(
+    let syn = buffer_syntax_lookup_with_word_boundary(buf, match_context.word_boundary);
+    let compiled = compile_lisp_pattern_with_posix_translation_and_whitespace(
         pattern,
         case_fold,
         posix,
         buf.get_multibyte(),
         buffer_search_translation_table_with_symbols(buf, case_fold, syn.symbol_mode()),
+        whitespace_regexp,
         &syn,
     )?;
 
-    let engine_match = re_match_buffer_regexp_with_quit(
+    let engine_match = re_match_buffer_with_match_context(
         buf,
         compiled.as_ref(),
         accessible.range(),
         start,
-        |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        match_context,
         quit_ctrl,
     )
     .map(|(base, regs)| buffer_engine_match_data_from_registers(&regs, base));
@@ -5153,12 +5744,12 @@ pub fn looking_at_compiled_with_quit(
     if start > accessible.end() {
         return Ok(None);
     }
-    let engine_match = re_match_buffer_regexp_with_quit(
+    let engine_match = re_match_buffer_with_match_context(
         buf,
         compiled,
         accessible.range(),
         start,
-        |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        match_context,
         quit_ctrl,
     )
     .map(|(base, regs)| buffer_engine_match_data_from_registers(&regs, base));
@@ -5193,12 +5784,12 @@ pub fn looking_at_compiled_into_with_quit(
     if start > accessible.end() {
         return false;
     }
-    match re_match_buffer_regexp_with_quit(
+    match re_match_buffer_with_match_context(
         buf,
         compiled,
         accessible.range(),
         start,
-        |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        match_context,
         quit_ctrl,
     ) {
         Some((base, regs)) => {
@@ -5467,6 +6058,7 @@ fn string_search_engine(
     case_fold: bool,
     posix: bool,
     translation_table: Option<neovm_value::value::Value>,
+    whitespace_regexp: Option<&[u8]>,
     syntax: &dyn SyntaxLookup,
     quit_ctrl: &mut RegexQuitControl,
 ) -> Result<Option<EngineMatchData>, String> {
@@ -5474,12 +6066,13 @@ fn string_search_engine(
         return Ok(None);
     }
 
-    let compiled = compile_lisp_pattern_with_posix_translation(
+    let compiled = compile_lisp_pattern_with_posix_translation_and_whitespace(
         pattern,
         case_fold,
         posix,
         string.is_multibyte(),
         translation_table,
+        whitespace_regexp,
         syntax,
     )?;
     let text_bytes = string.as_bytes();
@@ -5550,6 +6143,34 @@ pub fn string_search_full_with_case_fold_source_lisp_pattern_posix_syntax_with_q
     syntax: &dyn SyntaxLookup,
     quit_ctrl: &mut RegexQuitControl,
 ) -> Result<Option<StringSearchSuccess>, String> {
+    string_search_full_with_case_fold_source_lisp_pattern_posix_whitespace_syntax_with_quit(
+        pattern,
+        string,
+        searched_string,
+        start,
+        case_fold,
+        posix,
+        translation_table,
+        None,
+        syntax,
+        quit_ctrl,
+    )
+}
+
+#[allow(clippy::too_many_arguments)] // matching options remain explicit at the GNU-regexp boundary
+#[doc(hidden)]
+pub fn string_search_full_with_case_fold_source_lisp_pattern_posix_whitespace_syntax_with_quit(
+    pattern: &LispString,
+    string: &neovm_value::heap_types::LispString,
+    searched_string: SearchedString,
+    start: usize,
+    case_fold: bool,
+    posix: bool,
+    translation_table: Option<neovm_value::value::Value>,
+    whitespace_regexp: Option<&[u8]>,
+    syntax: &dyn SyntaxLookup,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Result<Option<StringSearchSuccess>, String> {
     Ok(string_search_engine(
         pattern,
         string,
@@ -5557,6 +6178,7 @@ pub fn string_search_full_with_case_fold_source_lisp_pattern_posix_syntax_with_q
         case_fold,
         posix,
         translation_table,
+        whitespace_regexp,
         syntax,
         quit_ctrl,
     )?
@@ -5586,6 +6208,7 @@ pub fn string_search_start_with_case_fold_source_lisp_pattern_posix_syntax(
         case_fold,
         posix,
         translation_table,
+        None,
         syntax,
         &mut quit_ctrl,
     )?

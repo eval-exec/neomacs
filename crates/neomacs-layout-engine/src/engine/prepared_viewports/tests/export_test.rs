@@ -722,7 +722,7 @@ impl CoverageReuseFixture {
             active,
             &mut state,
             &self.engine.frame_face_arenas[&self.frame],
-            &mut self.engine.font_metrics,
+            self.engine.fonts.frame_fonts(),
             |_| (false, false),
         );
         assert_eq!(
@@ -768,7 +768,7 @@ impl CoverageReuseFixture {
             active,
             &mut fresh_state,
             &self.engine.frame_face_arenas[&self.frame],
-            &mut self.engine.font_metrics,
+            self.engine.fonts.frame_fonts(),
             |_| (false, false),
         );
         assert_eq!(stats.coverage_export_calls.get(&owner), Some(&1));

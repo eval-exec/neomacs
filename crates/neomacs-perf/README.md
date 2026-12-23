@@ -71,12 +71,18 @@ cargo xtask perf run editing-simulation
 cargo xtask perf run startup
 cargo xtask perf run sustained-editing
 cargo xtask perf run gui-input-latency
+cargo xtask perf run image-preview
+cargo xtask perf run gui-startup
 cargo xtask perf run org-editing
 cargo xtask perf run magit-status
 cargo xtask perf run magit-log-doubling
 cargo xtask perf run large-file-editing
 cargo xtask perf run indentation
 cargo xtask perf run regex-search
+cargo xtask perf run get-file-buffer-many-buffers
+cargo xtask perf run find-composition-long-ascii-line
+cargo xtask perf run find-composition-combining-repeat
+cargo xtask perf run regex-buffer-looking-at
 cargo xtask perf run sustained-native-video \
   --video-file target/perf-inputs/4k60.mp4
 # The sustained-native-video scenario additionally needs GStreamer discovery
@@ -365,6 +371,13 @@ phases. Narrower workflows emit their applicable subset.
   read, and the harness re-verifies its hash after the run.
 - `large-file-editing`, `indentation`, and `regex-search` isolate their named
   workloads over committed or deterministically generated source.
+- `regex-buffer-forward`, `regex-buffer-forward-casefold`,
+  `regex-buffer-numbers`, `regex-buffer-backward`, and
+  `regex-buffer-looking-at` run common Emacs Lisp or number regexps over a generated 100 KB buffer with the gap in the middle. Match
+  counts and positions are pinned to the GNU Emacs 31.1 oracle. They stay out
+  of `standard`; `cargo xtask perf suite regex-buffer-guard` gates them on
+  instructions with a fixed +2.0% budget. For the engine alone, use
+  `cargo bench -p neovm-text --features regex-bench --bench regex_engine`.
 
 ## Harness layout
 
@@ -753,6 +766,66 @@ This row is not in the standard suite. It has no measured baseline, and
 an unmeasured row would move the board's geometric mean. It does not
 report a fallback-key count.
 
+## `image-preview`
+
+A GUI workload modelling `dired-preview-mode` / `image-mode`'s scaled image
+display: each operation clears the image cache, loads one image constrained by
+the selected window's pixel extent (`:max-width`/`:max-height`), waits for the
+decoder to resolve the scaled extent, and verifies that the texture entered the
+image cache. It records wall time and process CPU time (so decoder and renderer
+threads are charged to the preview) per operation.
+
+The six fixture images are generated deterministically during preparation by
+`neomacs-infra::generated_images` — no binary image fixtures are checked into
+git. Two 7680x4320 and two 3840x2160 files (PNG and baseline JPEG in each
+class) cross the renderer's 4-megapixel banding threshold and exercise the
+streamed row-wise decode plus fixed-point `RasterTarget` scale; two 1920x1080
+files exercise the whole-image resize path. The fixture binds
+`max-image-size` to nil so the 8K sources are evaluated regardless of how
+small the benchmark frame is (GNU's default 10x-frame ratio would otherwise
+reject them here). The run is rejected unless every preview reports a positive
+scaled extent that fits the window, the cache accounting observed the decoded
+image, and the sample counts match `--iterations`.
+
+This row is not in the standard suite. It has no measured baseline, and an
+unmeasured row would move the board's geometric mean.
+
+## `gui-startup`
+
+GUI startup from `exec` to the first presented frame. `startup` runs
+`--batch`, so it never opens a window or touches the renderer; this row is the
+path a user waits on. Every phase is reported from one launch instant the
+harness stamps (wall-clock microseconds, `NEOMACS_PERF_LAUNCH_UNIX_US`)
+immediately before it spawns the editor:
+
+| Metric | Both editors | Source |
+|---|---|---|
+| `launch-to-before-init` | yes | `before-init-time` |
+| `launch-to-after-init` | yes | `after-init-time` |
+| `launch-to-window-setup` | yes | `window-setup-hook` |
+| `launch-to-first-redisplay` | yes | return of the first command-loop `(redisplay t)` |
+| `launch-to-process-entered` .. `launch-to-renderer-ready` | Neomacs | `NEOMACS_STARTUP_TIMELINE` |
+| `launch-to-first-frame` (primary) | yes | see below |
+
+Neomacs redisplay hands frames to a render thread, so its first frame is the
+`first-frame-presented` milestone that thread appends to the timeline file
+the harness names in `NEOMACS_STARTUP_TIMELINE`; the fixture waits for it and
+returns the file's text. GNU Emacs draws synchronously, so its first frame is
+its first forced redisplay. The editor kind decides which, before launch; an
+editor of unknown kind is refused. A Neomacs timeline must be complete and
+causal (a device after an adapter, a renderer after its device and window,
+the first frame after the renderer and the evaluator). The row runs one
+startup per process, so use `--samples` for repetitions:
+
+```bash
+cargo xtask perf compare gui-startup --baseline-editor "$GNU" \
+  --candidate-editor target/release/neomacs --samples 10
+```
+
+The compositor's own latency after the frame is handed over is outside both
+editors' numbers. This row is not in the standard suite until it has a
+measured baseline.
+
 ## `process-output-carryover`
 
 Complements `process-output` (which uses synchronous `call-process` over
@@ -807,11 +880,9 @@ restoration, and command counts.
 pre-propertized lines so it cleanly isolates and guards the Issue #702
 layout / truncation / horizon-exhaustion / right-edge-marker / overlay-route
 slice (`84.60%` of instructions and `52.08%` of cycles on `C-v 65536`). It
-intentionally does **not** run `jit-lock` fontification during scrolling and
-therefore does **not** guard the `RowsFontificationDemand::ensure` CoW-clone /
-`IntervalTree` reallocation hotspot (`58.99%` of cache misses / `31.67%` of
-cycles on 71k-line Magit logs), which requires a large-buffer lazy-fontification
-/ cache-miss check or the 71k-line Magit matrix.
+intentionally does **not** run `jit-lock` fontification during scrolling;
+lazy fontification under dense overlays is covered separately by
+`scrolling-long-lines-jitlock` / `scrolling-long-lines-jitlock-guard` below.
 
 **Cohort load gate & guard hardening:** `scrolling-long-lines` and
 `scrolling-long-lines-guard` enforce the calibrated-cohort rule: `neomacs-perf`
@@ -840,6 +911,31 @@ regressions without generating flakes.
 See [`docs/performance/2026-11-26-issue-702-long-line-scroll-attribution.md`](../../docs/performance/2026-11-26-issue-702-long-line-scroll-attribution.md)
 for the full per-symbol cycles/instructions/cache-miss attribution and
 baseline evidence.
+
+## `scrolling-long-lines-jitlock` and `scrolling-long-lines-jitlock-guard`
+
+Complements `scrolling-long-lines` by covering Issue #702's live `jit-lock`
+lazy-fontification path under dense overlays on a 200x50 TUI.
+
+Before the timed window opens, the fixture constructs a deterministic
+10,000-line buffer (500 repetitions of the same 20-line Issue #702 length
+profile: mean 179.30 chars, 55.0% > 200 columns, max 319 chars) with plain
+unpropertized text, `truncate-lines = t`, `word-wrap = nil`, `hl-line-mode = 1`,
+a 30-column right margin, and 10,000 `before-string` overlays (`evaporate = t`),
+then registers a byte-compiled `jit-lock-register` fontifier applying
+`put-text-property` for commit hashes and alternating 2-char `| ` graph-lane
+faces. After settling the initial viewport, resetting fontification counters,
+and running `(garbage-collect)`, the timed window runs one cold pass
+(top-to-bottom across all 10,000 unfontified lines, driving live `jit-lock`
+fontification on every screen) followed by `iterations` (default 1) warm
+down/up passes. Validation requires positive `fontify_calls` and
+`fontify_chars` so a broken `jit-lock` hook cannot pass as a false speedup.
+
+Like `scrolling-long-lines`, this row enforces the calibrated-cohort load gate,
+stays out of `SuiteId::Standard`, and uses dedicated guard suite
+`SuiteId::ScrollingLongLinesJitlockGuard`
+(`cargo xtask perf suite scrolling-long-lines-jitlock-guard --hardware-counters --counter-scope edit-loop`,
++2.0% retired-instruction budget with guard provenance hardening).
 
 ## Adding a workload
 

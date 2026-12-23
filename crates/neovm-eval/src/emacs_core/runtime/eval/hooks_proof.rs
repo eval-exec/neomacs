@@ -96,6 +96,7 @@ pub struct WaitServiceHooks {
             &mut Context,
             Option<Instant>,
             keyboard::IdleTransitionPolicy,
+            bool,
         ) -> Result<input_hooks::CommandInputWaitOutcome, Flow>,
     #[doc(hidden)]
     pub wait_for_resize_ack_until: fn(&mut Context, Instant) -> Result<bool, Flow>,
@@ -148,9 +149,41 @@ pub struct DisplayServiceHooks {
 /// watch add; a missing table is refused at the call site).
 #[derive(Clone, Copy)]
 pub struct FileNotifyHostQueries {
-    pub expand_file_name: fn(&mut Context, Vec<Value>) -> neovm_value::error::EvalResult,
-    pub directory_file_name: fn(&mut Context, Vec<Value>) -> neovm_value::error::EvalResult,
-    pub file_exists_p: fn(&mut Context, Vec<Value>) -> neovm_value::error::EvalResult,
+    pub expand_file_name: fn(&mut Context, &[Value]) -> neovm_value::error::EvalResult,
+    pub directory_file_name: fn(&mut Context, &[Value]) -> neovm_value::error::EvalResult,
+    pub file_exists_p: fn(&mut Context, &[Value]) -> neovm_value::error::EvalResult,
+}
+
+impl FileNotifyHostQueries {
+    /// Call `(expand-file-name FILE DEFAULT-DIRECTORY)` through the installed
+    /// host query table without exposing raw slice ABI assembly to platform
+    /// backends.
+    #[inline]
+    pub fn expand_file_name(
+        &self,
+        ctx: &mut Context,
+        file: Value,
+        default_directory: Value,
+    ) -> neovm_value::error::EvalResult {
+        (self.expand_file_name)(ctx, &[file, default_directory])
+    }
+
+    /// Call `(directory-file-name DIRECTORY)` through the installed host query
+    /// table.
+    #[inline]
+    pub fn directory_file_name(
+        &self,
+        ctx: &mut Context,
+        directory: Value,
+    ) -> neovm_value::error::EvalResult {
+        (self.directory_file_name)(ctx, &[directory])
+    }
+
+    /// Call `(file-exists-p FILE)` through the installed host query table.
+    #[inline]
+    pub fn file_exists_p(&self, ctx: &mut Context, file: Value) -> neovm_value::error::EvalResult {
+        (self.file_exists_p)(ctx, &[file])
+    }
 }
 
 impl EvalHookSet {
@@ -347,8 +380,14 @@ pub(crate) mod wait {
         ctx: &mut Context,
         deadline: Option<Instant>,
         idle_policy: keyboard::IdleTransitionPolicy,
+        command_read_unbounded: bool,
     ) -> Result<input_hooks::CommandInputWaitOutcome, Flow> {
-        (installed().wait.wait_for_command_input_with_idle_policy)(ctx, deadline, idle_policy)
+        (installed().wait.wait_for_command_input_with_idle_policy)(
+            ctx,
+            deadline,
+            idle_policy,
+            command_read_unbounded,
+        )
     }
 
     pub(crate) fn wait_for_resize_ack_until(
@@ -431,5 +470,47 @@ impl Context {
             "an existing Context implies a published eval hook set"
         );
         EvalHooksInstalled::mint()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FileNotifyHostQueries;
+    use neovm_value::error::EvalResult;
+    use neovm_value::value::Value;
+
+    #[test]
+    fn file_notify_host_queries_typed_methods_forward_exact_slices() {
+        fn stub_expand(_ctx: &mut super::Context, args: &[Value]) -> EvalResult {
+            assert_eq!(args.len(), 2);
+            Ok(Value::cons(args[0], args[1]))
+        }
+        fn stub_dir(_ctx: &mut super::Context, args: &[Value]) -> EvalResult {
+            assert_eq!(args.len(), 1);
+            Ok(args[0])
+        }
+        fn stub_exists(_ctx: &mut super::Context, args: &[Value]) -> EvalResult {
+            assert_eq!(args.len(), 1);
+            Ok(Value::bool_val(args[0].is_truthy()))
+        }
+
+        let queries = FileNotifyHostQueries {
+            expand_file_name: stub_expand,
+            directory_file_name: stub_dir,
+            file_exists_p: stub_exists,
+        };
+        let mut ctx = super::Context::new(crate::test_utils::unit_runtime());
+        let file = Value::string("foo.txt");
+        let dir = Value::string("/tmp");
+
+        let expanded = queries.expand_file_name(&mut ctx, file, dir).unwrap();
+        assert_eq!(expanded.cons_car(), file);
+        assert_eq!(expanded.cons_cdr(), dir);
+        assert_eq!(queries.directory_file_name(&mut ctx, dir).unwrap(), dir);
+        assert_eq!(queries.file_exists_p(&mut ctx, file).unwrap(), Value::T);
+        assert_eq!(
+            queries.file_exists_p(&mut ctx, Value::NIL).unwrap(),
+            Value::NIL
+        );
     }
 }

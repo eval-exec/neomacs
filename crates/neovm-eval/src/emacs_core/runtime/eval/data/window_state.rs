@@ -13,16 +13,21 @@ use neovm_edit::buffer::{
     MarkerRef, TextPositionAnchor,
 };
 use neovm_edit::emacs_core::display_metrics::GuiFrameGeometryHints;
+use neovm_edit::emacs_core::display_metrics::{
+    FrameColumnWidth, FrameLineHeight, TextColumns, TextLines, WindowBodyCellSize,
+};
 use neovm_edit::emacs_core::display_metrics::{Rect, WindowId, WindowMargins};
 use neovm_edit::emacs_core::textprop::WindowBufferLookup;
 use neovm_value::display_vocab::{
-    ChangeStamp, FRAME_ID_BASE, FrameId, FrameParam, FrameQueryParam, FrameVisibility,
-    GuiResizeRequestId, RenderFrameVisibility, SourcePreloadWindowRetirementRefusal,
-    SplitDirection, WindowHistoryState, WindowLayoutVariable, WindowSystemKind,
+    ChangeStamp, DisplayTerminalId, FRAME_ID_BASE, FrameId, FrameParam, FrameQueryParam,
+    FrameVisibility, GuiResizeRequestId, RenderFrameVisibility,
+    SourcePreloadWindowRetirementRefusal, SplitDirection, WindowHistoryState, WindowLayoutVariable,
+    WindowSystemKind,
 };
 use neovm_value::gc_trace::GcTrace;
 use neovm_value::intern::SymId;
 use neovm_value::intern::resolve_sym;
+use neovm_value::quit::FrameTerminals;
 use neovm_value::value::HashTableTest;
 use neovm_value::value::Value;
 use num_enum::{IntoPrimitive, TryFromPrimitive};
@@ -1490,15 +1495,35 @@ impl SnapshotDisplayWhenStatus {
     }
 }
 
-/// Lock-free per-snapshot memo for whether every character in the snapshot's
-/// covered buffer span carries a non-nil `fontified` text property.
-///
-/// Only read/written when `layout_freshness` is `Some` and matched `current`
-/// (which pins `props_modified_tick`, `chars_modified_tick`, `accessible_chars`,
-/// `total_chars`, and `buffer.id`). Cloning resets to uncomputed so spliced or
-/// mutated copies never inherit a stale result, and `PartialEq` ignores it.
+/// Precomputed prefix source-position bounds for one visual row in an
+/// immutable [`WindowDisplaySnapshot`], enabling $O(\log R)$ lookup for
+/// `FontificationSpan::PrefixThrough`.
 #[doc(hidden)]
-pub struct SnapshotFontifiedMemo(std::sync::atomic::AtomicU8);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrefixRowSpanEntry {
+    pub row: i64,
+    pub prefix_min: Option<LispCharPos1>,
+    pub prefix_max: Option<LispCharPos1>,
+    pub row_end: Option<LispCharPos1>,
+    pub end_source: DisplayRowEndSource,
+    pub truncated: bool,
+    pub next_sourced_row_start: Option<LispCharPos1>,
+}
+
+/// Per-snapshot lock-free memo for `fontified` span checks, paired with a
+/// lazily built $O(\log R)$ prefix-row index derived from immutable
+/// [`WindowDisplaySnapshot::rows`].
+///
+/// The full-span `AtomicU8` memo may only be consulted under a
+/// [`super::layout_input::PinnedBufferSpanProof`] (which pins
+/// `props_modified_tick`, `chars_modified_tick`, `accessible_chars`,
+/// `total_chars`, and `buffer.id`). Cloning resets both caches so spliced or
+/// mutated copies never inherit stale results, and `PartialEq` ignores them.
+#[doc(hidden)]
+pub struct SnapshotFontifiedMemo {
+    full_span: std::sync::atomic::AtomicU8,
+    prefix_row_spans: std::sync::OnceLock<Box<[PrefixRowSpanEntry]>>,
+}
 
 impl SnapshotFontifiedMemo {
     const UNCOMPUTED: u8 = 0;
@@ -1507,12 +1532,15 @@ impl SnapshotFontifiedMemo {
 
     #[inline]
     pub const fn new() -> Self {
-        Self(std::sync::atomic::AtomicU8::new(Self::UNCOMPUTED))
+        Self {
+            full_span: std::sync::atomic::AtomicU8::new(Self::UNCOMPUTED),
+            prefix_row_spans: std::sync::OnceLock::new(),
+        }
     }
 
     #[inline]
     pub fn get(&self) -> Option<bool> {
-        match self.0.load(std::sync::atomic::Ordering::Acquire) {
+        match self.full_span.load(std::sync::atomic::Ordering::Acquire) {
             Self::FULLY_FONTIFIED => Some(true),
             Self::HAS_UNFONTIFIED => Some(false),
             _ => None,
@@ -1521,7 +1549,7 @@ impl SnapshotFontifiedMemo {
 
     #[inline]
     pub fn set(&self, fully_fontified: bool) {
-        self.0.store(
+        self.full_span.store(
             if fully_fontified {
                 Self::FULLY_FONTIFIED
             } else {
@@ -1530,6 +1558,93 @@ impl SnapshotFontifiedMemo {
             std::sync::atomic::Ordering::Release,
         );
     }
+
+    /// Internal helper called only by [`WindowDisplaySnapshot::prefix_row_span`]
+    /// so the cached `OnceLock` entries can never be paired with a mismatched
+    /// `rows` slice.
+    fn prefix_row_span(
+        &self,
+        rows: &[DisplayRowSnapshot],
+        target_row: i64,
+    ) -> Option<PrefixRowSpanEntry> {
+        let entries = self
+            .prefix_row_spans
+            .get_or_init(|| build_prefix_row_spans(rows));
+        entries
+            .binary_search_by_key(&target_row, |entry| entry.row)
+            .ok()
+            .map(|idx| entries[idx])
+    }
+}
+
+fn build_prefix_row_spans(rows: &[DisplayRowSnapshot]) -> Box<[PrefixRowSpanEntry]> {
+    if rows.is_empty() {
+        return Box::new([]);
+    }
+    let sorted_order: Option<Vec<usize>> = if rows.windows(2).all(|pair| pair[0].row <= pair[1].row)
+    {
+        None
+    } else {
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        order.sort_by_key(|&idx| rows[idx].row);
+        Some(order)
+    };
+
+    let mut entries: Vec<PrefixRowSpanEntry> = Vec::with_capacity(rows.len());
+    let mut row_sourced_starts: Vec<Option<LispCharPos1>> = Vec::with_capacity(rows.len());
+    let mut running_min: Option<LispCharPos1> = None;
+    let mut running_max: Option<LispCharPos1> = None;
+
+    for pos in 0..rows.len() {
+        let row = match sorted_order.as_deref() {
+            None => &rows[pos],
+            Some(order) => &rows[order[pos]],
+        };
+        for bound in [
+            row.start_buffer_pos,
+            row.end_buffer_pos,
+            row.truncated_end_buffer_pos,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            running_min = Some(running_min.map_or(bound, |cur| cur.min(bound)));
+            running_max = Some(running_max.map_or(bound, |cur| cur.max(bound)));
+        }
+        if let Some(last) = entries.last_mut()
+            && last.row == row.row
+        {
+            last.prefix_min = running_min;
+            last.prefix_max = running_max;
+            last.row_end = row.end_buffer_pos;
+            last.end_source = row.end_source;
+            last.truncated = row.truncated_end_buffer_pos.is_some();
+            if let Some(start_slot) = row_sourced_starts.last_mut()
+                && start_slot.is_none()
+            {
+                *start_slot = row.start_buffer_pos;
+            }
+        } else {
+            entries.push(PrefixRowSpanEntry {
+                row: row.row,
+                prefix_min: running_min,
+                prefix_max: running_max,
+                row_end: row.end_buffer_pos,
+                end_source: row.end_source,
+                truncated: row.truncated_end_buffer_pos.is_some(),
+                next_sourced_row_start: None,
+            });
+            row_sourced_starts.push(row.start_buffer_pos);
+        }
+    }
+    let mut next_sourced_start: Option<LispCharPos1> = None;
+    for i in (0..entries.len()).rev() {
+        entries[i].next_sourced_row_start = next_sourced_start;
+        if let Some(start) = row_sourced_starts[i] {
+            next_sourced_start = Some(start);
+        }
+    }
+    entries.into_boxed_slice()
 }
 
 impl Default for SnapshotFontifiedMemo {
@@ -1592,6 +1707,25 @@ pub struct DisplayRowSnapshot {
     pub fringe: RowFringeBitmaps,
 }
 
+impl DisplayRowSnapshot {
+    /// Last source position covered by this row, including any right-truncated
+    /// line tail (`truncated_end_buffer_pos`) when present.
+    #[inline]
+    pub fn effective_end_buffer_pos(&self) -> Option<LispCharPos1> {
+        match (self.end_buffer_pos, self.truncated_end_buffer_pos) {
+            (Some(end), Some(truncated)) => Some(end.max(truncated)),
+            (end, truncated) => truncated.or(end),
+        }
+    }
+
+    /// Whether this row's covered source span reaches `accessible_end` (ZV),
+    /// whether directly via visible glyphs or via a right-truncated tail.
+    #[inline]
+    pub fn reaches_accessible_end(&self, accessible_end: LispCharPos1) -> bool {
+        self.effective_end_buffer_pos() == Some(accessible_end)
+    }
+}
+
 /// Body-local row facts emitted directly by redisplay for semantic queries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PresentedBodyRowSnapshot {
@@ -1629,6 +1763,9 @@ pub struct CompletedEobOverlayMotionExtent {
 pub enum DisplayRowEndSource {
     #[default]
     Buffer,
+    /// Row ended at a rendered buffer newline break (GNU `it->eol_pos`, not a
+    /// wrap or a `buffer-display-table`-remapped newline drawn as a glyph).
+    BufferNewline,
     DisplayStringNewline,
     DisplayStringWrap,
     OverlayBeforeString,
@@ -2391,9 +2528,110 @@ pub struct TtyPosnCurrentOwner {
     pub authority: HashMap<WindowId, TtyCurrentMatrixAuthority>,
 }
 
+/// GNU `frame_resize_pixelwise` (`src/frame.c:7623`): whether frames resize
+/// by whole canonical cells or by single pixels.  It sets the WM resize
+/// increments (`src/gtkutil.c:2032-2033`, `src/xterm.c:30217-30218`) and
+/// NS's live-resize snapping (`src/nsterm.m:8300`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ResizeGrid {
+    /// nil: whole columns and lines.
+    #[default]
+    Characters,
+    /// Non-nil: single pixels.
+    Pixels,
+}
+
+/// What GNU `set_window_buffer` installs in a window that newly shows a
+/// buffer (`src/window.c:4375-4381`): its point and old point at the
+/// buffer's PT, its start at the buffer's `last_window_start`.
+///
+/// A window showing a buffer is built from this value, so frame creation
+/// cannot leave a new window at position 1 while the buffer's point is
+/// elsewhere; selecting that window would otherwise move the buffer's point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FreshWindowDisplay {
+    buffer_id: BufferId,
+    window_start: LispCharPos1,
+    point: LispCharPos1,
+}
+
+impl FreshWindowDisplay {
+    /// GNU's rule for BUFFER.  The start is `set_marker_restricted`: a
+    /// saved `last_window_start` outside the accessible region (the buffer
+    /// shrank or was narrowed since) is clamped into it.
+    pub fn of_buffer(buffer: &neovm_edit::buffer::Buffer) -> Self {
+        Self {
+            buffer_id: buffer.id(),
+            window_start: buffer.last_window_start().clamp(
+                buffer.point_min_lisp_char_pos(),
+                buffer.point_max_lisp_char_pos(),
+            ),
+            point: buffer.point_char_pos().to_lisp(),
+        }
+    }
+
+    /// A buffer that has never been displayed and whose point is at its
+    /// start, where GNU's rule gives position 1 for both: fixtures, and the
+    /// bootstrap frames built before any buffer text exists.
+    pub const fn at_buffer_start(buffer_id: BufferId) -> Self {
+        Self {
+            buffer_id,
+            window_start: LispCharPos1::ONE,
+            point: LispCharPos1::ONE,
+        }
+    }
+
+    pub const fn buffer_id(self) -> BufferId {
+        self.buffer_id
+    }
+
+    pub const fn window_start(self) -> LispCharPos1 {
+        self.window_start
+    }
+
+    pub const fn point(self) -> LispCharPos1 {
+        self.point
+    }
+}
+
 // --- E5-FM-5a Window data accessors (stage-4 W2/E5) ---
 
 impl Window {
+    /// A new leaf window showing DISPLAY's buffer at GNU's fresh-display
+    /// point and start.
+    pub fn new_leaf_showing(id: WindowId, display: FreshWindowDisplay, bounds: Rect) -> Self {
+        let mut window = Self::new_leaf(id, display.buffer_id, bounds);
+        if let Window::Leaf {
+            window_start,
+            point,
+            old_point,
+            ..
+        } = &mut window
+        {
+            *window_start = display.window_start;
+            *point = display.point;
+            *old_point = display.point;
+        }
+        window
+    }
+
+    /// GNU `set_window_buffer` on an existing leaf during frame creation:
+    /// show DISPLAY's buffer at its fresh-display point and start.
+    pub fn show_fresh(&mut self, display: FreshWindowDisplay) {
+        self.set_buffer(display.buffer_id);
+        if let Window::Leaf {
+            window_start,
+            point,
+            old_point,
+            ..
+        } = self
+        {
+            *window_start = display.window_start;
+            *point = display.point;
+            *old_point = display.point;
+        }
+    }
+
     /// Create a new leaf window.
     pub fn new_leaf(id: WindowId, buffer_id: BufferId, bounds: Rect) -> Self {
         Window::Leaf {
@@ -3908,6 +4146,16 @@ impl WindowPresentationSnapshot {
         }
     }
 
+    /// Consume this presentation snapshot, moving the underlying
+    /// [`WindowDisplaySnapshot`] without cloning when uniquely owned.
+    pub fn into_display_snapshot(self) -> WindowDisplaySnapshot {
+        match self {
+            Self::LiveWindow(snapshot) | Self::GeometryOnly(snapshot) => {
+                std::sync::Arc::unwrap_or_clone(snapshot)
+            }
+        }
+    }
+
     /// Mutable access; copies the snapshot first if another holder shares it.
     pub fn display_snapshot_mut(&mut self) -> &mut WindowDisplaySnapshot {
         match self {
@@ -4020,27 +4268,29 @@ pub struct PendingContentTransitionIntents {
     pub frames: PendingIntentLedger<FrameId>,
 }
 
-/// One deleted window's records, held aside while a full collection decides
-/// whether its owning frame object is still reachable.
-pub(crate) struct DeletedFrameWindowRecord {
-    pub(crate) window: WindowId,
-    pub(crate) record: DeletedWindowRecord,
-    pub(crate) parameters: Option<WindowParameters>,
+/// Deleted-frame and deleted-window ids armed as ephemerons for one major
+/// collection (explicit STW or automatic concurrent/STW).
+///
+/// Manager records stay in `deleted_frames`, `deleted_windows`, and
+/// `deleted_window_parameters` so Lisp accessors and `set-window-parameter`
+/// keep resolving while a concurrent mark is in flight; `armed_deleted_windows`
+/// suppresses ordinary root tracing of their parameters.
+pub(crate) struct ArmedDeletedFrame {
+    pub(crate) frame_id: FrameId,
+    pub(crate) selected_window: WindowId,
+    /// Windows armed in `deleted_window_ephemerons` (materialized at arm time).
+    pub(crate) materialized_windows: Vec<WindowId>,
+    /// Windows whose parameters were attached to `deleted_frame_ephemerons`
+    /// (not materialized at arm time).
+    pub(crate) unmaterialized_windows: Vec<WindowId>,
 }
 
-/// Window records of one deleted frame, taken out of the traced maps for a
-/// single explicit full collection.
-pub(crate) struct DeletedFrameGcRecord {
-    pub(crate) frame_id: u64,
-    pub(crate) windows: Vec<DeletedFrameWindowRecord>,
-}
-
-/// Armed deleted-frame and deleted-window ephemerons plus the taken manager
-/// records for one explicit stop-the-world collection.
+/// Armed deleted-frame and deleted-window ephemerons plus the armed-id summary
+/// for one major collection.
 pub(crate) struct DeletedFramesGcArm {
     pub(crate) frame_ephemerons: Vec<(u64, Vec<Value>)>,
     pub(crate) window_ephemerons: Vec<(u64, Vec<Value>)>,
-    pub(crate) taken: Vec<DeletedFrameGcRecord>,
+    pub(crate) armed: Vec<ArmedDeletedFrame>,
 }
 
 /// What a deleted window remembers on the window object GNU keeps alive.
@@ -4168,6 +4418,148 @@ pub enum ToolkitToolBar {
     Allocated,
 }
 
+/// Strongly-typed GNU `tool-bar-position` frame parameter (`src/frame.c:1167`,
+/// `src/xfns.c:6872-6896`).
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, PartialEq, strum::EnumString, strum::IntoStaticStr,
+)]
+#[strum(serialize_all = "lowercase")]
+pub enum ToolBarPosition {
+    #[default]
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl ToolBarPosition {
+    #[must_use]
+    pub fn from_symbol_name(name: &str) -> Option<Self> {
+        name.parse().ok()
+    }
+
+    #[must_use]
+    pub fn from_symbol_value(value: &Value) -> Option<Self> {
+        Self::from_symbol_name(value.as_bare_symbol_name()?)
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+
+    #[must_use]
+    pub fn as_symbol(self) -> Value {
+        Value::symbol(self.as_str())
+    }
+}
+
+/// Nonnegative thickness (in logical pixels) of client-drawn external chrome
+/// bars along each edge of a frame's surface.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ExternalBarInsetsPx {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+}
+
+impl ExternalBarInsetsPx {
+    pub const ZERO: Self = Self {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+
+    #[must_use]
+    pub const fn horizontal(self) -> u32 {
+        self.left.saturating_add(self.right)
+    }
+
+    #[must_use]
+    pub const fn vertical(self) -> u32 {
+        self.top.saturating_add(self.bottom)
+    }
+
+    #[must_use]
+    pub const fn to_protocol_insets(self) -> neomacs_display_protocol::ExternalBarInsets {
+        neomacs_display_protocol::ExternalBarInsets::from_u32(
+            self.left,
+            self.top,
+            self.right,
+            self.bottom,
+        )
+    }
+}
+
+/// Canonical breakdown of a frame's nested pixel boxes inside its surface
+/// (`FrameSpace`), matching GNU `frame_geometry` (`src/xfns.c:6814-6900`).
+///
+/// Native dimensions are derived via [`Self::native_width`] and
+/// [`Self::native_height`] so contradictory surface/inset/native values are
+/// unrepresentable.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FrameSurfaceRegions {
+    pub surface_width: u32,
+    pub surface_height: u32,
+    pub external_bars: ExternalBarInsetsPx,
+    pub tab_bar_height: u32,
+    pub internal_border_width: u32,
+}
+
+impl FrameSurfaceRegions {
+    #[must_use]
+    pub const fn native_width(self) -> u32 {
+        self.surface_width
+            .saturating_sub(self.external_bars.horizontal())
+    }
+
+    #[must_use]
+    pub const fn native_height(self) -> u32 {
+        self.surface_height
+            .saturating_sub(self.external_bars.vertical())
+    }
+}
+
+/// Accumulated offset of a frame relative to its root frame's client surface
+/// and OS-level ancestor decoration insets.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChildFrameRootOffset {
+    pub root_id: FrameId,
+    pub surface_offset_x: i64,
+    pub surface_offset_y: i64,
+    pub ancestor_inset_left: i64,
+    pub ancestor_inset_top: i64,
+}
+
+impl ChildFrameRootOffset {
+    /// Surface-content-relative origin when the root surface starts at
+    /// `root_origin`.
+    pub const fn surface_origin(self, root_origin: (i64, i64)) -> (i64, i64) {
+        (
+            root_origin.0.saturating_add(self.surface_offset_x),
+            root_origin.1.saturating_add(self.surface_offset_y),
+        )
+    }
+
+    /// Display-relative origin when the root client surface starts at
+    /// `root_origin` (adding ancestor OS decoration insets such as macOS
+    /// titlebar/toolbar height).
+    pub const fn display_origin(self, root_origin: (i64, i64)) -> (i64, i64) {
+        (
+            root_origin
+                .0
+                .saturating_add(self.surface_offset_x)
+                .saturating_add(self.ancestor_inset_left),
+            root_origin
+                .1
+                .saturating_add(self.surface_offset_y)
+                .saturating_add(self.ancestor_inset_top),
+        )
+    }
+}
+
 /// GNU `f->pointer_invisible` (`src/frame.h:437`, `src/frame.c:6973-7008`):
 /// whether the mouse pointer on a graphical frame is currently hidden while
 /// typing (`make-pointer-invisible`).
@@ -4253,6 +4645,9 @@ pub struct Frame {
     /// This frame's automatic fontset (`fontset_from_font`). Absent on a TTY
     /// frame and until the frame font is an opened font object.
     pub frame_fontset: Option<FrameFontset>,
+    /// GNU `f->font_driver_list`: the port's registered font drivers, each on
+    /// or off.  Empty on a terminal frame.
+    pub font_drivers: neovm_value::font_driver::FrameFontDrivers,
     /// GNU `struct frame.icon_name`: explicit icon name, or nil.
     pub icon_name: Value,
     /// GNU `struct frame.focus_frame`: frame receiving this frame's keystrokes,
@@ -4261,7 +4656,10 @@ pub struct Frame {
     /// GNU `struct frame.parent_frame`: parent frame for child frames, or nil.
     pub parent_frame: Value,
     /// Terminal owner id for GNU `frame-terminal` / terminal lifecycle.
-    pub terminal_id: u64,
+    /// Private so that every change goes through
+    /// [`FrameManager::move_frame_to_terminal`], which keeps the input
+    /// producers' frame-to-terminal table current.
+    terminal_id: u64,
     /// GNU `FRAME_INITIAL_P`: bootstrap placeholder frame that exists before
     /// a real terminal or window-system frame is installed.
     pub initial: bool,
@@ -4703,6 +5101,16 @@ pub struct FrameManager {
     /// Platform logical color map populated once per graphical connection open
     /// (e.g. Win32 `Control Panel\Colors` `"System*"` entries).
     pub platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
+    /// Which terminal each live frame is on, shared with the input
+    /// producers' store-time quit check (GNU `FRAME_KBOARD`,
+    /// `src/keyboard.c:3786-3811`).  Written only by [`Self::adopt_frame`],
+    /// [`Self::move_frame_to_terminal`] and frame deletion.
+    frame_terminals: FrameTerminals,
+    /// Deleted window ids currently armed as GC ephemerons. Their entries stay
+    /// in `deleted_windows` and `deleted_window_parameters` so Lisp can read
+    /// and update them during concurrent mark; only armed ids are skipped by
+    /// [`Self::trace_roots`].
+    armed_deleted_windows: HashSet<WindowId>,
 }
 
 // --- E5-FM-6b snapshot/record impls (stage-4 W2/E5) ---
@@ -4747,6 +5155,10 @@ impl DisplayPointSnapshot {
 }
 
 impl DisplayRowEndSource {
+    pub const fn is_buffer(self) -> bool {
+        matches!(self, Self::Buffer | Self::BufferNewline)
+    }
+
     pub const fn is_display_string(self) -> bool {
         matches!(self, Self::DisplayStringNewline | Self::DisplayStringWrap)
     }
@@ -5103,13 +5515,48 @@ impl PartialEq for PresentedWindowDisplayStrings {
 impl Eq for PresentedWindowDisplayStrings {}
 
 impl WindowDisplaySnapshotFreshness {
+    /// Certify that the recorded buffer identity, character/property ticks,
+    /// and accessible/total char bounds still match `current`.
+    ///
+    /// Returns a [`PinnedBufferSpanProof`] required to soundly consult
+    /// `WindowDisplaySnapshot::fontified_span_memo`.
+    pub fn pin_buffer_span<'snap>(
+        &'snap self,
+        current: &Self,
+    ) -> Option<super::layout_input::PinnedBufferSpanProof<'snap>> {
+        (self.buffer.id == current.buffer.id
+            && self.buffer.props_modified_tick == current.buffer.props_modified_tick
+            && self.buffer.chars_modified_tick == current.buffer.chars_modified_tick
+            && self.buffer.accessible_chars == current.buffer.accessible_chars
+            && self.buffer.total_chars == current.buffer.total_chars)
+            .then_some(super::layout_input::PinnedBufferSpanProof::new(self))
+    }
+
     /// Exact pixel-placement change for a query over the same source rows.
     /// Unlike scroll-surface compatibility, this preserves point, start and
     /// redisplay revisions. The consumer must separately prove row coverage.
     pub fn query_vscroll_delta(&self, current: &Self) -> Option<i64> {
+        self.query_vscroll_delta_with_fontification(
+            current,
+            super::layout_input::FontificationHookMatch::RequireSameIdentity,
+        )
+    }
+
+    /// Like [`Self::query_vscroll_delta`], parameterized by [`FontificationHookMatch`].
+    pub fn query_vscroll_delta_with_fontification(
+        &self,
+        current: &Self,
+        fontification: super::layout_input::FontificationHookMatch,
+    ) -> Option<i64> {
         let mut placed = current.clone();
         placed.window.vscroll = self.window.vscroll;
         placed.window.preserve_vscroll_p = self.window.preserve_vscroll_p;
+        match fontification {
+            super::layout_input::FontificationHookMatch::RequireSameIdentity => {}
+            super::layout_input::FontificationHookMatch::DeferredToPendingFontificationCheck => {
+                placed.buffer.fontification_functions = self.buffer.fontification_functions.clone();
+            }
+        }
         (self == &placed)
             .then(|| i64::from(current.window.vscroll) - i64::from(self.window.vscroll))
     }
@@ -5117,7 +5564,24 @@ impl WindowDisplaySnapshotFreshness {
     /// Row measurements may change placement, but not the point-dependent
     /// source context. The producer must also validate its captured reads.
     pub fn same_query_row_content(&self, current: &Self) -> bool {
-        self.window.point == current.window.point && self.same_scroll_content(current)
+        self.same_query_row_content_with_fontification(
+            current,
+            super::layout_input::FontificationHookMatch::RequireSameIdentity,
+        )
+    }
+
+    /// Like [`Self::same_query_row_content`], parameterized by [`FontificationHookMatch`].
+    pub fn same_query_row_content_with_fontification(
+        &self,
+        current: &Self,
+        fontification: super::layout_input::FontificationHookMatch,
+    ) -> bool {
+        self.match_for_reuse(
+            current,
+            super::layout_input::SnapshotReuseScope::QueryRowContent,
+            fontification,
+        )
+        .is_some()
     }
 
     /// Row geometry for a position query when only point and repaint requests
@@ -5133,15 +5597,11 @@ impl WindowDisplaySnapshotFreshness {
     /// caller must separately rule out point-dependent chrome and line-number
     /// metrics: unchanged format/face definitions can still yield new geometry.
     pub fn same_position_rows_ignoring_point(&self, current: &Self) -> bool {
-        if !(self.overlays_face_only && current.overlays_face_only) {
-            return false;
-        }
-        let mut expected = current.clone();
-        // Point-dependent geometry is checked by the position-query caller.
-        expected.window.point = self.window.point;
-        // A request to repaint is not a body-content mutation.
-        expected.redisplay_generation = self.redisplay_generation;
-        self == &expected
+        self.matches_for_reuse(
+            current,
+            super::layout_input::SnapshotReuseScope::PositionRowsIgnoringPoint,
+            super::layout_input::FontificationHookMatch::RequireSameIdentity,
+        )
     }
 
     /// A committed scroll may move start/point and hide part of the first row.
@@ -5166,13 +5626,490 @@ impl WindowDisplaySnapshotFreshness {
     /// display variables, fontification hooks, and window/frame placement must
     /// still match.
     pub fn same_viewport_rows(&self, current: &Self) -> bool {
+        self.matches_for_reuse(
+            current,
+            super::layout_input::SnapshotReuseScope::ViewportRows,
+            super::layout_input::FontificationHookMatch::RequireSameIdentity,
+        )
+    }
+
+    /// Compare layout freshness under an explicit [`SnapshotReuseScope`] and
+    /// [`FontificationHookMatch`] policy, returning a [`PinnedBufferSpanProof`]
+    /// certifying that the buffer span is pinned for pending-fontification checks.
+    ///
+    /// Using [`FontificationHookMatch::DeferredToPendingFontificationCheck`]
+    /// keeps every text, property, overlay, accessibility, face, font, and
+    /// display-variable field strictly checked while deferring only
+    /// `buffer.fontification_functions` to a paired pending-fontification check
+    /// matching GNU `handle_fontified_prop` (`src/xdisp.c:4679-4689`).
+    pub fn match_for_reuse<'snap>(
+        &'snap self,
+        current: &Self,
+        scope: super::layout_input::SnapshotReuseScope,
+        fontification: super::layout_input::FontificationHookMatch,
+    ) -> Option<super::layout_input::PinnedBufferSpanProof<'snap>> {
+        use super::layout_input::{
+            FontificationHookMatch, PinnedBufferSpanProof, SnapshotReuseScope,
+        };
+
+        if matches!(scope, SnapshotReuseScope::PositionRowsIgnoringPoint)
+            && !(self.overlays_face_only && current.overlays_face_only)
+        {
+            return None;
+        }
         let mut expected = current.clone();
+        match scope {
+            SnapshotReuseScope::Exact => {}
+            SnapshotReuseScope::ExactIgnoringPoint => {
+                expected.window.point = self.window.point;
+            }
+            SnapshotReuseScope::ViewportRows => {
+                expected.redisplay_generation = self.redisplay_generation;
+            }
+            SnapshotReuseScope::ViewportRowsIgnoringPoint
+            | SnapshotReuseScope::PositionRowsIgnoringPoint => {
+                expected.window.point = self.window.point;
+                expected.redisplay_generation = self.redisplay_generation;
+            }
+            SnapshotReuseScope::QueryRowContent => {
+                expected.window.window_start = self.window.window_start;
+                expected.window.vscroll = self.window.vscroll;
+                expected.window.preserve_vscroll_p = self.window.preserve_vscroll_p;
+                expected.redisplay_generation = self.redisplay_generation;
+            }
+        }
+        match fontification {
+            FontificationHookMatch::RequireSameIdentity => {}
+            FontificationHookMatch::DeferredToPendingFontificationCheck => {
+                expected.buffer.fontification_functions =
+                    self.buffer.fontification_functions.clone();
+            }
+        }
+        (self == &expected).then_some(PinnedBufferSpanProof::new(self))
+    }
+
+    /// Boolean convenience wrapper around [`Self::match_for_reuse`].
+    pub fn matches_for_reuse(
+        &self,
+        current: &Self,
+        scope: super::layout_input::SnapshotReuseScope,
+        fontification: super::layout_input::FontificationHookMatch,
+    ) -> bool {
+        self.match_for_reuse(current, scope, fontification)
+            .is_some()
+    }
+
+    /// Check whether every non-edit layout input matches `current` so an
+    /// unchanged leading prefix strictly before `dirty_start` may be reused
+    /// for `TextExtentGeometry` after a localized buffer edit.
+    ///
+    /// Preserves `accessible_chars.start()` (`begv`), `accessible_bytes.start()`,
+    /// and the hidden-tail gap `(total - accessible.end())` in both chars and
+    /// bytes so independent narrowing/widening at `zv` (which can flip whether
+    /// a static `composition` span crosses `zv`) fails closed.
+    pub fn matches_for_partial_dirty_prefix(&self, current: &Self) -> bool {
+        let recorded_tail_chars = self
+            .buffer
+            .total_chars
+            .get()
+            .checked_sub(self.buffer.accessible_chars.end().get());
+        let current_tail_chars = current
+            .buffer
+            .total_chars
+            .get()
+            .checked_sub(current.buffer.accessible_chars.end().get());
+        let recorded_tail_bytes = self
+            .buffer
+            .total_emacs_bytes
+            .get()
+            .checked_sub(self.buffer.accessible_bytes.end().get());
+        let current_tail_bytes = current
+            .buffer
+            .total_emacs_bytes
+            .get()
+            .checked_sub(current.buffer.accessible_bytes.end().get());
+        if self.buffer.accessible_chars.start() != current.buffer.accessible_chars.start()
+            || self.buffer.accessible_bytes.start() != current.buffer.accessible_bytes.start()
+            || recorded_tail_chars.is_none()
+            || recorded_tail_chars != current_tail_chars
+            || recorded_tail_bytes.is_none()
+            || recorded_tail_bytes != current_tail_bytes
+        {
+            return false;
+        }
+        let mut expected = current.clone();
+        expected.window.point = self.window.point;
+        expected.window.preserve_vscroll_p = self.window.preserve_vscroll_p;
         expected.redisplay_generation = self.redisplay_generation;
+        expected.buffer.modified_tick = self.buffer.modified_tick;
+        expected.buffer.chars_modified_tick = self.buffer.chars_modified_tick;
+        expected.buffer.props_modified_tick = self.buffer.props_modified_tick;
+        expected.buffer.accessible_chars = self.buffer.accessible_chars;
+        expected.buffer.accessible_bytes = self.buffer.accessible_bytes;
+        expected.buffer.total_chars = self.buffer.total_chars;
+        expected.buffer.total_emacs_bytes = self.buffer.total_emacs_bytes;
         self == &expected
     }
 }
 
+/// How `body_rows` should be produced during
+/// [`WindowDisplaySnapshot::translate_rows`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotBodyRowsTranslation {
+    /// Translate existing `body_rows` whose `output_row` lies inside
+    /// `row_range` by `(row_delta, y_delta)` (cleared when point/display
+    /// geometry is omitted).
+    TranslateExisting,
+    /// Rebuild `body_rows` directly from the translated rows using
+    /// `first_row_idx` (`body_row = new_row - first_row_idx`) and `body_top`
+    /// (`body_y = new_y - body_top`).
+    RebuildFromTranslatedRows { first_row_idx: i64, body_top: i64 },
+}
+
+/// How `points`, `point_rows`, `display_strings`, and existing `body_rows` are
+/// handled during [`WindowDisplaySnapshot::translate_rows`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotPointTranslation {
+    /// Translate points, `point_rows`, and `display_strings` unconditionally
+    /// for rows in `row_range`.
+    Translate,
+    /// Translate them when `self.content_kind.has_points()`, otherwise clear.
+    RespectContentKind,
+}
+
+/// Which `invisible_entry_starts` positions survive
+/// [`WindowDisplaySnapshot::translate_rows`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvisibleEntryFilter {
+    /// Keep positions `>= start` (suffix translation).
+    FromInclusive(LispCharPos1),
+    /// Keep positions in `[start, end)` (half-open slice).
+    HalfOpen {
+        start: LispCharPos1,
+        end: LispCharPos1,
+    },
+    /// Keep positions in `[start, end]` (closed viewport span).
+    Inclusive {
+        start: LispCharPos1,
+        end: LispCharPos1,
+    },
+}
+
+impl InvisibleEntryFilter {
+    #[inline]
+    fn contains(self, pos: LispCharPos1) -> bool {
+        match self {
+            Self::FromInclusive(start) => pos >= start,
+            Self::HalfOpen { start, end } => pos >= start && pos < end,
+            Self::Inclusive { start, end } => pos >= start && pos <= end,
+        }
+    }
+}
+
+/// Whether the translated snapshot reaches the original snapshot's EOB tail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotTailPreservation {
+    /// The translated slice is a complete suffix through the original end:
+    /// preserve `eob_overlay_motion` and `trailing_newline_ascent`, and shift
+    /// `window_end_record.matrix_row` by `row_delta` when present.
+    CompleteSuffix,
+    /// The translated slice stops before or differs from the original end:
+    /// clear `eob_overlay_motion`, `trailing_newline_ascent`, and
+    /// `window_end_record`.
+    TruncatedOrViewport,
+}
+
+/// Complete, strongly-typed plan for slicing and translating an inclusive row
+/// range of a [`WindowDisplaySnapshot`] by signed `(row_delta, y_delta)`.
+///
+/// [`WindowDisplaySnapshot::translate_rows`] destructures every field of
+/// `WindowDisplaySnapshot` exhaustively, so adding a new coordinate-bearing
+/// field is a compile-time error until its translation/reset policy is decided
+/// once in one place.
+#[derive(Clone, Debug)]
+pub struct SnapshotRowTranslation {
+    /// Inclusive range of source `DisplayRowSnapshot::row` indices to keep.
+    pub row_range: std::ops::RangeInclusive<i64>,
+    /// Signed shift added to every kept row index (`new_row = old_row + row_delta`).
+    pub row_delta: i64,
+    /// Signed shift added to every kept pixel `y` (`new_y = old_y + y_delta`).
+    pub y_delta: i64,
+    pub points: SnapshotPointTranslation,
+    pub body_rows: SnapshotBodyRowsTranslation,
+    pub invisible_entries: InvisibleEntryFilter,
+    pub tail: SnapshotTailPreservation,
+    pub layout_freshness: Option<WindowDisplaySnapshotFreshness>,
+}
+
 impl WindowDisplaySnapshot {
+    /// Construct a `GUI_ROW_GEOMETRY_ONLY` snapshot for `window_id` and `rows`,
+    /// exhaustively naming every field so adding a field to
+    /// [`WindowDisplaySnapshot`] forces an explicit decision at compile time.
+    pub fn gui_row_geometry_only(window_id: WindowId, rows: Vec<DisplayRowSnapshot>) -> Self {
+        Self {
+            window_id,
+            content_kind: SnapshotContentKind::GUI_ROW_GEOMETRY_ONLY,
+            cell_origin: Default::default(),
+            regions: Default::default(),
+            regions_materialized: false,
+            body_rows: Vec::new(),
+            text_area_left_offset: 0,
+            mode_line_height: 0,
+            header_line_height: 0,
+            tab_line_height: 0,
+            chrome_strings: Default::default(),
+            display_strings: Default::default(),
+            logical_cursor: None,
+            logical_cursor_dimensions: None,
+            phys_cursor: None,
+            points: Vec::new(),
+            point_rows: None,
+            rows,
+            eob_overlay_motion: Default::default(),
+            trailing_newline_ascent: None,
+            line_number_cols: 0,
+            line_number_pixel_width: 0,
+            line_number_row_capacity: 0,
+            buffer_modiff: None,
+            layout_freshness: None,
+            display_when_status: Default::default(),
+            fontified_span_memo: Default::default(),
+            invisible_entry_starts: Vec::new(),
+            full_points_from_row: None,
+            posn_matrix: None,
+            #[cfg(any(test, feature = "redisplay-test-policy"))]
+            test_posn_object_extent_mode: None,
+            window_end_record: None,
+        }
+    }
+
+    /// Slice and translate an inclusive range of rows and all associated
+    /// coordinate-bearing collections (`points`, `point_rows`, `display_strings`,
+    /// `body_rows`, `invisible_entry_starts`, and optional `window_end_record`)
+    /// by signed `(row_delta, y_delta)`.
+    ///
+    /// Exhaustively destructures every field of [`WindowDisplaySnapshot`] so
+    /// adding a field forces an explicit preserve-vs-translate-vs-reset
+    /// decision at compile time, preventing stale `fontified_span_memo`,
+    /// `posn_matrix`, `full_points_from_row`, or cursor state from leaking
+    /// through row translations.
+    pub fn translate_rows(&self, plan: SnapshotRowTranslation) -> Option<Self> {
+        let Self {
+            window_id,
+            content_kind,
+            cell_origin,
+            regions,
+            regions_materialized,
+            body_rows,
+            text_area_left_offset,
+            mode_line_height,
+            header_line_height,
+            tab_line_height,
+            chrome_strings: _,
+            display_strings,
+            logical_cursor: _,
+            logical_cursor_dimensions: _,
+            phys_cursor: _,
+            points,
+            point_rows,
+            rows,
+            eob_overlay_motion,
+            trailing_newline_ascent,
+            line_number_cols,
+            line_number_pixel_width,
+            line_number_row_capacity,
+            buffer_modiff,
+            layout_freshness: _,
+            display_when_status,
+            fontified_span_memo: _,
+            invisible_entry_starts,
+            full_points_from_row: _,
+            posn_matrix: _,
+            #[cfg(any(test, feature = "redisplay-test-policy"))]
+            test_posn_object_extent_mode,
+            window_end_record,
+        } = self;
+
+        // Validate non-empty range and endpoint row shifts upfront so any row
+        // inside `row_range` can add `plan.row_delta` without overflow.
+        let start_row = *plan.row_range.start();
+        let end_row = *plan.row_range.end();
+        if start_row > end_row {
+            return None;
+        }
+        start_row.checked_add(plan.row_delta)?;
+        end_row.checked_add(plan.row_delta)?;
+
+        let capacity_hint = end_row
+            .checked_sub(start_row)
+            .and_then(|span| span.checked_add(1))
+            .and_then(|count| usize::try_from(count).ok())
+            .map_or(rows.len(), |count| count.min(rows.len()));
+        let mut translated_rows = Vec::with_capacity(capacity_hint);
+        for row in rows {
+            if !plan.row_range.contains(&row.row) {
+                continue;
+            }
+            let mut r = row.clone();
+            r.row = r.row.checked_add(plan.row_delta)?;
+            r.y = r.y.checked_add(plan.y_delta)?;
+            translated_rows.push(r);
+        }
+
+        let translate_points = match plan.points {
+            SnapshotPointTranslation::Translate => true,
+            SnapshotPointTranslation::RespectContentKind => content_kind.has_points(),
+        };
+
+        let (translated_points, translated_point_rows, translated_display_strings) =
+            if translate_points {
+                let mut next_points = Vec::with_capacity(points.len());
+                for pt in points {
+                    if !plan.row_range.contains(&pt.row) {
+                        continue;
+                    }
+                    let mut p = pt.clone();
+                    p.row = p.row.checked_add(plan.row_delta)?;
+                    p.y = p.y.checked_add(plan.y_delta)?;
+                    next_points.push(p);
+                }
+                let next_point_rows = match point_rows {
+                    Some(pr) => {
+                        let mut mapped = Vec::with_capacity(pr.rows.len());
+                        for row in &pr.rows {
+                            if !plan.row_range.contains(&row.row()) {
+                                continue;
+                            }
+                            mapped.push(row.try_replaced_placement(
+                                row.row().checked_add(plan.row_delta)?,
+                                row.y().checked_add(plan.y_delta)?,
+                                0,
+                            )?);
+                        }
+                        Some(DisplayPointRows { rows: mapped })
+                    }
+                    None => None,
+                };
+                let next_display_strings = display_strings.filter_map_glyphs(|mut glyph| {
+                    if !plan.row_range.contains(&glyph.row) {
+                        return None;
+                    }
+                    glyph.row = glyph.row.checked_add(plan.row_delta)?;
+                    Some(glyph)
+                });
+                (next_points, next_point_rows, next_display_strings)
+            } else {
+                (Vec::new(), None, Default::default())
+            };
+
+        let translated_body_rows = if !translate_points {
+            Vec::new()
+        } else {
+            match plan.body_rows {
+                SnapshotBodyRowsTranslation::RebuildFromTranslatedRows {
+                    first_row_idx,
+                    body_top,
+                } => {
+                    let mut rebuilt = Vec::with_capacity(translated_rows.len());
+                    for row in &translated_rows {
+                        rebuilt.push(PresentedBodyRowSnapshot {
+                            output_row: row.row,
+                            body_row: row.row.checked_sub(first_row_idx)?,
+                            body_y: row.y.checked_sub(body_top)?,
+                        });
+                    }
+                    rebuilt
+                }
+                SnapshotBodyRowsTranslation::TranslateExisting => {
+                    let mut next_body = Vec::with_capacity(body_rows.len());
+                    for row in body_rows {
+                        if !plan.row_range.contains(&row.output_row) {
+                            continue;
+                        }
+                        next_body.push(PresentedBodyRowSnapshot {
+                            output_row: row.output_row.checked_add(plan.row_delta)?,
+                            body_row: row.body_row.checked_add(plan.row_delta)?,
+                            body_y: row.body_y.checked_add(plan.y_delta)?,
+                        });
+                    }
+                    next_body
+                }
+            }
+        };
+
+        let translated_invisible: Vec<LispCharPos1> = invisible_entry_starts
+            .iter()
+            .copied()
+            .filter(|&pos| plan.invisible_entries.contains(pos))
+            .collect();
+
+        let (next_eob_overlay_motion, next_trailing_newline_ascent, next_window_end_record) =
+            match plan.tail {
+                SnapshotTailPreservation::CompleteSuffix => {
+                    let shifted_end = match *window_end_record {
+                        Some(record) => {
+                            let record_row = i64::try_from(record.matrix_row().get()).ok()?;
+                            if !plan.row_range.contains(&record_row) {
+                                return None;
+                            }
+                            let shifted_row = record_row
+                                .checked_add(plan.row_delta)
+                                .and_then(|r| usize::try_from(r).ok())?;
+                            Some(record.with_matrix_row(MatrixRow0::new(shifted_row)))
+                        }
+                        None => None,
+                    };
+                    (*eob_overlay_motion, *trailing_newline_ascent, shifted_end)
+                }
+                SnapshotTailPreservation::TruncatedOrViewport => (Default::default(), None, None),
+            };
+
+        Some(Self {
+            window_id: *window_id,
+            content_kind: *content_kind,
+            cell_origin: *cell_origin,
+            regions: *regions,
+            regions_materialized: *regions_materialized,
+            body_rows: translated_body_rows,
+            text_area_left_offset: *text_area_left_offset,
+            mode_line_height: *mode_line_height,
+            header_line_height: *header_line_height,
+            tab_line_height: *tab_line_height,
+            chrome_strings: Default::default(),
+            display_strings: translated_display_strings,
+            logical_cursor: None,
+            logical_cursor_dimensions: None,
+            phys_cursor: None,
+            points: translated_points,
+            point_rows: translated_point_rows,
+            rows: translated_rows,
+            eob_overlay_motion: next_eob_overlay_motion,
+            trailing_newline_ascent: next_trailing_newline_ascent,
+            line_number_cols: *line_number_cols,
+            line_number_pixel_width: *line_number_pixel_width,
+            line_number_row_capacity: *line_number_row_capacity,
+            buffer_modiff: *buffer_modiff,
+            layout_freshness: plan.layout_freshness,
+            display_when_status: *display_when_status,
+            fontified_span_memo: Default::default(),
+            invisible_entry_starts: translated_invisible,
+            full_points_from_row: None,
+            posn_matrix: None,
+            #[cfg(any(test, feature = "redisplay-test-policy"))]
+            test_posn_object_extent_mode: *test_posn_object_extent_mode,
+            window_end_record: next_window_end_record,
+        })
+    }
+
+    /// Look up the cumulative source-position span through `target_row` in
+    /// $O(\log R)$ time after one lazy $O(R)$ build for this snapshot's `rows`.
+    #[doc(hidden)]
+    #[inline]
+    pub fn prefix_row_span(&self, target_row: i64) -> Option<PrefixRowSpanEntry> {
+        self.fontified_span_memo
+            .prefix_row_span(&self.rows, target_row)
+    }
+
     /// Whether this snapshot carries complete per-character display points for
     /// `row` (either because the whole snapshot has points, or because `row`
     /// belongs to a spliced `FullPresentation` suffix).
@@ -6195,6 +7132,172 @@ mod gui_resize_request_tests {
     }
 }
 
+#[cfg(test)]
+mod gui_geometry_hints_tests {
+    use super::*;
+
+    /// A GNU 31.1 `-Q` X frame's metrics on the attested linux-gtk3 oracle:
+    /// a 9x20 cell, 8-pixel fringes, a 16-pixel scroll bar, a 27-pixel menu
+    /// bar and a 41-pixel tool bar.
+    fn gnu_x_frame(internal_border: i64, bars: bool) -> Frame {
+        let mut frame = Frame::new(
+            FrameId(10),
+            Value::NIL,
+            1,
+            800,
+            600,
+            Window::new_leaf(WindowId(10), BufferId(1), Rect::new(0.0, 0.0, 800.0, 584.0)),
+            WindowId(11),
+        );
+        frame.set_window_system(Some(Value::symbol("x")));
+        frame.char_width = 9.0;
+        frame.char_height = 20.0;
+        for (param, value) in [
+            (FrameParam::ScrollBarWidth, 16),
+            (FrameParam::LeftFringe, 8),
+            (FrameParam::RightFringe, 8),
+            (FrameParam::InternalBorderWidth, internal_border),
+        ] {
+            frame.set_parameter(param.symbol(), Value::fixnum(value));
+        }
+        if bars {
+            frame.menu_bar_height = 27;
+            frame.tool_bar_height = 41;
+            frame.toolkit_tool_bar = ToolkitToolBar::Allocated;
+        }
+        frame
+    }
+
+    /// `WM_NORMAL_HINTS` base size GNU's `xg_wm_set_size_hint` set, read
+    /// with xprop from the attested oracle: one column and one line plus the
+    /// fringes, the scroll bar, both internal borders and the bars.
+    #[test]
+    fn base_size_is_one_text_cell_plus_gnus_non_text_areas() {
+        crate::test_utils::init_test_tracing();
+        for (internal_border, bars, base) in [
+            (0, true, (41, 88)),
+            (7, true, (55, 102)),
+            (0, false, (41, 20)),
+        ] {
+            let hints =
+                gnu_x_frame(internal_border, bars).gui_geometry_hints(ResizeGrid::Characters);
+            assert_eq!(
+                (hints.base_width, hints.base_height),
+                base,
+                "internal-border-width {internal_border}, bars {bars}"
+            );
+            assert_eq!((hints.min_width, hints.min_height), base);
+            assert_eq!((hints.width_inc, hints.height_inc), (9, 20));
+        }
+    }
+
+    /// GNU `FRAME_TEXT_COLS_TO_PIXEL_WIDTH` and
+    /// `FRAME_TEXT_LINES_TO_PIXEL_HEIGHT` add the horizontal scroll-bar area
+    /// and both internal borders to the text.
+    #[test]
+    fn text_to_pixel_sizes_count_borders_and_the_horizontal_scroll_bar() {
+        crate::test_utils::init_test_tracing();
+        let mut frame = gnu_x_frame(3, false);
+        assert_eq!(
+            frame.text_cols_to_pixel_width(TextColumns(80)),
+            80 * 9 + 16 + 16 + 6
+        );
+        assert_eq!(frame.text_lines_to_pixel_height(TextLines(36)), 36 * 20 + 6);
+        frame.set_parameter(FrameParam::HorizontalScrollBars.symbol(), Value::T);
+        frame.set_parameter(FrameParam::ScrollBarHeight.symbol(), Value::fixnum(12));
+        assert_eq!(
+            frame.text_lines_to_pixel_height(TextLines(36)),
+            36 * 20 + 6 + 12
+        );
+    }
+
+    /// Under `frame-resize-pixelwise` GNU advertises one-pixel increments
+    /// (`src/gtkutil.c:2032-2033`); the base and minimum sizes do not change.
+    #[test]
+    fn a_pixelwise_grid_has_one_pixel_increments() {
+        crate::test_utils::init_test_tracing();
+        let frame = gnu_x_frame(0, true);
+        let cells = frame.gui_geometry_hints(ResizeGrid::Characters);
+        let pixels = frame.gui_geometry_hints(ResizeGrid::Pixels);
+        assert_eq!((pixels.width_inc, pixels.height_inc), (1, 1));
+        assert_eq!(
+            (
+                pixels.base_width,
+                pixels.base_height,
+                pixels.min_width,
+                pixels.min_height
+            ),
+            (
+                cells.base_width,
+                cells.base_height,
+                cells.min_width,
+                cells.min_height
+            )
+        );
+    }
+
+    /// GNU's `FRAME_PIXEL_TO_TEXT_*` macros invert `FRAME_TEXT_TO_PIXEL_*`:
+    /// a text size converted to native pixels and back is unchanged.
+    #[test]
+    fn pixel_to_text_inverts_text_to_pixel() {
+        crate::test_utils::init_test_tracing();
+        let mut frame = gnu_x_frame(3, true);
+        frame.set_parameter(FrameParam::HorizontalScrollBars.symbol(), Value::T);
+        frame.set_parameter(FrameParam::ScrollBarHeight.symbol(), Value::fixnum(12));
+        frame.compact_bar_height = 24;
+        for columns in [1, 80, 200] {
+            let native = frame.text_cols_to_pixel_width(TextColumns(columns));
+            assert_eq!(frame.pixel_to_text_width(native), columns * 9);
+        }
+        for lines in [1, 36, 100] {
+            let native = frame.text_lines_to_pixel_height(TextLines(lines));
+            assert_eq!(frame.pixel_to_text_height(native), lines * 20);
+        }
+        // A native size smaller than the non-text areas has no text.
+        assert_eq!(frame.pixel_to_text_width(10), 0);
+    }
+
+    /// GNU `gui_set_left_fringe` takes the absolute value of the parameter, so
+    /// a `-8` fringe is 8 pixels wide in the hints as it is in layout.
+    #[test]
+    fn a_negative_fringe_counts_its_absolute_width() {
+        crate::test_utils::init_test_tracing();
+        let mut frame = gnu_x_frame(0, false);
+        frame.set_parameter(FrameParam::LeftFringe.symbol(), Value::fixnum(-8));
+        assert_eq!(frame.default_left_fringe_width(), 8);
+        assert_eq!(
+            frame.gui_geometry_hints(ResizeGrid::Characters).base_width,
+            41
+        );
+        // A value that is not a fixnum is the default 8.
+        frame.set_parameter(FrameParam::RightFringe.symbol(), Value::symbol("wide"));
+        assert_eq!(frame.default_right_fringe_width(), 8);
+    }
+
+    /// The hints and the resize conversion read the same non-text height, so
+    /// every text size lands on the hint grid: base + k * increment.  The
+    /// horizontal scroll bar and the compact bar count in both.
+    #[test]
+    fn every_text_size_lands_on_the_hint_grid() {
+        crate::test_utils::init_test_tracing();
+        let mut frame = gnu_x_frame(2, false);
+        frame.set_parameter(FrameParam::HorizontalScrollBars.symbol(), Value::T);
+        frame.set_parameter(FrameParam::ScrollBarHeight.symbol(), Value::fixnum(12));
+        frame.compact_bar_height = 24;
+        let hints = frame.gui_geometry_hints(ResizeGrid::Characters);
+        assert_eq!(hints.base_height, 20 + 24 + 12 + 4);
+        for lines in [1, 2, 36, 100] {
+            let height = frame.text_lines_to_pixel_height(TextLines(lines));
+            assert_eq!(height, frame.non_text_height() + lines * 20);
+            assert_eq!((height - hints.base_height) % hints.height_inc, 0);
+        }
+        for columns in [1, 80, 200] {
+            let width = frame.text_cols_to_pixel_width(TextColumns(columns));
+            assert_eq!((width - hints.base_width) % hints.width_inc, 0);
+        }
+    }
+}
+
 impl TtyFrameNameOrdinal {
     #[doc(hidden)]
     pub const INITIAL: Self = Self(std::num::NonZeroU64::MIN);
@@ -6235,17 +7338,22 @@ impl Default for FrameManager {
             pending_content_transition_intents: PendingContentTransitionIntents::default(),
             window_topology_generation: 1,
             platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
+            frame_terminals: FrameTerminals::default(),
+            armed_deleted_windows: HashSet::default(),
         }
     }
 }
 
 impl GcTrace for FrameManager {
     fn trace_roots(&self, roots: &mut Vec<Value>) {
-        // Deleted window parameter maps
-        for params in self.deleted_window_parameters.values() {
-            for (k, v) in params {
-                roots.push(*k);
-                roots.push(*v);
+        // Deleted window parameter maps (skipping windows armed as ephemerons
+        // for the in-flight major collection).
+        for (wid, params) in &self.deleted_window_parameters {
+            if !self.armed_deleted_windows.contains(wid) {
+                for (k, v) in params {
+                    roots.push(*k);
+                    roots.push(*v);
+                }
             }
         }
         // Frame and window tree parameters
@@ -6441,6 +7549,7 @@ impl PresentationGeometry {
         top: i64,
         width: u32,
         height: u32,
+        external_bar_insets: ExternalBarInsetsPx,
         z_order: i32,
         snapshots: impl IntoIterator<Item = S>,
     ) -> Result<Self, GeometryError> {
@@ -6457,7 +7566,8 @@ impl PresentationGeometry {
             neomacs_display_protocol::ParentFrameRect::new(left, top, width as f32, height as f32)
                 .map_err(|_| GeometryError::InvalidExtent)?,
             z_order,
-        );
+        )
+        .with_external_bar_insets(external_bar_insets.to_protocol_insets());
         Ok(geometry)
     }
 
@@ -7225,6 +8335,10 @@ pub(crate) fn project_point(
 // --- E5-K2 data accessors (stage-4 W2/E5) ---
 
 impl Frame {
+    /// The terminal this frame is on (GNU `FRAME_TERMINAL`).
+    pub fn terminal_id(&self) -> u64 {
+        self.terminal_id
+    }
     pub fn host_title_lisp_string(&self) -> neovm_value::heap_types::LispString {
         self.title
             .as_lisp_string()
@@ -7256,23 +8370,93 @@ impl Frame {
         self.parameters.get(&key.symbol()).copied()
     }
 
-    pub fn gui_geometry_hints(&self) -> GuiFrameGeometryHints {
-        let width_inc = self.char_width.max(1.0).round() as u32;
-        let height_inc = self.char_height.max(1.0).round() as u32;
-        let base_width = width_inc.saturating_add(self.horizontal_non_text_width().max(0) as u32);
-        let base_height = height_inc.saturating_add(
-            self.menu_bar_height
-                .saturating_add(self.reserved_tool_bar_height())
-                .saturating_add(self.compact_bar_height)
-                .saturating_add(self.tab_bar_height),
-        );
+    /// GNU `FRAME_COLUMN_WIDTH`.
+    pub fn column_width(&self) -> FrameColumnWidth {
+        FrameColumnWidth::from_char_width(self.char_width)
+    }
+
+    /// GNU `FRAME_LINE_HEIGHT`.
+    pub fn line_height(&self) -> FrameLineHeight {
+        FrameLineHeight::from_cell_size(WindowBodyCellSize::new(self.char_width, self.char_height))
+    }
+
+    /// GNU `FRAME_TEXT_TO_PIXEL_WIDTH (f, 0)` (`src/frame.h:1790-1794`): the
+    /// vertical scroll-bar area, both fringes and both internal borders.  The
+    /// one owner of the frame's non-text width: the WM hints and every
+    /// text-to-native resize conversion read it.
+    pub fn non_text_width(&self) -> u32 {
+        saturating_pixels(
+            self.horizontal_non_text_width()
+                .saturating_add(self.internal_border_width().saturating_mul(2)),
+        )
+    }
+
+    /// GNU `FRAME_TEXT_TO_PIXEL_HEIGHT (f, 0)` (`src/frame.h:1796-1800`) plus
+    /// the GTK menu and tool bars (`src/gtkutil.c:2040-2041`): every bar above
+    /// the text, the horizontal scroll-bar area and both internal borders.
+    /// Neomacs draws the menu, tool, compact and tab bars inside the frame's
+    /// surface, so all of them count, as GNU's outer widget does.
+    pub fn non_text_height(&self) -> u32 {
+        saturating_pixels(
+            i64::from(self.chrome_top_height_px())
+                .saturating_add(self.horizontal_scroll_bar_area_height())
+                .saturating_add(self.internal_border_width().saturating_mul(2)),
+        )
+    }
+
+    /// GNU `FRAME_PIXEL_TO_TEXT_WIDTH (f, width)` (`src/frame.h:1804-1808`):
+    /// the text width of a NATIVE pixel width, the inverse of
+    /// [`Frame::non_text_width`].
+    pub fn pixel_to_text_width(&self, native: u32) -> u32 {
+        native.saturating_sub(self.non_text_width())
+    }
+
+    /// GNU `FRAME_PIXEL_TO_TEXT_HEIGHT (f, height)` (`src/frame.h:1810-1814`),
+    /// with the in-surface bars as in [`Frame::non_text_height`].
+    pub fn pixel_to_text_height(&self, native: u32) -> u32 {
+        native.saturating_sub(self.non_text_height())
+    }
+
+    /// GNU `FRAME_TEXT_COLS_TO_PIXEL_WIDTH (f, cols)` (`src/frame.h:1742-1746`).
+    pub fn text_cols_to_pixel_width(&self, columns: TextColumns) -> u32 {
+        saturating_pixels(
+            self.column_width()
+                .span(columns)
+                .saturating_add(i64::from(self.non_text_width())),
+        )
+    }
+
+    /// GNU `FRAME_TEXT_LINES_TO_PIXEL_HEIGHT (f, lines)` plus the outer bars
+    /// (see [`Frame::non_text_height`]).
+    pub fn text_lines_to_pixel_height(&self, lines: TextLines) -> u32 {
+        saturating_pixels(
+            self.line_height()
+                .span(lines)
+                .saturating_add(i64::from(self.non_text_height())),
+        )
+    }
+
+    /// GNU `xg_wm_set_size_hint` (`src/gtkutil.c:2032-2046`): the resize
+    /// increments are the canonical cell, or one pixel when GRID says the
+    /// frame resizes pixelwise, and the base and minimum sizes are the frame
+    /// with one text column and one text line, "so base_height/width does not
+    /// become zero".
+    pub fn gui_geometry_hints(&self, grid: ResizeGrid) -> GuiFrameGeometryHints {
+        let base_width = self.text_cols_to_pixel_width(TextColumns(1));
+        let base_height = self.text_lines_to_pixel_height(TextLines(1));
         GuiFrameGeometryHints {
             base_width,
             base_height,
             min_width: base_width,
             min_height: base_height,
-            width_inc,
-            height_inc,
+            width_inc: match grid {
+                ResizeGrid::Characters => saturating_pixels(self.column_width().px()),
+                ResizeGrid::Pixels => 1,
+            },
+            height_inc: match grid {
+                ResizeGrid::Characters => saturating_pixels(self.line_height().px()),
+                ResizeGrid::Pixels => 1,
+            },
         }
     }
 
@@ -7454,6 +8638,10 @@ impl FrameManager {
     /// Get a mutable frame by ID.
     pub fn get_mut(&mut self, id: FrameId) -> Option<&mut Frame> {
         self.frames.get_mut(&id)
+    }
+
+    pub fn frames(&self) -> impl Iterator<Item = &Frame> {
+        self.frames.values()
     }
 
     pub fn frames_mut(&mut self) -> impl Iterator<Item = &mut Frame> {
@@ -7958,6 +9146,30 @@ impl FrameManager {
 
     /// The root frame currently displayed on TERMINAL, independently of the
     /// process-wide selected frame (GNU `tty_display_info::top_frame`).
+    /// Insert a newly built frame, recording its terminal.
+    pub fn adopt_frame(&mut self, frame: Frame) {
+        self.frame_terminals
+            .assign(frame.id, DisplayTerminalId::new(frame.terminal_id));
+        self.frames.insert(frame.id, frame);
+    }
+
+    /// Put frame ID on terminal TERMINAL_ID.  GNU opens the terminal first
+    /// and makes the frame on it (`Fmake_terminal_frame`, `src/frame.c:1811`
+    /// `init_tty`, then :1819 `make_terminal_frame`); Neomacs makes the
+    /// frame first and moves it to the terminal it then opens.
+    pub fn move_frame_to_terminal(&mut self, id: FrameId, terminal_id: u64) {
+        if let Some(frame) = self.frames.get_mut(&id) {
+            frame.terminal_id = terminal_id;
+            self.frame_terminals
+                .assign(id, DisplayTerminalId::new(terminal_id));
+        }
+    }
+
+    /// The table the input producers read frames' terminals from.
+    pub fn frame_terminals(&self) -> &FrameTerminals {
+        &self.frame_terminals
+    }
+
     pub fn top_frame_on_terminal(&self, terminal_id: u64) -> Option<FrameId> {
         self.terminal_top_frames
             .get(&terminal_id)
@@ -8042,6 +9254,7 @@ impl FrameManager {
             })
             .flatten();
         if let Some(frame) = self.frames.remove(&id) {
+            self.frame_terminals.forget(id);
             self.deleted_frames
                 .insert(id, DeletedFrameTombstone::from_frame(&frame, geometry));
             let terminal_id = frame.terminal_id;
@@ -8132,6 +9345,13 @@ impl FrameManager {
             current = parent;
         }
         Some(current)
+    }
+
+    /// Whether any live frame lists `id` as its direct parent frame.
+    pub fn has_child_frames(&self, id: FrameId) -> bool {
+        self.frames
+            .values()
+            .any(|frame| frame.parent_frame.as_frame_id() == Some(id.0))
     }
 
     /// Classify a coordinate `(mx, my)` on a TTY root frame that lands on the
@@ -8751,6 +9971,7 @@ impl Frame {
             default_face_done: false,
             frame_font: None,
             frame_fontset: None,
+            font_drivers: neovm_value::font_driver::FrameFontDrivers::default(),
             icon_name: Value::NIL,
             focus_frame: Value::NIL,
             parent_frame: Value::NIL,
@@ -8898,17 +10119,11 @@ impl Frame {
     }
 
     pub(crate) fn default_left_fringe_width(&self) -> i64 {
-        self.known_parameter(FrameParam::LeftFringe)
-            .and_then(|v| v.as_int())
-            .unwrap_or(8)
-            .max(0)
+        gnu_fringe_width(self.known_parameter(FrameParam::LeftFringe))
     }
 
     pub(crate) fn default_right_fringe_width(&self) -> i64 {
-        self.known_parameter(FrameParam::RightFringe)
-            .and_then(|v| v.as_int())
-            .unwrap_or(8)
-            .max(0)
+        gnu_fringe_width(self.known_parameter(FrameParam::RightFringe))
     }
 
     pub fn vertical_scroll_bar_area_width(&self) -> i64 {
@@ -8999,15 +10214,8 @@ impl Frame {
     /// Committed logical/pixel text dimensions derived from the frame's
     /// current native pixel allocation and chrome heights.
     pub fn committed_text_geometry_snapshot(&self) -> (i64, i64, u32, u32) {
-        let non_text_w = (self.horizontal_non_text_width().max(0) as u32)
-            .saturating_add((self.internal_border_width().max(0) as u32).saturating_mul(2));
-        let non_text_h = self
-            .menu_bar_height
-            .saturating_add(self.reserved_tool_bar_height())
-            .saturating_add(self.tab_bar_height)
-            .saturating_add((self.internal_border_width().max(0) as u32).saturating_mul(2));
-        let committed_text_width = self.width.saturating_sub(non_text_w).max(1);
-        let committed_text_height = self.height.saturating_sub(non_text_h).max(1);
+        let committed_text_width = self.pixel_to_text_width(self.width).max(1);
+        let committed_text_height = self.pixel_to_text_height(self.height).max(1);
         let cw = self.char_width.max(1.0);
         let ch = self.char_height.max(1.0);
         let committed_cols = ((committed_text_width as f32) / cw).floor().max(1.0) as i64;
@@ -9281,6 +10489,60 @@ impl FrameManager {
             .filter(|parent| self.frames.contains_key(parent))
     }
 
+    /// Resolve a frame's accumulated offset from its root frame in both
+    /// root-surface coordinates (`surface_offset_*`) and display coordinates
+    /// (`ancestor_inset_*` for OS-level titlebar/toolbar insets above the
+    /// client surface).
+    ///
+    /// Returns `None` if `id` is missing or its parent chain contains a cycle.
+    pub fn frame_child_offset_in_root(&self, id: FrameId) -> Option<ChildFrameRootOffset> {
+        if !self.frames.contains_key(&id) {
+            return None;
+        }
+        let mut surface_offset_x = 0_i64;
+        let mut surface_offset_y = 0_i64;
+        let mut ancestor_inset_left = 0_i64;
+        let mut ancestor_inset_top = 0_i64;
+        let mut current = id;
+        let mut seen = HashSet::default();
+        loop {
+            if !seen.insert(current) {
+                return None;
+            }
+            let frame = self.frames.get(&current)?;
+            let Some(parent_id) = self.frame_parent_id(current) else {
+                return Some(ChildFrameRootOffset {
+                    root_id: current,
+                    surface_offset_x,
+                    surface_offset_y,
+                    ancestor_inset_left,
+                    ancestor_inset_top,
+                });
+            };
+            let parent = self.frames.get(&parent_id)?;
+            let parent_insets = parent.external_bar_insets_px();
+            surface_offset_x = surface_offset_x
+                .saturating_add(frame.left_pos)
+                .saturating_add(i64::from(parent_insets.left));
+            surface_offset_y = surface_offset_y
+                .saturating_add(frame.top_pos)
+                .saturating_add(i64::from(parent_insets.top));
+            ancestor_inset_left =
+                ancestor_inset_left.saturating_add(i64::from(parent.native_frame_insets.left));
+            ancestor_inset_top =
+                ancestor_inset_top.saturating_add(i64::from(parent.native_frame_insets.top));
+            current = parent_id;
+        }
+    }
+
+    /// Display-relative `(left, top)` origin derived solely from stored frame
+    /// positions, ancestor native origins, and ancestor OS frame insets.
+    pub fn frame_display_origin(&self, id: FrameId) -> Option<(i64, i64)> {
+        let offset = self.frame_child_offset_in_root(id)?;
+        let root = self.frames.get(&offset.root_id)?;
+        Some(offset.display_origin((root.left_pos, root.top_pos)))
+    }
+
     pub(crate) fn frame_ancestors_visible_p(&self, id: FrameId) -> bool {
         let mut current = Some(id);
         let mut seen = HashSet::default();
@@ -9315,8 +10577,14 @@ impl FrameManager {
         a_z.cmp(&b_z).then_with(|| a.0.cmp(&b.0))
     }
 
-    /// Pull dead-frame and dead-frame-window records out of the traced maps
-    /// for one explicit full collection.
+    /// Arm dead-frame and dead-frame-window records as ephemerons for one major
+    /// collection (explicit STW or automatic concurrent/STW).
+    ///
+    /// Records stay in `deleted_frames`, `deleted_windows`, and
+    /// `deleted_window_parameters` so Lisp accessors and `set-window-parameter`
+    /// keep resolving during an in-flight concurrent mark; armed window ids are
+    /// recorded in `self.armed_deleted_windows` so [`Self::trace_roots`] skips
+    /// their parameters while the ephemeron fixpoint decides reachability.
     ///
     /// The set of frames is the tombstone map. Grouping `deleted_windows` by
     /// owner would skip a deleted frame that has no window record, and that
@@ -9335,15 +10603,20 @@ impl FrameManager {
     ///   both the frame and all of its materialized windows are reclaimed.
     ///
     /// Windows deleted from a frame that is still live stay in the traced maps.
-    pub(crate) fn take_deleted_frames_for_gc(
+    pub(crate) fn arm_deleted_frames_for_gc(
         &mut self,
         frame_value: impl Fn(u64) -> Option<Value>,
         window_value: impl Fn(u64) -> Option<Value>,
     ) -> DeletedFramesGcArm {
+        debug_assert!(
+            self.armed_deleted_windows.is_empty(),
+            "previous deleted-window ephemeron arm must be settled before re-arming"
+        );
+        let old_selected = self.old_selected_window;
         let frame_ids: Vec<FrameId> = self.deleted_frames.keys().copied().collect();
         let mut frame_ephemerons = Vec::new();
         let mut window_ephemerons = Vec::new();
-        let mut taken = Vec::new();
+        let mut armed = Vec::new();
         for frame_id in frame_ids {
             if self.frames.contains_key(&frame_id) {
                 continue;
@@ -9355,9 +10628,20 @@ impl FrameManager {
                 .iter()
                 .filter_map(|(wid, record)| (record.owner == Some(frame_id)).then_some(*wid))
                 .collect();
-            let mut frame_fields = Vec::new();
-            let mut records = Vec::new();
             let selected_wid = tombstone.selected_window();
+            // GNU `staticpro(&Vold_selected_window)` pins `old_selected_window`
+            // (and transitively its `w->frame`) as a GC root. `FrameManager`
+            // stores only a bare `Option<WindowId>`, so skip arming any deleted
+            // frame that owns `old_selected_window` until `old_selected_window`
+            // moves on: both the window and its owning frame stay ordinary roots.
+            if old_selected
+                .is_some_and(|old_wid| old_wid == selected_wid || windows.contains(&old_wid))
+            {
+                continue;
+            }
+            let mut frame_fields = Vec::new();
+            let mut materialized_windows = Vec::new();
+            let mut unmaterialized_windows = Vec::new();
             let mut armed_selected = false;
             if selected_wid.0 != 0
                 && let Some(selected_val) = window_value(selected_wid.0)
@@ -9371,74 +10655,112 @@ impl FrameManager {
                 frame_fields.push(selected_val);
             }
             for wid in windows {
-                let Some(record) = self.deleted_windows.remove(&wid) else {
-                    continue;
-                };
-                let parameters = self.deleted_window_parameters.remove(&wid);
+                self.armed_deleted_windows.insert(wid);
+                let parameters = self.deleted_window_parameters.get(&wid);
                 if window_value(wid.0).is_some() {
                     let mut win_fields = Vec::new();
                     if let Some(fval) = frame_obj {
                         // GNU `mark_window` marks `w->frame`.
                         win_fields.push(fval);
                     }
-                    if let Some(params) = parameters.as_ref() {
+                    if let Some(params) = parameters {
                         for (key, value) in params {
                             win_fields.push(*key);
                             win_fields.push(*value);
                         }
                     }
                     window_ephemerons.push((wid.0, win_fields));
+                    materialized_windows.push(wid);
                     if wid == selected_wid {
                         armed_selected = true;
                     }
-                } else if let Some(params) = parameters.as_ref() {
-                    for (key, value) in params {
-                        frame_fields.push(*key);
-                        frame_fields.push(*value);
+                } else {
+                    if let Some(params) = parameters {
+                        for (key, value) in params {
+                            frame_fields.push(*key);
+                            frame_fields.push(*value);
+                        }
                     }
+                    unmaterialized_windows.push(wid);
                 }
-                records.push(DeletedFrameWindowRecord {
-                    window: wid,
-                    record,
-                    parameters,
-                });
             }
             if !armed_selected && selected_wid.0 != 0 && window_value(selected_wid.0).is_some() {
+                self.armed_deleted_windows.insert(selected_wid);
                 let mut win_fields = Vec::new();
                 if let Some(fval) = frame_obj {
                     win_fields.push(fval);
                 }
+                if let Some(params) = self.deleted_window_parameters.get(&selected_wid) {
+                    for (key, value) in params {
+                        win_fields.push(*key);
+                        win_fields.push(*value);
+                    }
+                }
                 window_ephemerons.push((selected_wid.0, win_fields));
+                materialized_windows.push(selected_wid);
             }
             frame_ephemerons.push((frame_id.0, frame_fields));
-            taken.push(DeletedFrameGcRecord {
-                frame_id: frame_id.0,
-                windows: records,
+            armed.push(ArmedDeletedFrame {
+                frame_id,
+                selected_window: selected_wid,
+                materialized_windows,
+                unmaterialized_windows,
             });
         }
         DeletedFramesGcArm {
             frame_ephemerons,
             window_ephemerons,
-            taken,
+            armed,
         }
     }
 
-    /// Put an uncommitted batch back. A panicking collection calls this from
-    /// its drop guard so the records are not lost.
-    pub(crate) fn restore_deleted_frame_records(&mut self, taken: Vec<DeletedFrameGcRecord>) {
-        for frame in taken {
-            self.put_back_deleted_frame_windows(frame.windows);
+    /// Re-snapshot current fields for one armed deleted frame and its windows
+    /// before a concurrent mark terminates, covering any `set-window-parameter`
+    /// mutation or `selected_window` materialization that ran while Lisp
+    /// executed during the mark window.
+    pub(crate) fn refresh_armed_deleted_frame_fields(
+        &self,
+        armed: &ArmedDeletedFrame,
+        frame_value: impl Fn(u64) -> Option<Value>,
+        window_value: impl Fn(u64) -> Option<Value>,
+    ) -> (Vec<Value>, Vec<(u64, Vec<Value>)>) {
+        let frame_obj = frame_value(armed.frame_id.0);
+        let mut frame_fields = Vec::new();
+        if armed.selected_window.0 != 0
+            && let Some(selected_val) = window_value(armed.selected_window.0)
+        {
+            frame_fields.push(selected_val);
         }
-    }
-
-    fn put_back_deleted_frame_windows(&mut self, windows: Vec<DeletedFrameWindowRecord>) {
-        for window in windows {
-            self.deleted_windows.insert(window.window, window.record);
-            if let Some(parameters) = window.parameters {
-                self.deleted_window_parameters
-                    .insert(window.window, parameters);
+        for &wid in &armed.unmaterialized_windows {
+            if let Some(params) = self.deleted_window_parameters.get(&wid) {
+                for (key, value) in params {
+                    frame_fields.push(*key);
+                    frame_fields.push(*value);
+                }
             }
         }
+        let mut window_updates = Vec::with_capacity(armed.materialized_windows.len());
+        for &wid in &armed.materialized_windows {
+            let mut win_fields = Vec::new();
+            if let Some(fval) = frame_obj {
+                win_fields.push(fval);
+            }
+            if let Some(params) = self.deleted_window_parameters.get(&wid) {
+                for (key, value) in params {
+                    win_fields.push(*key);
+                    win_fields.push(*value);
+                }
+            }
+            window_updates.push((wid.0, win_fields));
+        }
+        (frame_fields, window_updates)
+    }
+
+    /// Disarm without reclaiming: an abandoned or unwinding collection leaves
+    /// every deleted-frame and deleted-window record in place and restores
+    /// ordinary root tracing on the next cycle.
+    pub(crate) fn abandon_armed_deleted_frames(&mut self) {
+        self.armed_deleted_windows.clear();
     }
 
     /// Drop the output-method tombstone for a frame whose heap object this
@@ -9447,38 +10769,43 @@ impl FrameManager {
         self.deleted_frames.remove(&frame_id);
     }
 
-    /// Apply one collection's reclaimed frame and window ids.
+    /// Apply one collection's reclaimed frame and window ids and disarm all
+    /// armed deleted-window ids.
     ///
-    /// Reached frames get back their non-reclaimed window records (windows of
-    /// that frame whose materialized handles were unreachable are dropped).
-    /// Reclaimed frames drop their tombstones and all of their window records
-    /// except any window still registered in `window_registry` (defensive
-    /// backstop; by fixpoint invariant any surviving window marked its frame).
+    /// Reached frames drop only their reclaimed window records. Reclaimed
+    /// frames drop their tombstones and all of their window records except any
+    /// window still registered in `window_registry` (defensive backstop; by
+    /// fixpoint invariant any surviving window marked its frame).
     pub(crate) fn commit_reclaimed_deleted_frames(
         &mut self,
-        taken: Vec<DeletedFrameGcRecord>,
+        armed: Vec<ArmedDeletedFrame>,
         reclaimed_frames: &[u64],
         reclaimed_windows: &[u64],
         window_still_registered: impl Fn(u64) -> bool,
     ) {
+        self.armed_deleted_windows.clear();
         let reclaimed_frames: HashSet<u64> = reclaimed_frames.iter().copied().collect();
         let reclaimed_windows: HashSet<u64> = reclaimed_windows.iter().copied().collect();
-        for frame in taken {
-            if reclaimed_frames.contains(&frame.frame_id) {
-                self.forget_reclaimed_frame(FrameId(frame.frame_id));
-                let (keep, drop_these): (Vec<_>, Vec<_>) = frame
-                    .windows
-                    .into_iter()
-                    .partition(|window| window_still_registered(window.window.0));
-                drop(drop_these);
-                self.put_back_deleted_frame_windows(keep);
+        for frame in armed {
+            let all_windows = frame
+                .materialized_windows
+                .into_iter()
+                .chain(frame.unmaterialized_windows);
+            if reclaimed_frames.contains(&frame.frame_id.0) {
+                self.forget_reclaimed_frame(frame.frame_id);
+                for wid in all_windows {
+                    if !window_still_registered(wid.0) {
+                        self.deleted_windows.remove(&wid);
+                        self.deleted_window_parameters.remove(&wid);
+                    }
+                }
             } else {
-                let (drop_these, keep): (Vec<_>, Vec<_>) = frame
-                    .windows
-                    .into_iter()
-                    .partition(|window| reclaimed_windows.contains(&window.window.0));
-                drop(drop_these);
-                self.put_back_deleted_frame_windows(keep);
+                for wid in all_windows {
+                    if reclaimed_windows.contains(&wid.0) {
+                        self.deleted_windows.remove(&wid);
+                        self.deleted_window_parameters.remove(&wid);
+                    }
+                }
             }
         }
     }
@@ -9647,14 +10974,11 @@ impl Frame {
         if border <= 0 {
             return InternalBorderPart::None;
         }
-        let external_top = if self.displays_chrome {
-            i64::from(self.external_bar_height())
-        } else {
-            0
-        };
-        let y = y - external_top;
-        let width = i64::from(self.width);
-        let height = i64::from(self.height).saturating_sub(external_top);
+        let regions = self.displayed_surface_regions();
+        let x = x - i64::from(regions.external_bars.left);
+        let y = y - i64::from(regions.external_bars.top);
+        let width = i64::from(regions.native_width());
+        let height = i64::from(regions.native_height());
         let offset = (self.char_height.max(1.0).round() as i64).max(border);
 
         if offset < x && x < width - offset {
@@ -9798,10 +11122,16 @@ impl Frame {
     }
 
     pub fn chrome_top_height(&self) -> f32 {
+        self.chrome_top_height_px() as f32
+    }
+
+    /// Every bar Neomacs draws above the text: menu, reserved tool, compact
+    /// and tab bars.
+    pub fn chrome_top_height_px(&self) -> u32 {
         self.menu_bar_height
             .saturating_add(self.reserved_tool_bar_height())
             .saturating_add(self.compact_bar_height)
-            .saturating_add(self.tab_bar_height) as f32
+            .saturating_add(self.tab_bar_height)
     }
 
     /// Height of the menu and tool bar band Neomacs paints at the top of its
@@ -9818,6 +11148,82 @@ impl Frame {
         self.menu_bar_height
             .saturating_add(self.reserved_tool_bar_height())
             .saturating_add(self.compact_bar_height)
+    }
+
+    /// Strongly-typed `tool-bar-position` parameter (defaults to `Top`).
+    pub fn tool_bar_position(&self) -> ToolBarPosition {
+        self.known_parameter(FrameParam::ToolBarPosition)
+            .and_then(|value| ToolBarPosition::from_symbol_value(&value))
+            .unwrap_or_default()
+    }
+
+    /// Client-drawn external bar insets along each edge of this frame's surface.
+    pub fn external_bar_insets_px(&self) -> ExternalBarInsetsPx {
+        ExternalBarInsetsPx {
+            left: 0,
+            top: self.external_bar_height().min(self.height),
+            right: 0,
+            bottom: 0,
+        }
+    }
+
+    /// Canonical nested pixel boxes of this frame's surface using its realized
+    /// bar heights (used by GUI `frame-edges`, `frame-geometry`, and layout
+    /// chrome placement).
+    pub fn surface_regions(&self) -> FrameSurfaceRegions {
+        self.surface_regions_with_external_bars(self.external_bar_insets_px())
+    }
+
+    /// Canonical nested pixel boxes gated on `self.displays_chrome` (used by
+    /// `frame-native-height`, `window-pixel-top`, and internal-border hit tests
+    /// so non-displayed batch frames keep zero chrome offsets).
+    pub fn displayed_surface_regions(&self) -> FrameSurfaceRegions {
+        let external_bars = if self.displays_chrome {
+            self.external_bar_insets_px()
+        } else {
+            ExternalBarInsetsPx::ZERO
+        };
+        self.surface_regions_with_external_bars(external_bars)
+    }
+
+    fn surface_regions_with_external_bars(
+        &self,
+        external_bars: ExternalBarInsetsPx,
+    ) -> FrameSurfaceRegions {
+        FrameSurfaceRegions {
+            surface_width: self.width,
+            surface_height: self.height,
+            external_bars,
+            tab_bar_height: self.tab_bar_height,
+            internal_border_width: u32::try_from(self.internal_border_width().max(0))
+                .unwrap_or(u32::MAX),
+        }
+    }
+
+    /// Vertical origin of child frames' `(left . top)` coordinate system inside
+    /// this frame's surface, in logical pixels.
+    ///
+    /// GNU Emacs positions child frames relative to their parent's native frame
+    /// (`x_calc_absolute_position`, `src/xterm.c:27528-27649`; `frame_geometry`,
+    /// `src/xfns.c:6814-6900`): below external menu/tool/compact bars, and
+    /// above the tab bar and internal border.
+    pub fn child_frame_native_origin_px(&self) -> u32 {
+        self.external_bar_insets_px().top
+    }
+
+    /// Width of this frame's native area in logical pixels (excluding
+    /// client-drawn external left/right bars), matching GNU `FRAME_PIXEL_WIDTH`
+    /// on Gtk+/NS.
+    pub fn native_width_px(&self) -> u32 {
+        self.surface_regions().native_width()
+    }
+
+    /// Height of this frame's native area in logical pixels (excluding
+    /// client-drawn external menu/tool/compact bars, keeping tab bar and
+    /// internal border), matching GNU `FRAME_PIXEL_HEIGHT` on Gtk+/NS
+    /// (`src/frame.c:4401-4428`).
+    pub fn native_height_px(&self) -> u32 {
+        self.surface_regions().native_height()
     }
 
     pub(crate) fn default_vertical_scroll_bar_side(&self) -> Option<&'static str> {
@@ -9840,6 +11246,73 @@ impl Frame {
 
     pub(crate) fn default_vertical_scroll_bar_width(&self) -> i64 {
         i64::from(frame_config_scroll_bar_width(self))
+    }
+}
+
+/// What frame deletion does with one child frame of the frame being deleted
+/// (GNU `delete_frame`, `src/frame.c:2646-2672`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChildFrameDisposal {
+    /// Delete the child first.
+    Delete,
+    /// The child owns the parent's minibuffer window: make it a top-level
+    /// frame instead, so deleting it cannot strand the parent.
+    Unparent,
+}
+
+// GNU's surrogate minibuffer relation: which frame's minibuffer window a
+// frame uses (`FRAME_MINIBUF_WINDOW`).
+impl FrameManager {
+    /// The frame that FID's minibuffer window lives on:
+    /// `WINDOW_FRAME (XWINDOW (FRAME_MINIBUF_WINDOW (f)))`.
+    pub fn minibuffer_window_frame(&self, fid: FrameId) -> Option<FrameId> {
+        self.get(fid)?
+            .minibuffer_window
+            .and_then(|window| self.find_window_frame_id(window))
+    }
+
+    /// GNU `FRAME_HAS_MINIBUF_P`: FID's minibuffer window is its own.
+    pub fn has_own_minibuffer(&self, fid: FrameId) -> bool {
+        self.minibuffer_window_frame(fid) == Some(fid)
+    }
+
+    /// GNU `frame_subsumes_p (ancestor, frame)`: FRAME is ANCESTOR or one of
+    /// its descendants.
+    pub fn frame_subsumes(&self, ancestor: FrameId, frame: FrameId) -> bool {
+        frame == ancestor || self.frame_ancestor_p(ancestor, frame)
+    }
+
+    /// The live frames other than FID whose minibuffer window is on FID:
+    /// FID is their surrogate minibuffer frame.
+    pub fn minibuffer_dependents(&self, fid: FrameId) -> Vec<FrameId> {
+        self.frame_list()
+            .into_iter()
+            .filter(|&other| other != fid && self.minibuffer_window_frame(other) == Some(fid))
+            .collect()
+    }
+
+    /// Whether deleting the tty frame FID would take away a minibuffer
+    /// window that a frame outside FID's subtree uses
+    /// (`src/frame.c:2633-2644`).
+    pub fn subtree_strands_a_minibuffer(&self, fid: FrameId) -> bool {
+        self.frame_list().into_iter().any(|other| {
+            self.minibuffer_window_frame(other)
+                .is_some_and(|owner| self.frame_subsumes(fid, owner))
+                && !self.frame_subsumes(fid, other)
+        })
+    }
+
+    /// GNU's choice for CHILD when its parent PARENT is deleted.
+    pub fn child_frame_disposal(&self, parent: FrameId, child: FrameId) -> ChildFrameDisposal {
+        let minibuffer_window = |fid| self.get(fid).and_then(|frame| frame.minibuffer_window);
+        if self.has_own_minibuffer(child)
+            && !self.has_own_minibuffer(parent)
+            && minibuffer_window(parent) == minibuffer_window(child)
+        {
+            ChildFrameDisposal::Unparent
+        } else {
+            ChildFrameDisposal::Delete
+        }
     }
 }
 
@@ -9902,6 +11375,8 @@ impl FrameManager {
             pending_content_transition_intents: PendingContentTransitionIntents::default(),
             window_topology_generation: 1,
             platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
+            frame_terminals: FrameTerminals::default(),
+            armed_deleted_windows: HashSet::default(),
         }
     }
 
@@ -10074,4 +11549,20 @@ impl From<FrameParam> for FrameParamKey {
     fn from(value: FrameParam) -> Self {
         Self::Known(value)
     }
+}
+
+/// A non-negative pixel count as `u32`, saturating at both ends.
+fn saturating_pixels(px: i64) -> u32 {
+    u32::try_from(px.max(0)).unwrap_or(u32::MAX)
+}
+
+/// GNU `gui_set_left_fringe` / `gui_set_right_fringe` (`src/frame.c:5805-5806`,
+/// `:5829-5830`): the absolute value of a fixnum in `-INT_MAX..=INT_MAX`,
+/// else the default 8.
+fn gnu_fringe_width(value: Option<Value>) -> i64 {
+    const INT_MAX: i64 = i32::MAX as i64;
+    value
+        .and_then(|value| value.as_fixnum())
+        .filter(|width| (-INT_MAX..=INT_MAX).contains(width))
+        .map_or(8, i64::abs)
 }

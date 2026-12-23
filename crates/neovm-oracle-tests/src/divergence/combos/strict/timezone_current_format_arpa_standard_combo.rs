@@ -3,11 +3,8 @@
 //! and timezone-make-date-arpa-standard / zone offset.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_current_time_zone_format_z_explicit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((tz (getenv "TZ")))
   (unwind-protect
@@ -29,7 +26,6 @@ fn div_v8_current_time_zone_format_z_explicit() {
 
 #[test]
 fn div_v8_timezone_make_date_arpa_standard_offset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((tz (getenv "TZ")))
   (unwind-protect
@@ -50,7 +46,6 @@ fn div_v8_timezone_make_date_arpa_standard_offset() {
 
 #[test]
 fn div_v8_set_time_zone_rule_restore_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((tz (getenv "TZ")))
   (unwind-protect

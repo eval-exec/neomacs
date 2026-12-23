@@ -560,6 +560,70 @@ redisplay that does not show the CJK line is an error."
     (setq neomacs-perf-workload--lsp-payload
           (neomacs-perf-workload--lsp-message 120))
     (fundamental-mode))
+   ((equal scenario "copy-mode-position-queries")
+    (require 'ghostel)
+    ;; Pinned ghostel installs `ghostel--focus-change' globally on focus/window
+    ;; hooks, which invokes the native-module symbol `ghostel--focus-event'
+    ;; without checking `ghostel--term' or `fboundp'.  Stub it to return nil
+    ;; when the native module is absent (matching native mode-1004 off).
+    (unless (fboundp 'ghostel--focus-event)
+      (fset 'ghostel--focus-event #'ignore))
+    (rename-buffer "copy-mode-position-queries" t)
+    (let ((inhibit-modification-hooks t))
+      (dotimes (i 1500)
+        (let ((start (point)))
+          (insert (format "[%04d] status=ok module=terminal-copy-mode payload=0x%08x\n"
+                          i (* i 2654435761)))
+          (put-text-property start (+ start 6) 'face 'font-lock-keyword-face)
+          (put-text-property (+ start 7) (+ start 16) 'face 'font-lock-string-face))))
+    (ghostel-mode)
+    (setq ghostel--cursor-char-pos (point-max))
+    (goto-char (point-min))
+    (forward-line 1400)
+    ;; Enter copy mode with point away from `ghostel--cursor-char-pos' and
+    ;; before displaying the buffer so `ghostel--fake-cursor-overlay' is
+    ;; materialized immediately and live-terminal anchoring hooks do not run.
+    (let ((start-pos (point)))
+      (ghostel-copy-mode)
+      (unless (eq ghostel--input-mode 'copy)
+        (error "copy-mode-position-queries: expected ghostel copy mode, got %S"
+               ghostel--input-mode))
+      (unless (overlayp ghostel--fake-cursor-overlay)
+        (error "copy-mode-position-queries: expected ghostel--fake-cursor-overlay"))
+      (pop-to-buffer (current-buffer))
+      (delete-other-windows)
+      (set-window-start (selected-window) start-pos t)
+      (goto-char start-pos)
+      (forward-line 5)
+      (set-window-vscroll (selected-window) 7 t t))
+    ;; Publish a real redisplay snapshot before the timed loop so GUI runs
+    ;; exercise steady-state `ghostel-copy-mode' point motion
+    ;; (`pos-visible-in-window-p` / `posn-at-point`) rather than cold
+    ;; first-layout cost.
+    (redisplay t)
+    (unless (overlayp ghostel--fake-cursor-overlay)
+      (error "copy-mode-position-queries: fake-cursor overlay cleared by redisplay")))
+   ((equal scenario "pixel-scroll-vscroll")
+    (rename-buffer "pixel-scroll-vscroll" t)
+    (let ((inhibit-modification-hooks t))
+      (dotimes (i 1500)
+        (let ((start (point)))
+          (insert (format "[%04d] status=ok module=pixel-scroll-vscroll payload=0x%08x\n"
+                          i (* i 2654435761)))
+          (put-text-property start (+ start 6) 'face 'font-lock-keyword-face)
+          (put-text-property (+ start 7) (+ start 16) 'face 'font-lock-string-face))))
+    (fundamental-mode)
+    (setq-local mode-line-format
+                '(:eval (format "[Copy L%d]" (line-number-at-pos))))
+    (let ((ov (make-overlay (point-max) (point-max))))
+      (overlay-put ov 'after-string (propertize " " 'face '(:inverse-video t))))
+    (pop-to-buffer (current-buffer))
+    (goto-char (point-min))
+    (forward-line 1420)
+    (set-window-start (selected-window) (point) t)
+    (set-window-vscroll (selected-window) 0 t t)
+    (forward-line 10)
+    (redisplay t))
    ((equal scenario "cjk-font-lock-pulse")
     ;; `with-temp-buffer' names this buffer " *temp*". font-core turns
     ;; font-lock off for a space-prefixed name. A visible name keeps it on
@@ -832,6 +896,61 @@ redisplay that does not show the CJK line is an error."
           ("regex-search"
            (setq regex-us (+ regex-us (neomacs-perf-workload--time
                                        #'neomacs-perf-workload--regex-phase))))
+          ("copy-mode-position-queries"
+           (setq motion-us
+                 (+ motion-us
+                    (neomacs-perf-workload--time
+                     (lambda ()
+                       (dotimes (_ 20)
+                         (unless (pos-visible-in-window-p (point) nil t)
+                           (error "copy-mode-position-queries: point not visible"))
+                         (unless (pos-visible-in-window-p t nil t)
+                           (error "copy-mode-position-queries: viewport end not visible"))
+                         (unless (posn-at-point)
+                           (error "copy-mode-position-queries: posn-at-point returned nil"))
+                         (forward-line 1)))))))
+          ("pixel-scroll-vscroll"
+           (setq motion-us
+                 (+ motion-us
+                    (neomacs-perf-workload--time
+                     (lambda ()
+                       (let* ((win (selected-window))
+                              (row-h (max 1 (default-line-height)))
+                              ;; Choose a pixel step that is not a multiple of `row-h`
+                              ;; (when `row-h > 1`) so every iteration exercises real
+                              ;; sub-line `vscroll` changes even on 14px fonts.
+                              (step-px (cond
+                                        ((<= row-h 1) 1)
+                                        ((zerop (mod 14 row-h)) (max 1 (/ row-h 2)))
+                                        (t 14)))
+                              (cur-vs 0))
+                         (save-excursion
+                           (goto-char (point-min))
+                           (forward-line 1420)
+                           (set-window-start win (point) t))
+                         (set-window-vscroll win 0 t t)
+                         (dotimes (step 40)
+                           (let ((delta (if (< step 20) (- step-px) step-px)))
+                             (setq cur-vs (+ cur-vs delta))
+                             (save-excursion
+                               (goto-char (window-start win))
+                               (while (< cur-vs 0)
+                                 (forward-line -1)
+                                 (setq cur-vs (+ cur-vs row-h)))
+                               (while (>= cur-vs row-h)
+                                 (forward-line 1)
+                                 (setq cur-vs (- cur-vs row-h)))
+                               (set-window-start win (point) t))
+                             (set-window-vscroll win cur-vs t t)
+                             (goto-char (window-start win))
+                             (forward-line 10)
+                             (redisplay t)
+                             (when (and (display-graphic-p) (> cur-vs 0)
+                                        (<= (window-vscroll win t) 0))
+                               (error "pixel-scroll-vscroll: expected positive vscroll, got %S"
+                                      (window-vscroll win t)))
+                             (setq neomacs-perf-workload--redisplay-count
+                                   (1+ neomacs-perf-workload--redisplay-count))))))))))
           ("cjk-font-lock-pulse"
            (setq distinct-cjk (neomacs-perf-workload--cjk-distinct-count))
            (setq fontify-us

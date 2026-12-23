@@ -35,7 +35,7 @@ fn buffer_text_backend_kind_value(kind: BufferTextBackendKind) -> Value {
 #[doc(hidden)]
 pub fn builtin_neomacs_buffer_text_backend(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("neomacs-buffer-text-backend", &args, 0)?;
     let buffer = ctx
@@ -49,7 +49,7 @@ pub fn builtin_neomacs_buffer_text_backend(
 #[doc(hidden)]
 pub fn builtin_neomacs_default_buffer_text_backend(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("neomacs-default-buffer-text-backend", &args, 0)?;
     Ok(buffer_text_backend_kind_value(
@@ -60,7 +60,7 @@ pub fn builtin_neomacs_default_buffer_text_backend(
 #[doc(hidden)]
 pub fn builtin_neomacs_set_default_buffer_text_backend(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("neomacs-set-default-buffer-text-backend", &args, 1)?;
     let kind = value_to_buffer_text_backend_kind(args[0], ctx.symbol_mode())?;
@@ -71,7 +71,7 @@ pub fn builtin_neomacs_set_default_buffer_text_backend(
 #[doc(hidden)]
 pub fn builtin_neomacs_set_buffer_text_backend(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("neomacs-set-buffer-text-backend", &args, 1)?;
     let kind = value_to_buffer_text_backend_kind(args[0], ctx.symbol_mode())?;

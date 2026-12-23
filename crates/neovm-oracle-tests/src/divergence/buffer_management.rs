@@ -1,12 +1,9 @@
 //! Divergence tests: buffer naming, get-buffer, buried buffers, buffer-list.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_buffer_list_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((bufs (buffer-list)))
@@ -19,8 +16,6 @@ fn divergence_buffer_list_order() {
 
 #[test]
 fn divergence_get_buffer_create() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t \" *test-gbc*\" t nil t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((buf (get-buffer-create " *test-gbc*")))
@@ -37,8 +32,6 @@ fn divergence_get_buffer_create() {
 
 #[test]
 fn divergence_generate_new_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"*test-gnb*\" \"*test-gnb*<2>\" t \" *test-gnb*\" 0 t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -63,8 +56,6 @@ fn divergence_generate_new_buffer() {
 
 #[test]
 fn divergence_buffer_name_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"test-name-edge\" t #<killed buffer> t \"renamed-edge\" \"test-name-edge\" t)""#
     ]];
@@ -83,8 +74,6 @@ fn divergence_buffer_name_edge() {
 
 #[test]
 fn divergence_buffer_file_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -98,8 +87,6 @@ fn divergence_buffer_file_name() {
 
 #[test]
 fn divergence_buffer_modified() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -115,8 +102,6 @@ fn divergence_buffer_modified() {
 
 #[test]
 fn divergence_buffer_size_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 t 6 t 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -132,8 +117,6 @@ fn divergence_buffer_size_chars() {
 
 #[test]
 fn divergence_buffer_multibyte_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function enable-multibyte-characters)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -147,8 +130,6 @@ fn divergence_buffer_multibyte_p() {
 
 #[test]
 fn divergence_with_current_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"\" \"in-other\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((buf (generate-new-buffer " *wcb*")))
@@ -166,8 +147,6 @@ fn divergence_with_current_buffer() {
 
 #[test]
 fn divergence_buffer_swap_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"original\" \"swapped\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((buf (generate-new-buffer " *swap*")))

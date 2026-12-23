@@ -500,7 +500,9 @@ pub(super) fn run_parse_loop_with_direct_syntax<'a, M: ScanMode>(
         // over; element 10 of the result reports it when the final position
         // holds a quote/comment-delimiter-first construct.  Specific arms below
         // reset it to Smax exactly where GNU does (2-char comment start, string
-        // and comment terminators).
+        // and comment terminators), and `stop_before` restores `prev_prev_syntax`
+        // (GNU `stop:` label, `src/syntax.c:3464-3467`).
+        let prev_prev_syntax = state.prev_syntax;
         state.prev_syntax = parse_prev_syntax_int(class, flags);
 
         if state.quoted {
@@ -765,6 +767,7 @@ pub(super) fn run_parse_loop_with_direct_syntax<'a, M: ScanMode>(
                     | SyntaxClass::StringFence
             )
         {
+            state.prev_syntax = prev_prev_syntax;
             break;
         }
 

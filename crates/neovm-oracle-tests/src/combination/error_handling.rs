@@ -3,8 +3,6 @@
 //! signaling, unwind-protect cleanup ordering, catch/throw + error
 //! interaction, retry patterns, and dynamic binding + error handling.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_nested_condition_case_type_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Outer catches generic errors, inner catches specific ones;
     // verify dispatch falls through inner to outer when type doesn't match
     let form = "(let ((dispatch
@@ -52,8 +48,6 @@ fn oracle_prop_nested_condition_case_type_dispatch() {
 
 #[test]
 fn oracle_prop_custom_error_data_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Signal errors with rich structured data and verify the full
     // error object is accessible in the handler
     let form = r#"(let ((results nil))
@@ -93,8 +87,6 @@ fn oracle_prop_custom_error_data_propagation() {
 
 #[test]
 fn oracle_prop_unwind_protect_ordering_nested_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify cleanup forms run in correct order even when errors
     // occur inside cleanup forms themselves
     let form = "(let ((log nil))
@@ -130,8 +122,6 @@ fn oracle_prop_unwind_protect_ordering_nested_errors() {
 
 #[test]
 fn oracle_prop_condition_case_catch_throw_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Mix catch/throw with condition-case: throw unwinds through
     // condition-case; errors inside catch body can be caught
     let form = "(let ((log nil))
@@ -152,8 +142,6 @@ fn oracle_prop_condition_case_catch_throw_interaction() {
 
 #[test]
 fn oracle_prop_error_inside_catch_caught_by_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An error inside a catch body is caught by condition-case,
     // not by catch; and catch sees the condition-case handler result
     let form = "(let ((log nil))
@@ -179,8 +167,6 @@ fn oracle_prop_error_inside_catch_caught_by_condition_case() {
 
 #[test]
 fn oracle_prop_error_recovery_retry_with_backoff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Retry a fallible operation with escalating behavior:
     // first N attempts fail, then succeed; track all attempts
     let form = r#"(let ((attempt-log nil)
@@ -217,8 +203,6 @@ fn oracle_prop_error_recovery_retry_with_backoff() {
 
 #[test]
 fn oracle_prop_dynamic_binding_error_restores() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that let-bound dynamic variables are properly restored
     // when unwinding through errors
     let form = "(progn\n                  (defvar neovm--test-dynvar 'initial)\n                  (unwind-protect\n                      (progn\n                        ;; Verify initial binding\n                        (let ((before neovm--test-dynvar))\n                          ;; Shadow with let\n                          (let ((neovm--test-dynvar 'shadowed))\n                            (condition-case nil\n                                ;; Nest another let binding\n                                (let ((neovm--test-dynvar 'deep-shadow))\n                                  (let ((deep-val neovm--test-dynvar))\n                                    ;; Error unwinds through both lets\n                                    (signal 'error '(\"boom\"))))\n                              (error\n                               ;; After error: should see 'shadowed (inner let unwound)\n                               (let ((after-error neovm--test-dynvar))\n                                 ;; Return results\n                                 (list before 'deep-shadow after-error\n                                       neovm--test-dynvar))))))\n                    (makunbound 'neovm--test-dynvar))))";
@@ -228,8 +212,6 @@ fn oracle_prop_dynamic_binding_error_restores() {
 
 #[test]
 fn oracle_prop_unwind_protect_with_throw_and_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Complex scenario: unwind-protect inside catch, cleanup signals
     // an error which is caught by condition-case outside the catch
     let form = "(let ((log nil))

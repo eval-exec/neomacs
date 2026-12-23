@@ -6,12 +6,9 @@
 //! properties, so these tests pin both paths.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_add_text_properties_preserves_supplied_plist_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s (copy-sequence "abc")))
   (add-text-properties
@@ -28,8 +25,6 @@ fn oracle_prop_add_text_properties_preserves_supplied_plist_order() {
 
 #[test]
 fn oracle_prop_propertize_preserves_supplied_plist_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s (propertize "abc"
                      'face 'bold
@@ -47,8 +42,6 @@ fn oracle_prop_propertize_preserves_supplied_plist_order() {
 
 #[test]
 fn oracle_prop_format_reverses_copied_format_and_argument_plists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU styled_format copies both property sources through
     // text_property_list -> add_text_properties_from_list ->
     // Fadd_text_properties.  Each pair is prepended to the destination
@@ -71,8 +64,6 @@ fn oracle_prop_format_reverses_copied_format_and_argument_plists() {
 
 #[test]
 fn oracle_prop_describe_key_briefly_preserves_message_and_insert_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((g (make-sparse-keymap)))
   (define-key g (kbd "C-f") #'forward-char)
@@ -89,8 +80,6 @@ fn oracle_prop_describe_key_briefly_preserves_message_and_insert_order() {
 
 #[test]
 fn oracle_prop_add_text_properties_replacement_keeps_existing_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s (propertize "abc" 'a 1 'b 2 'c 3)))
   (add-text-properties 0 3 '(b 20 d 4) s)
@@ -105,8 +94,6 @@ fn oracle_prop_add_text_properties_replacement_keeps_existing_position() {
 
 #[test]
 fn oracle_prop_set_text_properties_uses_replacement_plist_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s (propertize "abc" 'old 1 'stale 2)))
   (set-text-properties 0 3 '(x 1 y 2 z 3) s)

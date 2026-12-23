@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_wdm_window_tree_and_selection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t t #<window 1 on *scratch*> 2 2 t #<window 1 on *scratch*> t 1 (\" *probe-wts-a*\" \" *probe-wts-b*\"))""#
     ]];
@@ -46,7 +44,6 @@ fn div_wdm_window_tree_and_selection() {
 
 #[test]
 fn div_wdm_display_motion_and_screen_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 23 80 151 1)""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK (2 23 80 151 1)
@@ -85,7 +82,6 @@ fn div_wdm_display_motion_and_screen_lines() {
 
 #[test]
 fn div_wdm_minibuffer_state_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil 0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -103,7 +99,6 @@ fn div_wdm_minibuffer_state_batch() {
 
 #[test]
 fn div_wdm_window_object_print_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"#<window 1 on *scratch*>\" \"#<window 2 on  *Minibuf-0*>\" \"#<window 1 on *scratch*>\")""##
     ]];
@@ -125,7 +120,6 @@ fn div_wdm_window_object_print_form() {
 
 #[test]
 fn div_wdm_faces_and_colors_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] nil (default) 0 1 t nil (65535 0 0) (0 0 0) (65535 65535 65535) (\"black\" \"red\" \"green\" \"yellow\" \"blue\" \"magenta\" \"cyan\" \"white\"))""#
     ]];
@@ -150,7 +144,6 @@ fn div_wdm_faces_and_colors_batch() {
 
 #[test]
 fn div_wdm_color_gray_p_named_grays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t nil)""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK (t t t t nil)
@@ -172,7 +165,6 @@ fn div_wdm_color_gray_p_named_grays() {
 
 #[test]
 fn div_wdm_markers_mark_and_exchange() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (7 5 5 5 3 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -194,7 +186,6 @@ fn div_wdm_markers_mark_and_exchange() {
 
 #[test]
 fn div_wdm_search_looking_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 1 4 (5 8 #<killed buffer>) 8 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -215,7 +206,6 @@ fn div_wdm_search_looking_match_data() {
 
 #[test]
 fn div_wdm_forward_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 nil 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -234,7 +224,6 @@ fn div_wdm_forward_comment() {
 
 #[test]
 fn div_wdm_plist_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (1 2 nil (:a 1 :b 2) nil (:a 1 :b 2 :c 3) 2 42 nil (foo 42 bar nil))""#
     ]];
@@ -259,7 +248,6 @@ fn div_wdm_plist_operations() {
 
 #[test]
 fn div_wdm_sequence_and_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (3 3 3 2 2 97 [3 2 1] \"cba\" (3 2 1) nil t t t nil t t t t)""#
     ]];
@@ -290,7 +278,6 @@ fn div_wdm_sequence_and_predicates() {
 
 #[test]
 fn div_wdm_get_lru_largest_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t 2 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

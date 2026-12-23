@@ -1,8 +1,6 @@
 //! Oracle parity tests for mapping operations: `mapc`, `mapcan`,
 //! `mapconcat`, `cl-mapcar` (multi-list), and `map-char-table`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,8 +9,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_mapc_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // mapc returns the original list, not collected results
     let form = r#"(let ((log nil))
                     (let ((result (mapc (lambda (x)
@@ -25,8 +21,6 @@ fn oracle_prop_mapc_basic() {
 
 #[test]
 fn oracle_prop_mapc_side_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // mapc is used for side effects: populate a hash table
     let form = r#"(let ((h (make-hash-table :test 'equal)))
                     (mapc (lambda (pair)
@@ -46,8 +40,6 @@ fn oracle_prop_mapc_side_effects() {
 
 #[test]
 fn oracle_prop_mapconcat_separator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     (mapconcat #'symbol-name '(a b c) ", ")
                     (mapconcat #'number-to-string '(1 2 3 4 5) "-")
@@ -61,8 +53,6 @@ fn oracle_prop_mapconcat_separator() {
 
 #[test]
 fn oracle_prop_mapconcat_empty_separator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     (mapconcat #'identity '("a" "b" "c") "")
                     (mapconcat (lambda (n) (format "%02d" n))
@@ -73,8 +63,6 @@ fn oracle_prop_mapconcat_empty_separator() {
 
 #[test]
 fn oracle_prop_mapconcat_complex_transform() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build SQL-like WHERE clause
     let form = r#"(let ((conditions '(("name" . "Alice")
                                        ("age" . "30")
@@ -95,8 +83,6 @@ fn oracle_prop_mapconcat_complex_transform() {
 
 #[test]
 fn oracle_prop_mapcar_with_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Emulate mapcar-with-index using a counter
     let form = r#"(let ((idx -1))
                     (mapcar (lambda (x)
@@ -109,8 +95,6 @@ fn oracle_prop_mapcar_with_index() {
 
 #[test]
 fn oracle_prop_mapcar_nested_transform() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Transform nested structure
     let form = r#"(mapcar
                     (lambda (row)
@@ -130,8 +114,6 @@ fn oracle_prop_mapcar_nested_transform() {
 
 #[test]
 fn oracle_prop_map_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pipeline: parse → filter → transform → format
     let form = r#"(let ((raw '("Alice:30:dev" "Bob:25:qa" "Carol:35:dev"
                                "Dave:28:ops" "Eve:32:dev")))
@@ -181,8 +163,6 @@ fn oracle_prop_map_pipeline() {
 
 #[test]
 fn oracle_prop_map_zip_combine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Zip two lists and apply function to pairs
     let form = r#"(let ((keys '(name age city role))
                         (vals '("Alice" 30 "Boston" "dev")))
@@ -214,8 +194,6 @@ fn oracle_prop_map_zip_combine() {
 
 #[test]
 fn oracle_prop_mapconcat_recursive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Recursively format nested list as JSON-like string
     let form = r#"(progn
                     (fset 'neovm--test-to-json

@@ -2,12 +2,9 @@
 //! Tests complex iteration patterns with collection building.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_cl_loop_for_in_with_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -19,8 +16,6 @@ fn deficiency_cl_loop_for_in_with_destructuring() {
 
 #[test]
 fn deficiency_cl_loop_for_on_with_destructuring_accumulate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -33,8 +28,6 @@ fn deficiency_cl_loop_for_on_with_destructuring_accumulate() {
 
 #[test]
 fn deficiency_cl_loop_with_hash_table_iteration_and_sum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -53,8 +46,6 @@ fn deficiency_cl_loop_with_hash_table_iteration_and_sum() {
 
 #[test]
 fn deficiency_cl_loop_with_multiple_accumulate_clauses() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -71,8 +62,6 @@ fn deficiency_cl_loop_with_multiple_accumulate_clauses() {
 
 #[test]
 fn deficiency_cl_loop_for_vector_with_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -86,8 +75,6 @@ fn deficiency_cl_loop_for_vector_with_index() {
 
 #[test]
 fn deficiency_cl_loop_with_initially_and_finally() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -103,8 +90,6 @@ fn deficiency_cl_loop_with_initially_and_finally() {
 
 #[test]
 fn deficiency_cl_loop_with_while_and_until_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -119,8 +104,6 @@ fn deficiency_cl_loop_with_while_and_until_combined() {
 
 #[test]
 fn deficiency_cl_loop_with_reducing_multiply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -134,8 +117,6 @@ fn deficiency_cl_loop_with_reducing_multiply() {
 
 #[test]
 fn deficiency_cl_loop_nested_for_with_vector_and_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -150,8 +131,6 @@ fn deficiency_cl_loop_nested_for_with_vector_and_list() {
 
 #[test]
 fn deficiency_cl_loop_for_string_with_collect_and_append() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

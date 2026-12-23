@@ -302,6 +302,9 @@ fn site_verdict(
 /// back by `NEOVM_JIT_COMPILE_STATS=1`, so each names ONE rule: whichever
 /// dominates a real workload is the rule worth relaxing next.
 fn inlinable_verdict(callee: &ByteCodeFunction, nargs: usize) -> Result<(), String> {
+    if neovm_value::tagged::mutate::bytecode_constants_mutation_epoch() != 0 {
+        return Err("constants-mutated".into());
+    }
     if !callee.lexical() {
         return Err("dynamic".into());
     }
@@ -468,10 +471,12 @@ pub(crate) fn fuse_calls_from_body(
     // CFG/depth/tag analysis when there cannot be a splice. Preserve capture
     // dependencies and CFG's lazy Switch-table projection on their old paths.
     if !neovm_value::tagged::collection_reads::is_active()
-        && !ops.iter().any(|op| matches!(op, Op::Switch))
         && (!ops.iter().any(|op| matches!(op, Op::Call(_)))
             || !constants.iter().any(|value| value.is_bytecode()))
     {
+        if ops.iter().any(|op| matches!(op, Op::Switch)) {
+            let _ = body.source_cfg();
+        }
         return None;
     }
     let source = body.source_cfg().ok()?;

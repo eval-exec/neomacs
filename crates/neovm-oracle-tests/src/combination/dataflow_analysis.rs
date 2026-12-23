@@ -3,8 +3,6 @@
 //! use-def chains. Models a simple basic-block program as a list of
 //! instructions, computes IN/OUT sets using fixed-point iteration.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_dataflow_reaching_definitions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A program is a list of basic blocks.
     // Each block: (label instructions successors)
     // Each instruction: (def var) or (use var) or (def-use var1 var2 ...)
@@ -175,8 +171,6 @@ Return alist of (label . (IN OUT)) for each block."
 
 #[test]
 fn oracle_prop_dataflow_live_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Backward analysis:
     // IN[B] = USE[B] union (OUT[B] - DEF[B])
     // OUT[B] = union of IN[succ] for all successors
@@ -309,8 +303,6 @@ DEF = variables defined in the block."
 
 #[test]
 fn oracle_prop_dataflow_available_expressions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Forward analysis with intersection (must-analysis):
     // IN[B] = intersection of OUT[pred] for all predecessors (for non-entry blocks)
     // OUT[B] = GEN[B] union (IN[B] - KILL[B])
@@ -477,8 +469,6 @@ fn oracle_prop_dataflow_available_expressions() {
 
 #[test]
 fn oracle_prop_dataflow_use_def_chains() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // For each use of a variable, find all definitions that could reach it.
     // Uses reaching definitions to build the chains.
     let form = r#"(progn
@@ -627,8 +617,6 @@ fn oracle_prop_dataflow_use_def_chains() {
 
 #[test]
 fn oracle_prop_dataflow_loop_reaching_defs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A program with a loop to test that fixed-point handles back edges.
     // B1: i = 0; sum = 0       -> B2
     // B2: use i; use sum       -> B3, B4  (loop test)
@@ -741,8 +729,6 @@ fn oracle_prop_dataflow_loop_reaching_defs() {
 
 #[test]
 fn oracle_prop_dataflow_dominators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // DOM[entry] = {entry}
     // DOM[B] = {B} union (intersection of DOM[pred] for all predecessors)
     let form = r#"(progn

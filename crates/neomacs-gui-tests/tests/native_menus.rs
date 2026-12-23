@@ -4,7 +4,7 @@
 //! Requires Weston (X11 backend/kiosk shell), Xvfb, xdotool, ImageMagick import,
 //! and a fresh-built
 //! release runtime. Executables may be overridden with NEOMACS_GUI_WESTON and
-//! NEOMACS_GUI_TEST_BINARY. All pointer input goes to an isolated X server.
+//! NEOMACS_BIN. All pointer input goes to an isolated X server.
 //! Weston 15 aborts in weston_coord_global_to_surface on this sequence;
 //! Weston 16 updates the dirty parent transform and passes. Keep this test
 //! behavioral: do not skip old compositors or assert a particular crash text.
@@ -13,7 +13,7 @@
 use std::{
     fs,
     os::{fd::AsRawFd, unix::fs::PermissionsExt},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Stdio},
     thread,
     time::Duration,
@@ -728,9 +728,7 @@ fn with_native_menu_at_scale(
                 .map(|(_, id)| id.trim().to_owned())
         })
     });
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut editor = OwnedChild(
         Command::new(binary)
             .args(["-Q", "-l"])

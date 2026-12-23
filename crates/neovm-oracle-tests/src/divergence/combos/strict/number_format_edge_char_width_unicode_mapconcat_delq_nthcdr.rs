@@ -2,11 +2,8 @@
 //! of unusual Unicode categories, mapconcat/delq/nthcdr edge cases, and
 //! marker in killed buffer. Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_t7_number_format_extreme_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (list (number-to-string most-negative-fixnum)
       (format "%d" (1- most-negative-fixnum))
@@ -35,7 +32,6 @@ fn div_t7_number_format_extreme_edge() {
 
 #[test]
 fn div_t7_char_width_unusual_unicode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (list (char-width 160)
       (char-width 173)
@@ -60,7 +56,6 @@ fn div_t7_char_width_unusual_unicode() {
 
 #[test]
 fn div_t7_mapconcat_delq_nthcdr_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (list (mapconcat #'identity '() "-")
       (mapconcat #'identity '("a") "-")
@@ -87,7 +82,6 @@ fn div_t7_mapconcat_delq_nthcdr_edge() {
 
 #[test]
 fn div_t7_marker_killed_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let* ((b (generate-new-buffer " *probe-mk*"))
        (m (set-marker (make-marker) 3 b)))
@@ -105,7 +99,6 @@ fn div_t7_marker_killed_buffer() {
 
 #[test]
 fn div_t7_assq_delete_all_duplicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (list (assq-delete-all 'a '((a . 1) (b . 2) (a . 3) (c . 4) (a . 5)))
       (assq-delete-all 'z '((a . 1) (b . 2)))

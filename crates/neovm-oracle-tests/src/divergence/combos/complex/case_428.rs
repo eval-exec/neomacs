@@ -7,12 +7,10 @@
 //! group-gid, user-real-login-name, user-full-name deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// process-command / process-buffer / process-property.
 #[test]
 fn div_cx428_process_command_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"echo\" \"hello\") nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -31,7 +29,6 @@ fn div_cx428_process_command_buffer() {
 /// network-interface-list / network-interface-info (may be stubbed).
 #[test]
 fn div_cx428_network_interface() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // The loopback interface is "lo" on GNU/Linux and "lo0" on Darwin, and
     // GNU answers nil for an interface name the host does not have:
     // `network_interface_info' asks the kernel about IFNAME and returns nil
@@ -49,7 +46,6 @@ fn div_cx428_network_interface() {
 /// file-acl / file-selinux-context (may be stubbed).
 #[test]
 fn div_cx428_file_acl_selinux() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil (nil nil nil nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -66,7 +62,6 @@ fn div_cx428_file_acl_selinux() {
 /// file-backup-file-names / file-remote-p.
 #[test]
 fn div_cx428_file_backup_remote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -80,7 +75,6 @@ fn div_cx428_file_backup_remote() {
 /// file-exists-p on symlink / file-symlink-p.
 #[test]
 fn div_cx428_file_symlink() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Use a private directory: `file-equal-p' compares the complete
     // `file-attributes' lists of the two truenames (lisp/files.el:6858-6872),
     // so a shared directory such as /tmp answers nil whenever another process
@@ -114,7 +108,6 @@ fn div_cx428_file_symlink() {
 /// executable-find: finding executables on PATH.
 #[test]
 fn div_cx428_executable_find() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"sh\" nil t \"echo\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -134,7 +127,6 @@ fn div_cx428_executable_find() {
 /// user-real-uid / group-gid / user-real-login-name.
 #[test]
 fn div_cx428_user_real_uid_gid() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // A temporary file's group is inherited from its directory, so a setgid
     // or shared worktree can hold a different group than the process gid; the
     // old file-group relation asserted that layout, not GNU's group-gid.
@@ -157,7 +149,6 @@ fn div_cx428_user_real_uid_gid() {
 /// user-full-name / user-login-name deep.
 #[test]
 fn div_cx428_user_full_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -172,7 +163,6 @@ fn div_cx428_user_full_name() {
 /// read-kbd-macro / single-key-description edge.
 #[test]
 fn div_cx428_read_kbd_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ([3 6] [134217848])""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -186,7 +176,6 @@ fn div_cx428_read_kbd_macro() {
 /// define-key with key vector vs string.
 #[test]
 fn div_cx428_define_key_vector_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil elisp-byte-compile-buffer)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -203,7 +192,6 @@ fn div_cx428_define_key_vector_string() {
 /// list-packages / package-installed-p (package system).
 #[test]
 fn div_cx428_list_packages() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -218,7 +206,6 @@ fn div_cx428_list_packages() {
 /// face-font: getting face font information.
 #[test]
 fn div_cx428_face_font() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // A build without a window system (--without-x, the macOS CI oracle
     // profile) makes GNU's `face-font' answer the frame-type sentinel "tty"
     // (or "ms-dos"/"w32term") instead of the font set on the face
@@ -240,7 +227,6 @@ fn div_cx428_face_font() {
 /// char-displayable-p: checking char display capability.
 #[test]
 fn div_cx428_char_displayable_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t unicode unicode unicode)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -256,7 +242,6 @@ fn div_cx428_char_displayable_p() {
 /// buffer-hash / sha1 of buffer content.
 #[test]
 fn div_cx428_buffer_hash_sha() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"8ad95ad9cf041daa6635bf314ae42a7a7a1f781e\" \"8ad95ad9cf041daa6635bf314ae42a7a7a1f781e\")""#
     ]];
@@ -274,7 +259,6 @@ fn div_cx428_buffer_hash_sha() {
 /// window-configuration-to-register / frame-configuration-to-register.
 #[test]
 fn div_cx428_window_config_register() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"test register\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -291,7 +275,6 @@ fn div_cx428_window_config_register() {
 /// define-mail-abbrev / mail-abbrevs (mail aliases).
 #[test]
 fn div_cx428_mail_abbrevs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -306,7 +289,6 @@ fn div_cx428_mail_abbrevs() {
 /// process-send-string with filter that inserts.
 #[test]
 fn div_cx428_process_filter_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"\\nProcess neo-cx428-pfi finished\\n[hello-from-filter\\n]\"""#
     ]];

@@ -8,7 +8,7 @@ fn globals() -> ChildFrameAnimationsConfig {
     // ships off, so opt it back in here rather than letting the default hide
     // every tween and spring under `MotionSpec::Instant`.
     ChildFrameAnimationsConfig {
-        off: false,
+        enabled: true,
         slowdown: 1.0,
     }
 }
@@ -16,7 +16,7 @@ fn globals() -> ChildFrameAnimationsConfig {
 #[test]
 fn the_child_frame_animation_master_ships_off() {
     let defaults = ChildFrameAnimationsConfig::default();
-    assert!(defaults.off, "child-frame animations are opt-in");
+    assert!(!defaults.enabled, "child-frame animations are opt-in");
     for (label, motion) in [
         (
             "child-frame-open",
@@ -78,7 +78,7 @@ fn a_spring_slot_translates_stiffness_the_same_way_window_animations_do() {
 #[test]
 fn a_disabled_slot_and_the_master_switch_both_resolve_to_instant() {
     let off = ChildFrameAnimationsConfig {
-        off: true,
+        enabled: false,
         slowdown: 1.0,
     };
     assert_eq!(default_child_frame_open().motion(off), MotionSpec::Instant);
@@ -122,7 +122,7 @@ fn out_of_range_taste_parameters_are_clamped_not_rejected() {
     assert!(spec.omega.get() > 0.0, "stiffness floored to 1");
 
     let wild_globals = ChildFrameAnimationsConfig {
-        off: false,
+        enabled: true,
         slowdown: f32::NEG_INFINITY,
     };
     assert!(matches!(
@@ -168,13 +168,8 @@ fn the_registry_carries_every_slot_and_the_slide_property() {
         let values = config
             .effect_values(effect)
             .unwrap_or_else(|error| panic!("{effect} must publish its values: {error}"));
-        // The globals slot publishes its master switch rather than an
-        // `enabled`; every per-frame slot exposes `enabled`.
-        let expected = if effect == "child-frame-animations" {
-            "off"
-        } else {
-            "enabled"
-        };
+        // The globals slot and every per-frame slot expose `enabled`.
+        let expected = "enabled";
         assert!(
             values.iter().any(|(property, _)| property == expected),
             "{effect} must expose `{expected}`"

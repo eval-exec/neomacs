@@ -249,6 +249,7 @@ fn wheel_input_atomically_carries_its_presented_region() {
         None,
         winit::event::MouseScrollDelta::LineDelta(0.0, -1.0),
         winit::event::TouchPhase::Moved,
+        winit::event::ScrollSource::Wheel,
     );
 
     let crate::thread_comm::InputEvent::Tracked { receipt, event } =
@@ -341,6 +342,7 @@ fn continuous_x11_scroll_reaches_pixel_delivery_at_fractional_and_whole_units() 
             None,
             winit::event::MouseScrollDelta::ContinuousLineDelta(0.0, -units),
             winit::event::TouchPhase::Moved,
+            winit::event::ScrollSource::Wheel,
         );
         let crate::thread_comm::InputEvent::Tracked { event, .. } = emacs
             .input_rx
@@ -357,6 +359,181 @@ fn continuous_x11_scroll_reaches_pixel_delivery_at_fractional_and_whole_units() 
             matches!(event, crate::thread_comm::InputEvent::PositionedPointer(crate::thread_comm::PositionedPointerInput { action: crate::thread_comm::PointerAction::Scroll { delta: crate::thread_comm::ScrollDelta::Pixels {x:0.0, y}, .. }, .. }) if y == -pixels)
         );
     }
+}
+
+#[test]
+fn ns_scroll_policy_scales_pixel_deltas_and_emits_touch_end_for_suppressed_momentum() {
+    let (mut app, emacs) = make_test_app_with_input(200, 128, 2.0);
+    let window_id = winit::window::WindowId::from_raw(1);
+    app.frame_windows.primary_winit_id = Some(window_id);
+    let window = app.frame_windows.primary_window_mut().unwrap();
+    window.render.set_emacs_frame_id(0x42);
+    window.render.set_mouse_pos((20.0, 20.0));
+
+    let make_frame = |policy: neomacs_display_protocol::ScrollInputPolicy| {
+        let mut frame = FrameGlyphBuffer::with_size(200.0, 128.0);
+        frame.presentation_id = PresentationId::new(91);
+        frame.scroll_input_policy = policy;
+        frame
+            .install_presented_hit_index(
+                PresentedHitIndex::from_parts(
+                    frame.presentation_id,
+                    vec![PresentedHitRegion::new(
+                        Some(neomacs_display_protocol::DisplayWindowId::new(1)),
+                        PresentedRegionKind::TextBody,
+                        FrameRect::new(0.0, 0.0, 200.0, 64.0).unwrap(),
+                        0,
+                    )],
+                    vec![],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        frame
+    };
+
+    let recv_action = |rx: &crossbeam_channel::Receiver<crate::thread_comm::InputEvent>| {
+        rx.try_recv().ok().map(|event| {
+            let event = match event {
+                crate::thread_comm::InputEvent::Tracked { event, .. } => *event,
+                other => other,
+            };
+            let event = match event {
+                crate::thread_comm::InputEvent::Observed { event, .. } => *event,
+                other => other,
+            };
+            match event {
+                crate::thread_comm::InputEvent::PositionedPointer(
+                    crate::thread_comm::PositionedPointerInput { action, .. },
+                ) => action,
+                other => panic!("expected positioned pointer event, got {other:?}"),
+            }
+        })
+    };
+
+    // Route through `dispatch_pointer_window_event(WindowEvent::MouseWheel)` so
+    // `source` forwarding in `window_events.rs` is exercised end-to-end.
+    let send_wheel = |app: &mut RenderApp,
+                      delta: winit::event::MouseScrollDelta,
+                      phase: winit::event::TouchPhase,
+                      source: winit::event::ScrollSource| {
+        app.dispatch_pointer_window_event(
+            window_id,
+            winit::event::WindowEvent::MouseWheel {
+                device_id: None,
+                delta,
+                phase,
+                source,
+                timestamp: None,
+            },
+        )
+        .expect("MouseWheel is handled");
+    };
+
+    // NS policy with momentum disabled + ns_delta_factor = 0.5:
+    app.frame_windows
+        .primary_window_mut()
+        .unwrap()
+        .render
+        .set_current_frame(
+            Some(make_frame(neomacs_display_protocol::ScrollInputPolicy::ns(
+                0.5, false,
+            ))),
+            None,
+            Default::default(),
+            Default::default(),
+        );
+
+    // First momentum event emits a single TouchEnd (GNU nsterm.m:7803-7813).
+    send_wheel(
+        &mut app,
+        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, -8.0)),
+        winit::event::TouchPhase::Moved,
+        winit::event::ScrollSource::Momentum,
+    );
+    assert_eq!(
+        recv_action(&emacs.input_rx),
+        Some(crate::thread_comm::PointerAction::TouchEnd)
+    );
+
+    // Subsequent momentum events in the same coast are suppressed.
+    send_wheel(
+        &mut app,
+        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, -8.0)),
+        winit::event::TouchPhase::Moved,
+        winit::event::ScrollSource::Momentum,
+    );
+    assert_eq!(recv_action(&emacs.input_rx), None);
+
+    // Finger events are forwarded and scaled: (-8.0 / scale 2.0) * 0.5 = -2.0.
+    send_wheel(
+        &mut app,
+        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(4.0, -8.0)),
+        winit::event::TouchPhase::Moved,
+        winit::event::ScrollSource::Finger,
+    );
+    assert_eq!(
+        recv_action(&emacs.input_rx),
+        Some(crate::thread_comm::PointerAction::Scroll {
+            delta: crate::thread_comm::ScrollDelta::Pixels { x: 1.0, y: -2.0 },
+            modifiers: 0,
+        })
+    );
+
+    // Wheel and Unknown sources are still forwarded when momentum is disabled.
+    send_wheel(
+        &mut app,
+        winit::event::MouseScrollDelta::LineDelta(0.0, -1.0),
+        winit::event::TouchPhase::Moved,
+        winit::event::ScrollSource::Wheel,
+    );
+    assert_eq!(
+        recv_action(&emacs.input_rx),
+        Some(crate::thread_comm::PointerAction::Scroll {
+            delta: crate::thread_comm::ScrollDelta::Lines { x: 0.0, y: -1.0 },
+            modifiers: 0,
+        })
+    );
+    send_wheel(
+        &mut app,
+        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, -8.0)),
+        winit::event::TouchPhase::Moved,
+        winit::event::ScrollSource::Unknown,
+    );
+    assert_eq!(
+        recv_action(&emacs.input_rx),
+        Some(crate::thread_comm::PointerAction::Scroll {
+            delta: crate::thread_comm::ScrollDelta::Pixels { x: 0.0, y: -2.0 },
+            modifiers: 0,
+        })
+    );
+
+    // NS policy with momentum enabled + ns_delta_factor = 2.0:
+    app.frame_windows
+        .primary_window_mut()
+        .unwrap()
+        .render
+        .set_current_frame(
+            Some(make_frame(neomacs_display_protocol::ScrollInputPolicy::ns(
+                2.0, true,
+            ))),
+            None,
+            Default::default(),
+            Default::default(),
+        );
+    send_wheel(
+        &mut app,
+        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(2.0, -4.0)),
+        winit::event::TouchPhase::Moved,
+        winit::event::ScrollSource::Momentum,
+    );
+    assert_eq!(
+        recv_action(&emacs.input_rx),
+        Some(crate::thread_comm::PointerAction::Scroll {
+            delta: crate::thread_comm::ScrollDelta::Pixels { x: 2.0, y: -4.0 },
+            modifiers: 0,
+        })
+    );
 }
 
 fn presented_pointer_integration_relief(pressed: bool) -> PointerImageRelief {
@@ -1754,9 +1931,43 @@ fn nested_child_ime_cursor_area_uses_presented_root_relative_placement() {
         area,
         crate::render_thread::state::ImeCursorArea {
             x: 122,
-            y: 117,
+            y: 101,
             width: 8,
             height: 16,
+        }
+    );
+}
+
+#[test]
+fn ime_cursor_area_uses_cursor_top_left_corner_for_winit_contract() {
+    let mut app = make_test_app(800, 600, 2.0);
+    let render = ensure_primary_frame(&mut app).expect("primary render");
+    render.set_emacs_frame_id(0x42);
+
+    let mut root = FrameGlyphBuffer::with_size(800.0, 600.0);
+    set_test_frame_placement(&mut root, 0x42, 0, 0.0, 0.0, 0);
+    render.set_current_frame(Some(root), None, Default::default(), Default::default());
+
+    let area = app.ime_cursor_area_for_target(&crate::render_thread::cursor::CursorTarget {
+        window_id: 1,
+        x: 10.0,
+        y: 24.0,
+        width: 9.0,
+        height: 18.0,
+        style: crate::core::frame_glyphs::CursorStyle::FilledBox,
+        frame_id: 0x42,
+    });
+
+    // winit's ImeRequestData::with_cursor_area(position, size) takes the
+    // top-left corner of the cursor area; adding target.height would shift
+    // the IME candidate window down by a full line height.
+    assert_eq!(
+        area,
+        crate::render_thread::state::ImeCursorArea {
+            x: 20,
+            y: 48,
+            width: 18,
+            height: 36,
         }
     );
 }
@@ -2683,6 +2894,8 @@ fn set_frame_pointer_visible_updates_primary_and_secondary_frame_cursor_state() 
     let secondary = GuiFrameWindowState {
         visibility: WindowVisibility::Visible,
         pending_scale_factor: None,
+        input_focus: crate::render_thread::frame_windows::WindowInputFocus::RootFrame,
+        os_focused: false,
         lifecycle: FrameLifecycle::Pending {
             width: 640,
             height: 480,

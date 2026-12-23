@@ -2679,11 +2679,422 @@ pub struct FrameFaceRealizationCache {
     /// An unknown writer (no face name) sets `definitions_all_dirty` instead.
     pub dirty_definitions: rustc_hash::FxHashSet<Box<str>>,
     pub definitions_all_dirty: bool,
-    /// Lisp font objects already built for this realization, keyed by the
-    /// opened font's stable identity. GNU stores that object on the realized
-    /// face (`face->font`) and returns it from `internal-char-font`. A new
-    /// realization drops the map, so a face change builds the next object once.
-    pub opened_font_objects: rustc_hash::FxHashMap<String, Value>,
+    /// GC-rooted, generation-stamped cache of Lisp `font-object` values already
+    /// opened on this frame, keyed by structured font identity, device scale,
+    /// and height.
+    ///
+    /// Matches GNU Emacs's `font_open_entity` (`src/font.c:2935-2986`): opened
+    /// font objects stay `eq` across face-attribute edits and across
+    /// `font-at` / `internal-char-font` / composition interleavings, and retire
+    /// cleanly whenever `clear-font-cache` or display-host rotation
+    /// (`set_display_host` / `clear_display_host`) advances
+    /// [`font_cache_generation`].
+    pub opened_font_objects: OpenedFontObjectCache,
+    /// Bounded, GC-rooted per-frame O(1) cache for `(face-font FACE FRAME CHAR)`
+    /// and `(font-info NAME FRAME)` queries, invalidated automatically whenever
+    /// [`FrameFontQueryStamp`] rotates or the frame realization clears.
+    pub font_query_cache: FrameFontQueryCache,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum RealizedFontHeightKeyRepr {
+    Inherited,
+    Absolute(i32),
+    RelativeBits(u64),
+}
+
+/// Canonical, hashable height component of [`RealizedFontObjectKey`].
+///
+/// Mirrors [`FaceHeight`] exhaustively while encapsulating signed-zero and NaN
+/// canonicalization so callers cannot construct non-canonical bit patterns.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RealizedFontHeightKey(RealizedFontHeightKeyRepr);
+
+impl RealizedFontHeightKey {
+    #[inline]
+    pub fn from_face_height(height: Option<&FaceHeight>) -> Self {
+        let repr = match height {
+            None => RealizedFontHeightKeyRepr::Inherited,
+            Some(FaceHeight::Absolute(tenths)) => RealizedFontHeightKeyRepr::Absolute(*tenths),
+            Some(FaceHeight::Relative(scale)) => {
+                let bits = if scale.is_nan() {
+                    f64::NAN.to_bits()
+                } else if *scale == 0.0 {
+                    0.0_f64.to_bits()
+                } else {
+                    scale.to_bits()
+                };
+                RealizedFontHeightKeyRepr::RelativeBits(bits)
+            }
+        };
+        Self(repr)
+    }
+}
+
+/// Strongly-typed cache key for a per-frame opened Lisp `font-object` in
+/// [`OpenedFontObjectCache`].
+///
+/// Keying on structured fields eliminates delimiter-collision hazards from
+/// formatted string keys (e.g. family names or stable keys containing `@` or
+/// `:`), isolates strikes across frame `device_scale_factor` changes, and pairs
+/// with [`RealizedFontObjectKeyRef`] for zero-allocation hits.
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RealizedFontObjectKey {
+    stable_key: Box<str>,
+    pixel_size: u32,
+    device_scale_bits: u32,
+    family: Box<str>,
+    height: RealizedFontHeightKey,
+}
+
+/// Borrowed lookup view of [`RealizedFontObjectKey`] enabling zero-allocation
+/// lookups in [`OpenedFontObjectCache`] via `hashbrown::Equivalent`.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RealizedFontObjectKeyRef<'a> {
+    pub stable_key: &'a str,
+    pub pixel_size: u32,
+    pub device_scale_bits: u32,
+    pub family: &'a str,
+    pub height: RealizedFontHeightKey,
+}
+
+impl RealizedFontObjectKeyRef<'_> {
+    #[inline]
+    pub fn to_owned_key(self) -> RealizedFontObjectKey {
+        RealizedFontObjectKey {
+            stable_key: Box::from(self.stable_key),
+            pixel_size: self.pixel_size,
+            device_scale_bits: self.device_scale_bits,
+            family: Box::from(self.family),
+            height: self.height,
+        }
+    }
+}
+
+// Keep `Hash` implementations explicitly identical between owned and borrowed
+// keys so `hashbrown::Equivalent` lookups are always sound.
+impl std::hash::Hash for RealizedFontObjectKey {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(self.stable_key.as_ref(), state);
+        std::hash::Hash::hash(&self.pixel_size, state);
+        std::hash::Hash::hash(&self.device_scale_bits, state);
+        std::hash::Hash::hash(self.family.as_ref(), state);
+        std::hash::Hash::hash(&self.height, state);
+    }
+}
+
+impl std::hash::Hash for RealizedFontObjectKeyRef<'_> {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(self.stable_key, state);
+        std::hash::Hash::hash(&self.pixel_size, state);
+        std::hash::Hash::hash(&self.device_scale_bits, state);
+        std::hash::Hash::hash(self.family, state);
+        std::hash::Hash::hash(&self.height, state);
+    }
+}
+
+impl hashbrown::Equivalent<RealizedFontObjectKey> for RealizedFontObjectKeyRef<'_> {
+    #[inline]
+    fn equivalent(&self, key: &RealizedFontObjectKey) -> bool {
+        self.pixel_size == key.pixel_size
+            && self.device_scale_bits == key.device_scale_bits
+            && self.height == key.height
+            && self.stable_key == key.stable_key.as_ref()
+            && self.family == key.family.as_ref()
+    }
+}
+
+/// Per-frame GC-rooted cache of opened Lisp `font-object` values, gated by
+/// [`font_cache_generation`].
+///
+/// Cache hits via [`Self::get`] perform zero heap allocations. Any bump to
+/// [`font_cache_generation`] (from `clear-font-cache`, `set_display_host`, or
+/// `clear_display_host`) immediately retires prior entries so stale font
+/// metadata can never leak across host rotations.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct OpenedFontObjectCache {
+    generation: u64,
+    entries: hashbrown::HashMap<RealizedFontObjectKey, Value, rustc_hash::FxBuildHasher>,
+}
+
+impl OpenedFontObjectCache {
+    #[inline]
+    pub fn clear(&mut self) {
+        self.generation = 0;
+        self.entries.clear();
+    }
+
+    #[inline]
+    pub fn get(&self, key: RealizedFontObjectKeyRef<'_>) -> Option<Value> {
+        if self.generation != font_cache_generation() {
+            return None;
+        }
+        self.entries.get(&key).copied()
+    }
+
+    #[inline]
+    pub fn get_owned(&self, key: &RealizedFontObjectKey) -> Option<Value> {
+        if self.generation != font_cache_generation() {
+            return None;
+        }
+        self.entries.get(key).copied()
+    }
+
+    #[inline]
+    pub fn insert(&mut self, key: RealizedFontObjectKey, font_object: Value) {
+        let current = font_cache_generation();
+        if self.generation != current {
+            self.entries.clear();
+            self.generation = current;
+        }
+        self.entries.insert(key, font_object);
+    }
+}
+
+impl GcTrace for OpenedFontObjectCache {
+    fn trace_roots(&self, roots: &mut Vec<Value>) {
+        roots.extend(self.entries.values().copied());
+    }
+}
+
+static FONT_CACHE_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Monotonic generation bumped whenever font caches or display hosts rotate
+/// (`clear-font-cache`, `set_display_host`, or `clear_display_host`).
+#[doc(hidden)]
+#[inline]
+pub fn font_cache_generation() -> u64 {
+    FONT_CACHE_GENERATION.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Advance [`font_cache_generation`] so per-frame font query caches retire.
+#[doc(hidden)]
+#[inline]
+pub fn bump_font_cache_generation() -> u64 {
+    FONT_CACHE_GENERATION
+        .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+        .wrapping_add(1)
+}
+
+/// Normalized value of GNU `current-iso639-language`, stored directly by value
+/// so in-place cons mutations (`setcar`/`setcdr`) never alias stale cache hits
+/// and common `nil` / single-symbol bindings allocate zero heap memory.
+#[doc(hidden)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum CurrentIso639Languages {
+    #[default]
+    Empty,
+    Single(neovm_value::intern::SymId),
+    Multiple(Box<[neovm_value::intern::SymId]>),
+}
+
+impl CurrentIso639Languages {
+    pub fn from_lisp_value(value: Value) -> Self {
+        if value.is_nil() {
+            return Self::Empty;
+        }
+        if let Some(id) = value.as_bare_symbol_id() {
+            return Self::Single(id);
+        }
+        if !value.is_cons() {
+            return Self::Empty;
+        }
+        let mut langs = Vec::new();
+        let mut cursor = value;
+        while cursor.is_cons() {
+            if let Some(id) = cursor.cons_car().as_bare_symbol_id() {
+                langs.push(id);
+            }
+            cursor = cursor.cons_cdr();
+        }
+        match langs.as_slice() {
+            [] => Self::Empty,
+            [only] => Self::Single(*only),
+            _ => Self::Multiple(langs.into_boxed_slice()),
+        }
+    }
+}
+
+/// Complete stamp gating per-frame `face-font` and `font-info(NAME)` O(1)
+/// lookup caches. Any change to faces, fontsets, `char-script-table`, font
+/// caches, display host, device scale, frame `fontsize`, `frame.font_drivers`,
+/// `use-default-font-for-symbols`, `current-iso639-language`, or
+/// `face-font-rescale-alist` rotates the stamp and retires stale entries.
+///
+/// `char_script_table` is stored as a live `Value` and traced by
+/// [`FrameFontQueryCache::trace_roots`] to prevent GC free-list address ABA.
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct FrameFontQueryStamp {
+    pub face_change_count: u64,
+    pub fontset_generation: u64,
+    pub char_script_table_generation: u64,
+    pub char_script_table: Option<Value>,
+    pub font_cache_generation: u64,
+    pub device_scale_bits: u32,
+    pub frame_fontsize_bits: Option<u64>,
+    pub font_drivers: neovm_value::font_driver::FrameFontDrivers,
+    pub use_default_font_for_symbols: bool,
+    pub current_iso639_languages: CurrentIso639Languages,
+    pub rescale_rules: std::sync::Arc<super::font_rescale::FontRescaleRules>,
+}
+
+impl PartialEq for FrameFontQueryStamp {
+    fn eq(&self, other: &Self) -> bool {
+        self.face_change_count == other.face_change_count
+            && self.fontset_generation == other.fontset_generation
+            && self.char_script_table_generation == other.char_script_table_generation
+            && self.char_script_table == other.char_script_table
+            && self.font_cache_generation == other.font_cache_generation
+            && self.device_scale_bits == other.device_scale_bits
+            && self.frame_fontsize_bits == other.frame_fontsize_bits
+            && self.font_drivers == other.font_drivers
+            && self.use_default_font_for_symbols == other.use_default_font_for_symbols
+            && self.current_iso639_languages == other.current_iso639_languages
+            && (std::sync::Arc::ptr_eq(&self.rescale_rules, &other.rescale_rules)
+                || self.rescale_rules.bit_eq(&other.rescale_rules))
+    }
+}
+
+impl Eq for FrameFontQueryStamp {}
+
+const FRAME_FACE_FONT_CACHE_CAP: usize = 256;
+const FRAME_NAMED_FONT_INFO_CACHE_CAP: usize = 128;
+
+/// Pure-Rust immutable snapshot of a resolved `(font-info NAME)` lookup.
+///
+/// Stores no GC-managed `Value`s: every cache hit materializes fresh Lisp
+/// strings, a fresh vector, and a fresh OpenType capability cons tree, making
+/// caller mutations (`aset`, `setcar`, `setcdr`) structurally unable to
+/// corrupt cached state.
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct CachedNamedFontInfo {
+    pub opened_name: String,
+    pub full_name: String,
+    pub metrics: neovm_value::tagged::header::FontObjectMetrics,
+    pub file: Option<neovm_value::heap_types::LispString>,
+    pub capability: Option<std::sync::Arc<neomacs_display_protocol::font::FontOtfCapability>>,
+}
+
+/// Bounded, GC-rooted per-frame cache for `(face-font FACE FRAME CHAR)` and
+/// `(font-info NAME FRAME)` lookups.
+///
+/// Invariants:
+/// - Every cached `Value` (including `stamp.char_script_table`) is traced by
+///   [`GcTrace::trace_roots`].
+/// - Any mismatch against [`FrameFontQueryStamp`] retires both maps before
+///   serving or inserting.
+/// - `(font-info NAME)` stores pure-Rust [`CachedNamedFontInfo`] snapshots
+///   (zero GC roots) and materializes fresh Lisp strings, vector, and
+///   capability cons tree on every hit so caller mutation can never alias or
+///   corrupt cached state.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct FrameFontQueryCache {
+    stamp: Option<FrameFontQueryStamp>,
+    face_fonts: FxHashMap<
+        (
+            neovm_value::intern::SymId,
+            neovm_value::emacs_char::EmacsChar,
+        ),
+        Value,
+    >,
+    named_font_info: FxHashMap<String, CachedNamedFontInfo>,
+}
+
+impl FrameFontQueryCache {
+    /// The `face-font-rescale-alist` capture the current stamp holds, if any.
+    pub fn rescale_rules(&self) -> Option<&std::sync::Arc<super::font_rescale::FontRescaleRules>> {
+        self.stamp.as_ref().map(|stamp| &stamp.rescale_rules)
+    }
+
+    pub fn clear(&mut self) {
+        self.stamp = None;
+        self.face_fonts.clear();
+        self.named_font_info.clear();
+    }
+
+    fn ensure_stamp(&mut self, stamp: &FrameFontQueryStamp) {
+        if self.stamp.as_ref() != Some(stamp) {
+            self.face_fonts.clear();
+            self.named_font_info.clear();
+            self.stamp = Some(stamp.clone());
+        }
+    }
+
+    pub fn get_face_font(
+        &self,
+        stamp: &FrameFontQueryStamp,
+        face: neovm_value::intern::SymId,
+        character: neovm_value::emacs_char::EmacsChar,
+    ) -> Option<Value> {
+        if self.stamp.as_ref() != Some(stamp) {
+            return None;
+        }
+        self.face_fonts.get(&(face, character)).copied()
+    }
+
+    pub fn insert_face_font(
+        &mut self,
+        stamp: &FrameFontQueryStamp,
+        face: neovm_value::intern::SymId,
+        character: neovm_value::emacs_char::EmacsChar,
+        font_name: Value,
+    ) {
+        self.ensure_stamp(stamp);
+        if self.face_fonts.len() >= FRAME_FACE_FONT_CACHE_CAP {
+            self.face_fonts.clear();
+        }
+        self.face_fonts.insert((face, character), font_name);
+    }
+
+    pub fn get_named_font_info(
+        &self,
+        stamp: &FrameFontQueryStamp,
+        name: &str,
+    ) -> Option<&CachedNamedFontInfo> {
+        if self.stamp.as_ref() != Some(stamp) {
+            return None;
+        }
+        self.named_font_info.get(name)
+    }
+
+    pub fn insert_named_font_info(
+        &mut self,
+        stamp: &FrameFontQueryStamp,
+        name: String,
+        info: CachedNamedFontInfo,
+    ) {
+        self.ensure_stamp(stamp);
+        if self.named_font_info.len() >= FRAME_NAMED_FONT_INFO_CACHE_CAP {
+            self.named_font_info.clear();
+        }
+        self.named_font_info.insert(name, info);
+    }
+}
+
+impl GcTrace for FrameFontQueryCache {
+    fn trace_roots(&self, roots: &mut Vec<Value>) {
+        if let Some(stamp) = &self.stamp {
+            roots.extend(stamp.char_script_table);
+        }
+        for (&(face, _), &font) in &self.face_fonts {
+            // A face key names an uninterned symbol only when the symbol is
+            // not canonical; keep it alive so its `SymId` cannot be reused
+            // under a cached font.
+            if !neovm_value::intern::is_canonical_id(face) {
+                roots.push(Value::from_sym_id(face));
+            }
+            roots.push(font);
+        }
+    }
 }
 
 // --- K2: face realization lifecycle flag (stage-4) ---
@@ -2748,6 +3159,23 @@ impl FrameFaceRealizationCache {
         self.epoch.clone()
     }
 
+    /// Clear face-derived query caches when a frame's face realization changes,
+    /// while preserving opened `font-object` identity (GNU `font_open_entity`,
+    /// `src/font.c:2935-2986`, retains opened font objects across face edits
+    /// until `clear-font-cache` or host/font-cache rotation).
+    #[doc(hidden)]
+    pub fn clear_face_font_query_cache(&mut self) {
+        self.font_query_cache.clear();
+    }
+
+    /// Clear all per-frame cached opened font objects and font query entries
+    /// (e.g. on `(clear-font-cache)`).
+    #[doc(hidden)]
+    pub fn clear_font_caches(&mut self) {
+        self.opened_font_objects.clear();
+        self.font_query_cache.clear();
+    }
+
     /// Whether `epoch` is still this cache's realized-face lifetime.
     #[doc(hidden)]
     pub fn retains_epoch(&self, epoch: &RealizationEpoch) -> bool {
@@ -2779,6 +3207,7 @@ impl GcTrace for FrameFaceRealizationCache {
                 realized.trace_roots(roots);
             }
         }
-        roots.extend(self.opened_font_objects.values().copied());
+        self.opened_font_objects.trace_roots(roots);
+        self.font_query_cache.trace_roots(roots);
     }
 }

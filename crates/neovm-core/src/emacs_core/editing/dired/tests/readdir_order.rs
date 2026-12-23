@@ -38,7 +38,7 @@ fn directory_attributes_count_and_completions_preserve_host_dot_positions() {
     let directory = Value::string(dir.path().to_str().unwrap());
     let attrs = builtin_directory_files_and_attributes(
         &mut ctx,
-        vec![directory, Value::NIL, Value::NIL, Value::T],
+        &[directory, Value::NIL, Value::NIL, Value::T],
     )
     .unwrap();
     let actual: Vec<_> = list_to_vec(&attrs)
@@ -58,7 +58,7 @@ fn directory_attributes_count_and_completions_preserve_host_dot_positions() {
     for count in 1..=names.len() {
         let attrs = builtin_directory_files_and_attributes(
             &mut ctx,
-            vec![
+            &[
                 directory,
                 Value::NIL,
                 Value::NIL,
@@ -84,7 +84,7 @@ fn directory_attributes_count_and_completions_preserve_host_dot_positions() {
         assert_eq!(actual, expected, "COUNT {count}");
     }
     let completions =
-        builtin_file_name_all_completions(&mut ctx, vec![Value::string(""), directory]).unwrap();
+        builtin_file_name_all_completions(&mut ctx, &[Value::string(""), directory]).unwrap();
     let actual: Vec<_> = list_to_vec(&completions)
         .unwrap()
         .into_iter()

@@ -3,11 +3,8 @@
 //! with get-text-property / get-char-property.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_char_property_alias_alist_delegate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "Hello World")
@@ -28,7 +25,6 @@ fn div_v8_char_property_alias_alist_delegate() {
 
 #[test]
 fn div_v8_char_property_alias_chain_multi_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "PropTest")
@@ -49,7 +45,6 @@ fn div_v8_char_property_alias_chain_multi_level() {
 
 #[test]
 fn div_v8_char_property_alias_real_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "OverrideTest")

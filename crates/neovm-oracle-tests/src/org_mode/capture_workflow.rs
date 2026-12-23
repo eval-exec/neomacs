@@ -1,10 +1,7 @@
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_oracle_parity, assert_oracle_parity_with_shared_tempdir};
 
 #[test]
 fn org_capture_table_line_and_plain_append_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK \"* Log\\n| When             | Text     |\\n|------------------+----------|\\n| [date] | row text |\\nPlain: plain text\\n\"""#
     ]];
@@ -45,8 +42,6 @@ fn org_capture_table_line_and_plain_append_combo() {
 
 #[test]
 fn org_capture_item_checkitem_prepend_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK \"* List\\n- first\\n- existing\\n- done-ish\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -83,8 +78,6 @@ fn org_capture_item_checkitem_prepend_combo() {
 
 #[test]
 fn org_capture_template_expand_context_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK \"* TODO Initial text\\nFrom: [[file:/tmp/source.org::*Source][Source]]\\nFile: /tmp/source.org\\nName: source.org\\nTime: 2026-05-27\\nOK\\n\"""#
     ]];
@@ -114,8 +107,6 @@ fn org_capture_template_expand_context_combo() {
 
 #[test]
 fn org_capture_olp_datetree_week_clock_template_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((t \"Captured body\" #<killed buffer>) nil \"* Journal\\n** Work\\n*** 2026\\n**** 2026-W22\\n***** 2026-05-27 Wednesday\\n****** TODO Captured body\\n:LOGBOOK:\\nCLOCK: [stamp]--[stamp] => [duration]\\n:END:\\nCreated: [stamp]\\n\")""#
     ]];
@@ -167,8 +158,6 @@ fn org_capture_olp_datetree_week_clock_template_combo() {
 
 #[test]
 fn org_capture_regexp_function_prepend_append_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (nil 9 \"* Inbox\\nREGEXP:one\\n:marker:\\nold\\n:end:\\n* Tail\\n** FUNCTION two\\n\")""#
     ]];
@@ -217,8 +206,6 @@ fn org_capture_regexp_function_prepend_append_combo() {
 
 #[test]
 fn org_capture_clock_target_resume_and_links_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"Clocked\" \"NOTE\" t \"Clocked\" t \"* TODO Clocked\\n:LOGBOOK:\\nCLOCK: [stamp]--[stamp] => [duration]\\nCLOCK: [stamp]--[stamp] => [duration]\\n:END:\\nBody\\n** NOTE \\n:LOGBOOK:\\nCLOCK: [stamp]--[stamp] => [duration]\\n:END:\\nFrom clock: Clocked\\nLink: [[file:<file>::*Clocked][Clocked]]\\nInitial: captured text\\n* Notes\\n\")""#
     ]];
@@ -283,8 +270,6 @@ fn org_capture_clock_target_resume_and_links_combo() {
 
 #[test]
 fn org_capture_kill_finalize_goto_marker_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"CAPTURE-org-capture-life.org\" t nil \"** TODO transient body\\nCaptured from \") \"* Inbox\\nOld line\\n* Done\\n\" (\"CAPTURE-org-capture-life.org\" nil \"** TODO stored body\\nCaptured from \") 18 \"org-capture-life.org\" \"** TODO stored body\" \"* Inbox\\nOld line\\n** TODO stored body\\nCaptured from \\n* Done\\n\")""#
     ]];
@@ -352,8 +337,6 @@ fn org_capture_kill_finalize_goto_marker_combo() {
 
 #[test]
 fn org_capture_prompt_placeholders_history_tags_props_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (\"* TODO Beta                                                     :work:urgent:\\nSCHEDULED: <2026-05-27 Wed>\\n:PROPERTIES:\\n:Owner:    Bea\\n:END:\\nCLOSED: [2026-05-27 Wed 10:45]\\n:PROPERTIES:\\n:Owner: \\n:END:\\nRepeated: Beta\\nElisp: ok-Beta\\n\" ((string \"Title (default Default): \" (\"Alpha\" \"Beta\")) (tags \"Tags: \" nil) (date nil t nil \"When\") (date t t nil \"Closed\") (property \"Owner\" 1 \"Ada\") (string \"Title (default Default): \" (\"Alpha\" \"Beta\"))) nil \"#+TAGS: work urgent home\\n* Target\\n:PROPERTIES:\\n:Owner_ALL: Ada Bea Cy\\n:END:\\n\")""##
     ]];
@@ -420,8 +403,6 @@ fn org_capture_prompt_placeholders_history_tags_props_combo() {
 
 #[test]
 fn org_capture_finalize_hooks_stats_narrow_prompt_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((17 40 t) (\"CAPTURE-org-capture-hooks.org\" t \"*** TODO Hooked Title\\nSCHEDULED: <2026-05-27 Wed>\\nFrom: [[file:[ORACLE-TMPDIR]/org-capture-hooks.org::*Inbox][Inbox]]\\nInitial body\\n\" nil) (t 17 40 \"** Inbox\\n- [ ] Existing\") (\"CAPTURE-org-capture-hooks.org\" \"- Captured checkbox\" 62) ((prompt \"Title (default Default): \" nil) (prepare \"CAPTURE-org-capture-hooks.org\" t 42 157) (before \"CAPTURE-org-capture-hooks.org\" 41 172) (after \"e\" 129 42) (check-after \"c\" 41)) nil 41 \"* Project [stamp]\\n** Inbox\\n- [ ] Existing\\n- Captured checkbox\\n\\n*** TODO Hooked Title\\nSCHEDULED: <2026-05-27 Wed>\\nFrom: [[file:[ORACLE-TMPDIR]/org-capture-hooks.org::*Inbox][Inbox]]\\nInitial body\\nPrepared line\\n\\n** Archive\\n\")""#
     ]];
@@ -564,8 +545,6 @@ fn org_capture_finalize_hooks_stats_narrow_prompt_combo() {
 
 #[test]
 fn org_capture_refile_cross_file_marker_link_lifecycle_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK ((\"CAPTURE-org-capture-refile-inbox.org\" nil \"** TODO captured task\\n:PROPERTIES:\\n:Source: \\n:END:\\nBody: \\n\") (24 \"org-capture-refile-inbox.org\") \"#+TITLE: Inbox\\n* Inbox\\n** TODO captured task\\n:PROPERTIES:\\n:Source: \\n:END:\\nBody: \\n\" ((\"Projects\" \"org-capture-refile-projects.org\" nil) (\"Projects/Projects\" \"org-capture-refile-projects.org\" t) (\"Projects/Projects/Alpha\" \"org-capture-refile-projects.org\" t) (\"Projects/Projects/Beta\" \"org-capture-refile-projects.org\" t)) \"#+TITLE: Inbox\\n* Inbox\\n\" \"#+TITLE: Projects\\n* Projects\\n** Alpha\\n** Beta\\n*** TODO captured task\\n:PROPERTIES:\\n:Source: \\n:END:\\nBody: \\n\" \"\" \"org-refile-last-stored\" t ((after 24 \"org-capture-refile-inbox.org\")))""##
     ]];
@@ -693,8 +672,6 @@ fn org_capture_refile_cross_file_marker_link_lifecycle_combo() {
 
 #[test]
 fn org_capture_template_escape_clipboard_elisp_matrix_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument char-or-string-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -799,8 +776,6 @@ fn org_capture_template_escape_clipboard_elisp_matrix_combo() {
 
 #[test]
 fn org_capture_template_expand_body_placeholders_deep_state_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (\"#+TITLE: Tasks\\n* Inbox\\n** TODO \\n:PROPERTIES:\\n:Source: \\n:Created: [2026-06-15 Mon 12:00]\\n:END:\\nFirst task\\n* Notes\\n** Quick\\n\" \"#+TITLE: Tasks\\n* Inbox\\n** TODO \\n:PROPERTIES:\\n:Source: \\n:Created: [2026-06-15 Mon 12:00]\\n:END:\\nFirst task\\n* Notes\\n** Quick\\n- [2026-06-15 Mon 12:00] \\n  \\n\" \"#+TITLE: Tasks\\n* Inbox\\n** TODO \\n:PROPERTIES:\\n:Source: [src]\\n:Created: [stamp]\\n:END:\\nFirst task\\n* Notes\\n** Quick\\n- [2026-06-15 Mon 12:00] \\n  \\n\" ((headline 1 \"Inbox\" nil nil) (headline 2 \"\" nil nil) (property-drawer nil nil nil nil) (headline 1 \"Notes\" nil nil) (headline 2 \"Quick\" nil nil) (item nil nil nil nil)))""##
     ]];
@@ -871,8 +846,6 @@ fn org_capture_template_expand_body_placeholders_deep_state_combo() {
 
 #[test]
 fn org_capture_insert_todo_edit_clock_refile_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -932,8 +905,6 @@ fn org_capture_insert_todo_edit_clock_refile_deep() {
 
 #[test]
 fn org_capture_datetree_insert_edit_clock_refile_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (\"#+TITLE: Journal\\n* 2026\\n** 2026-06 June\\n*** 2026-06-15 Monday\\n**** Journal entry alpha\\n[2026-06-15 Mon 12:00]\\n\" \"#+TITLE: Journal\\n* 2026\\n** 2026-06 June\\n*** 2026-06-15 Monday\\n**** Journal entry alpha\\n[2026-06-15 Mon 12:00]\\n**** Journal entry beta\\n[2026-06-15 Mon 12:00]\\n\")""##
     ]];

@@ -20,7 +20,7 @@ pub(super) fn eval_with_json_parser(text: &str) -> (super::super::eval::Context,
     );
     let parser = builtin_treesit_parser_create(
         &mut eval,
-        vec![Value::symbol("json"), Value::NIL, Value::T, Value::NIL],
+        &[Value::symbol("json"), Value::NIL, Value::T, Value::NIL],
     )
     .expect("json parser");
     (eval, parser)
@@ -32,11 +32,11 @@ fn unchanged_root_lookups_do_not_reextract_buffer_source() {
     let (mut eval, parser) = eval_with_json_parser(r##"{"key": 1}"##);
     reset_treesit_reparse_count();
 
-    builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("initial parse");
+    builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("initial parse");
     assert_eq!(treesit_reparse_count(), 1);
 
     for _ in 0..16 {
-        builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("cached root");
+        builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("cached root");
     }
     assert_eq!(
         treesit_reparse_count(),
@@ -44,17 +44,16 @@ fn unchanged_root_lookups_do_not_reextract_buffer_source() {
         "a clean parser should take GNU's O(1) fast path"
     );
 
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(2),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(2),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        Value::NIL,
     )
     .expect("add a text property");
-    builtin_treesit_parser_root_node(&mut eval, vec![parser])
+    builtin_treesit_parser_root_node(&mut eval, &[parser])
         .expect("root after a property-only change");
     assert_eq!(
         treesit_reparse_count(),
@@ -76,11 +75,11 @@ fn tracked_character_edit_reparses_once_and_updates_source() {
     crate::test_utils::init_test_tracing();
     let (mut eval, parser) = eval_with_json_parser(r##"{"key": 1}"##);
     reset_treesit_reparse_count();
-    builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("initial parse");
+    builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("initial parse");
 
-    neovm_edit::emacs_core::buffer::builtin_goto_char(&mut eval, vec![Value::fixnum(10)])
+    neovm_edit::emacs_core::buffer::builtin_goto_char_1(&mut eval, Value::fixnum(10))
         .expect("move before the closing brace");
-    neovm_edit::emacs_core::buffer::builtin_insert(&mut eval, vec![Value::string("0")])
+    neovm_edit::emacs_core::buffer::builtin_insert(&mut eval, &[Value::string("0")])
         .expect("insert one digit");
 
     let parser_id = runtime::parser_id(parser).expect("parser id");
@@ -92,7 +91,7 @@ fn tracked_character_edit_reparses_once_and_updates_source() {
         ParserFreshness::ReparsePending(_)
     ));
 
-    builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("incremental reparse");
+    builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("incremental reparse");
     let entry = eval.treesit.parser(parser_id).expect("parser entry");
     assert_eq!(
         parser_input_for_test(&eval, parser_id)
@@ -112,13 +111,13 @@ fn tracked_character_edit_reparses_once_and_updates_source() {
 fn inhibited_modification_hooks_do_not_hide_character_edits_from_parser() {
     crate::test_utils::init_test_tracing();
     let (mut eval, parser) = eval_with_json_parser(r##"{"key": 1}"##);
-    builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("initial parse");
+    builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("initial parse");
     eval.obarray
         .set_symbol_value("inhibit-modification-hooks", Value::T);
 
-    neovm_edit::emacs_core::buffer::builtin_goto_char(&mut eval, vec![Value::fixnum(10)])
+    neovm_edit::emacs_core::buffer::builtin_goto_char_1(&mut eval, Value::fixnum(10))
         .expect("move before the closing brace");
-    neovm_edit::emacs_core::buffer::builtin_insert(&mut eval, vec![Value::string("0")])
+    neovm_edit::emacs_core::buffer::builtin_insert(&mut eval, &[Value::string("0")])
         .expect("insert with Lisp modification hooks inhibited");
 
     let parser_id = runtime::parser_id(parser).expect("parser id");
@@ -129,7 +128,7 @@ fn inhibited_modification_hooks_do_not_hide_character_edits_from_parser() {
             .freshness(),
         ParserFreshness::ReparsePending(_)
     ));
-    builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("incremental reparse");
+    builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("incremental reparse");
     assert_eq!(
         parser_input_for_test(&eval, parser_id)
             .expect("parsed input")
@@ -143,7 +142,7 @@ fn untracked_character_edit_forces_safe_full_reparse() {
     crate::test_utils::init_test_tracing();
     let (mut eval, parser) = eval_with_json_parser(r##"{"key": 1}"##);
     reset_treesit_reparse_count();
-    builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("initial parse");
+    builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("initial parse");
 
     // Direct Buffer mutation deliberately bypasses the semantic edit pipeline.
     // The O(1) revision comparison must detect it without trusting a stale tree.
@@ -153,7 +152,7 @@ fn untracked_character_edit_forces_safe_full_reparse() {
         .expect("current buffer")
         .insert("0");
 
-    let ranges = builtin_treesit_parser_changed_regions(&mut eval, vec![parser])
+    let ranges = builtin_treesit_parser_changed_regions(&mut eval, &[parser])
         .expect("changed regions after an untracked edit");
     let ranges = neovm_value::value::list_to_vec(&ranges).expect("changed range list");
     assert_eq!(ranges.len(), 1);
@@ -179,7 +178,7 @@ fn untracked_character_edit_forces_safe_full_reparse() {
 fn a_new_restriction_moves_the_parser_window_and_forces_a_reparse() {
     crate::test_utils::init_test_tracing();
     let (mut eval, parser) = eval_with_json_parser(r##"x{"key": 1}y"##);
-    builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("initial parse");
+    builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("initial parse");
     let parser_id = runtime::parser_id(parser).expect("parser id");
     assert_eq!(
         eval.treesit
@@ -201,8 +200,7 @@ fn a_new_restriction_moves_the_parser_window_and_forces_a_reparse() {
         .narrow_buffer_to_emacs_byte_range(buffer_id, EmacsByteRange::from_usize(1, 11))
         .expect("narrow to the JSON object");
 
-    builtin_treesit_parser_root_node(&mut eval, vec![parser])
-        .expect("reparse of the narrowed input");
+    builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("reparse of the narrowed input");
     let entry = eval.treesit.parser(parser_id).expect("parser entry");
     assert_eq!(
         parser_input_for_test(&eval, parser_id)
@@ -236,11 +234,11 @@ hidden"##,
         .buffers
         .narrow_buffer_to_emacs_byte_range(buffer_id, EmacsByteRange::from_usize(8, 18))
         .expect("narrow to the JSON object");
-    builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("initial narrowed parse");
+    builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("initial narrowed parse");
 
-    neovm_edit::emacs_core::buffer::builtin_goto_char(&mut eval, vec![Value::fixnum(18)])
+    neovm_edit::emacs_core::buffer::builtin_goto_char_1(&mut eval, Value::fixnum(18))
         .expect("move before the closing brace");
-    neovm_edit::emacs_core::buffer::builtin_insert(&mut eval, vec![Value::string("0")])
+    neovm_edit::emacs_core::buffer::builtin_insert(&mut eval, &[Value::string("0")])
         .expect("insert into narrowed parser input");
 
     let parser_id = runtime::parser_id(parser).expect("parser id");
@@ -251,10 +249,10 @@ hidden"##,
             .freshness(),
         ParserFreshness::ReparsePending(_)
     ));
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser])
+    let root = builtin_treesit_parser_root_node(&mut eval, &[parser])
         .expect("incrementally reparsed root");
     assert_eq!(
-        builtin_treesit_node_string(&mut eval, vec![root]).expect("root s-expression"),
+        builtin_treesit_node_string(&mut eval, &[root]).expect("root s-expression"),
         Value::string("(document (object (pair key: (string (string_content)) value: (number))))")
     );
     assert_eq!(
@@ -280,7 +278,7 @@ hidden"##,
 fn an_edit_inside_a_temporary_narrowing_keeps_the_tree_and_its_changed_region_small() {
     crate::test_utils::init_test_tracing();
     let (mut eval, parser) = eval_with_json_parser(r##"{"a": 1, "b": 2, "c": 3}"##);
-    builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("initial whole-buffer parse");
+    builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("initial whole-buffer parse");
 
     let buffer_id = eval
         .edit
@@ -293,9 +291,9 @@ fn an_edit_inside_a_temporary_narrowing_keeps_the_tree_and_its_changed_region_sm
         .buffers
         .narrow_buffer_to_emacs_byte_range(buffer_id, EmacsByteRange::from_usize(9, 15))
         .expect("narrow to the middle pair");
-    neovm_edit::emacs_core::buffer::builtin_goto_char(&mut eval, vec![Value::fixnum(16)])
+    neovm_edit::emacs_core::buffer::builtin_goto_char_1(&mut eval, Value::fixnum(16))
         .expect("move to the end of the narrowed region");
-    neovm_edit::emacs_core::buffer::builtin_insert(&mut eval, vec![Value::string("0")])
+    neovm_edit::emacs_core::buffer::builtin_insert(&mut eval, &[Value::string("0")])
         .expect("insert inside the narrowing");
     eval.edit
         .buffers
@@ -304,7 +302,7 @@ fn an_edit_inside_a_temporary_narrowing_keeps_the_tree_and_its_changed_region_sm
         .widen();
 
     let parser_id = runtime::parser_id(parser).expect("parser id");
-    let ranges = builtin_treesit_parser_changed_regions(&mut eval, vec![parser])
+    let ranges = builtin_treesit_parser_changed_regions(&mut eval, &[parser])
         .expect("changed regions after a narrowed edit");
     let ranges = neovm_value::value::list_to_vec(&ranges).expect("changed range list");
 

@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo80_babel_ob_awk_sed_langs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:ob-awk-e ob-awk :ob-sed-e ob-sed :ob-sql-e ob-sql)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -14,7 +13,6 @@ fn combo80_babel_ob_awk_sed_langs() {
 }
 #[test]
 fn combo80_element_cache_state_after_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:pre 2) (:post 3))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-element)
@@ -28,7 +26,6 @@ fn combo80_element_cache_state_after_edit() {
 }
 #[test]
 fn combo80_hierarchy_sort_children() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:sorted (\"A\" \"B\" \"C\")))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -41,7 +38,6 @@ fn combo80_hierarchy_sort_children() {
 }
 #[test]
 fn combo80_footnote_at_definition_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:on-def1 (\"1\" 12 31 \"Definition.\")) (:on-def2 (\"2\" 31 45 \"Def 2.\")))""#
     ]];
@@ -57,7 +53,6 @@ fn combo80_footnote_at_definition_boundary() {
 }
 #[test]
 fn combo80_babel_call_with_end_header() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ob-emacs-lisp)
@@ -73,7 +68,6 @@ fn combo80_babel_call_with_end_header() {
 }
 #[test]
 fn combo80_export_handle_options() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:num nil) (:toc nil) (:author nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox)
@@ -86,7 +80,6 @@ fn combo80_export_handle_options() {
 }
 #[test]
 fn combo80_agenda_custom_commands_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:pre-hook-fbound t :finalize-hook-fbound t :mode-hook-fbound t)""#
     ]];
@@ -100,7 +93,6 @@ fn combo80_agenda_custom_commands_hooks() {
 }
 #[test]
 fn combo80_org_update_parent_checkbox() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:parent-cb nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -113,7 +105,6 @@ fn combo80_org_update_parent_checkbox() {
 }
 #[test]
 fn combo80_org_dblock_columnview() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:dblock-columnview-fbound t :dblock-insert-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -125,7 +116,6 @@ fn combo80_org_dblock_columnview() {
 }
 #[test]
 fn combo80_org_narrow_to_element() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:narrow-heads 2) (:wide-heads 4))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)

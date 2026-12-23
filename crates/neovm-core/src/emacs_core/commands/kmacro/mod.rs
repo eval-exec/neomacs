@@ -55,16 +55,19 @@ pub use neovm_value::kmacro::KmacroManager;
 // Builtins (evaluator-dependent)
 // ===========================================================================
 
+/// `start-kbd-macro`'s copy of the macro it appends to: GNU checks the
+/// current keyboard's `last-kbd-macro` is an array (`CHECK_VECTOR_OR_STRING`,
+/// `src/macros.c:84-85`) and copies its events, a string's with the Meta
+/// conversion (`src/macros.c:96-104`).
 fn last_kbd_macro_or_array_error(eval: &super::eval::Context) -> Result<Vec<Value>, Flow> {
-    eval.command_loop()
-        .last_kbd_macro()
-        .map(|events| events.to_vec())
-        .ok_or_else(|| {
-            signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("arrayp"), Value::NIL],
-            )
-        })
+    let last = eval.last_kbd_macro();
+    if !last.is_vector() && !last.is_string() {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("arrayp"), last],
+        ));
+    }
+    resolve_macro_events(eval, &last)
 }
 
 fn execute_kbd_macro_iteration(eval: &mut super::eval::Context) -> EvalResult {
@@ -124,7 +127,7 @@ fn start_kbd_macro_impl(
     append: bool,
     no_exec: bool,
 ) -> EvalResult {
-    if eval.command_loop().keyboard.kboard.defining_kbd_macro {
+    if eval.defining_kbd_macro() {
         return Err(signal(
             "error",
             vec![Value::string("Already defining kbd macro")],
@@ -150,7 +153,7 @@ fn start_kbd_macro_impl(
             "Defining kbd macro..."
         },
     )?;
-    eval.start_kbd_macro_runtime(initial_events.as_deref(), append)?;
+    eval.start_kbd_macro_runtime(initial_events.as_deref().unwrap_or_default())?;
     Ok(Value::NIL)
 }
 
@@ -173,7 +176,7 @@ pub(crate) fn plan_execute_kbd_macro(
 /// macro before starting the new appended definition, matching GNU Emacs.
 pub(crate) fn builtin_start_kbd_macro(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("start-kbd-macro", &args, 2)?;
     let append = args.first().is_some_and(|v| v.is_truthy());
@@ -185,10 +188,7 @@ pub(crate) fn builtin_start_kbd_macro(
 /// (end-kbd-macro &optional REPEAT LOOPFUNC) -> nil
 ///
 /// Stop recording a keyboard macro and optionally replay it.
-pub(crate) fn builtin_end_kbd_macro(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_end_kbd_macro(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_max_args("end-kbd-macro", &args, 2)?;
     let repeat = if let Some(value) = args.first() {
         expect_int(value).unwrap_or(1)
@@ -211,14 +211,17 @@ pub(crate) fn builtin_end_kbd_macro(
 /// Execute the last keyboard macro.
 pub(crate) fn builtin_call_last_kbd_macro(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("call-last-kbd-macro", &args, 2)?;
-    if eval.command_loop().keyboard.kboard.defining_kbd_macro {
+    if eval.defining_kbd_macro() {
         return Err(signal(
             "error",
+            // GNU's `error' formats through `doprnt', which curves the
+            // apostrophe of `src/macros.c:248' under the default
+            // `text-quoting-style'.
             vec![Value::string(
-                "Can't execute anonymous macro while defining one",
+                "Can\u{2019}t execute anonymous macro while defining one",
             )],
         ));
     }
@@ -227,7 +230,13 @@ pub(crate) fn builtin_call_last_kbd_macro(
     // `last-kbd-macro' (KVAR(current_kboard, Vlast_kbd_macro)), not an internal
     // field, so `(setq last-kbd-macro ...)' then call-last-kbd-macro works. A
     // nil value signals "No kbd macro has been defined".
-    let last = eval.eval_symbol("last-kbd-macro").unwrap_or(Value::NIL);
+    let kb = eval.current_kboard();
+    let last = eval
+        .kvar(
+            kb,
+            crate::emacs_core::forward::KeyboardVariable::LastKbdMacro,
+        )
+        .unwrap_or(Value::NIL);
     if last.is_nil() {
         return Err(signal(
             "error",
@@ -237,12 +246,22 @@ pub(crate) fn builtin_call_last_kbd_macro(
     let macro_keys = resolve_macro_events(eval, &last)?;
     let repeat = args.first().map_or(1i64, prefix_numeric_value);
     let loopfunc = args.get(1).copied().unwrap_or(Value::NIL);
-    let previous_last_command = eval.eval_symbol("last-command").unwrap_or(Value::NIL);
+    // `Vthis_command = KVAR (current_kboard, Vlast_command)` (macros.c:242).
+    let previous_last_command = eval
+        .kvar(
+            kb,
+            crate::emacs_core::forward::KeyboardVariable::LastCommand,
+        )
+        .unwrap_or(Value::NIL);
     let macro_value = Value::vector(macro_keys.clone());
     eval.assign("this-command", previous_last_command);
     eval.assign("real-this-command", macro_value);
     let result = execute_kbd_macro_events_with_runtime_state(eval, &macro_keys, repeat, loopfunc);
-    if let Ok(last_command) = eval.eval_symbol("last-command") {
+    // macros.c:256 reads the keyboard current after the macro ran.
+    if let Some(last_command) = eval.kvar(
+        eval.current_kboard(),
+        crate::emacs_core::forward::KeyboardVariable::LastCommand,
+    ) {
         eval.assign("this-command", last_command);
     }
     result
@@ -254,7 +273,7 @@ pub(crate) fn builtin_call_last_kbd_macro(
 /// If MACRO is a symbol, its function definition is used.
 pub(crate) fn builtin_execute_kbd_macro(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (macro_events, count, loopfunc) = plan_execute_kbd_macro(eval, &args)?;
     execute_kbd_macro_events_with_runtime_state(eval, &macro_events, count, loopfunc)
@@ -267,7 +286,7 @@ pub(crate) fn builtin_execute_kbd_macro(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 fn name_last_kbd_macro_impl(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
     call_name: &'static str,
 ) -> EvalResult {
     expect_args(call_name, &args, 1)?;
@@ -286,15 +305,13 @@ fn name_last_kbd_macro_impl(
         }
     };
 
-    let macro_val = match eval.command_loop().last_kbd_macro() {
-        Some(keys) => Value::vector(keys.to_vec()),
-        None => {
-            return Err(signal(
-                "error",
-                vec![Value::string("No keyboard macro has been defined")],
-            ));
-        }
-    };
+    let macro_val = eval.last_kbd_macro();
+    if macro_val.is_nil() {
+        return Err(signal(
+            "error",
+            vec![Value::string("No keyboard macro has been defined")],
+        ));
+    }
 
     eval.obarray_view_mut()
         .set_symbol_function(&name, macro_val);
@@ -308,7 +325,7 @@ fn name_last_kbd_macro_impl(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_name_last_kbd_macro(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     name_last_kbd_macro_impl(eval, args, "name-last-kbd-macro")
 }
@@ -317,20 +334,17 @@ pub(crate) fn builtin_name_last_kbd_macro(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_last_kbd_macro(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("last-kbd-macro", &args, 0)?;
-    match eval.command_loop().last_kbd_macro() {
-        Some(keys) => Ok(Value::vector(keys.to_vec())),
-        None => Ok(Value::NIL),
-    }
+    Ok(eval.last_kbd_macro())
 }
 
 /// (kmacro-p OBJECT) -> non-nil when OBJECT is a keyboard macro value.
 ///
 /// Compatibility subset: accepts vector and string macro encodings.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_kmacro_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_kmacro_p(args: &[Value]) -> EvalResult {
     expect_args("kmacro-p", &args, 1)?;
     Ok(Value::bool_val(args[0].is_vector() || args[0].is_string()))
 }
@@ -341,7 +355,7 @@ pub(crate) fn builtin_kmacro_p(args: Vec<Value>) -> EvalResult {
 /// If not currently recording, this is a no-op.
 pub(crate) fn builtin_store_kbd_macro_event(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("store-kbd-macro-event", &args, 1)?;
     eval.store_kbd_macro_runtime_event(args[0]);

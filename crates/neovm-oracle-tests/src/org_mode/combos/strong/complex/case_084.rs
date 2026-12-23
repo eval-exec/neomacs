@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo84_ob_css_makefile_latex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:ob-css ob-css :ob-makefile ob-makefile :ob-latex ob-latex :ob-lisp ob-lisp)""#
     ]];
@@ -16,7 +15,6 @@ fn combo84_ob_css_makefile_latex() {
 }
 #[test]
 fn combo84_org_element_clock_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:type clock :status closed :duration \"1:00\" :value \"[2024-01-01 Mon 10:00]--[2024-01-01 Mon 11:00]\")""#
     ]];
@@ -31,7 +29,6 @@ fn combo84_org_element_clock_properties() {
 }
 #[test]
 fn combo84_org_log_note_clock_out() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:logbook-has-content t) (:clock-count 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-clock)
@@ -45,7 +42,6 @@ fn combo84_org_log_note_clock_out() {
 }
 #[test]
 fn combo84_org_entities_restricted_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:restricted-count nil :user-count 0 :ascii-explanatory nil)""#
     ]];
@@ -59,7 +55,6 @@ fn combo84_org_entities_restricted_full() {
 }
 #[test]
 fn combo84_org_sparse_tree_prop_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:match (\"A\" \"B\" \"C\")))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -74,7 +69,6 @@ fn combo84_org_sparse_tree_prop_match() {
 }
 #[test]
 fn combo84_org_export_ignore_subtrees() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:has-C 116))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox-ascii)
@@ -87,7 +81,6 @@ fn combo84_org_export_ignore_subtrees() {
 }
 #[test]
 fn combo84_org_table_edit_field() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:current-val \"1\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -98,7 +91,6 @@ fn combo84_org_table_edit_field() {
 }
 #[test]
 fn combo84_org_agenda_file_to_front() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:file-to-front-fbound t :file-to-end-fbound nil :remove-file-fbound nil)""#
     ]];
@@ -111,7 +103,6 @@ fn combo84_org_agenda_file_to_front() {
 }
 #[test]
 fn combo84_org_babel_detangle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:detangle-fbound t :tangle-fbound t :tangle-file-fbound t)""#
     ]];
@@ -124,7 +115,6 @@ fn combo84_org_babel_detangle() {
 }
 #[test]
 fn combo84_org_edit_src_abort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:edit-fbound t :exit-fbound t :abort-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-src) (list

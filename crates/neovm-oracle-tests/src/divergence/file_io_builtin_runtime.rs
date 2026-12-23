@@ -4,12 +4,9 @@
 //! file-name directory/nondirectory/as-directory + abbreviate-file-name.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn directory_files() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"a.txt\" \"b.txt\") 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((d (make-temp-file "neo-dir-" t)))
@@ -25,8 +22,6 @@ fn directory_files() {
 
 #[test]
 fn file_attrs_dir() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((d (make-temp-file "neo-fad-" t)))
@@ -39,8 +34,6 @@ fn file_attrs_dir() {
 
 #[test]
 fn file_modes_test() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (420 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-temp-file "neo-fm-")))
@@ -53,8 +46,6 @@ fn file_modes_test() {
 
 #[test]
 fn file_name_dir_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"/a/b/\" \"\" \"/a/b/\" \"/a/b\" \"~/x\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (file-name-directory "/a/b/") (file-name-nondirectory "/a/b/")
@@ -66,8 +57,6 @@ fn file_name_dir_ops() {
 
 #[test]
 fn insert_file_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 \"hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-temp-file "neo-ifc-")))
@@ -80,8 +69,6 @@ fn insert_file_count() {
 
 #[test]
 fn insert_file_partial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"2345\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-temp-file "neo-ifp-")))
@@ -94,8 +81,6 @@ fn insert_file_partial() {
 
 #[test]
 fn insert_file_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"new content\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-temp-file "neo-ifr-")))
@@ -108,8 +93,6 @@ fn insert_file_replace() {
 
 #[test]
 fn make_temp_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((n1 (make-temp-name "/tmp/neo-")) (n2 (make-temp-name "/tmp/neo-")))
@@ -120,8 +103,6 @@ fn make_temp_name() {
 
 #[test]
 fn write_region_append() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"line1\\nline2\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-temp-file "neo-wra-")))
@@ -136,8 +117,6 @@ fn write_region_append() {
 
 #[test]
 fn write_region_string_beg_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument stringp 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-temp-file "neo-wrs-")))

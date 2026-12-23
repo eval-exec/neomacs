@@ -4,8 +4,6 @@
 //! Supports terminal nodes, non-terminal references, sequences, choices,
 //! optional elements, and repetition. Renders to ASCII art.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_railroad_terminal_nonterminal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Grammar nodes: (terminal "text") and (nonterminal "name")
     // Render terminal as: --[ text ]-->
     // Render nonterminal as: --< name >-->
@@ -70,8 +66,6 @@ fn oracle_prop_railroad_terminal_nonterminal() {
 
 #[test]
 fn oracle_prop_railroad_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rrs-render-node
     (lambda (node)
@@ -126,8 +120,6 @@ fn oracle_prop_railroad_sequence() {
 
 #[test]
 fn oracle_prop_railroad_choice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rrc-render-node
     (lambda (node)
@@ -195,8 +187,6 @@ fn oracle_prop_railroad_choice() {
 
 #[test]
 fn oracle_prop_railroad_optional_repetition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rro-render-node
     (lambda (node)
@@ -269,8 +259,6 @@ fn oracle_prop_railroad_optional_repetition() {
 
 #[test]
 fn oracle_prop_railroad_full_ascii_art() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a complete diagram renderer that handles nested grammar
     // constructs and produces multi-line ASCII art.
     let form = r#"(progn
@@ -371,8 +359,6 @@ fn oracle_prop_railroad_full_ascii_art() {
 
 #[test]
 fn oracle_prop_railroad_arithmetic_grammar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define a grammar for arithmetic expressions and generate diagrams.
     // expr   -> term (('+' | '-') term)*
     // term   -> factor (('*' | '/') factor)*
@@ -475,8 +461,6 @@ fn oracle_prop_railroad_arithmetic_grammar() {
 
 #[test]
 fn oracle_prop_railroad_width_and_centering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute widths for diagram elements and center shorter elements
     // within the maximum width.
     let form = r#"(progn

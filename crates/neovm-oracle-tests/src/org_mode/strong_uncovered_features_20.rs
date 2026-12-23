@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-at-heading-p at various positions
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn uf20_at_heading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:bol t) (:mid t) (:body nil) (:h2 t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -35,7 +34,6 @@ fn uf20_at_heading() {
 
 #[test]
 fn uf20_at_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:before nil) (:in t) (:in2 t) (:after nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -61,7 +59,6 @@ fn uf20_at_table() {
 
 #[test]
 fn uf20_at_item() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:before nil) (:item t) (:cont nil) (:after nil))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -88,7 +85,6 @@ fn uf20_at_item() {
 
 #[test]
 fn uf20_at_planning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:heading nil) (:plan t) (:body nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -112,7 +108,6 @@ fn uf20_at_planning() {
 
 #[test]
 fn uf20_at_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:c1 t) (:norm nil) (:c2 t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -136,7 +131,6 @@ fn uf20_at_comment() {
 
 #[test]
 fn uf20_at_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:begin t) (:inside nil) (:end nil) (:normal nil))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -163,7 +157,6 @@ fn uf20_at_block() {
 
 #[test]
 fn uf20_at_ts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:before nil) (:active year) (:inactive nil) (:after nil))""#
     ]];
@@ -191,7 +184,6 @@ fn uf20_at_ts() {
 
 #[test]
 fn uf20_at_drawer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:drawer t) (:prop nil) (:end t) (:body nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -218,7 +210,6 @@ fn uf20_at_drawer() {
 
 #[test]
 fn uf20_at_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:heading nil) (:prop_a t) (:prop_b t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -242,7 +233,6 @@ fn uf20_at_prop() {
 
 #[test]
 fn uf20_at_clock() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:heading nil) (:clock t) (:body nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -266,7 +256,6 @@ fn uf20_at_clock() {
 
 #[test]
 fn uf20_at_hi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:heading t) (:item t) (:body nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -290,7 +279,6 @@ fn uf20_at_hi() {
 
 #[test]
 fn uf20_narrow_context() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"** H2\\n*** H3\\nBody\" \"** H2\\n*** H3\\nBody\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -316,7 +304,6 @@ fn uf20_narrow_context() {
 
 #[test]
 fn uf20_toggle_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((paragraph nil) (paragraph nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -338,7 +325,6 @@ fn uf20_toggle_empty() {
 
 #[test]
 fn uf20_toggle_plain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"Plain text line\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -358,7 +344,6 @@ fn uf20_toggle_plain() {
 
 #[test]
 fn uf20_toggle_numbered() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (headline plain-list item item)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -378,7 +363,6 @@ fn uf20_toggle_numbered() {
 
 #[test]
 fn uf20_sort_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Nothing to sort\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -398,7 +382,6 @@ fn uf20_sort_types() {
 
 #[test]
 fn uf20_sort_prio() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Nothing to sort\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -418,7 +401,6 @@ fn uf20_sort_prio() {
 
 #[test]
 fn uf20_sort_tag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Nothing to sort\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -438,7 +420,6 @@ fn uf20_sort_tag() {
 
 #[test]
 fn uf20_sort_sched() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Nothing to sort\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -457,7 +438,6 @@ fn uf20_sort_sched() {
 
 #[test]
 fn uf20_clone3() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-clone-subtree)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -478,7 +458,6 @@ fn uf20_clone3() {
 
 #[test]
 fn uf20_mark_kill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H2\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -498,7 +477,6 @@ fn uf20_mark_kill() {
 
 #[test]
 fn uf20_end_sub() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:h1 34) (:h2 23) (:h3 23))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -529,7 +507,6 @@ fn uf20_end_sub() {
 
 #[test]
 fn uf20_up() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (search-failed \"Body\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -553,7 +530,6 @@ fn uf20_up() {
 
 #[test]
 fn uf20_back_same() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"A\" \"A\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -576,7 +552,6 @@ fn uf20_back_same() {
 
 #[test]
 fn uf20_fwd_same() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"E\" \"E\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -599,7 +574,6 @@ fn uf20_fwd_same() {
 
 #[test]
 fn uf20_next_vis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"B\" \"C\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -622,7 +596,6 @@ fn uf20_next_vis() {
 
 #[test]
 fn uf20_prev_vis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"C\" \"B\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -645,7 +618,6 @@ fn uf20_prev_vis() {
 
 #[test]
 fn uf20_next_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK (\"#+BEGIN_SRC emacs-lisp\" \"#+BEGIN_QUOTE\")""##]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -668,7 +640,6 @@ fn uf20_next_block() {
 
 #[test]
 fn uf20_prev_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK (\"#+BEGIN_QUOTE\" \"#+BEGIN_SRC emacs-lisp\")""##]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

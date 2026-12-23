@@ -229,3 +229,134 @@ fn gui_backward_scroll_reuses_rows_without_growing_matrix_scale() {
         );
     }
 }
+
+#[test]
+fn scrolling_back_over_mostly_invisible_text_synchronizes_and_matches_full_layout() {
+    let _back = ScrollBackGuard::on();
+    let line_count = 600usize;
+    let text = LINE.repeat(line_count);
+    let (mut eval, frame_id, buf_id, window) = incr_editing_frame(&text, 960, 640);
+    // Mark 9 of every 10 lines invisible, plus display + line-prefix on every
+    // 5th line (reproducing issue #1131).
+    eval.eval_str(
+        r#"(save-excursion
+             (goto-char (point-min))
+             (let ((i 0))
+               (while (< i 600)
+                 (let ((s (point)))
+                   (forward-line 1)
+                   (if (null (= (% i 10) 0))
+                       (put-text-property s (point) 'invisible t))
+                   (if (= (% i 5) 0)
+                       (progn
+                         (put-text-property s (+ s 1) 'display "» ")
+                         (put-text-property s (point) 'line-prefix "  "))))
+                 (setq i (+ i 1)))))"#,
+    )
+    .unwrap();
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    // Start near the end on a visible line (line 300), then step backward one
+    // visible line (10 logical lines) at a time.
+    scroll_and_compare(&mut eval, &mut engine, frame_id, window, buf_id, 300, 350);
+    for step in 1..=6 {
+        let start_line = 300 - step * 10;
+        let point_line = 350 - step * 10;
+        let stats = scroll_and_compare(
+            &mut eval,
+            &mut engine,
+            frame_id,
+            window,
+            buf_id,
+            start_line,
+            point_line,
+        );
+        assert_eq!(
+            stats.scroll_windows, 1,
+            "step={step}, start_line={start_line}: backward scroll over 90%-invisible text must reuse rows ({stats:?})"
+        );
+        assert_eq!(
+            stats.full_windows, 0,
+            "step={step}, start_line={start_line}: must not fall back to full layout ({stats:?})"
+        );
+        assert!(
+            stats.relaid_body_rows <= 2,
+            "step={step}, start_line={start_line}: only newly exposed + boundary row should be walked ({stats:?})"
+        );
+        assert!(
+            stats.reused_shifted_rows > 15,
+            "step={step}, start_line={start_line}: retained rows below must be shifted and reused ({stats:?})"
+        );
+    }
+}
+
+#[test]
+fn scrolling_back_across_large_folded_invisible_block_reuses_rows() {
+    let _back = ScrollBackGuard::on();
+    // 200 lines total; lines 51..=100 (50 lines, far exceeding rows/2) are invisible.
+    let text = LINE.repeat(200);
+    let (mut eval, frame_id, buf_id, window) = incr_editing_frame(&text, 800, 600);
+    eval.eval_str(
+        r#"(save-excursion
+             (goto-char (point-min))
+             (forward-line 51)
+             (let ((s (point)))
+               (forward-line 50)
+               (put-text-property s (point) 'invisible t)))"#,
+    )
+    .unwrap();
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    // Start right after the 50-line invisible block (line 101), then scroll
+    // back 1 visible line to line 50 (crossing 51 raw newlines, only 1 visible).
+    scroll_and_compare(&mut eval, &mut engine, frame_id, window, buf_id, 101, 110);
+    let stats = scroll_and_compare(&mut eval, &mut engine, frame_id, window, buf_id, 50, 110);
+    assert_eq!(
+        stats.scroll_windows, 1,
+        "1 visible line back across 50 hidden lines must still use backward scroll replay ({stats:?})"
+    );
+    assert_eq!(stats.full_windows, 0, "{stats:?}");
+    assert!(
+        stats.reused_shifted_rows > 15,
+        "rows below the fold must be reused ({stats:?})"
+    );
+}
+
+#[test]
+fn scrolling_back_over_invisible_ellipsis_matches_full_layout() {
+    let _back = ScrollBackGuard::on();
+    let text = LINE.repeat(400);
+    let (mut eval, frame_id, buf_id, window) = incr_editing_frame(&text, 800, 600);
+    eval.eval_str(
+        r#"(progn
+             (set (make-local-variable 'buffer-invisibility-spec) '((fold . t)))
+             (save-excursion
+               (goto-char (point-min))
+               (let ((i 0))
+                 (while (< i 400)
+                   (let ((s (point)))
+                     (forward-line 1)
+                     (if (null (= (% i 8) 0))
+                         (put-text-property s (point) 'invisible 'fold)))
+                   (setq i (+ i 1))))))"#,
+    )
+    .unwrap();
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    scroll_and_compare(&mut eval, &mut engine, frame_id, window, buf_id, 200, 224);
+    for step in 1..=4 {
+        let start_line = 200 - step * 8;
+        let point_line = 224 - step * 8;
+        let stats = scroll_and_compare(
+            &mut eval,
+            &mut engine,
+            frame_id,
+            window,
+            buf_id,
+            start_line,
+            point_line,
+        );
+        assert_eq!(stats.scroll_windows, 1, "step={step}: {stats:?}");
+        assert_eq!(stats.full_windows, 0, "step={step}: {stats:?}");
+        assert!(stats.reused_shifted_rows > 15, "step={step}: {stats:?}");
+    }
+}

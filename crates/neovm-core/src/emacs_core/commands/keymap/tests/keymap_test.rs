@@ -30,15 +30,13 @@ fn displayed_string_keymap_precedes_buffer_position_maps() {
         crate::tagged::SymbolMode::Bare,
     )
     .expect("define displayed string mouse binding");
-    crate::emacs_core::textprop::builtin_put_text_property(
+    crate::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(10),
-            Value::fixnum(17),
-            Value::symbol("keymap"),
-            string_keymap,
-            displayed,
-        ],
+        Value::fixnum(10),
+        Value::fixnum(17),
+        Value::symbol("keymap"),
+        string_keymap,
+        displayed,
     )
     .expect("put displayed string keymap");
 
@@ -53,8 +51,9 @@ fn displayed_string_keymap_precedes_buffer_position_maps() {
         Value::NIL,
     ]);
 
-    let maps = current_active_maps_for_position(&mut eval, true, Some(&position))
-        .expect("resolve active maps for displayed string");
+    let maps =
+        current_active_maps_for_position(&mut eval, OverridingMapPolicy::Obey, Some(&position))
+            .expect("resolve active maps for displayed string");
 
     assert_eq!(maps.first(), Some(&string_keymap));
 
@@ -108,11 +107,18 @@ fn chrome_string_without_maps_preserves_tab_line_but_clears_mode_line_maps() {
     let tab_line_position = position_for("tab-line");
     let mode_line_position = position_for("mode-line");
 
-    let tab_line_maps = current_active_maps_for_position(&mut eval, true, Some(&tab_line_position))
-        .expect("resolve tab-line maps");
-    let mode_line_maps =
-        current_active_maps_for_position(&mut eval, true, Some(&mode_line_position))
-            .expect("resolve mode-line maps");
+    let tab_line_maps = current_active_maps_for_position(
+        &mut eval,
+        OverridingMapPolicy::Obey,
+        Some(&tab_line_position),
+    )
+    .expect("resolve tab-line maps");
+    let mode_line_maps = current_active_maps_for_position(
+        &mut eval,
+        OverridingMapPolicy::Obey,
+        Some(&mode_line_position),
+    )
+    .expect("resolve mode-line maps");
 
     assert!(tab_line_maps.contains(&buffer_local_map));
     assert!(!mode_line_maps.contains(&buffer_local_map));
@@ -1575,8 +1581,9 @@ fn event_position_past_point_max_falls_back_to_the_buffer_local_map() {
         Value::cons(Value::fixnum(2524), Value::fixnum(22)),
     ]);
 
-    let maps = current_active_maps_for_position(&mut eval, true, Some(&position))
-        .expect("an out-of-range event position must not signal");
+    let maps =
+        current_active_maps_for_position(&mut eval, OverridingMapPolicy::Obey, Some(&position))
+            .expect("an out-of-range event position must not signal");
 
     assert!(
         maps.contains(&buffer_local_map),
@@ -1601,14 +1608,13 @@ fn event_position_outside_narrowing_clips_before_full_buffer_property_lookup() {
         .expect("current buffer")
         .id();
     let property_map = make_sparse_list_keymap();
-    crate::emacs_core::textprop::builtin_put_text_property(
+    crate::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(3),
-            Value::fixnum(4),
-            Value::symbol("local-map"),
-            property_map,
-        ],
+        Value::fixnum(3),
+        Value::fixnum(4),
+        Value::symbol("local-map"),
+        property_map,
+        Value::NIL,
     )
     .expect("install full-buffer local-map property");
     eval.eval_str("(narrow-to-region 1 3)")
@@ -1634,8 +1640,9 @@ fn event_position_outside_narrowing_clips_before_full_buffer_property_lookup() {
         Value::fixnum(5),
     ]);
 
-    let maps = current_active_maps_for_position(&mut eval, true, Some(&position))
-        .expect("a full-buffer event position must remain valid under narrowing");
+    let maps =
+        current_active_maps_for_position(&mut eval, OverridingMapPolicy::Obey, Some(&position))
+            .expect("a full-buffer event position must remain valid under narrowing");
 
     assert!(
         maps.contains(&property_map),
@@ -1660,14 +1667,13 @@ fn event_position_before_narrowing_inherits_map_from_preceding_full_buffer_char(
         .expect("current buffer")
         .id();
     let property_map = make_sparse_list_keymap();
-    crate::emacs_core::textprop::builtin_put_text_property(
+    crate::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(3),
-            Value::symbol("local-map"),
-            property_map,
-        ],
+        Value::fixnum(2),
+        Value::fixnum(3),
+        Value::symbol("local-map"),
+        property_map,
+        Value::NIL,
     )
     .expect("install local-map immediately before BEGV");
     eval.eval_str("(narrow-to-region 3 5)")
@@ -1693,8 +1699,9 @@ fn event_position_before_narrowing_inherits_map_from_preceding_full_buffer_char(
         Value::fixnum(1),
     ]);
 
-    let maps = current_active_maps_for_position(&mut eval, true, Some(&position))
-        .expect("a full-buffer event position must remain valid under narrowing");
+    let maps =
+        current_active_maps_for_position(&mut eval, OverridingMapPolicy::Obey, Some(&position))
+            .expect("a full-buffer event position must remain valid under narrowing");
 
     assert!(
         maps.contains(&property_map),
@@ -2080,5 +2087,49 @@ fn r7_f1_fset_loaded_keymap_with_autoload_invalidates_where_is_index_947() {
             .cached_where_is_reverse_index(&[comp])
             .is_none(),
         "fset of a loaded keymap containing an unloaded autoload must invalidate cached where-is index (r6-F1)"
+    );
+}
+
+#[test]
+fn menu_bar_active_keymaps_respects_buffer_local_overriding_map_and_menu_flag_1161() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let selected_buf = eval.edit.buffers.create_buffer(" *menu-selected-1161*");
+    let other_buf = eval.edit.buffers.create_buffer(" *menu-other-1161*");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("F1", 800, 600, selected_buf);
+
+    eval.edit.buffers.set_current(selected_buf);
+    let override_map = eval
+        .eval_str(
+            r#"(let ((m (make-sparse-keymap)))
+                 (define-key m "a" 'menu-override-1161)
+                 (set (make-local-variable 'overriding-local-map) m)
+                 (set (make-local-variable 'overriding-local-map-menu-flag) t)
+                 m)"#,
+        )
+        .expect("install buffer-local overriding-local-map and menu flag");
+
+    // Switch current-buffer away from the selected window's buffer to verify
+    // menu-bar resolution reads both buffer-local variables from the selected
+    // window's buffer rather than the ambient current buffer.
+    eval.edit.buffers.set_current(other_buf);
+    let maps = menu_bar_active_keymaps_for_frame_read_only(&eval, frame_id);
+    assert!(
+        maps.contains(&override_map),
+        "menu-bar active maps must include the selected window buffer's buffer-local overriding-local-map when its buffer-local overriding-local-map-menu-flag is non-nil"
+    );
+
+    // Clearing overriding-local-map-menu-flag buffer-locally in the selected
+    // window's buffer suppresses overriding-local-map from the menu bar.
+    eval.edit.buffers.set_current(selected_buf);
+    eval.eval_str("(set (make-local-variable 'overriding-local-map-menu-flag) nil)")
+        .expect("clear buffer-local menu flag");
+    eval.edit.buffers.set_current(other_buf);
+    let maps_without_flag = menu_bar_active_keymaps_for_frame_read_only(&eval, frame_id);
+    assert!(
+        !maps_without_flag.contains(&override_map),
+        "clearing buffer-local overriding-local-map-menu-flag must exclude overriding-local-map from menu-bar active maps"
     );
 }

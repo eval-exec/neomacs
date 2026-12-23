@@ -5,8 +5,6 @@
 //! determinant (2x2, 3x3), matrix inverse (2x2), and Gaussian elimination
 //! for solving linear systems.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_matrix_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Matrix represented as list of rows (each row is a list)
   ;; zeros: create an NxM matrix of zeros
@@ -76,8 +72,6 @@ fn oracle_prop_matrix_creation() {
 
 #[test]
 fn oracle_prop_matrix_add_and_scalar_mult() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Element-wise addition
   (fset 'neovm--test-mat-add
@@ -135,8 +129,6 @@ fn oracle_prop_matrix_add_and_scalar_mult() {
 
 #[test]
 fn oracle_prop_matrix_multiplication() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Transpose helper (needed for column access in multiplication)
   (fset 'neovm--test-mat-transpose
@@ -211,8 +203,6 @@ fn oracle_prop_matrix_multiplication() {
 
 #[test]
 fn oracle_prop_matrix_transpose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-mat-transpose
     (lambda (mat)
@@ -260,8 +250,6 @@ fn oracle_prop_matrix_transpose() {
 
 #[test]
 fn oracle_prop_matrix_determinant() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; 2x2 determinant: ad - bc
   (fset 'neovm--test-det2x2
@@ -317,8 +305,6 @@ fn oracle_prop_matrix_determinant() {
 
 #[test]
 fn oracle_prop_matrix_inverse_2x2() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // For 2x2 matrix [[a,b],[c,d]], inverse = (1/det) * [[d,-b],[-c,a]]
     // We use integer arithmetic and return (det, adjugate) to avoid float issues.
     let form = r#"(progn
@@ -385,8 +371,6 @@ fn oracle_prop_matrix_inverse_2x2() {
 
 #[test]
 fn oracle_prop_matrix_gaussian_elimination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Solve Ax = b using Gaussian elimination with back substitution.
     // We work with integer arithmetic scaled by a factor to avoid floats.
     // The system is: given augmented matrix [A|b], produce solution x.
@@ -493,8 +477,6 @@ fn oracle_prop_matrix_gaussian_elimination() {
 
 #[test]
 fn oracle_prop_matrix_trace_and_frobenius() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Trace: sum of diagonal elements
   (fset 'neovm--test-mat-trace

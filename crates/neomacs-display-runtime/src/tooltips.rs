@@ -311,7 +311,10 @@ impl MappedTooltip {
     ) -> Result<Self, String> {
         let request = &ready.request;
         let owner = &ready.owner;
-        let mut atlas = font_raster_options.glyph_atlas(device, owner.parent.scale_factor() as f32);
+        let parent_scale =
+            crate::render_thread::surface_resize::observe_live_window_scale(owner.parent.as_ref())
+                .raw_scale as f32;
+        let mut atlas = font_raster_options.glyph_atlas(device, parent_scale);
         atlas.set_metrics(owner.metrics.0, owner.metrics.1);
         let mut bindings =
             neomacs_display_protocol::frame_glyphs::FrameGlyphBuffer::with_size(0.0, 0.0);
@@ -327,7 +330,7 @@ impl MappedTooltip {
             request,
             owner.metrics.2,
             owner.metrics.1,
-            owner.parent.scale_factor() as f32,
+            parent_scale,
             &mut atlas,
             device,
             queue,

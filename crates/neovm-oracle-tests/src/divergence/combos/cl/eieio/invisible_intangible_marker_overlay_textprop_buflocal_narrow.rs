@@ -2,12 +2,9 @@
 //! Tests intangible/invisible overlay properties with EIEIO objects affecting navigation.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_invisible_overlay_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -67,8 +64,6 @@ fn combo_eieio_invisible_overlay_navigation() {
 
 #[test]
 fn combo_eieio_invisible_multiple_layers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -125,8 +120,6 @@ fn combo_eieio_invisible_multiple_layers() {
 
 #[test]
 fn combo_eieio_invisible_narrow_visible() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -184,8 +177,6 @@ fn combo_eieio_invisible_narrow_visible() {
 
 #[test]
 fn combo_eieio_intangible_forward_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -239,8 +230,6 @@ fn combo_eieio_intangible_forward_char() {
 
 #[test]
 fn combo_eieio_invisible_undo_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

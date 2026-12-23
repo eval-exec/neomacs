@@ -32,7 +32,7 @@ fn builtin_getenv_internal_preserves_raw_unibyte_process_environment_value() {
 
     let result = builtin_getenv_internal(
         &mut eval,
-        vec![Value::heap_string(LispString::from_unibyte(
+        &[Value::heap_string(LispString::from_unibyte(
             b"NEOMACS_RAW_ENV".to_vec(),
         ))],
     )
@@ -54,7 +54,7 @@ fn builtin_make_process_preserves_raw_unibyte_command_argument_storage() {
     let echo = find_bin("echo");
     let pid = builtin_make_process(
         &mut eval,
-        vec![
+        &[
             Value::keyword(":name"),
             Value::string("raw-make-process"),
             Value::keyword(":command"),

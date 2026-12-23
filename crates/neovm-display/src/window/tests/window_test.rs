@@ -987,7 +987,7 @@ fn presentation_identity_rejects_zero() {
 }
 
 #[test]
-fn presented_child_placement_uses_immediate_parent_coordinates_without_chrome_or_desktop_offsets() {
+fn presented_child_placement_applies_external_bar_insets_without_desktop_offsets() {
     crate::test_utils::init_test_tracing();
     use super::geometry::PresentationId;
 
@@ -1034,12 +1034,14 @@ fn presented_child_placement_uses_immediate_parent_coordinates_without_chrome_or
         ),
         (100.0, 80.0)
     );
+    // GNU positions child frames below their parent's external menu and tool
+    // bars (30 + 40 = 70), while ignoring desktop coordinates (900, 700).
     assert_eq!(
         (
             child_place.root_relative().x(),
             child_place.root_relative().y()
         ),
-        (100.0, 80.0)
+        (100.0, 150.0)
     );
     let nested_place = manager
         .place_active_frame(nested, PresentationId::new(42))
@@ -1056,7 +1058,7 @@ fn presented_child_placement_uses_immediate_parent_coordinates_without_chrome_or
             nested_place.root_relative().x(),
             nested_place.root_relative().y()
         ),
-        (115.0, 92.0)
+        (115.0, 162.0)
     );
     assert!(matches!(
         manager.place_active_frame(nested, PresentationId::new(41)),
@@ -1856,8 +1858,11 @@ fn child_frame_origin_is_relative_to_parent_child_frame_viewport() {
         nested.top_pos = 7;
     }
 
-    assert_eq!(mgr.frame_origin_in_root(child_id), Some((20.0, 131.0)));
-    assert_eq!(mgr.frame_origin_in_root(nested_id), Some((25.0, 149.0)));
+    // GNU Emacs positions child frames relative to the parent's native frame
+    // (`src/xterm.c:27528-27649`, `src/xfns.c:6814-6900`): below external
+    // menu/tool/compact bars (33 + 44 + 12 = 89), excluding the tab bar (22).
+    assert_eq!(mgr.frame_origin_in_root(child_id), Some((20.0, 109.0)));
+    assert_eq!(mgr.frame_origin_in_root(nested_id), Some((25.0, 127.0)));
 }
 
 #[test]
@@ -2019,7 +2024,10 @@ fn sync_tool_bar_height_uses_scaled_gnu_pixel_height_for_gui_frames() {
     frame.set_parameter(Value::symbol("tool-bar-lines"), Value::fixnum(2));
     frame.sync_tool_bar_height_from_parameters();
 
-    assert_eq!(frame.tool_bar_height, 136);
+    // GNU NS draws its tool bar as the native, external NSToolbar, so no
+    // tool-bar rows come out of the frame's text area there.
+    let expected = if cfg!(target_os = "macos") { 0 } else { 136 };
+    assert_eq!(frame.tool_bar_height, expected);
 }
 
 #[test]
@@ -5507,7 +5515,7 @@ fn whole_scroll_inhibits_fontification_functions_for_long_lines_and_fast_scroll(
     // `scroll-down` at BOB signals `beginning-of-buffer`; verify it still
     // binds `fontification-functions` to nil during the scroll and restores
     // the buffer-local value on unwind.
-    let err = crate::emacs_core::window_cmds::builtin_scroll_down(&mut eval, vec![]);
+    let err = crate::emacs_core::window_cmds::builtin_scroll_down(&mut eval, &[]);
     assert!(err.is_err(), "scroll-down at BOB must signal error");
     assert!(
         observed_called.load(std::sync::atomic::Ordering::SeqCst),
@@ -5618,7 +5626,7 @@ fn scroll_command_fast_imprecise_uninterned_minus_and_other_buffer_switch() {
     observed_called.store(false, std::sync::atomic::Ordering::SeqCst);
     observed_font_non_nil.store(false, std::sync::atomic::Ordering::SeqCst);
     observed_cur_buf_is_a.store(false, std::sync::atomic::Ordering::SeqCst);
-    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, vec![Value::fixnum(1)])
+    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, &[Value::fixnum(1)])
         .expect("scroll-up 1 from buf_b");
     assert!(observed_called.load(std::sync::atomic::Ordering::SeqCst));
     assert!(
@@ -5652,7 +5660,7 @@ fn scroll_command_fast_imprecise_uninterned_minus_and_other_buffer_switch() {
     observed_called.store(false, std::sync::atomic::Ordering::SeqCst);
     observed_font_non_nil.store(true, std::sync::atomic::Ordering::SeqCst);
     observed_cur_buf_is_a.store(false, std::sync::atomic::Ordering::SeqCst);
-    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, vec![])
+    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, &[])
         .expect("whole scroll-up with fast-but-imprecise-scrolling from buf_b");
     assert!(observed_called.load(std::sync::atomic::Ordering::SeqCst));
     assert!(observed_cur_buf_is_a.load(std::sync::atomic::Ordering::SeqCst));
@@ -5670,7 +5678,7 @@ fn scroll_command_fast_imprecise_uninterned_minus_and_other_buffer_switch() {
         .expect("uninterned minus");
     observed_called.store(false, std::sync::atomic::Ordering::SeqCst);
     observed_font_non_nil.store(false, std::sync::atomic::Ordering::SeqCst);
-    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, vec![uninterned_minus])
+    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, &[uninterned_minus])
         .expect("scroll-up with uninterned minus");
     assert!(observed_called.load(std::sync::atomic::Ordering::SeqCst));
     assert!(
@@ -5689,4 +5697,614 @@ fn scroll_command_fast_imprecise_uninterned_minus_and_other_buffer_switch() {
         })
         .is_some_and(|v| !v.is_nil());
     assert!(restored);
+}
+
+#[test]
+fn retained_snapshot_reuse_when_fontification_functions_changes_after_display_1166() {
+    use crate::window::display::WindowDisplayContextExt;
+
+    let mut eval = crate::test_utils::unit_context();
+    let buf_id = eval
+        .edit
+        .buffers
+        .create_buffer(" *snapshot-fontification-after-display-1166*");
+    eval.set_current_buffer_unrecorded(buf_id)
+        .expect("switch buffer");
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .insert("line1\nline2\nline3\n");
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
+    let fid = eval.frame_manager_mut().create_frame("F", 640, 480, buf_id);
+    let wid = eval
+        .frame_manager()
+        .get(fid)
+        .expect("frame")
+        .selected_window;
+
+    let install_snapshot = |eval: &mut neovm_eval::emacs_core::eval::Context| {
+        let freshness = eval
+            .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+            .expect("freshness");
+        eval.frame_manager_mut()
+            .get_mut(fid)
+            .expect("frame")
+            .commit_redisplay_cache_for_test(vec![WindowDisplaySnapshot {
+                window_id: wid,
+                layout_freshness: Some(freshness),
+                display_when_status: SnapshotDisplayWhenStatus::NoSites,
+                rows: vec![DisplayRowSnapshot {
+                    row: 0,
+                    y: 0,
+                    height: 16,
+                    start_buffer_pos: Some(LispCharPos1::new(1)),
+                    end_buffer_pos: Some(LispCharPos1::new(18)),
+                    ..DisplayRowSnapshot::default()
+                }],
+                ..WindowDisplaySnapshot::default()
+            }]);
+    };
+
+    let set_all_fontified = |eval: &mut neovm_eval::emacs_core::eval::Context, val: Value| {
+        let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+        let region = buf.accessible_emacs_byte_region();
+        let range = neovm_edit::buffer::EmacsByteRange::new(region.start(), region.end());
+        buf.text_props_put_property_in_emacs_byte_range(
+            range,
+            Value::from_sym_id(neovm_value::intern::WellKnown::Fontified.id()),
+            val,
+        );
+    };
+
+    // Case 1: Buffer already has `fontified = t` across the visible span,
+    // snapshot was published with `fontification-functions = nil`, and then
+    // `fontification-functions` becomes non-nil after display (issue #1166).
+    // GNU `handle_fontified_prop` (`src/xdisp.c:4679-4689`) invokes zero
+    // callbacks on already-fontified text, so retained snapshots stay reusable.
+    set_all_fontified(&mut eval, Value::T);
+    install_snapshot(&mut eval);
+    eval.eval_str("(set (make-local-variable 'fontification-functions) (list 'ignore))")
+        .expect("set fontification-functions after display");
+    let current = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    assert!(
+        eval.fresh_window_display_snapshot_for(fid, wid, &current)
+            .is_some(),
+        "fontified span must stay reusable after fontification-functions is set post-display"
+    );
+    assert!(
+        eval.fresh_viewport_display_snapshot(fid, wid, buf_id)
+            .is_some(),
+        "viewport snapshot must stay reusable after fontification-functions is set post-display"
+    );
+    assert!(
+        eval.fresh_viewport_or_scroll_carried_snapshot_for(fid, wid, &current)
+            .is_some(),
+        "viewport-or-scroll snapshot must stay reusable on fontified span"
+    );
+    assert!(
+        eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &current)
+            .is_some(),
+        "motion snapshot must stay reusable on fontified span"
+    );
+    assert!(
+        eval.retained_position_rows_fresh_ignoring_point(fid, wid, buf_id, &current),
+        "point-ignoring position rows must stay reusable on fontified span"
+    );
+
+    // Case 2: Replacing one non-nil hook list with another on an already-fontified
+    // span must also stay reusable.
+    eval.eval_str("(setq fontification-functions (list (lambda (_p) nil)))")
+        .expect("replace fontification-functions");
+    let current = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    assert!(
+        eval.fresh_window_display_snapshot_for(fid, wid, &current)
+            .is_some(),
+        "replacing fontification-functions on a fontified span must stay reusable"
+    );
+
+    // Case 3: Unfontified span with `fontification-functions` set after display
+    // MUST still deny reuse so GNU `handle_fontified_prop` runs.
+    eval.eval_str("(setq fontification-functions nil)")
+        .expect("clear hook");
+    set_all_fontified(&mut eval, Value::NIL);
+    install_snapshot(&mut eval);
+    eval.eval_str("(setq fontification-functions (list 'ignore))")
+        .expect("set fontification-functions on unfontified span");
+    let current = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    assert!(
+        eval.fresh_window_display_snapshot_for(fid, wid, &current)
+            .is_none(),
+        "unfontified span must still reject reuse when fontification-functions is non-nil"
+    );
+    assert!(
+        !eval.retained_position_rows_fresh_ignoring_point(fid, wid, buf_id, &current),
+        "unfontified span must still reject point-ignoring reuse"
+    );
+
+    // Case 4: Clearing `fontification-functions` to nil after a snapshot was
+    // published with a non-nil hook must allow reuse even if text is unfontified.
+    install_snapshot(&mut eval);
+    eval.eval_str("(setq fontification-functions nil)")
+        .expect("clear fontification-functions");
+    let current = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    assert!(
+        eval.fresh_window_display_snapshot_for(fid, wid, &current)
+            .is_some(),
+        "clearing fontification-functions to nil must allow reuse"
+    );
+}
+
+#[test]
+fn retained_snapshot_prefix_fontification_reuses_fontified_prefix_with_unfontified_tail_1171() {
+    use crate::window::display::{FontificationSpan, WindowDisplayContextExt};
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::unit_context();
+    let buf_id = eval.edit.buffers.create_buffer("prefix-fontified-1171");
+    eval.edit.buffers.set_current(buf_id);
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .insert("row0\nrow1\nrow2\nrow3\n");
+    let fid = eval
+        .frame_manager_mut()
+        .create_frame("F-prefix-1171", 800, 600, buf_id);
+    let wid = eval
+        .frame_manager()
+        .get(fid)
+        .expect("frame")
+        .selected_window;
+
+    // Fontify ONLY rows 0 and 1 (`row0\nrow1\n` = bytes 0..10, 1-based 1..11),
+    // leaving rows 2 and 3 (`row2\nrow3\n` = 1-based 11..21) unfontified.
+    {
+        let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+        buf.text_props_put_property_in_emacs_byte_range(
+            neovm_edit::buffer::EmacsByteRange::new(
+                neovm_edit::buffer::EmacsBytePos::new(0),
+                neovm_edit::buffer::EmacsBytePos::new(10),
+            ),
+            Value::from_sym_id(neovm_value::intern::WellKnown::Fontified.id()),
+            Value::T,
+        );
+    }
+
+    let make_row =
+        |row: i64, start: i64, end: i64, end_source: DisplayRowEndSource| DisplayRowSnapshot {
+            row,
+            y: row * 16,
+            height: 16,
+            start_buffer_pos: Some(LispCharPos1::new(start)),
+            end_buffer_pos: Some(LispCharPos1::new(end)),
+            end_source,
+            ..DisplayRowSnapshot::default()
+        };
+    let make_pt = |row: i64, pos: i64| DisplayPointSnapshot {
+        role: DisplayPointRole::Glyph,
+        buffer_pos: LispCharPos1::new(pos),
+        x: ((pos - 1) % 5) * 8,
+        y: row * 16,
+        width: 8,
+        height: 16,
+        row,
+        col: (pos - 1) % 5,
+    };
+
+    let freshness = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    eval.frame_manager_mut()
+        .get_mut(fid)
+        .expect("frame")
+        .commit_redisplay_cache_for_test(vec![WindowDisplaySnapshot {
+            window_id: wid,
+            layout_freshness: Some(freshness),
+            display_when_status: SnapshotDisplayWhenStatus::NoSites,
+            rows: vec![
+                make_row(0, 1, 5, DisplayRowEndSource::BufferNewline),
+                make_row(1, 6, 10, DisplayRowEndSource::BufferNewline),
+                make_row(2, 11, 15, DisplayRowEndSource::BufferNewline),
+                make_row(3, 16, 20, DisplayRowEndSource::BufferNewline),
+            ],
+            points: vec![make_pt(0, 1), make_pt(1, 6), make_pt(1, 10), make_pt(2, 11)],
+            ..WindowDisplaySnapshot::default()
+        }]);
+
+    // Install `fontification-functions` post-display without modifying buffer
+    // properties (`props_modified_tick` unchanged).
+    eval.eval_str("(set (make-local-variable 'fontification-functions) (list 'ignore))")
+        .expect("set fontification-functions");
+    let current = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+
+    // 1. EntireSnapshot MUST be refused because rows 2..3 are unfontified.
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid,
+            wid,
+            &current,
+            FontificationSpan::EntireSnapshot,
+        )
+        .is_none(),
+        "EntireSnapshot must refuse when tail rows lack fontified"
+    );
+
+    // 2. PrefixThrough on fontified clean-newline rows 0 and 1 (including `\n`
+    //    at pos 10) MUST succeed (matching attested GNU 31.1 oracle:
+    //    pos1=nil pos6=nil pos10=nil).
+    for target in [1, 6, 10] {
+        assert!(
+            eval.fresh_window_display_snapshot_for_span(
+                fid,
+                wid,
+                &current,
+                FontificationSpan::PrefixThrough(LispCharPos1::new(target)),
+            )
+            .is_some(),
+            "PrefixThrough({target}) must reuse snapshot when rows 0..=1 are fontified"
+        );
+    }
+
+    // 3. PrefixThrough on unfontified row 2 (pos 11) MUST be refused (matching
+    //    GNU 31.1 oracle: pos11=(11)).
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid,
+            wid,
+            &current,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(11)),
+        )
+        .is_none(),
+        "PrefixThrough(11) must refuse when row 2 is unfontified"
+    );
+
+    // 4. PrefixThrough for a position absent from the snapshot MUST fall back
+    //    to EntireSnapshot and be refused (GNU walks the full viewport).
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid,
+            wid,
+            &current,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(20)),
+        )
+        .is_none(),
+        "PrefixThrough on absent target must fall back to EntireSnapshot and refuse"
+    );
+
+    // 5. Prefix hits must NEVER poison `fontified_span_memo` to true.
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid,
+            wid,
+            &current,
+            FontificationSpan::EntireSnapshot,
+        )
+        .is_none(),
+        "PrefixThrough hits must not poison EntireSnapshot memoization"
+    );
+
+    let setup_case = |eval: &mut neovm_eval::emacs_core::eval::Context,
+                      name: &str,
+                      text: &str,
+                      fontified_end_byte: usize,
+                      rows: Vec<DisplayRowSnapshot>,
+                      points: Vec<DisplayPointSnapshot>| {
+        let buf_id = eval.edit.buffers.create_buffer(name);
+        eval.edit.buffers.set_current(buf_id);
+        eval.edit
+            .buffers
+            .get_mut(buf_id)
+            .expect("buffer")
+            .insert(text);
+        if fontified_end_byte > 0 {
+            let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+            buf.text_props_put_property_in_emacs_byte_range(
+                neovm_edit::buffer::EmacsByteRange::new(
+                    neovm_edit::buffer::EmacsBytePos::new(0),
+                    neovm_edit::buffer::EmacsBytePos::new(fontified_end_byte),
+                ),
+                Value::from_sym_id(neovm_value::intern::WellKnown::Fontified.id()),
+                Value::T,
+            );
+        }
+        let fid = eval
+            .frame_manager_mut()
+            .create_frame(&format!("F-{name}"), 800, 600, buf_id);
+        let wid = eval
+            .frame_manager()
+            .get(fid)
+            .expect("frame")
+            .selected_window;
+        let freshness = eval
+            .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+            .expect("freshness");
+        eval.frame_manager_mut()
+            .get_mut(fid)
+            .expect("frame")
+            .commit_redisplay_cache_for_test(vec![WindowDisplaySnapshot {
+                window_id: wid,
+                layout_freshness: Some(freshness),
+                display_when_status: SnapshotDisplayWhenStatus::NoSites,
+                rows,
+                points,
+                ..WindowDisplaySnapshot::default()
+            }]);
+        eval.eval_str("(set (make-local-variable 'fontification-functions) (list 'ignore))")
+            .expect("set fontification-functions");
+        let current = eval
+            .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+            .expect("freshness");
+        (fid, wid, current)
+    };
+
+    // 6. Wrapped row boundary (no `\n` before `end_buffer_pos`): GNU `line_bottom_y`
+    //    inspects the first char of the continuation row (attested GNU 31.1:
+    //    `WRAP_PROBE w=80 calls=(81)`), so PrefixThrough on a wrapped row whose
+    //    continuation char is unfontified MUST refuse reuse.
+    let (fid2, wid2, current2) = setup_case(
+        &mut eval,
+        "prefix-wrapped-1171",
+        "abcdefghij\n",
+        5,
+        vec![
+            make_row(0, 1, 5, DisplayRowEndSource::Buffer),
+            make_row(1, 6, 11, DisplayRowEndSource::BufferNewline),
+        ],
+        vec![make_pt(0, 1), make_pt(1, 6)],
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid2,
+            wid2,
+            &current2,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
+        )
+        .is_none(),
+        "wrapped row must check next_row.start_buffer_pos (char 6) and refuse reuse when char 6 is unfontified"
+    );
+
+    // 7. Hidden newline followed by unfontified visible terminator (`"a\n\nb\n"`,
+    //    pos 2 invisible, row 0 ends at visible `\n` pos 3; attested GNU 31.1:
+    //    `HIDNL posn1=(3) vis1=(3)`): pos 3 MUST be checked and refused.
+    let (fid3, wid3, current3) = setup_case(
+        &mut eval,
+        "prefix-hidden-nl-1171",
+        "a\n\nb\n",
+        2,
+        vec![
+            make_row(0, 1, 3, DisplayRowEndSource::BufferNewline),
+            make_row(1, 4, 5, DisplayRowEndSource::BufferNewline),
+        ],
+        vec![make_pt(0, 1), make_pt(1, 4)],
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid3,
+            wid3,
+            &current3,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
+        )
+        .is_none(),
+        "visible newline terminator at pos 3 must be checked and refuse reuse when unfontified"
+    );
+
+    // 8. `buffer-display-table` remapping `?\n` to `[? ]` draws the newline
+    //    as a glyph and wraps instead of emitting `DisplayRowEndSource::BufferNewline`.
+    //    Even though buffer byte at pos 5 is `\n`, `PrefixThrough(1)` MUST check
+    //    `next_row.start_buffer_pos` (pos 6) and refuse reuse when pos 6 is unfontified.
+    let (fid4, wid4, current4) = setup_case(
+        &mut eval,
+        "prefix-display-table-nl-1171",
+        "aaaa\nbc\n",
+        5,
+        vec![
+            make_row(0, 1, 5, DisplayRowEndSource::Buffer),
+            make_row(1, 6, 8, DisplayRowEndSource::BufferNewline),
+        ],
+        vec![make_pt(0, 1), make_pt(1, 6)],
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid4,
+            wid4,
+            &current4,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
+        )
+        .is_none(),
+        "wrapped row ending on display-table-remapped newline must check pos 6 and refuse reuse"
+    );
+
+    // 9. Wrapped row with NO subsequent sourced row before EOB (e.g. Position
+    //    query snapshot ending at the wrapped target row, or bottom viewport
+    //    row wrapping off-viewport): must fail closed rather than skipping an
+    //    unverified continuation character, even after `EntireSnapshot` caches
+    //    `fontified_span_memo = true` for the covered span `1..=5`.
+    let (fid5, wid5, current5) = setup_case(
+        &mut eval,
+        "prefix-wrapped-no-next-1171",
+        "abcdefghij\n",
+        5,
+        vec![make_row(0, 1, 5, DisplayRowEndSource::Buffer)],
+        vec![make_pt(0, 1)],
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid5,
+            wid5,
+            &current5,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
+        )
+        .is_none(),
+        "wrapped row with no next sourced row before EOB must fail closed"
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid5,
+            wid5,
+            &current5,
+            FontificationSpan::EntireSnapshot,
+        )
+        .is_some(),
+        "EntireSnapshot covers only the snapshot's fontified 1..=5 span and populates the memo"
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid5,
+            wid5,
+            &current5,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
+        )
+        .is_none(),
+        "PrefixThrough must still fail closed on unverified continuation after EntireSnapshot memoizes true"
+    );
+
+    // 10. Wrapped row followed by a sourceless overlay row (`start_buffer_pos: None`)
+    //     and then a sourced row (`start_buffer_pos: Some(6)`): must skip past the
+    //     sourceless row to check pos 6 and refuse reuse when pos 6 is unfontified.
+    let sourceless_row = DisplayRowSnapshot {
+        row: 1,
+        y: 16,
+        height: 16,
+        start_buffer_pos: None,
+        end_buffer_pos: None,
+        end_source: DisplayRowEndSource::DisplayStringWrap,
+        ..DisplayRowSnapshot::default()
+    };
+    let (fid6, wid6, current6) = setup_case(
+        &mut eval,
+        "prefix-wrapped-sourceless-next-1171",
+        "abcdefghij\n",
+        5,
+        vec![
+            make_row(0, 1, 5, DisplayRowEndSource::Buffer),
+            sourceless_row,
+            make_row(2, 6, 11, DisplayRowEndSource::BufferNewline),
+        ],
+        vec![make_pt(0, 1), make_pt(2, 6)],
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid6,
+            wid6,
+            &current6,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
+        )
+        .is_none(),
+        "wrapped row followed by sourceless row must still check next sourced row start (pos 6)"
+    );
+
+    // 11. Final non-newline row at EOB (no trailing `\n`, `max_lisp == ZV == Z`):
+    //     all buffer chars `< Z` are covered, so reuse succeeds when fontified.
+    let (fid7, wid7, current7) = setup_case(
+        &mut eval,
+        "prefix-eob-no-newline-1171",
+        "abcde",
+        5,
+        vec![make_row(0, 1, 5, DisplayRowEndSource::Buffer)],
+        vec![make_pt(0, 1)],
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid7,
+            wid7,
+            &current7,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
+        )
+        .is_some(),
+        "non-newline final row reaching EOB has no continuation char and must allow reuse"
+    );
+
+    // 12. Lazy $O(\log R)$ `WindowDisplaySnapshot::prefix_row_span` index:
+    //     covers tall sorted snapshots, unsorted/duplicate synthetic rows,
+    //     sourceless intermediate rows, `truncated_end_buffer_pos`, and clean
+    //     cache reset on `Clone`.
+    let tall_sorted = WindowDisplaySnapshot {
+        rows: (0..100i64)
+            .map(|r| {
+                make_row(
+                    r,
+                    r * 10 + 1,
+                    (r + 1) * 10,
+                    DisplayRowEndSource::BufferNewline,
+                )
+            })
+            .collect(),
+        ..WindowDisplaySnapshot::default()
+    };
+    let mid = tall_sorted.prefix_row_span(49).expect("row 49");
+    assert_eq!(mid.prefix_min, Some(LispCharPos1::new(1)));
+    assert_eq!(mid.prefix_max, Some(LispCharPos1::new(500)));
+    assert_eq!(mid.next_sourced_row_start, Some(LispCharPos1::new(501)));
+    assert_eq!(mid.end_source, DisplayRowEndSource::BufferNewline);
+    assert!(!mid.truncated);
+    assert_eq!(
+        tall_sorted
+            .prefix_row_span(99)
+            .unwrap()
+            .next_sourced_row_start,
+        None
+    );
+    assert!(tall_sorted.prefix_row_span(100).is_none());
+    assert_eq!(tall_sorted.fontified_span_memo.get(), None);
+
+    let mut dup_row1_second = make_row(1, 7, 10, DisplayRowEndSource::Buffer);
+    dup_row1_second.truncated_end_buffer_pos = Some(LispCharPos1::new(12));
+    let complex_snap = WindowDisplaySnapshot {
+        rows: vec![
+            make_row(3, 15, 20, DisplayRowEndSource::BufferNewline),
+            make_row(0, 1, 5, DisplayRowEndSource::BufferNewline),
+            make_row(1, 6, 8, DisplayRowEndSource::BufferNewline),
+            dup_row1_second,
+            DisplayRowSnapshot {
+                row: 2,
+                y: 32,
+                height: 16,
+                start_buffer_pos: None,
+                end_buffer_pos: None,
+                end_source: DisplayRowEndSource::DisplayStringWrap,
+                ..DisplayRowSnapshot::default()
+            },
+        ],
+        ..WindowDisplaySnapshot::default()
+    };
+    let row0 = complex_snap.prefix_row_span(0).expect("row 0");
+    assert_eq!(row0.prefix_min, Some(LispCharPos1::new(1)));
+    assert_eq!(row0.prefix_max, Some(LispCharPos1::new(5)));
+    assert_eq!(row0.next_sourced_row_start, Some(LispCharPos1::new(6)));
+
+    let row1 = complex_snap.prefix_row_span(1).expect("row 1");
+    assert_eq!(row1.prefix_max, Some(LispCharPos1::new(12)));
+    assert!(row1.truncated);
+    assert_eq!(row1.end_source, DisplayRowEndSource::Buffer);
+    // Row 2 is sourceless, so `next_sourced_row_start` skips to row 3 (pos 15).
+    assert_eq!(row1.next_sourced_row_start, Some(LispCharPos1::new(15)));
+
+    let row3 = complex_snap.prefix_row_span(3).expect("row 3");
+    assert_eq!(row3.prefix_max, Some(LispCharPos1::new(20)));
+    assert_eq!(row3.next_sourced_row_start, None);
+    assert_eq!(complex_snap.fontified_span_memo.get(), None);
+
+    // Cloning resets `prefix_row_spans`, so mutating `cloned.rows` recomputes cleanly.
+    let mut cloned = complex_snap.clone();
+    cloned.rows = vec![make_row(0, 50, 60, DisplayRowEndSource::BufferNewline)];
+    let cloned_row0 = cloned.prefix_row_span(0).expect("cloned row 0");
+    assert_eq!(cloned_row0.prefix_min, Some(LispCharPos1::new(50)));
+    assert_eq!(cloned_row0.prefix_max, Some(LispCharPos1::new(60)));
+    assert_eq!(cloned_row0.next_sourced_row_start, None);
+    assert!(cloned.prefix_row_span(1).is_none());
 }

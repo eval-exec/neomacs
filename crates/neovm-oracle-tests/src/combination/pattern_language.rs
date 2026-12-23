@@ -3,8 +3,6 @@
 //! guard clauses, nested matching, list destructuring with rest patterns,
 //! and a full match expression (like ML's match).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_patlang_core_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pattern representation:
     //   (lit val)      - matches exact value (via equal)
     //   (var name)     - matches anything, binds to name
@@ -101,8 +97,6 @@ fn oracle_prop_patlang_core_patterns() {
 
 #[test]
 fn oracle_prop_patlang_list_destructuring_rest() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // (plist p1 p2 ... pN)           - match exact-length list
     // (plist* p1 p2 ... pN rest-pat) - match at least N elements, rest to rest-pat
     let form = r#"(progn
@@ -196,8 +190,6 @@ fn oracle_prop_patlang_list_destructuring_rest() {
 
 #[test]
 fn oracle_prop_patlang_nested_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--pl-match
     (lambda (pat val env)
@@ -301,8 +293,6 @@ fn oracle_prop_patlang_nested_patterns() {
 
 #[test]
 fn oracle_prop_patlang_guard_clauses() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--pl-match
     (lambda (pat val env)
@@ -427,8 +417,6 @@ fn oracle_prop_patlang_guard_clauses() {
 
 #[test]
 fn oracle_prop_patlang_match_expression() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // match-expr: (value . clauses) where each clause is (pattern . body-fn)
     // body-fn receives bindings alist, returns result
     let form = r#"(progn
@@ -589,8 +577,6 @@ fn oracle_prop_patlang_match_expression() {
 
 #[test]
 fn oracle_prop_patlang_data_transformer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Transform a list of records using pattern-based rules
     let form = r#"(progn
   (fset 'neovm--pl-match

@@ -8,12 +8,10 @@
 //! and encode-char/decode-char with UCS and legacy charsets.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// current-message / inhibit-message: echo area message state.
 #[test]
 fn div_cx411_current_inhibit_message() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -32,7 +30,6 @@ fn div_cx411_current_inhibit_message() {
 /// combine-change-calls: batching buffer change notifications.
 #[test]
 fn div_cx411_combine_change_calls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"inalREPL\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -51,7 +48,6 @@ fn div_cx411_combine_change_calls() {
 /// with-silent-modifications: suppressing modification flags.
 #[test]
 fn div_cx411_with_silent_modifications() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t #(\"hello world\" 0 5 (face bold)) bold)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -72,7 +68,6 @@ fn div_cx411_with_silent_modifications() {
 /// that toggles a buffer-local mode in all buffers.
 #[test]
 fn div_cx411_define_globalized_minor_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -93,7 +88,6 @@ fn div_cx411_define_globalized_minor_mode() {
 /// derived-mode-p / provided-mode-derived-p: mode hierarchy.
 #[test]
 fn div_cx411_derived_mode_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (text-mode nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -110,7 +104,6 @@ fn div_cx411_derived_mode_p() {
 /// copy-abbrev-table / define-abbrev / abbrev-symbol / abbrev-expansion.
 #[test]
 fn div_cx411_abbrev_table_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (teh \"the\" dont \"don't\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -130,7 +123,6 @@ fn div_cx411_abbrev_table_ops() {
 /// introspecting char table metadata.
 #[test]
 fn div_cx411_char_table_subtype_extra() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (category-table test-slot)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -146,7 +138,6 @@ fn div_cx411_char_table_subtype_extra() {
 /// map-char-table: iterating char table entries.
 #[test]
 fn div_cx411_map_char_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (wrong-number-of-arguments set-char-table-range 4)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -164,7 +155,6 @@ fn div_cx411_map_char_table() {
 /// char-table-range: querying range values.
 #[test]
 fn div_cx411_char_table_range_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (wrong-number-of-arguments set-char-table-range 4)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -183,7 +173,6 @@ fn div_cx411_char_table_range_query() {
 /// type checking and copying syntax tables.
 #[test]
 fn div_cx411_syntax_table_p_copy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments char-syntax 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -201,7 +190,6 @@ fn div_cx411_syntax_table_p_copy() {
 /// category-table-p: type checking for category tables.
 #[test]
 fn div_cx411_category_table_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -217,7 +205,6 @@ fn div_cx411_category_table_p() {
 /// define-prefix-command: creating prefix command symbols.
 #[test]
 fn div_cx411_define_prefix_command() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t (keymap))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -234,7 +221,6 @@ fn div_cx411_define_prefix_command() {
 /// global-set-key with vector argument.
 #[test]
 fn div_cx411_global_set_key_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil elisp-byte-compile-buffer)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -251,7 +237,6 @@ fn div_cx411_global_set_key_vector() {
 /// combine-after-change-calls: change notification batching.
 #[test]
 fn div_cx411_combine_after_change_calls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"oreAFT\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -270,7 +255,6 @@ fn div_cx411_combine_after_change_calls() {
 /// header-line-format: formatting the header line.
 #[test]
 fn div_cx411_header_line_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -287,7 +271,6 @@ fn div_cx411_header_line_format() {
 /// tab-line-format: tab line formatting.
 #[test]
 fn div_cx411_tab_line_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -304,7 +287,6 @@ fn div_cx411_tab_line_format() {
 /// input-method functions: current-input-method / activate.
 #[test]
 fn div_cx411_input_method_queries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function current-input-method)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -319,7 +301,6 @@ fn div_cx411_input_method_queries() {
 /// encode-char / decode-char with UCS and legacy charsets.
 #[test]
 fn div_cx411_encode_decode_char_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (65 105 65 nil void-variable 128512)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -338,7 +319,6 @@ fn div_cx411_encode_decode_char_deep() {
 /// querying syntax at position.
 #[test]
 fn div_cx411_syntax_after_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((4 . 41) (2) (0) (4 . 93) 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -357,7 +337,6 @@ fn div_cx411_syntax_after_class() {
 /// upcase-initials / capitalize with multibyte edge cases.
 #[test]
 fn div_cx411_upcase_initial_capitalize_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Hello World\" \"Café World\" \"Café Straße Über\" \"Αβγ Δέ\")""#
     ]];

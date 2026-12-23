@@ -9,12 +9,9 @@
 //! correctly share or copy all buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_clone_buffer_overlay_marker_textprop_buflocal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -67,8 +64,6 @@ fn combo_clone_buffer_overlay_marker_textprop_buflocal() {
 
 #[test]
 fn combo_rename_buffer_overlay_marker_textprop_buflocal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -114,8 +109,6 @@ fn combo_rename_buffer_overlay_marker_textprop_buflocal() {
 
 #[test]
 fn combo_indirect_buffer_shared_overlay_marker_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -178,8 +171,6 @@ fn combo_indirect_buffer_shared_overlay_marker_textprop() {
 
 #[test]
 fn combo_kill_buffer_local_overlay_marker_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((#(\"AAAA-BBBB-CCCC\" 0 4 (zone a) 5 9 (zone b) 10 14 (zone c)) buf-local 5 10 all test a b c) original)""#
     ]];
@@ -216,8 +207,6 @@ fn combo_kill_buffer_local_overlay_marker_textprop() {
 
 #[test]
 fn combo_buffer_lifecycle_chain_overlay_marker_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

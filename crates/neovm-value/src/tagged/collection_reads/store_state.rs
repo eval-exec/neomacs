@@ -119,6 +119,10 @@ struct WorldObservations {
     // Per-World monotonic tick bumped (post-mutation) when a category-watched
     // bool-vector or sub-char-table is mutated under the World Baton.
     category_watched_tick: Cell<u64>,
+    // Per-World monotonic tick bumped when a text-property table whose private
+    // or clean-exposed interval plist spines were read unobserved during a
+    // collection-read capture is mutated via typed TextPropertyTable writes.
+    text_prop_watched_tick: Cell<u64>,
 }
 
 /// Allocation lifetime only. Executing authority is the existing World Baton
@@ -141,6 +145,7 @@ impl Default for ObservationWorld {
             bound: Cell::new(false),
             journal_id: Cell::new(NEXT_JOURNAL_ID.fetch_add(1, Ordering::Relaxed)),
             category_watched_tick: Cell::new(0),
+            text_prop_watched_tick: Cell::new(0),
         }))
     }
 }
@@ -166,6 +171,11 @@ impl ObservationWorld {
         current_store_root() == self.root()
     }
 
+    #[inline]
+    pub(super) fn same_world(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
     pub(super) fn store(&self) -> &StoreState {
         // SAFETY: the location descriptor selects the only initialized scalar
         // home. Heap retirement detaches before its storage can disappear.
@@ -188,11 +198,30 @@ impl ObservationWorld {
             .set(self.0.category_watched_tick.get().wrapping_add(1));
     }
 
-    fn has_captures(&self) -> bool {
+    #[inline(always)]
+    pub(super) fn text_prop_watched_tick(&self) -> u64 {
+        self.0.text_prop_watched_tick.get()
+    }
+
+    #[inline(always)]
+    pub(super) fn bump_text_prop_watched_tick(&self) {
+        self.0
+            .text_prop_watched_tick
+            .set(self.0.text_prop_watched_tick.get().wrapping_add(1));
+    }
+
+    fn has_active_captures(&self) -> bool {
         self.0
             .cold
             .get()
             .is_some_and(|cold| !cold.borrow().captures.is_empty())
+    }
+
+    fn has_any_captures(&self) -> bool {
+        self.0.cold.get().is_some_and(|cold| {
+            let state = cold.borrow();
+            !state.captures.is_empty() || !state.paused_captures.is_empty()
+        })
     }
 
     /// Cold check for whether any `CollectionReads` observation certificate
@@ -202,6 +231,7 @@ impl ObservationWorld {
         self.0.cold.get().is_some_and(|cold| {
             cold.try_borrow().map_or(true, |state| {
                 !state.captures.is_empty()
+                    || !state.paused_captures.is_empty()
                     || matches!(
                         state.certificate_pool.availability(),
                         certificate_storage::CertificateAvailability::Leased
@@ -219,7 +249,9 @@ impl ObservationWorld {
     pub(in crate::tagged) fn has_live_pinned_certificates(&self) -> bool {
         self.0.cold.get().is_some_and(|cold| {
             cold.try_borrow().map_or(true, |state| {
-                !state.captures.is_empty() || state.certificate_pool.has_pinned_leases()
+                !state.captures.is_empty()
+                    || !state.paused_captures.is_empty()
+                    || state.certificate_pool.has_pinned_leases()
             })
         })
     }
@@ -235,7 +267,7 @@ impl ObservationWorld {
         match cold.try_borrow() {
             Ok(state) => state
                 .certificate_pool
-                .live_holders(!state.captures.is_empty()),
+                .live_holders(!state.captures.is_empty() || !state.paused_captures.is_empty()),
             Err(_) => super::LiveCertificateHolders {
                 active_capture: true,
                 ..super::LiveCertificateHolders::default()
@@ -362,8 +394,8 @@ impl ObservationWorld {
             if !Rc::ptr_eq(&slot.owner.borrow().0, &self.0) {
                 let previous = slot.owner.borrow().clone();
                 let previous_dump = previous.0.dump.get();
-                previous.observe_scopes(previous.has_captures());
-                if previous.has_captures()
+                previous.observe_scopes(previous.has_active_captures());
+                if previous.has_any_captures()
                     && !slot
                         .suspended
                         .borrow()
@@ -514,6 +546,35 @@ pub(super) fn bump_current_category_watched_tick() {
     let _ = STATE.try_with(|slot| slot.owner.borrow().bump_category_watched_tick());
 }
 
+#[inline]
+pub(super) fn current_text_prop_watched_tick() -> u64 {
+    STATE.with(|slot| slot.owner.borrow().text_prop_watched_tick())
+}
+
+#[inline]
+pub(super) fn bump_current_text_prop_watched_tick() {
+    let _ = STATE.try_with(|slot| slot.owner.borrow().bump_text_prop_watched_tick());
+}
+
+/// Record both `text_prop_watched_tick` and `exposed_plist_epoch` dependencies
+/// on every active capture in the current World with a single TLS borrow and
+/// zero `Rc` clone/drop traffic.
+#[inline]
+pub(super) fn record_text_prop_and_exposed_plist_in_current_world(
+    epoch: super::super::gc::ExposedPlistMutationEpoch,
+) {
+    STATE.with(|slot| {
+        let owner = slot.owner.borrow();
+        let tick = owner.text_prop_watched_tick();
+        if let Some(cold) = owner.0.cold.get() {
+            for capture in &mut cold.borrow_mut().captures {
+                capture.text_prop_watched_tick.get_or_insert(tick);
+                capture.exposed_plist_epoch.get_or_insert(epoch);
+            }
+        }
+    });
+}
+
 /// Single-TLS-lookup fast path for `observe_new_owner`: registers the recent
 /// miss in `recent_dirty`, reads the current store revision, and borrows the
 /// active World's cold `State` without cloning/dropping `Rc<WorldObservations>`.
@@ -557,7 +618,7 @@ pub(super) fn swap_carried(slot: &mut dyn std::any::Any) {
     reject_foreign_capture_reads();
     STATE.with(|slot| {
         let departing = slot.owner.borrow().clone();
-        departing.observe_scopes(departing.has_captures());
+        departing.observe_scopes(departing.has_active_captures());
         std::mem::swap(&mut *slot.owner.borrow_mut(), arriving);
         let owner = slot.owner.borrow();
         slot.store.set(owner.root());
@@ -573,10 +634,10 @@ pub(super) fn refresh_membership() {
     STATE.with(|slot| {
         let current = slot.owner.borrow();
         let mut suspended = slot.suspended.borrow_mut();
-        suspended.retain(|owner| !Rc::ptr_eq(&owner.0, &current.0) && owner.has_captures());
+        suspended.retain(|owner| !Rc::ptr_eq(&owner.0, &current.0) && owner.has_any_captures());
         let active = if !suspended.is_empty() {
             ActiveFlag::ActiveWithSuspended
-        } else if current.has_captures() {
+        } else if current.has_active_captures() {
             ActiveFlag::Active
         } else {
             ActiveFlag::Inactive
@@ -613,9 +674,17 @@ pub(super) fn reject_foreign_capture_reads() {
         }
         for owner in suspended.iter() {
             if let Some(cold) = owner.0.cold.get() {
-                for capture in &mut cold.borrow_mut().captures {
+                let mut state = cold.borrow_mut();
+                for capture in &mut state.captures {
                     if matches!(capture.overflow, super::CaptureOverflowReason::None) {
                         capture.overflow = super::CaptureOverflowReason::ForeignRead;
+                    }
+                }
+                for frame in &mut state.paused_captures {
+                    for capture in frame {
+                        if matches!(capture.overflow, super::CaptureOverflowReason::None) {
+                            capture.overflow = super::CaptureOverflowReason::ForeignRead;
+                        }
                     }
                 }
             }

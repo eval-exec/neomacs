@@ -4,12 +4,9 @@
 //! pcase or/and/guard/seq/map deep; plus the char-fold accent-folding divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn ab2_abbrev_hook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"expanded\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((fired nil))
@@ -27,8 +24,6 @@ fn ab2_abbrev_hook() {
 
 #[test]
 fn ab2_abbrev_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"foobar\" t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(define-abbrev-table 'neo-at3-xyz '())
@@ -42,8 +37,6 @@ fn ab2_abbrev_props() {
 
 #[test]
 fn ab2_abbrev_table_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (ignore 42)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(define-abbrev-table 'neo-at5-xyz '() "doc" :enable-function #'ignore)
@@ -56,8 +49,6 @@ fn ab2_abbrev_table_props() {
 
 #[test]
 fn ab2_matching_paren() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (41 40 93 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (matching-paren ?\() (matching-paren ?\)) (matching-paren ?\[)
@@ -68,8 +59,6 @@ fn ab2_matching_paren() {
 
 #[test]
 fn ab2_pcase_or_and_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (matched (1 2) 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (pcase 5 ((or 1 2 5) 'matched) (_ 'no))
@@ -81,8 +70,6 @@ fn ab2_pcase_or_and_deep() {
 
 #[test]
 fn ab2_pcase_seq_map_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"Unknown map pattern: (map x y)\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (pcase '(1 2 3 4) ((seq a b &rest r) (list a b r)))
@@ -93,8 +80,6 @@ fn ab2_pcase_seq_map_deep() {
 
 #[test]
 fn ab2_string_to_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((2) (0) (4 . 41) (7) 119)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-to-syntax "w") (string-to-syntax "-")
@@ -105,8 +90,6 @@ fn ab2_string_to_syntax() {
 
 #[test]
 fn ab2_syntax_after_before() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (40 41 40)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -121,8 +104,6 @@ fn ab2_syntax_after_before() {
 
 #[test]
 fn ab2_syntax_propertize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (34 (2) (1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -136,8 +117,6 @@ fn ab2_syntax_propertize() {
 
 #[test]
 fn divergence_char_fold_accent_incomplete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'char-fold)

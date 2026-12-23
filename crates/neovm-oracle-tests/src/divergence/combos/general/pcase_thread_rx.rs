@@ -1,12 +1,9 @@
 //! Divergence tests: rx macro + pcase + thread-first/last combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_pcase_destructuring_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"Unknown list pattern: (list :user name :age age :roles (and rolenames (pred consp)))\")""#
     ]];
@@ -32,8 +29,6 @@ fn divergence_pcase_destructuring_nested() {
 
 #[test]
 fn divergence_pcase_guard_and_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (positive t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -60,8 +55,6 @@ fn divergence_pcase_guard_and_pattern() {
 
 #[test]
 fn divergence_thread_first_last() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function thread-first)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -92,8 +85,6 @@ fn divergence_thread_first_last() {
 
 #[test]
 fn divergence_pcase_with_app_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((num-first 10) t (str-first \"hello\") t (list-first (a b)) t empty t)""#
     ]];
@@ -119,8 +110,6 @@ fn divergence_pcase_with_app_pattern() {
 
 #[test]
 fn divergence_cl_typep_with_various_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-typep)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -142,8 +131,6 @@ fn divergence_cl_typep_with_various_types() {
 
 #[test]
 fn divergence_pcase_lexical_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"Unknown list pattern: (list :result (list 'ok msg val) :status status)\")""#
     ]];
@@ -163,8 +150,6 @@ fn divergence_pcase_lexical_binding() {
 
 #[test]
 fn divergence_thread_with_hash_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function thread-first)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -189,8 +174,6 @@ fn divergence_thread_with_hash_table() {
 
 #[test]
 fn divergence_pcase_recursive_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 t 1 t 3 nil 5 nil 5 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -217,8 +200,6 @@ fn divergence_pcase_recursive_pattern() {
 
 #[test]
 fn divergence_cl_destructuring_bind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-destructuring-bind)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -236,8 +217,6 @@ fn divergence_cl_destructuring_bind() {
 
 #[test]
 fn rx_pattern_matching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (3 t (\"foo123\" \"bar456\" \"baz789\") nil \"foo123bar456baz789\" nil)""#
     ]];

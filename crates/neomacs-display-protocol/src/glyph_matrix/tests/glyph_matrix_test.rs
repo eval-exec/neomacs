@@ -3418,13 +3418,83 @@ fn unused_matrix_rows_share_storage_but_writes_are_isolated() {
 }
 #[test]
 fn scroll_input_policy_survives_matrix_materialization_and_legacy_json() {
-    let mut buf = crate::FrameGlyphBuffer::with_size(200.0, 64.0);
-    buf.scroll_input_policy.x11_delta_factor = 0.25;
+    for policy in [
+        crate::ScrollInputPolicy::generic(),
+        crate::ScrollInputPolicy::x11(0.25),
+        crate::ScrollInputPolicy::ns(0.5, false),
+    ] {
+        let mut buf = crate::FrameGlyphBuffer::with_size(200.0, 64.0);
+        buf.scroll_input_policy = policy;
+        let state = super::FrameDisplayState::from_frame_glyph_buffer(&buf);
+        assert_eq!(state.materialize().scroll_input_policy, policy);
+
+        let json = serde_json::to_value(&state).unwrap();
+        let restored: super::FrameDisplayState = serde_json::from_value(json).unwrap();
+        assert_eq!(restored.scroll_input_policy, policy);
+    }
+
+    // Legacy flat JSON (pre-PlatformScrollPolicy enum) still deserializes cleanly,
+    // including complete snapshots that serialized default NS fields alongside
+    // an active X11 scaling factor.
+    let buf = crate::FrameGlyphBuffer::with_size(200.0, 64.0);
     let state = super::FrameDisplayState::from_frame_glyph_buffer(&buf);
+    let mut legacy_x11 = serde_json::to_value(&state).unwrap();
+    legacy_x11["scroll_input_policy"] = serde_json::json!({ "x11_delta_factor": 0.25 });
+    let restored_x11: super::FrameDisplayState = serde_json::from_value(legacy_x11).unwrap();
     assert_eq!(
-        state.materialize().scroll_input_policy,
-        buf.scroll_input_policy
+        restored_x11.scroll_input_policy,
+        crate::ScrollInputPolicy::x11(0.25)
     );
+
+    let mut legacy_complete_x11 = serde_json::to_value(&state).unwrap();
+    legacy_complete_x11["scroll_input_policy"] = serde_json::json!({
+        "x11_delta_factor": 0.25,
+        "ns_delta_factor": 1.0,
+        "ns_use_mwheel_momentum": true,
+    });
+    let restored_complete_x11: super::FrameDisplayState =
+        serde_json::from_value(legacy_complete_x11).unwrap();
+    assert_eq!(
+        restored_complete_x11.scroll_input_policy,
+        crate::ScrollInputPolicy::x11(0.25)
+    );
+    assert_eq!(
+        restored_complete_x11.scroll_input_policy.x11_delta_factor(),
+        0.25
+    );
+
+    let mut legacy_ns = serde_json::to_value(&state).unwrap();
+    legacy_ns["scroll_input_policy"] = serde_json::json!({
+        "x11_delta_factor": 1.0,
+        "ns_delta_factor": 0.5,
+        "ns_use_mwheel_momentum": false,
+    });
+    let restored_ns: super::FrameDisplayState = serde_json::from_value(legacy_ns).unwrap();
+    assert_eq!(
+        restored_ns.scroll_input_policy,
+        crate::ScrollInputPolicy::ns(0.5, false)
+    );
+
+    // If a legacy flat snapshot contains both non-default X11 and non-default
+    // NS fields, disambiguate by target host without adding a mixed variant to
+    // `PlatformScrollPolicy`.
+    let mut legacy_both = serde_json::to_value(&state).unwrap();
+    legacy_both["scroll_input_policy"] = serde_json::json!({
+        "x11_delta_factor": 0.25,
+        "ns_delta_factor": 0.5,
+        "ns_use_mwheel_momentum": true,
+    });
+    let restored_both: super::FrameDisplayState = serde_json::from_value(legacy_both).unwrap();
+    let expected_both = if cfg!(target_os = "macos") {
+        crate::ScrollInputPolicy::ns(0.5, true)
+    } else if cfg!(target_os = "windows") {
+        crate::ScrollInputPolicy::generic()
+    } else {
+        crate::ScrollInputPolicy::x11(0.25)
+    };
+    assert_eq!(restored_both.scroll_input_policy, expected_both);
+
+    // Missing scroll_input_policy field defaults to Generic.
     let mut json = serde_json::to_value(&state).unwrap();
     json.as_object_mut().unwrap().remove("scroll_input_policy");
     let restored: super::FrameDisplayState = serde_json::from_value(json).unwrap();
@@ -3432,4 +3502,109 @@ fn scroll_input_policy_survives_matrix_materialization_and_legacy_json() {
         restored.scroll_input_policy,
         crate::ScrollInputPolicy::default()
     );
+}
+
+#[test]
+fn materialize_with_media_collects_deduplicated_images_and_videos_and_streams_text_rows() {
+    let mut state = FrameDisplayState::new(16, 3, 8.0, 16.0);
+    state
+        .faces
+        .insert(FaceId::new(0), Face::new(FaceId::new(0)));
+    state
+        .faces
+        .insert(FaceId::new(1), Face::new(FaceId::new(1)));
+
+    let make_image = |image_id: i32, margins| {
+        let mut g = Glyph::char(' ', FaceId::new(0), 0);
+        g.glyph_type = GlyphType::Image {
+            image_id,
+            width_cols: 1,
+            source_rect: crate::ImageSourceRect::FULL,
+            margins,
+            opaque_background: crate::ImageOpaqueBackground::default(),
+            presentation: crate::ImageGlyphPresentation::Texture,
+        };
+        g
+    };
+    let mut matrix = GlyphMatrix::new(3, 16);
+    {
+        let row0 = crate::glyph_matrix::MatrixRow::make_mut(&mut matrix.rows[0]);
+        row0.enabled = true;
+        row0.height_px = 16.0;
+        row0.pixel_y = 0.0;
+        let margins = row0
+            .intern_image_margins(crate::ImageMargins::default())
+            .expect("image-margin token");
+        for ch in "hello".chars() {
+            row0.glyphs[GlyphArea::Text as usize].push(Glyph::char(ch, FaceId::new(0), 0));
+        }
+        row0.glyphs[GlyphArea::Text as usize].push(make_image(7, margins));
+        row0.glyphs[GlyphArea::Text as usize].push(make_image(7, margins));
+        row0.glyphs[GlyphArea::Text as usize].push(make_image(9, margins));
+    }
+    {
+        let row1 = crate::glyph_matrix::MatrixRow::make_mut(&mut matrix.rows[1]);
+        row1.enabled = true;
+        row1.height_px = 16.0;
+        row1.pixel_y = 16.0;
+        let mut video_glyph = Glyph::char(' ', FaceId::new(0), 0);
+        video_glyph.glyph_type = GlyphType::Video {
+            video_id: VideoId::new(42),
+            width_cols: 1,
+            opacity: 1.0,
+        };
+        row1.glyphs[GlyphArea::Text as usize].push(video_glyph);
+    }
+    {
+        let row2 = crate::glyph_matrix::MatrixRow::make_mut(&mut matrix.rows[2]);
+        row2.enabled = true;
+        row2.role = GlyphRowRole::ModeLine;
+        row2.height_px = 16.0;
+        row2.pixel_y = 32.0;
+        row2.glyphs[GlyphArea::Text as usize].push(Glyph::char('M', FaceId::new(1), 0));
+    }
+    state.window_matrices.push(WindowMatrixEntry {
+        window_id: DisplayWindowId::new(1),
+        matrix,
+        pixel_bounds: Rect::new(0.0, 0.0, 128.0, 48.0),
+        text_pixel_bounds: Rect::new(0.0, 0.0, 128.0, 32.0),
+        text_clip_bounds: None,
+        selected: true,
+    });
+
+    let (buf, media) = state.materialize_with_media();
+    assert_eq!(buf, state.materialize());
+    assert!(buf.glyphs.capacity() >= buf.glyphs.len());
+    let mut images: Vec<_> = media.images().iter().collect();
+    images.sort_unstable();
+    assert_eq!(images, vec![ImageId::new(7), ImageId::new(9)]);
+    assert_eq!(media.videos(), &[VideoId::new(42)]);
+    // Mode-line row must still receive its chrome tail stretch glyph.
+    assert!(buf.glyphs.iter().any(|g| matches!(
+        g,
+        FrameGlyph::Stretch {
+            row_role: GlyphRowRole::ModeLine,
+            ..
+        }
+    )));
+
+    // Pure-text state must yield an empty media inventory.
+    let mut text_only = FrameDisplayState::new(8, 1, 8.0, 16.0);
+    text_only
+        .faces
+        .insert(FaceId::new(0), Face::new(FaceId::new(0)));
+    let mut text_matrix = GlyphMatrix::new(1, 8);
+    let r0 = crate::glyph_matrix::MatrixRow::make_mut(&mut text_matrix.rows[0]);
+    r0.enabled = true;
+    r0.glyphs[GlyphArea::Text as usize].push(Glyph::char('a', FaceId::new(0), 0));
+    text_only.window_matrices.push(WindowMatrixEntry {
+        window_id: DisplayWindowId::new(1),
+        matrix: text_matrix,
+        pixel_bounds: Rect::new(0.0, 0.0, 64.0, 16.0),
+        text_pixel_bounds: Rect::new(0.0, 0.0, 64.0, 16.0),
+        text_clip_bounds: None,
+        selected: true,
+    });
+    let (_, empty_media) = text_only.materialize_with_media();
+    assert!(empty_media.is_empty());
 }

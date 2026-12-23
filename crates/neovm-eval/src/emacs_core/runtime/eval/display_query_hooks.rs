@@ -38,7 +38,7 @@ pub(crate) type RememberSelectedWindowPoint =
 pub(crate) type WindowBodyDimensions =
     fn(&FrameManager, &BufferManager, FrameId, WindowId) -> Result<(i64, i64), Flow>;
 /// Commit a `resize-mini-window-internal` request.
-pub(crate) type ResizeMiniWindow = fn(&mut Context, Vec<Value>) -> EvalResult;
+pub(crate) type ResizeMiniWindow = fn(&mut Context, &[Value]) -> EvalResult;
 /// Apply GNU auto-hscroll before a redisplay.
 pub(crate) type UpdateAutoHscroll = fn(&mut Context);
 /// The fontset registry generation in the redisplay signature.
@@ -356,7 +356,7 @@ pub fn window_body_dimensions(
 }
 
 /// Commit a `resize-mini-window-internal` request.
-pub fn resize_mini_window(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn resize_mini_window(eval: &mut Context, args: &[Value]) -> EvalResult {
     (installed_window_hooks().resize_mini_window())(eval, args)
 }
 
@@ -439,6 +439,46 @@ pub(crate) fn composition_font_or_frame_at(
     string: Value,
 ) -> Option<Value> {
     (installed_window_hooks().composition_font_or_frame_at())(eval, pos, string)
+}
+
+/// The display layer's memo for one automatic-composition resolution pass:
+/// facts about the current buffer, window and faces that stay true while no
+/// Lisp runs, plus the fonts already resolved under them.
+///
+/// A memo is a pure cache. Every answer equals the unmemoized
+/// [`composition_font_or_frame_at`] for the same state.
+pub trait CompositionFontMemo {
+    /// GNU `autocmp_chars`'s font object (GUI frame) or frame (non-window
+    /// frame) for current-buffer position POS.
+    fn font_or_frame_at(&mut self, eval: &mut Context, pos: i64) -> Option<Value>;
+
+    /// Lisp is about to run (`auto-composition-function`): drop every fact it
+    /// could change.
+    fn invalidate(&mut self);
+}
+
+/// One automatic-composition resolution pass, owned by the caller that runs
+/// it (one layout window's span resolution) and passed down explicitly.
+///
+/// The pass is a value, not ambient state: two passes never share a memo, and
+/// a pass ends when its owner drops it, on unwind too.
+pub struct CompositionFontPass {
+    memo: Box<dyn CompositionFontMemo>,
+}
+
+impl CompositionFontPass {
+    /// A pass over MEMO, which the display layer supplies.
+    pub fn new(memo: Box<dyn CompositionFontMemo>) -> Self {
+        Self { memo }
+    }
+
+    pub(crate) fn font_or_frame_at(&mut self, eval: &mut Context, pos: i64) -> Option<Value> {
+        self.memo.font_or_frame_at(eval, pos)
+    }
+
+    pub(crate) fn invalidate(&mut self) {
+        self.memo.invalidate();
+    }
 }
 
 /// The font object for what `open-font` opened, built in this thread's heap.

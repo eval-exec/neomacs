@@ -3,13 +3,16 @@
 //! DirectWrite owns installed-font visibility and range fallback. Shared GNU
 //! fontset ordering and style scoring remain in the parent module.
 
-mod catalog;
 mod cell_metrics;
+mod family_list;
+mod gdi_order;
+pub use family_list::frame_family_list_for as w32_frame_family_list;
 mod glyph_metrics;
 pub(crate) use glyph_metrics::DirectWriteFaceCache;
 #[cfg(test)]
 pub(crate) use glyph_metrics::exact_directwrite_face_opens;
 
+use super::candidate_cache::{CandidateCache, CandidateQueryKey};
 use super::native_asset_cache::NativeFontAssetCache;
 use super::{
     FontBackend, FontCandidate, FontCandidateQuery, FontCandidateScope, FontCoveragePages,
@@ -21,7 +24,10 @@ use dwrote::{
     FontFamily, FontFile, FontStretch, FontStyle, FontWeight, InformationalStringId,
     TextAnalysisSource, TextAnalysisSourceMethods,
 };
-use neomacs_display_protocol::font::{FontBackendKind, FontVariationCoord, ResolvedFontIdentity};
+use gdi_order::GdiFamilyOrder;
+use neomacs_display_protocol::font::{
+    FontBackendKind, FontFilePath, FontVariationCoord, PathComparison, ResolvedFontIdentity,
+};
 use neovm_core::face::{FontSlant, FontWidth};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -30,7 +36,9 @@ use std::ptr;
 use std::sync::{Arc, Mutex};
 use winapi::Interface;
 use winapi::shared::minwindef::{BOOL, FALSE, TRUE};
-use winapi::shared::winerror::{ERROR_INSUFFICIENT_BUFFER, HRESULT_FROM_WIN32, S_OK};
+use winapi::shared::winerror::{
+    DWRITE_E_NOFONT, ERROR_INSUFFICIENT_BUFFER, HRESULT_FROM_WIN32, S_OK,
+};
 use winapi::um::dwrite::{
     DWRITE_INFORMATIONAL_STRING_WIN32_FAMILY_NAMES, IDWriteFontFamily, IDWriteLocalizedStrings,
 };
@@ -39,17 +47,112 @@ use wio::com::ComPtr;
 
 /// Bounded per-font coverage key (character coverage does not depend on
 /// variation coordinates).
-type DirectWriteCoverageKey = (Option<String>, u32, Option<String>);
+type DirectWriteCoverageKey = (Option<FontFilePath>, u32, Option<String>);
 
 /// DirectWrite adapter for native Windows matching and system fallback.
 #[derive(Debug, Default)]
 pub struct DirectWriteBackend {
-    catalog: catalog::DirectWriteCatalogMonitor,
+    catalog: crate::font::catalog::CatalogObserver,
     native_assets: NativeFontAssetCache,
     /// Per-backend bounded coverage bitmaps (`FontCoveragePages`) populated
     /// once per opened font via `IDWriteFontFace1::GetUnicodeRanges`, cleared
     /// on every catalog generation bump.
     opened_charsets: Mutex<HashMap<DirectWriteCoverageKey, Option<Arc<FontCoveragePages>>>>,
+    /// Built family and whole-catalog candidate slices for the current
+    /// catalog generation.
+    candidate_cache: Mutex<CandidateCache>,
+    /// GDI's family order for whole-catalog searches, captured once per
+    /// catalog generation.
+    gdi_family_order: Mutex<Option<Arc<GdiFamilyOrder>>>,
+}
+
+impl DirectWriteBackend {
+    /// Catalog enumeration for a family or the whole collection, reused until
+    /// the catalog generation changes. Enumeration reads only the fields
+    /// `CandidateQueryKey` keeps (`required`, `charset_ranges`,
+    /// `any_of_chars`).
+    fn cached_catalog_candidates(
+        &self,
+        scope: CatalogScope<'_>,
+        query: &FontCandidateQuery,
+    ) -> Vec<FontCandidate> {
+        let key = CandidateQueryKey::of(query);
+        if let Some(cached) = self
+            .candidate_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&key)
+            .cloned()
+        {
+            return cached.to_vec();
+        }
+        let candidates = enumerate_catalog_candidates(scope, query);
+        self.candidate_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key, Arc::from(candidates.as_slice()));
+        candidates
+    }
+
+    /// GDI's family order for the current catalog generation.
+    fn gdi_family_order(&self) -> Arc<GdiFamilyOrder> {
+        Arc::clone(
+            self.gdi_family_order
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get_or_insert_with(|| Arc::new(GdiFamilyOrder::enumerate())),
+        )
+    }
+}
+
+/// The part of DirectWrite's system collection a cached enumeration covers.
+#[derive(Clone, Copy)]
+enum CatalogScope<'a> {
+    Family(&'a FontFamilyName),
+    /// Every family, in GNU's family-less order.
+    All(&'a GdiFamilyOrder),
+}
+
+/// Enumerate DirectWrite's system collection for a family or for every
+/// family.
+fn enumerate_catalog_candidates(
+    scope: CatalogScope<'_>,
+    query: &FontCandidateQuery,
+) -> Vec<FontCandidate> {
+    match scope {
+        CatalogScope::Family(family) => {
+            let Some(dw_family) = FontCollection::system()
+                .font_family_by_name(family.as_str())
+                .ok()
+                .flatten()
+            else {
+                return Vec::new();
+            };
+            // DirectWrite's typographic family "Microsoft YaHei" also
+            // contains Light. GNU `EnumFontFamiliesEx` for lfFaceName
+            // "Microsoft YaHei" does not (`w32font.c`
+            // `w32_enumfont_pattern_entity`). Admit only faces whose
+            // LOGFONT name is the requested family.
+            (0..dw_family.get_font_count())
+                .filter_map(|index| dw_family.font(index).ok())
+                .filter(|font| font_supports_query(font, query))
+                .filter(|font| gdi_face_name_is(font, family.as_str()))
+                .filter_map(font_candidate_from_font)
+                .collect()
+        }
+        CatalogScope::All(order) => {
+            let mut candidates: Vec<FontCandidate> = FontCollection::system()
+                .families_iter()
+                .flat_map(|family| {
+                    (0..family.get_font_count()).filter_map(move |index| family.font(index).ok())
+                })
+                .filter(|font| font_supports_query(font, query))
+                .filter_map(font_candidate_from_font)
+                .collect();
+            order.sort(&mut candidates);
+            candidates
+        }
+    }
 }
 
 impl FontBackend for DirectWriteBackend {
@@ -57,18 +160,10 @@ impl FontBackend for DirectWriteBackend {
         FontBackendKind::DirectWrite
     }
 
+    /// GDI face names from GNU's three w32 frame font drivers
+    /// (`family_list`).
     fn list_families(&self) -> Vec<FontFamilyName> {
-        let collection = FontCollection::system();
-        collection
-            .families_iter()
-            .flat_map(localized_family_names)
-            .filter_map(FontFamilyName::new)
-            .filter(|name| {
-                collection
-                    .font_family_by_name(name.as_str())
-                    .is_ok_and(|family| family.is_some())
-            })
-            .collect()
+        family_list::frame_family_list()
     }
 
     fn resolve_family(&self, family: &str) -> String {
@@ -85,40 +180,61 @@ impl FontBackend for DirectWriteBackend {
             .unwrap_or_default()
     }
 
+    fn charless_discovery(&self) -> super::CharlessDiscovery {
+        super::CharlessDiscovery::NamedFamilies
+    }
+
     fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
         match &query.scope {
             FontCandidateScope::Family(family) => {
-                let Some(dw_family) = FontCollection::system()
-                    .font_family_by_name(family.as_str())
-                    .ok()
-                    .flatten()
-                else {
-                    return Vec::new();
-                };
-                // DirectWrite's typographic family "Microsoft YaHei" also
-                // contains Light. GNU `EnumFontFamiliesEx` for lfFaceName
-                // "Microsoft YaHei" does not (`w32font.c`
-                // `w32_enumfont_pattern_entity`). Admit only faces whose
-                // LOGFONT name is the requested family.
-                (0..dw_family.get_font_count())
-                    .filter_map(|index| dw_family.font(index).ok())
-                    .filter(|font| font_supports_required(font, &query.required))
-                    .filter(|font| gdi_face_name_is(font, family.as_str()))
-                    .filter_map(font_candidate_from_font)
-                    .collect()
+                self.cached_catalog_candidates(CatalogScope::Family(family), query)
             }
-            FontCandidateScope::All => FontCollection::system()
-                .families_iter()
-                .flat_map(|family| {
-                    (0..family.get_font_count()).filter_map(move |index| family.font(index).ok())
-                })
-                .filter(|font| font_supports_required(font, &query.required))
-                .filter_map(font_candidate_from_font)
-                .collect(),
+            FontCandidateScope::All => {
+                let order = self.gdi_family_order();
+                self.cached_catalog_candidates(CatalogScope::All(&order), query)
+            }
+            // System fallback is not keyed by `CandidateQueryKey` (it is not
+            // shown to read only keyed fields), so it is never cached.
             FontCandidateScope::NativeFallback { .. } => {
                 native_fallback_candidate(query).into_iter().collect()
             }
         }
+    }
+
+    /// An exact identity names one file face. For the whole-catalog scope,
+    /// DirectWrite places that face (`IDWriteFontCollection::GetFontFromFontFace`)
+    /// and only its family is enumerated, so the query costs one family
+    /// rather than every installed font. The catalog walk remains for faces
+    /// it cannot place: native identities, files it cannot open, and
+    /// variable-font instances that DirectWrite lists under another family.
+    fn list_candidates_for_identity(
+        &self,
+        query: &FontCandidateQuery,
+        identity: &ResolvedFontIdentity,
+    ) -> Vec<FontCandidate> {
+        if matches!(query.scope, FontCandidateScope::All) {
+            let placed = match place_identity(identity) {
+                IdentityPlacement::Static(Some(font)) => {
+                    Some(identity_candidates_in_family_of(&font, query, identity))
+                }
+                IdentityPlacement::Static(None) => Some(Vec::new()),
+                IdentityPlacement::Variable(font) => {
+                    Some(identity_candidates_in_family_of(&font, query, identity))
+                        .filter(|candidates| !candidates.is_empty())
+                }
+                IdentityPlacement::Unplaced => None,
+            };
+            if let Some(mut candidates) = placed {
+                if candidates.len() > 1 {
+                    self.gdi_family_order().sort(&mut candidates);
+                }
+                return candidates;
+            }
+        }
+        self.list_candidates(query)
+            .into_iter()
+            .filter(|candidate| candidate.matched.identity == *identity)
+            .collect()
     }
 
     fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
@@ -153,6 +269,25 @@ impl FontBackend for DirectWriteBackend {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(key, pages);
         covered
+    }
+
+    /// Listing defers the expensive part of finalization to first use: GDI
+    /// face authority (and any rebinding to GDI's copy of a file) for a file
+    /// face, and reading the font file for a native face. The structural
+    /// checks that decide whether a native face can open at all stay here,
+    /// so listing still publishes only faces this backend can open.
+    fn finalize_listed(&self, matched: PlatformFontCandidate) -> Option<super::ListedFace> {
+        if matches!(&matched.locator, PlatformFontCandidateLocator::File(_)) {
+            return Some(super::ListedFace::Deferred(matched));
+        }
+        let font = find_font(matched.family(), &matched.identity)?;
+        let face = font.create_font_face();
+        let files = face.files().ok()?;
+        let [_] = files.as_slice() else {
+            return None;
+        };
+        (face.get_index() == matched.identity.file_face_index())
+            .then_some(super::ListedFace::Deferred(matched))
     }
 
     fn finalize_match(&self, matched: PlatformFontCandidate) -> Option<PlatformFontMatch> {
@@ -211,6 +346,20 @@ impl FontBackend for DirectWriteBackend {
         open_font_face_for_match(matched).and_then(|face| font_design_metrics(&face))
     }
 
+    /// GNU w32font opens `lfHeight = -size` and still reports the request as
+    /// `font->pixel_size` (`src/w32font.c:1072-1142`).
+    fn open_driver_chosen(
+        &self,
+        matched: &PlatformFontMatch,
+        requested: neovm_core::emacs_core::display_host::NonPositivePixelSize,
+    ) -> super::DriverChosenOpen {
+        match cell_metrics::gdi_driver_chosen_em(matched, requested) {
+            Some(render) => super::DriverChosenOpen::ReportsRequest { render, requested },
+            // `w32font_open_internal` returns 0 when GDI creates no font.
+            None => super::DriverChosenOpen::Unopenable,
+        }
+    }
+
     fn cell_metrics(
         &self,
         matched: &PlatformFontMatch,
@@ -232,6 +381,14 @@ impl FontBackend for DirectWriteBackend {
 
     fn advance_catalog_generation(&mut self) {
         self.native_assets.clear();
+        *self
+            .gdi_family_order
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        self.candidate_cache
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
         self.opened_charsets
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -243,13 +400,13 @@ impl FontBackend for DirectWriteBackend {
     }
 
     fn force_refresh_catalog(&mut self) -> crate::font::catalog::FontCatalogChange {
-        let change = self.catalog.force_refresh();
+        let change = self.catalog.refresh();
         self.advance_catalog_generation();
         change
     }
 
     fn published_catalog_generation(&self) -> u64 {
-        self.catalog.published_generation()
+        self.catalog.publication().get()
     }
 }
 
@@ -293,14 +450,54 @@ fn face_supports_char(face: &FontFace, ch: char) -> bool {
         .is_ok_and(|glyphs| glyphs.first().copied().unwrap_or(0) != 0)
 }
 
-fn font_supports_required(font: &Font, required: &RequiredFontCoverage) -> bool {
-    let codepoints: Vec<u32> = required.chars().map(u32::from).collect();
-    if codepoints.is_empty() {
+/// Enforce spec-level `charset_ranges` and `any_of_chars` constraints without
+/// re-checking `query.required` (used by `NativeFallback`, where DirectWrite
+/// `MapCharacters` may map only a prefix of `query.required`).
+fn font_supports_spec_constraints(font: &Font, query: &FontCandidateQuery) -> bool {
+    let mut required_codepoints: Vec<u32> = Vec::new();
+    for &(first, second) in &query.charset_ranges {
+        let from = first.min(second);
+        let to = first.max(second);
+        required_codepoints.extend(from..=to);
+    }
+    let needs_any = query.any_of_chars.as_deref();
+    if required_codepoints.is_empty() && needs_any.is_none() {
         return true;
     }
-    font.create_font_face()
-        .glyph_indices(&codepoints)
-        .is_ok_and(|glyphs| glyphs.iter().all(|glyph| *glyph != 0))
+    let face = font.create_font_face();
+    if !required_codepoints.is_empty()
+        && !face
+            .glyph_indices(&required_codepoints)
+            .is_ok_and(|glyphs| glyphs.iter().all(|glyph| *glyph != 0))
+    {
+        return false;
+    }
+    if let Some(any_of) = needs_any {
+        if any_of.is_empty() {
+            return false;
+        }
+        if !face
+            .glyph_indices(any_of)
+            .is_ok_and(|glyphs| glyphs.iter().any(|glyph| *glyph != 0))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn font_supports_query(font: &Font, query: &FontCandidateQuery) -> bool {
+    let required_chars: Vec<u32> = query.required.chars().map(u32::from).collect();
+    if !required_chars.is_empty() {
+        let face = font.create_font_face();
+        if !face
+            .glyph_indices(&required_chars)
+            .is_ok_and(|glyphs| glyphs.iter().all(|glyph| *glyph != 0))
+        {
+            return false;
+        }
+    }
+    font_supports_spec_constraints(font, query)
 }
 
 fn rebind_file_candidate_to_gdi_face(
@@ -339,6 +536,83 @@ fn rebind_file_candidate_to_gdi_face(
         "rebound Windows font match to GDI-authoritative font file"
     );
     Some(rebound)
+}
+
+/// Where DirectWrite's system collection holds the file face an identity
+/// names.
+enum IdentityPlacement {
+    /// A face without variation axes. Every collection font with its
+    /// identity is the returned font or a simulated sibling in its family;
+    /// `None` means the collection does not hold the face.
+    Static(Option<Font>),
+    /// A variable face. Its named instances share the file and can sit in
+    /// other families, so this font's family is only the first place to
+    /// look.
+    Variable(Font),
+    /// DirectWrite cannot place the face; only a catalog walk can decide.
+    Unplaced,
+}
+
+fn place_identity(identity: &ResolvedFontIdentity) -> IdentityPlacement {
+    // DirectWrite places case spellings of a file but not its verbatim
+    // `\\?\` spelling, which the identity's file key equates. Open the
+    // face under the native spelling so DirectWrite and the key agree on
+    // which collection font is this file.
+    let Some(face) = identity
+        .file_path
+        .as_deref()
+        .and_then(|path| FontFile::new_from_path(&*PathComparison::HOST.native_spelling(path)))
+        .and_then(|file| {
+            file.create_face(identity.file_face_index(), DWRITE_FONT_SIMULATIONS_NONE)
+                .ok()
+        })
+    else {
+        return IdentityPlacement::Unplaced;
+    };
+    let Some(axes) = font_variations(&face) else {
+        return IdentityPlacement::Unplaced;
+    };
+    match (
+        FontCollection::system().font_from_face(&face),
+        axes.is_empty(),
+    ) {
+        (Ok(font), true) => IdentityPlacement::Static(Some(font)),
+        (Ok(font), false) => IdentityPlacement::Variable(font),
+        (Err(DWRITE_E_NOFONT), true) => IdentityPlacement::Static(None),
+        (Err(_), _) => IdentityPlacement::Unplaced,
+    }
+}
+
+/// The candidates with IDENTITY in FONT's family, as the whole-catalog
+/// enumeration would list them.
+fn identity_candidates_in_family_of(
+    font: &Font,
+    query: &FontCandidateQuery,
+    identity: &ResolvedFontIdentity,
+) -> Vec<FontCandidate> {
+    let Some(family) = font_family_of(font) else {
+        return Vec::new();
+    };
+    (0..family.get_font_count())
+        .filter_map(|index| family.font(index).ok())
+        .filter(|font| font_supports_query(font, query))
+        .filter_map(font_candidate_from_font)
+        .filter(|candidate| candidate.matched.identity == *identity)
+        .collect()
+}
+
+/// The family object FONT belongs to, which a lookup by name could confuse
+/// with another family sharing a localized name.
+fn font_family_of(font: &Font) -> Option<FontFamily> {
+    let mut family: *mut IDWriteFontFamily = ptr::null_mut();
+    // SAFETY: `font` owns a live COM `IDWriteFont`; on `S_OK`, DirectWrite
+    // returns an owned `IDWriteFontFamily` reference in `family`.
+    let status = unsafe { (*font.as_ptr()).GetFontFamily(&mut family) };
+    if status != S_OK || family.is_null() {
+        return None;
+    }
+    // SAFETY: `family` is a newly returned owned `IDWriteFontFamily`.
+    Some(FontFamily::take(unsafe { ComPtr::from_raw(family) }))
 }
 
 pub(super) fn open_font_face_from_identity(identity: &ResolvedFontIdentity) -> Option<FontFace> {
@@ -424,6 +698,7 @@ fn native_fallback_candidate(query: &FontCandidateQuery) -> Option<FontCandidate
             to_directwrite_stretch(query.requested_width),
         )
         .mapped_font
+        .filter(|font| font_supports_spec_constraints(font, query))
         .and_then(font_candidate_from_font)
 }
 
@@ -711,9 +986,9 @@ fn font_matches(font: &Font, identity: &ResolvedFontIdentity) -> bool {
         return false;
     };
     files.len() == 1
-        && files[0]
-            .font_file_path()
-            .is_ok_and(|path| path.as_os_str() == std::ffi::OsStr::new(expected_path))
+        && files[0].font_file_path().is_ok_and(|path| {
+            PathComparison::HOST.same_path(&path.to_string_lossy(), expected_path)
+        })
 }
 
 fn native_identity_from_font(font: &Font) -> Option<ResolvedFontIdentity> {

@@ -1,10 +1,8 @@
 /// Batch 500: milestone — trace, tracer, profiler, coverage, ert deep.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx500_trace_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'trace)
@@ -18,7 +16,6 @@ fn div_cx500_trace_function() {
 
 #[test]
 fn div_cx500_profiler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'profiler)
@@ -32,7 +29,6 @@ fn div_cx500_profiler() {
 
 #[test]
 fn div_cx500_elp_profile() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'elp)
@@ -45,7 +41,6 @@ fn div_cx500_elp_profile() {
 
 #[test]
 fn div_cx500_cover_test() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'testcover)
@@ -58,7 +53,6 @@ fn div_cx500_cover_test() {
 
 #[test]
 fn div_cx500_ert_deftest_run() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument ert-test neo-cx500-test)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ert)
@@ -72,7 +66,6 @@ fn div_cx500_ert_deftest_run() {
 
 #[test]
 fn div_cx500_ert_explainer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ert)
@@ -87,7 +80,6 @@ fn div_cx500_ert_explainer() {
 
 #[test]
 fn div_cx500_check_declare() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'cl-lib)
@@ -100,7 +92,6 @@ fn div_cx500_check_declare() {
 
 #[test]
 fn div_cx500_check_lib() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (featurep 'cl-lib) (featurep 'cl-seq) (featurep 'cl-macs))
@@ -111,7 +102,6 @@ fn div_cx500_check_lib() {
 
 #[test]
 fn div_cx500_check_features() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (featurep 'make-temp-file) (featurep 'advice) (featurep 'font-lock))
@@ -122,7 +112,6 @@ fn div_cx500_check_features() {
 
 #[test]
 fn div_cx500_check_load_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((lp load-path)) (list (listp lp) (> (length lp) 0)))
@@ -133,7 +122,6 @@ fn div_cx500_check_load_path() {
 
 #[test]
 fn div_cx500_check_exec_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ep exec-path)) (list (listp ep) (> (length ep) 0)))
@@ -144,7 +132,6 @@ fn div_cx500_check_exec_path() {
 
 #[test]
 fn div_cx500_check_environment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (boundp 'process-environment)
@@ -157,7 +144,6 @@ fn div_cx500_check_environment() {
 
 #[test]
 fn div_cx500_check_documentation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (stringp (documentation 'car))
@@ -169,7 +155,6 @@ fn div_cx500_check_documentation() {
 
 #[test]
 fn div_cx500_check_keymaps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (keymapp (current-global-map))
@@ -181,7 +166,6 @@ fn div_cx500_check_keymaps() {
 
 #[test]
 fn div_cx500_check_macros() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((if t (progn (message \"hi\"))) (if t (progn (message \"hi\"))))""#
     ]];

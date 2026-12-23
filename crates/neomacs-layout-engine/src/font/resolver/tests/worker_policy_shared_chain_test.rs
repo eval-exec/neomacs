@@ -1,4 +1,5 @@
 use super::*;
+use neovm_core::emacs_core::fontset::FontsetRenderingEntry;
 
 fn selection_size() -> FontSelectionSize {
     FontSelectionSize::new(

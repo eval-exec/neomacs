@@ -4,12 +4,9 @@
 //! filename splitting, extension handling, and display truncation.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_url_parse_args_case_quotes_and_missing_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'url-util)
@@ -28,8 +25,6 @@ fn oracle_prop_url_parse_args_case_quotes_and_missing_values() {
 
 #[test]
 fn oracle_prop_url_entities_and_normalize_url() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'url-util)
@@ -50,8 +45,6 @@ fn oracle_prop_url_entities_and_normalize_url() {
 
 #[test]
 fn oracle_prop_url_file_directory_nondirectory_and_extension() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'url-util)
@@ -79,8 +72,6 @@ fn oracle_prop_url_file_directory_nondirectory_and_extension() {
 
 #[test]
 fn oracle_prop_url_truncate_url_for_viewing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'url-util)

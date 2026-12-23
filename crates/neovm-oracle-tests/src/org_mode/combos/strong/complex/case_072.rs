@@ -5,11 +5,10 @@
 //! org-entities with org-entities-restricted, org-macro with
 //! org-macro--collect-macros, and org-publish with current file.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn combo72_babel_ob_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:ob-table-loaded t :sbe-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -24,7 +23,6 @@ fn combo72_babel_ob_table() {
 
 #[test]
 fn combo72_element_put_property_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:prop1 \"value1\") (:prop2 42) (:prop3 (a b c)) (:level 1) (:raw \"H\"))""#
     ]];
@@ -53,7 +51,6 @@ fn combo72_element_put_property_stress() {
 
 #[test]
 fn combo72_timer_item_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:item-insert-fbound t) (:inserted \"- 0:00:00 :: \"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -73,7 +70,6 @@ fn combo72_timer_item_insert() {
 
 #[test]
 fn combo72_export_async() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:async-export-fbound t :in-background-fbound nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -89,7 +85,6 @@ fn combo72_export_async() {
 
 #[test]
 fn combo72_agenda_get_blocks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:get-blocks-fbound t :get-day-entries-fbound t :get-timeline-fbound nil)""#
     ]];
@@ -107,7 +102,6 @@ fn combo72_agenda_get_blocks() {
 
 #[test]
 fn combo72_entities_restricted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:restricted-fbound nil :restricted nil :user-fbound t :ascii-fbound nil)""#
     ]];
@@ -126,7 +120,6 @@ fn combo72_entities_restricted() {
 
 #[test]
 fn combo72_macro_collect_macros() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:collect-fbound t) (:collected-count 6) (:templates-bound t))""#
     ]];
@@ -149,7 +142,6 @@ fn combo72_macro_collect_macros() {
 
 #[test]
 fn combo72_publish_current_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:current-file-fbound t :current-project-fbound t :publish-fbound t :all-fbound t)""#
     ]];
@@ -168,7 +160,6 @@ fn combo72_publish_current_file() {
 
 #[test]
 fn combo72_org_log_into_drawer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:log-into-drawer-fbound t :log-repeat-fbound t :log-state-notes-insert-fbound t :log-done-fbound t)""#
     ]];
@@ -187,7 +178,6 @@ fn combo72_org_log_into_drawer() {
 
 #[test]
 fn combo72_org_export_snippet_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:snippet-count 2) (:snippet-backends (\"html\" \"latex\")))""#
     ]];

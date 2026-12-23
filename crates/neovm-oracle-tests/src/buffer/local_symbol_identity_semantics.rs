@@ -6,12 +6,9 @@
 //! share buffer-local bindings.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_make_local_variable_keeps_uninterned_symbol_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((uninterned (make-symbol "neomacs--oracle-local-id"))
        (interned (intern "neomacs--oracle-local-id"))
@@ -43,8 +40,6 @@ fn oracle_make_local_variable_keeps_uninterned_symbol_identity() {
 
 #[test]
 fn oracle_buffer_local_value_uses_uninterned_symbol_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((uninterned (make-symbol "neomacs--oracle-blv-id"))
        (interned (intern "neomacs--oracle-blv-id"))
@@ -84,8 +79,6 @@ fn oracle_buffer_local_value_uses_uninterned_symbol_identity() {
 
 #[test]
 fn oracle_make_variable_buffer_local_keeps_uninterned_symbol_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((uninterned (make-symbol "neomacs--oracle-auto-local-id"))
        (interned (intern "neomacs--oracle-auto-local-id"))

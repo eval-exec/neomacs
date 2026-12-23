@@ -2,8 +2,6 @@
 //! dotted/improper lists, comparison with `length`, and complex structural
 //! variations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_safe_length_proper_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (safe-length nil)
                         (safe-length '(a))
                         (safe-length '(a b))
@@ -29,8 +25,6 @@ fn oracle_prop_safe_length_proper_list() {
 
 #[test]
 fn oracle_prop_safe_length_circular_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a circular list of length 3 and verify safe-length returns
     // a finite integer (the exact value is implementation-defined but
     // must be an integer, and must match the oracle).
@@ -43,8 +37,6 @@ fn oracle_prop_safe_length_circular_list() {
 
 #[test]
 fn oracle_prop_safe_length_circular_single() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Single-element circular list
     let form = r#"(let ((cell (cons 'x nil)))
                     (setcdr cell cell)
@@ -55,8 +47,6 @@ fn oracle_prop_safe_length_circular_single() {
 
 #[test]
 fn oracle_safe_length_circular_exact_detector_counts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((self (cons 'a nil))
        (_ (setcdr self self))
@@ -80,8 +70,6 @@ fn oracle_safe_length_circular_exact_detector_counts() {
 
 #[test]
 fn oracle_prop_safe_length_dotted_pair() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (safe-length '(a . b))
                         (safe-length '(a b . c))
                         (safe-length '(1 2 3 4 . 5))
@@ -96,8 +84,6 @@ fn oracle_prop_safe_length_dotted_pair() {
 
 #[test]
 fn oracle_prop_safe_length_vs_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // For proper lists, safe-length and length must agree
     let form = r#"(let ((lists (list nil
                                      '(a)
@@ -118,8 +104,6 @@ fn oracle_prop_safe_length_vs_length() {
 
 #[test]
 fn oracle_prop_safe_length_non_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (safe-length 42)
                         (safe-length "hello")
                         (safe-length 'sym)
@@ -135,8 +119,6 @@ fn oracle_prop_safe_length_non_list() {
 
 #[test]
 fn oracle_prop_safe_length_structural_classification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a variety of structures and use safe-length to classify them
     // into proper, dotted, and non-list categories.
     let form = r#"(let ((structures
@@ -179,8 +161,6 @@ fn oracle_prop_safe_length_structural_classification() {
 
 #[test]
 fn oracle_prop_safe_length_guarded_flatten() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use safe-length to guard against improper/circular structures
     // during a flatten operation that only descends into proper lists.
     let form = r#"(let ((safe-flatten nil))
@@ -215,8 +195,6 @@ fn oracle_prop_safe_length_guarded_flatten() {
 
 #[test]
 fn oracle_prop_safe_length_progressive_build() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil)
                         (lst nil))
                     (dotimes (i 10)

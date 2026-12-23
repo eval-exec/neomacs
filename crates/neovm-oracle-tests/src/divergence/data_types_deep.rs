@@ -1,12 +1,9 @@
 //! Divergence tests: lisp data types edge - bool-vector, char-table, record.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_bool_vector_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function bool-vector-count-matches)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((a (make-bool-vector 16 t))
@@ -27,8 +24,6 @@ fn divergence_bool_vector_operations() {
 
 #[test]
 fn divergence_bool_vector_union_intersection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (#&8\"\u{1f}\" #&8\"\u{4}\" #&8\"\u{11}\" #&8\"\\352\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -46,8 +41,6 @@ fn divergence_bool_vector_union_intersection() {
 
 #[test]
 fn divergence_char_table_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function char-table-default)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ct (make-char-table 'syntax-table 'default-val)))
@@ -63,8 +56,6 @@ fn divergence_char_table_default() {
 
 #[test]
 fn divergence_record_vs_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil t 3 4 1 tag 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((v [1 2 3])
@@ -84,8 +75,6 @@ fn divergence_record_vs_vector() {
 
 #[test]
 fn divergence_record_type_descriptor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -99,8 +88,6 @@ fn divergence_record_type_descriptor() {
 
 #[test]
 fn divergence_string_byte_vs_char_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 6 72 233 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((s "Héllo"))
@@ -116,8 +103,6 @@ fn divergence_string_byte_vs_char_index() {
 
 #[test]
 fn divergence_string_eq_vs_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((s1 "hello")
@@ -132,8 +117,6 @@ fn divergence_string_eq_vs_equal() {
 
 #[test]
 fn divergence_multibyte_string_char_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 12 t t \"中文\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((s "中文测试"))
@@ -148,8 +131,6 @@ fn divergence_multibyte_string_char_index() {
 
 #[test]
 fn divergence_unibyte_string_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil 3 3 97)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((us (string ?a ?b ?c)))
@@ -163,8 +144,6 @@ fn divergence_unibyte_string_operations() {
 
 #[test]
 fn divergence_string_as_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil \"abc\" \"abc\" \"abc\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ms "abc"))

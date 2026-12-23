@@ -839,7 +839,11 @@ pub(crate) fn image_scale_environment_for_frame(
     frame_arg: Option<&Value>,
 ) -> Option<ImageScaleEnvironment> {
     let frame = image_frame_for_arg(eval, frame_arg)?;
-    Some(image_scale_environment(frame, eval.variables()))
+    Some(image_scale_environment(
+        frame,
+        eval.variables(),
+        eval.edit.buffers.current_buffer(),
+    ))
 }
 
 /// GNU lookup_image uses the target frame's unremapped DEFAULT_FACE_ID.
@@ -1185,7 +1189,7 @@ fn image_spec_plist(spec: &Value) -> Value {
 /// Return t if image type TYPE is available in this Emacs instance.
 /// Supported types: png, jpeg, gif, svg, webp, xpm, xbm, pbm, tiff, bmp.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_image_type_available_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_image_type_available_p(args: &[Value]) -> EvalResult {
     expect_args("image-type-available-p", &args, 1)?;
     let type_name = match args[0].as_bare_symbol_name() {
         Some(name) => name.to_string(),
@@ -1205,7 +1209,7 @@ pub(crate) fn builtin_image_type_available_p(args: Vec<Value>) -> EvalResult {
 /// - invalid SPEC -> `(error "Invalid image specification")`
 /// - valid SPEC in batch -> `(error "Window system frame should be used")`
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_image_size(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_image_size(args: &[Value]) -> EvalResult {
     expect_min_args("image-size", &args, 1)?;
     expect_max_args("image-size", &args, 3)?;
 
@@ -1230,7 +1234,7 @@ pub(crate) fn builtin_image_size(args: Vec<Value>) -> EvalResult {
 /// fails (`img->load_failed_p`, `src/image.c:3573-3583`), logs the diagnostic
 /// and reads GNU's failed geometry from `FailedImage` without signalling.
 #[doc(hidden)]
-pub fn builtin_image_size_in_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_image_size_in_context(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("image-size", &args, 1)?;
     expect_max_args("image-size", &args, 3)?;
 
@@ -1276,28 +1280,22 @@ pub fn builtin_image_size_in_context(eval: &mut Context, args: Vec<Value>) -> Ev
     let pixels = args.get(1).copied().unwrap_or(Value::NIL);
     match resolved {
         ImageSyncResolution::Ready(image) => {
-            // Dual-extent metadata: `width`/`height` are logical layout pixels
-            // (char units and redisplay); `pixel_width`/`pixel_height` are GNU
-            // Fimage_size PIXELS space, filled at decode from
-            // `ImageRealization::report_scale`. Margins/relief are added in each
-            // space separately so HiDPI `:scale default` does not re-scale
-            // absolute margin integers.
+            // GNU `Fimage_size` (`src/image.c:1676-1683`): both pixel and
+            // canonical-character units come from the single authoritative
+            // `img->width`/`img->height` extent (plus margins/relief), which
+            // is the exact extent redisplay and `window-text-pixel-size` use.
             let margins = ImageSpecMargins::from_image_spec(&args[0]);
+            let (width_px, height_px) = margins.add_to_pixel_size(
+                i64::from(image.metadata.layout.width()),
+                i64::from(image.metadata.layout.height()),
+            );
             if !pixels.is_nil() {
-                let (width_px, height_px) = margins.add_to_pixel_size(
-                    i64::from(image.metadata.reported.width()),
-                    i64::from(image.metadata.reported.height()),
-                );
                 return Ok(Value::cons(
                     Value::fixnum(width_px.max(1)),
                     Value::fixnum(height_px.max(1)),
                 ));
             }
 
-            let (layout_w, layout_h) = margins.add_to_pixel_size(
-                i64::from(image.metadata.layout.width()),
-                i64::from(image.metadata.layout.height()),
-            );
             let (column_width, line_height) = image_frame_char_cell_pixels(eval, args.get(2))
                 .ok_or_else(|| {
                     signal(
@@ -1306,8 +1304,8 @@ pub fn builtin_image_size_in_context(eval: &mut Context, args: Vec<Value>) -> Ev
                     )
                 })?;
             Ok(Value::cons(
-                Value::make_float(layout_w as f64 / column_width),
-                Value::make_float(layout_h as f64 / line_height),
+                Value::make_float(width_px as f64 / column_width),
+                Value::make_float(height_px as f64 / line_height),
             ))
         }
         ImageSyncResolution::LoadFailed(failed) => {
@@ -1351,7 +1349,7 @@ pub fn builtin_image_size_in_context(eval: &mut Context, args: Vec<Value>) -> Ev
 /// - invalid SPEC -> `(error "Invalid image specification")`
 /// - valid SPEC in batch -> `(error "Window system frame should be used")`
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_image_mask_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_image_mask_p(args: &[Value]) -> EvalResult {
     expect_min_args("image-mask-p", &args, 1)?;
     expect_max_args("image-mask-p", &args, 2)?;
 
@@ -1414,7 +1412,7 @@ fn require_image_window_system_frame(
 }
 
 #[doc(hidden)]
-pub fn builtin_image_mask_p_in_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_image_mask_p_in_context(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("image-mask-p", &args, 1)?;
     expect_max_args("image-mask-p", &args, 2)?;
 
@@ -1479,7 +1477,7 @@ pub fn builtin_image_mask_p_in_context(eval: &mut Context, args: Vec<Value>) -> 
 /// Display IMAGE at POINT in the current buffer as an overlay.
 /// Stub: does nothing, returns nil.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_put_image(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_put_image(args: &[Value]) -> EvalResult {
     expect_min_args("put-image", &args, 2)?;
     expect_max_args("put-image", &args, 4)?;
 
@@ -1513,7 +1511,7 @@ pub(crate) fn builtin_put_image(args: Vec<Value>) -> EvalResult {
 /// Insert IMAGE into the current buffer at point.
 /// Batch stub: validates IMAGE and returns t.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_insert_image(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_insert_image(args: &[Value]) -> EvalResult {
     expect_min_args("insert-image", &args, 1)?;
     expect_max_args("insert-image", &args, 5)?;
 
@@ -1537,7 +1535,7 @@ pub(crate) fn builtin_insert_image(args: Vec<Value>) -> EvalResult {
 /// Remove images between START and END in BUFFER.
 /// Stub: does nothing, returns nil.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_remove_images(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_remove_images(args: &[Value]) -> EvalResult {
     expect_min_args("remove-images", &args, 2)?;
     expect_max_args("remove-images", &args, 3)?;
 
@@ -1567,7 +1565,7 @@ pub(crate) fn builtin_remove_images(args: Vec<Value>) -> EvalResult {
 /// - FRAME = t -> nil (all-frames path)
 /// - otherwise -> `(error "Window system frame should be used")`
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_image_flush(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_image_flush(args: &[Value]) -> EvalResult {
     expect_min_args("image-flush", &args, 1)?;
     expect_max_args("image-flush", &args, 2)?;
 
@@ -1594,7 +1592,7 @@ pub(crate) fn builtin_image_flush(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_image_flush_in_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_image_flush_in_context(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("image-flush", &args, 1)?;
     expect_max_args("image-flush", &args, 2)?;
 
@@ -1642,7 +1640,7 @@ pub fn builtin_image_flush_in_context(eval: &mut Context, args: Vec<Value>) -> E
 /// Neomacs uses one shared image catalog, so frame-scoped clears clear the
 /// whole catalog (equivalent for a single GUI display).
 #[allow(dead_code)] // batch path kept for tests without a display host
-pub(crate) fn builtin_clear_image_cache(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_clear_image_cache(args: &[Value]) -> EvalResult {
     expect_max_args("clear-image-cache", &args, 2)?;
     // Batch/no-host: historical tests expect an error for empty/nil filter.
     // GUI work goes through `builtin_clear_image_cache_in_context`.
@@ -1675,7 +1673,7 @@ pub(crate) fn builtin_clear_image_cache(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_clear_image_cache_in_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_clear_image_cache_in_context(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_max_args("clear-image-cache", &args, 2)?;
 
     if args.len() == 2 {
@@ -1779,13 +1777,13 @@ fn require_image_display_host(eval: &Context) -> Result<(), Flow> {
 /// resident texture plus decoded-sequence storage snapshot (see
 /// [`ImageCatalog::cached_size_bytes`]).
 #[allow(dead_code)] // batch path; live registration uses the context variant
-pub(crate) fn builtin_image_cache_size(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_image_cache_size(args: &[Value]) -> EvalResult {
     expect_args("image-cache-size", &args, 0)?;
     Ok(Value::fixnum(0))
 }
 
 #[doc(hidden)]
-pub fn builtin_image_cache_size_in_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_image_cache_size_in_context(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("image-cache-size", &args, 0)?;
     let bytes = eval.image_host_cache_size_bytes()?.unwrap_or(0);
     Ok(Value::fixnum(bytes.max(0)))
@@ -1796,7 +1794,7 @@ pub fn builtin_image_cache_size_in_context(eval: &mut Context, args: Vec<Value>)
 /// Returns nil for non-image specifications. For valid image specs on
 /// non-window-system frames, this signals the same error shape as GNU Emacs.
 #[allow(dead_code)] // batch-only path used by unit tests without a display host
-pub(crate) fn builtin_image_metadata(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_image_metadata(args: &[Value]) -> EvalResult {
     expect_args_range("image-metadata", &args, 1, 2)?;
 
     if !is_image_spec(&args[0]) {
@@ -1877,7 +1875,7 @@ fn image_embedded_metadata_to_lisp(
 /// `lookup_image` caching side effect) and return only decoder-owned metadata.
 /// Dimensions remain on the Neomacs-specific `neomacs-image-extent` API.
 #[doc(hidden)]
-pub fn builtin_image_metadata_in_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_image_metadata_in_context(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("image-metadata", &args, 1, 2)?;
     if !is_image_spec(&args[0]) {
         return Ok(Value::NIL);
@@ -1934,7 +1932,7 @@ pub fn builtin_image_metadata_in_context(eval: &mut Context, args: Vec<Value>) -
 /// Fimage_size pixel space (differs from layout under :scale default on
 /// HiDPI). Returns nil for non-image specs or unresolved images.
 #[doc(hidden)]
-pub fn builtin_neomacs_image_extent_in_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_neomacs_image_extent_in_context(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("neomacs-image-extent", &args, 1, 2)?;
 
     if !is_image_spec(&args[0]) {
@@ -1983,17 +1981,15 @@ pub fn builtin_neomacs_image_extent_in_context(eval: &mut Context, args: Vec<Val
         }
     };
 
-    // Surface dual extents: layout for redisplay, pixel-* for GNU Fimage_size
-    // PIXELS space (differs under `:scale default` on HiDPI).
     Ok(Value::list(vec![
         Value::keyword("width"),
         Value::fixnum(i64::from(image.metadata.layout.width())),
         Value::keyword("height"),
         Value::fixnum(i64::from(image.metadata.layout.height())),
         Value::keyword("pixel-width"),
-        Value::fixnum(i64::from(image.metadata.reported.width())),
+        Value::fixnum(i64::from(image.metadata.layout.width())),
         Value::keyword("pixel-height"),
-        Value::fixnum(i64::from(image.metadata.reported.height())),
+        Value::fixnum(i64::from(image.metadata.layout.height())),
         Value::keyword("background-transparent"),
         Value::bool_val(image.metadata.background_transparent),
         Value::keyword("mask-kind"),
@@ -2007,7 +2003,7 @@ pub fn builtin_neomacs_image_extent_in_context(eval: &mut Context, args: Vec<Val
 
 /// (imagep OBJECT) -> t if OBJECT looks like an image descriptor.
 #[doc(hidden)]
-pub fn builtin_imagep(args: Vec<Value>) -> EvalResult {
+pub fn builtin_imagep(args: &[Value]) -> EvalResult {
     expect_args("imagep", &args, 1)?;
     Ok(Value::bool_val(is_image_spec(&args[0])))
 }
@@ -2020,7 +2016,7 @@ pub fn builtin_imagep(args: Vec<Value>) -> EvalResult {
 /// - Without TYPE, type is inferred from file extension.
 /// - If type inference fails, signal `unknown-image-type`.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_image_type(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_image_type(args: &[Value]) -> EvalResult {
     expect_min_args("image-type", &args, 1)?;
     expect_max_args("image-type", &args, 3)?;
 
@@ -2115,7 +2111,7 @@ impl ImageTransform {
 #[doc(hidden)]
 pub fn builtin_image_transforms_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_max_args("image-transforms-p", &args, 1)?;
@@ -2187,10 +2183,7 @@ pub(super) fn log_image_diagnostics(eval: &mut Context, diagnostics: Vec<String>
     if diagnostics.is_empty() {
         return;
     }
-    let quoting = neovm_text::emacs_core::coding::effective_text_quoting_style(
-        eval.variables(),
-        eval.symbol_mode(),
-    );
+    let quoting = eval.effective_text_quoting_style();
     for diagnostic in diagnostics {
         let message = neovm_text::emacs_core::coding::requote_c_error_message(&diagnostic, quoting);
         eval.add_to_log(&message);

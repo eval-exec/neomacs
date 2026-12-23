@@ -26,8 +26,8 @@ pub use neovm_value::emacs_char::upcase_char_code_emacs_compat;
 pub use neovm_value::error::{EvalResult, Flow, LispCondition, signal};
 pub(super) use neovm_value::intern::{SymId, intern, resolve_sym};
 pub(super) use neovm_value::keyboard_pure::{
-    KEY_CHAR_CODE_MASK, KEY_CHAR_META, convert_lucid_event_list, describe_single_key_value,
-    key_sequence_values,
+    KEY_CHAR_CODE_MASK, convert_lucid_event_list, describe_key_sequence, describe_single_key_text,
+    describe_text_char, key_sequence_values,
 };
 pub use neovm_value::value::*;
 pub use neovm_value::value::{swap_world_state, world_state_placeholder};
@@ -474,8 +474,9 @@ pub use byte_code::builtin_byte_code;
 pub use stubs::FACE_ATTRIBUTES_VECTOR_LEN;
 #[cfg(all(test, not(feature = "test-support")))]
 pub(crate) use stubs::FACE_ATTRIBUTES_VECTOR_LEN;
+pub(super) use stubs::{local_selection_read_reply, selection_protocol_reply_to_lisp};
 pub(crate) use stubs::{
-    swap_world_state as swap_selection_world_state,
+    selection_offer_from_lisp, swap_world_state as swap_selection_world_state,
     world_state_placeholder as selection_world_state_placeholder,
 };
 
@@ -494,7 +495,7 @@ pub use higher_order::*;
 #[doc(hidden)]
 pub mod higher_order_test_support {
     pub use super::higher_order::{
-        CapturedSortPredicate, builtin_sort_slice, resolve_sort_predicate_for_test,
+        CapturedSortPredicate, builtin_sort, resolve_sort_predicate_for_test,
     };
     // Owned-instance rooting surface for the re-homed root-domain oracle
     // (peer 12:57Z (a)): the cross-crate build only; eval's own test build
@@ -627,8 +628,8 @@ pub fn dispatch_builtin_by_id(
 
 #[doc(hidden)]
 pub use super::subr::{
-    FixedMin1, FixedMin2, FixedMin3, FixedMin4, FixedMin5, FixedMin6, NativeFn, NoEvalPlaceholder,
-    NoEvalPolicy, SubrArity, SubrSpec,
+    FixedMin1, FixedMin2, FixedMin3, FixedMin4, FixedMin5, FixedMin6, NoEvalPlaceholder,
+    NoEvalPolicy, SubrSpec,
 };
 use neovm_value::intern::WellKnown;
 
@@ -728,10 +729,10 @@ mod predicate_walk_gc_test;
 /// Build it only when a subscriber is listening at DEBUG; the untraced path
 /// is the bare primitive.
 #[doc(hidden)]
-pub fn run_hooks_traced(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn run_hooks_traced(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     if !tracing::enabled!(tracing::Level::DEBUG) {
-        return builtin_run_hooks(eval, args);
+        return builtin_run_hooks_slice(eval, args);
     }
     let hook_names: Vec<String> = args
         .iter()
@@ -741,7 +742,7 @@ pub fn run_hooks_traced(eval: &mut super::eval::Context, args: Vec<Value>) -> Ev
         .iter()
         .all(|h| h == "custom-define-hook" || h == "change-major-mode-hook");
     tracing::debug!(hooks = ?hook_names, noisy = dominated_by_noise, "run-hooks called");
-    let result = builtin_run_hooks(eval, args);
+    let result = builtin_run_hooks_slice(eval, args);
     tracing::debug!(hooks = ?hook_names, noisy = dominated_by_noise, "run-hooks returned");
     if hook_names.iter().any(|h| h == "window-setup-hook") {
         tracing::debug!("Enabling post-startup builtin tracing");
@@ -751,7 +752,7 @@ pub fn run_hooks_traced(eval: &mut super::eval::Context, args: Vec<Value>) -> Ev
 }
 
 #[doc(hidden)]
-pub fn load_traced(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn load_traced(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     if !tracing::enabled!(tracing::Level::DEBUG) {
         return builtin_load(eval, args);
     }
@@ -783,7 +784,7 @@ pub fn message_traced(eval: &mut super::eval::Context, args: &[Value]) -> EvalRe
 }
 
 #[doc(hidden)]
-pub fn coding_system_aliases(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn coding_system_aliases(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
     neovm_text::emacs_core::coding::builtin_coding_system_aliases(
         &mut eval.coding_systems,
@@ -792,7 +793,7 @@ pub fn coding_system_aliases(eval: &mut super::eval::Context, args: Vec<Value>) 
     )
 }
 #[doc(hidden)]
-pub fn coding_system_plist(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn coding_system_plist(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
     neovm_text::emacs_core::coding::builtin_coding_system_plist(
         &mut eval.coding_systems,
@@ -801,12 +802,12 @@ pub fn coding_system_plist(eval: &mut super::eval::Context, args: Vec<Value>) ->
     )
 }
 #[doc(hidden)]
-pub fn coding_system_put(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn coding_system_put(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
     neovm_text::emacs_core::coding::builtin_coding_system_put(&mut eval.coding_systems, args, mode)
 }
 #[doc(hidden)]
-pub fn coding_system_base(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn coding_system_base(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
     neovm_text::emacs_core::coding::builtin_coding_system_base(&eval.coding_systems, args, mode)
 }
@@ -816,60 +817,53 @@ pub fn coding_system_eol_type(eval: &mut super::eval::Context, args: &[Value]) -
     neovm_text::emacs_core::coding::builtin_coding_system_eol_type(&eval.coding_systems, args, mode)
 }
 #[doc(hidden)]
-pub fn detect_coding_string(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn detect_coding_string(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     neovm_text::emacs_core::coding::builtin_detect_coding_string_in_context(eval, args)
 }
 #[doc(hidden)]
-pub fn detect_coding_region(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn detect_coding_region(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     neovm_text::emacs_core::coding::builtin_detect_coding_region_in_context(eval, args)
 }
 #[doc(hidden)]
-pub fn keyboard_coding_system(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn keyboard_coding_system(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     neovm_text::emacs_core::coding::builtin_keyboard_coding_system(&eval.coding_systems, args)
 }
 #[doc(hidden)]
-pub fn terminal_coding_system(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn terminal_coding_system(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     neovm_text::emacs_core::coding::builtin_terminal_coding_system(&eval.coding_systems, args)
 }
 #[doc(hidden)]
-pub fn coding_system_priority_list(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn coding_system_priority_list(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     neovm_text::emacs_core::coding::builtin_coding_system_priority_list(&eval.coding_systems, args)
 }
 
 #[doc(hidden)]
-pub fn coding_system_p(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn coding_system_p(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
     neovm_text::emacs_core::coding::builtin_coding_system_p(&eval.coding_systems, args, mode)
 }
 #[doc(hidden)]
-pub fn check_coding_system(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn check_coding_system(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
     neovm_text::emacs_core::coding::builtin_check_coding_system(&eval.coding_systems, args, mode)
 }
 #[doc(hidden)]
-pub fn check_coding_systems_region(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn check_coding_systems_region(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     neovm_text::emacs_core::coding::builtin_check_coding_systems_region(eval, args)
 }
 #[doc(hidden)]
 pub fn define_coding_system_internal(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let mode = eval.symbol_mode();
     // GNU routes `error()` templates through doprnt, which follows the
     // current text-quoting-style (doprnt.c:493-499).
-    let quoting_style =
-        neovm_text::emacs_core::coding::effective_text_quoting_style(eval.variables(), mode);
+    let quoting_style = eval.effective_text_quoting_style();
     let result =
         neovm_text::emacs_core::coding::builtin_define_coding_system_internal_with_quoting_style(
             &mut eval.coding_systems,
-            args.clone(),
+            args,
             mode,
             quoting_style,
         )?;
@@ -904,11 +898,11 @@ pub fn define_coding_system_internal(
     Ok(result)
 }
 #[doc(hidden)]
-pub fn define_coding_system_alias(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn define_coding_system_alias(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
     let names = neovm_text::emacs_core::coding::define_coding_system_alias_with_subsidiaries(
         &mut eval.coding_systems,
-        args.clone(),
+        args,
         mode,
     )?;
     // SAFETY: the completed coding-system registration is recorded in
@@ -927,15 +921,20 @@ pub fn define_coding_system_alias(eval: &mut super::eval::Context, args: Vec<Val
     Ok(Value::NIL)
 }
 #[doc(hidden)]
-pub fn set_coding_system_priority(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn set_coding_system_priority(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
-    let result = neovm_text::emacs_core::coding::builtin_set_coding_system_priority(
-        &mut eval.coding_systems,
-        args,
-        mode,
-    )?;
-    // GNU `Fset_coding_system_priority` also rebuilds the `coding-category-list`
-    // variable (coding.c) from the reordered category priorities.
+    let (result, category_updates) =
+        neovm_text::emacs_core::coding::builtin_set_coding_system_priority_with_category_updates(
+            &mut eval.coding_systems,
+            args,
+            mode,
+        )?;
+    // GNU `Fset_coding_system_priority` binds each fronted category's Lisp
+    // variable (`Fset (AREF (Vcoding_category_table, category), args[i])`,
+    // `src/coding.c:10911`) and rebuilds `coding-category-list`.
+    for (category, coding_arg) in category_updates {
+        eval.set_variable(category, coding_arg);
+    }
     let categories =
         neovm_text::emacs_core::coding::coding_category_priority_list(&eval.coding_systems, mode);
     // GNU interns the `coding-category-*` symbols while building
@@ -953,7 +952,7 @@ pub fn set_coding_system_priority(eval: &mut super::eval::Context, args: Vec<Val
 #[doc(hidden)]
 pub fn set_keyboard_coding_system_internal(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let mode = eval.symbol_mode();
     neovm_text::emacs_core::coding::builtin_set_keyboard_coding_system_internal(
@@ -965,7 +964,7 @@ pub fn set_keyboard_coding_system_internal(
 #[doc(hidden)]
 pub fn set_safe_terminal_coding_system_internal(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let mode = eval.symbol_mode();
     neovm_text::emacs_core::coding::builtin_set_safe_terminal_coding_system_internal(
@@ -977,7 +976,7 @@ pub fn set_safe_terminal_coding_system_internal(
 #[doc(hidden)]
 pub fn set_terminal_coding_system_internal(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let mode = eval.symbol_mode();
     neovm_text::emacs_core::coding::builtin_set_terminal_coding_system_internal(
@@ -1218,7 +1217,7 @@ pub fn transpose_regions_interactive_spec() -> Value {
 /// (OP-MIX + SUBR-MIX + the Op::Call/CallBuiltinSym entry split). Call before a
 /// measured batch editing session so loadup/startup traffic is excluded.
 #[cfg(feature = "vm-profile")]
-pub(crate) fn vm_profile_reset(_eval: &mut super::eval::Context, _args: Vec<Value>) -> EvalResult {
+pub(crate) fn vm_profile_reset(_eval: &mut super::eval::Context, _args: &[Value]) -> EvalResult {
     crate::emacs_core::bytecode::vm::vm_profile::reset();
     Ok(Value::NIL)
 }
@@ -1229,7 +1228,7 @@ pub(crate) fn vm_profile_reset(_eval: &mut super::eval::Context, _args: Vec<Valu
 /// Omitted or NIL LABEL uses the default `batch` label, following the fixed
 /// native calling convention shared by finite GNU and Neo entrypoints.
 #[cfg(feature = "vm-profile")]
-pub(crate) fn vm_profile_dump(_eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn vm_profile_dump(_eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let label = vm_profile_label(&args);
     crate::emacs_core::bytecode::vm::vm_profile::dump(&label);
     Ok(Value::NIL)
@@ -1254,7 +1253,7 @@ mod vm_profile_test;
 /// cannot cross its statically linked std into our `catch_unwind`, and no
 /// legitimate Lisp input panics the evaluator on demand.
 #[doc(hidden)]
-pub fn neovm_internal_panic(_eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn neovm_internal_panic(_eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let message = args
         .first()
         .and_then(|v| v.as_lisp_string())

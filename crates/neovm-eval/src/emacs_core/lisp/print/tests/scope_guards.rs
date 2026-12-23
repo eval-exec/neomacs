@@ -2,7 +2,7 @@
 use super::super::*;
 use crate::emacs_core::eval::{Context, SpecBinding};
 #[doc(hidden)]
-pub use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+pub use crate::emacs_core::subr::{FixedMin4, SubrSpec};
 use neovm_value::error::EvalResult;
 
 #[test]
@@ -43,6 +43,7 @@ fn depth_and_traversal_guards_restore_prefix_after_rust_unwind() {
         world_sink_flushed: None,
         world_sink_touched: false,
         world_active: None,
+        external_label_promotions: None,
     };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut depth = PrintDepthGuard::enter(&mut state);
@@ -61,7 +62,7 @@ fn depth_and_traversal_guards_restore_prefix_after_rust_unwind() {
 /// recover native state without calling those watchers or seeding lazy tables.
 #[test]
 fn printer_evaluation_body_panic_restores_storage_without_lisp_or_table_seeding() {
-    fn record_unlet(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn record_unlet(ctx: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("unlet")) {
             ctx.obarray
                 .set_symbol_value_id(intern("printer-panic-unlet-ran"), Value::T);
@@ -77,10 +78,10 @@ fn printer_evaluation_body_panic_restores_storage_without_lisp_or_table_seeding(
         ctx.obarray.set_symbol_value_id(symbol, Value::fixnum(10));
         ctx.obarray
             .set_symbol_value_id(intern("printer-panic-unlet-ran"), Value::NIL);
-        ctx.register_subr(SubrSpec::new(
+        ctx.register_subr(SubrSpec::fixed4(
             "printer-body-panic-watcher",
-            NativeFn::ContextVec(record_unlet),
-            SubrArity::new(4, Some(4)),
+            |ctx, a0, a1, a2, a3| record_unlet(ctx, &[a0, a1, a2, a3]),
+            FixedMin4::Four,
         ));
         let depth = ctx.specpdl.len();
         let had_root_frame = ctx.vm_frame_root_slots_checked(0, 0).is_some();
@@ -104,7 +105,7 @@ fn printer_evaluation_body_panic_restores_storage_without_lisp_or_table_seeding(
                 .unwrap();
             crate::emacs_core::advice::builtin_add_variable_watcher(
                 scope.context(),
-                vec![
+                &[
                     Value::from_sym_id(symbol),
                     Value::symbol("printer-body-panic-watcher"),
                 ],
@@ -148,7 +149,7 @@ fn printer_evaluation_body_panic_restores_storage_without_lisp_or_table_seeding(
 /// recovery owners if the callback unwinds through Rust.
 #[test]
 fn printer_evaluation_finish_watcher_panic_restores_remaining_scope() {
-    fn panic_unlet(_: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn panic_unlet(_: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("unlet")) {
             panic!("contained Rust panic in printer cleanup watcher");
         }
@@ -160,10 +161,10 @@ fn printer_evaluation_finish_watcher_panic_restores_remaining_scope() {
         let other = ctx.edit.buffers.create_buffer("printer-finish-panic-other");
         let symbol = intern("printer-finish-panic-binding");
         ctx.obarray.set_symbol_value_id(symbol, Value::fixnum(10));
-        ctx.register_subr(SubrSpec::new(
+        ctx.register_subr(SubrSpec::fixed4(
             "printer-finish-panic-watcher",
-            NativeFn::ContextVec(panic_unlet),
-            SubrArity::new(4, Some(4)),
+            |ctx, a0, a1, a2, a3| panic_unlet(ctx, &[a0, a1, a2, a3]),
+            FixedMin4::Four,
         ));
         let depth = ctx.specpdl.len();
         let had_root_frame = ctx.vm_frame_root_slots_checked(0, 0).is_some();
@@ -186,7 +187,7 @@ fn printer_evaluation_finish_watcher_panic_restores_remaining_scope() {
                 .unwrap();
             crate::emacs_core::advice::builtin_add_variable_watcher(
                 scope.context(),
-                vec![
+                &[
                     Value::from_sym_id(symbol),
                     Value::symbol("printer-finish-panic-watcher"),
                 ],

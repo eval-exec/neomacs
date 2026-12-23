@@ -5,12 +5,9 @@
 //! ordering on malformed input lists.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_delete_dups_small_list_is_destructive_and_keeps_first() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((first (list 'k 1))
        (second (list 'k 1))
@@ -34,8 +31,6 @@ fn oracle_delete_dups_small_list_is_destructive_and_keeps_first() {
 
 #[test]
 fn oracle_delete_dups_small_list_mutates_before_improper_tail_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((xs (cons 'a (cons 'b (cons 'b 'tail)))))
   (list
@@ -52,8 +47,6 @@ fn oracle_delete_dups_small_list_mutates_before_improper_tail_error() {
 
 #[test]
 fn oracle_delete_dups_large_list_uses_hash_path_and_keeps_first() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((first (list 'same))
        (middle (list 'same))
@@ -81,8 +74,6 @@ fn oracle_delete_dups_large_list_uses_hash_path_and_keeps_first() {
 
 #[test]
 fn oracle_delete_dups_large_list_rejects_improper_tail_before_hash_walk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((xs (append (number-sequence 0 100) 'tail)))
   (list

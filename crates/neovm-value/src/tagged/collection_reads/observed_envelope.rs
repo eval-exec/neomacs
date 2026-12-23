@@ -678,32 +678,68 @@ mod allocation_tests;
 #[path = "tests/observed_address_ledger.rs"]
 mod address_ledger_tests;
 
-/// Sorted address ledger with a bounded hot run.
+/// Maximum number of sorted addresses stored in a single leaf chunk before it
+/// splits into two half-full chunks.
 ///
-/// A single retained sorted `Vec` makes live publication O(n): an address that
-/// sorts below the retained bulk shifts every later address. The observed
-/// workload inserts around index 81k of a ~1.15M-entry ledger, so every
-/// observation moved ~8.5 MB (issue #767).
-///
-/// New addresses enter a small sorted hot run instead. Membership and
-/// predecessor/successor queries search both runs; when the hot run fills it
-/// merges into the bulk in one linear pass. Bulk capacity is retained across
-/// reclamation, so steady-state publication reuses its warmed allocation.
-struct SortedAddressLedger {
-    bulk: Vec<usize>,
-    hot: Vec<usize>,
-}
+/// 256 × 8 bytes = 2 KiB: binary search inside a leaf takes ≤ 8 comparisons in
+/// L1 cache, per-insert shifts stay bounded by `< LEAF_CAPACITY`, and every
+/// live leaf keeps `1 <= leaf.len() < LEAF_CAPACITY` so a leaf allocated with
+/// `Vec::with_capacity(LEAF_CAPACITY)` never reallocates for its entire life.
+const LEAF_CAPACITY: usize = 256;
+const LEAF_SPLIT_MID: usize = LEAF_CAPACITY / 2;
+/// Adjacent surviving leaves whose combined length does not exceed this limit
+/// coalesce during `retain()`, preventing leaf fragmentation across repeated
+/// GC cycles while leaving headroom before the next split.
+const LEAF_MERGE_LIMIT: usize = LEAF_CAPACITY / 2;
+/// Bounded pool of emptied `Vec<usize>` leaf buffers retained across GC
+/// reclamation (`64 × 2 KiB = 128 KiB` max) so steady-state turnover reuses
+/// warmed leaf allocations with zero heap allocations.
+const MAX_SPARE_LEAVES: usize = 64;
 
-/// Bounds both the per-insert shift and the amortized bulk merges. At ~1.1M
-/// addresses one observation moves about `HOT_ADDRESS_LIMIT / 2 + n / HOT_ADDRESS_LIMIT`
-/// elements (~1.6k, ~13 KB) instead of the whole tail.
-const HOT_ADDRESS_LIMIT: usize = 1024;
+const _: () = {
+    assert!(LEAF_SPLIT_MID > 0);
+    assert!(LEAF_SPLIT_MID < LEAF_CAPACITY);
+    assert!(LEAF_MERGE_LIMIT < LEAF_CAPACITY);
+};
+
+/// Two-level chunked sorted address ledger with pooled leaf reuse.
+///
+/// Replaces both a single flat sorted `Vec` (issue #767: O(n) tail shift on
+/// every insert) and a `bulk + hot` run (issue #1167: O(n) `merge_hot` stalls
+/// every `HOT_ADDRESS_LIMIT` inserts, causing quadratic slowdown as observed
+/// addresses accumulate without GC).
+///
+/// Invariants:
+/// - `keys.len() == leaves.len()`
+/// - Every leaf in `leaves` has `1 <= leaf.len() < LEAF_CAPACITY` and is
+///   strictly ascending.
+/// - `keys[i] == leaves[i][0]`, and for every `i + 1 < leaves.len()`,
+///   `*leaves[i].last().unwrap() < keys[i + 1]`.
+struct SortedAddressLedger {
+    leaves: Vec<Vec<usize>>,
+    keys: Vec<usize>,
+    spare_leaves: Vec<Vec<usize>>,
+}
 
 impl SortedAddressLedger {
     fn new() -> Self {
         Self {
-            bulk: Vec::new(),
-            hot: Vec::new(),
+            leaves: Vec::new(),
+            keys: Vec::new(),
+            spare_leaves: Vec::new(),
+        }
+    }
+
+    fn acquire_leaf(&mut self) -> Vec<usize> {
+        self.spare_leaves
+            .pop()
+            .unwrap_or_else(|| Vec::with_capacity(LEAF_CAPACITY))
+    }
+
+    fn recycle_leaf(&mut self, mut leaf: Vec<usize>) {
+        leaf.clear();
+        if self.spare_leaves.len() < MAX_SPARE_LEAVES && leaf.capacity() >= LEAF_CAPACITY {
+            self.spare_leaves.push(leaf);
         }
     }
 
@@ -711,96 +747,117 @@ impl SortedAddressLedger {
         self.insert_inner::<false>(address).0
     }
 
-    /// Returns whether the address was inserted and how many address slots
-    /// moved. Only the issue #767 regression test asks for the count; the
-    /// const generic removes the arithmetic from release builds.
+    /// Returns whether the address was inserted and how many address/directory
+    /// slots moved. Only the issue #767 / #1167 regression tests ask for the
+    /// count; the const generic removes the arithmetic from release builds.
     fn insert_inner<const COUNT: bool>(&mut self, address: usize) -> (bool, usize) {
-        if self.bulk.binary_search(&address).is_ok() {
-            return (false, 0);
+        if self.leaves.is_empty() {
+            let mut leaf = self.acquire_leaf();
+            leaf.push(address);
+            self.leaves.push(leaf);
+            self.keys.push(address);
+            return (true, 0);
         }
-        let index = match self.hot.binary_search(&address) {
+        let leaf_idx = self
+            .keys
+            .partition_point(|&min| min <= address)
+            .saturating_sub(1);
+        let pos = match self.leaves[leaf_idx].binary_search(&address) {
             Ok(_) => return (false, 0),
-            Err(index) => index,
+            Err(pos) => pos,
         };
-        let shifted = if COUNT { self.hot.len() - index } else { 0 };
-        self.hot.insert(index, address);
-        let mut moved = shifted;
-        if self.hot.len() >= HOT_ADDRESS_LIMIT {
-            let merged = self.merge_hot();
+        let mut moved = if COUNT {
+            self.leaves[leaf_idx].len() - pos
+        } else {
+            0
+        };
+        self.leaves[leaf_idx].insert(pos, address);
+        if pos == 0 {
+            self.keys[leaf_idx] = address;
+        }
+        if self.leaves[leaf_idx].len() == LEAF_CAPACITY {
+            let mut right = self.acquire_leaf();
+            right.extend_from_slice(&self.leaves[leaf_idx][LEAF_SPLIT_MID..]);
+            self.leaves[leaf_idx].truncate(LEAF_SPLIT_MID);
+            let right_key = right[0];
+            let insert_at = leaf_idx + 1;
             if COUNT {
-                moved += merged;
+                moved += right.len() + 2 * (self.leaves.len() - insert_at);
             }
+            self.leaves.insert(insert_at, right);
+            self.keys.insert(insert_at, right_key);
         }
         (true, moved)
     }
 
     fn contains(&self, address: usize) -> bool {
-        self.bulk.binary_search(&address).is_ok() || self.hot.binary_search(&address).is_ok()
+        let Some(&first_key) = self.keys.first() else {
+            return false;
+        };
+        if address < first_key {
+            return false;
+        }
+        let leaf_idx = self.keys.partition_point(|&min| min <= address) - 1;
+        self.leaves[leaf_idx].binary_search(&address).is_ok()
     }
 
     /// Nearest observed address strictly below and at-or-above `address`.
     /// The caller has already established that `address` itself is absent.
     fn neighbors(&self, address: usize) -> (Option<usize>, Option<usize>) {
-        let (bulk_previous, bulk_next) = run_neighbors(&self.bulk, address);
-        let (hot_previous, hot_next) = run_neighbors(&self.hot, address);
-        (
-            match (bulk_previous, hot_previous) {
-                (Some(a), Some(b)) => Some(a.max(b)),
-                (a, b) => a.or(b),
-            },
-            match (bulk_next, hot_next) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            },
-        )
+        let Some(&first_key) = self.keys.first() else {
+            return (None, None);
+        };
+        if address < first_key {
+            return (None, Some(first_key));
+        }
+        let leaf_idx = self.keys.partition_point(|&min| min <= address) - 1;
+        let leaf = &self.leaves[leaf_idx];
+        let pos = leaf.partition_point(|&candidate| candidate < address);
+        let previous = if pos > 0 {
+            Some(leaf[pos - 1])
+        } else {
+            leaf_idx
+                .checked_sub(1)
+                .and_then(|prev_idx| self.leaves[prev_idx].last().copied())
+        };
+        let next = leaf
+            .get(pos)
+            .copied()
+            .or_else(|| self.keys.get(leaf_idx + 1).copied());
+        (previous, next)
     }
 
-    /// Iterates both runs in insertion-free order. Bounds only need each
-    /// address once; sorted order is not required here.
+    /// Iterates every observed address in strictly ascending order.
     fn iter(&self) -> impl Iterator<Item = usize> + '_ {
-        self.bulk.iter().copied().chain(self.hot.iter().copied())
+        self.leaves.iter().flat_map(|leaf| leaf.iter().copied())
     }
 
     fn retain(&mut self, mut keep: impl FnMut(usize) -> bool) {
-        self.bulk.retain(|&address| keep(address));
-        self.hot.retain(|&address| keep(address));
-    }
-
-    /// Merge the sorted hot run into the sorted bulk in place. Reads and writes
-    /// never cross: the destination index stays at or above the unread bulk
-    /// element because the hot run always contributes at least one element per
-    /// step. Capacity is expected to be warm in steady state; growth here is
-    /// the same amortized allocation a growing `Vec` already performs.
-    fn merge_hot(&mut self) -> usize {
-        if self.hot.is_empty() {
-            return 0;
-        }
-        let bulk_len = self.bulk.len();
-        let hot_len = self.hot.len();
-        self.bulk.resize(bulk_len + hot_len, 0);
-        let mut bulk = bulk_len;
-        let mut hot = hot_len;
-        let mut destination = bulk_len + hot_len;
-        while hot > 0 {
-            destination -= 1;
-            if bulk > 0 && self.bulk[bulk - 1] > self.hot[hot - 1] {
-                self.bulk[destination] = self.bulk[bulk - 1];
-                bulk -= 1;
-            } else {
-                self.bulk[destination] = self.hot[hot - 1];
-                hot -= 1;
+        let mut kept_leaves = 0usize;
+        for index in 0..self.leaves.len() {
+            self.leaves[index].retain(|&address| keep(address));
+            let leaf_len = self.leaves[index].len();
+            if leaf_len == 0 {
+                let empty = std::mem::take(&mut self.leaves[index]);
+                self.recycle_leaf(empty);
+                continue;
             }
+            if kept_leaves > 0 && self.leaves[kept_leaves - 1].len() + leaf_len <= LEAF_MERGE_LIMIT
+            {
+                let current = std::mem::take(&mut self.leaves[index]);
+                self.leaves[kept_leaves - 1].extend_from_slice(&current);
+                self.recycle_leaf(current);
+                continue;
+            }
+            if kept_leaves != index {
+                self.leaves.swap(kept_leaves, index);
+            }
+            kept_leaves += 1;
         }
-        self.hot.clear();
-        bulk_len + hot_len
+        self.leaves.truncate(kept_leaves);
+        self.keys.clear();
+        for leaf in &self.leaves {
+            self.keys.push(leaf[0]);
+        }
     }
-}
-
-fn run_neighbors(run: &[usize], address: usize) -> (Option<usize>, Option<usize>) {
-    let next = run.partition_point(|&candidate| candidate < address);
-    (
-        next.checked_sub(1)
-            .and_then(|previous| run.get(previous).copied()),
-        run.get(next).copied(),
-    )
 }

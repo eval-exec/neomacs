@@ -1357,10 +1357,10 @@ pub struct LiveProcessIo {
     child_status_source: Option<PollRegistration<ChildStatusSource>>,
     /// The OS child this process owns, and GNU's `p->alive` for it.
     ///
-    /// One slot for both spawn shapes -- the `std::process::Child` a pipe (or
-    /// a `pre_exec` pty) leaves behind and the `portable_pty` handle -- because
-    /// they are the same obligation: each owns a `waitpid`, and GNU allows
-    /// exactly one owner (src/process.c:1080-1088).  See `process/reap.rs`.
+    /// One slot for both spawn shapes -- the native pipe child handle and the
+    /// `portable_pty` handle -- because they are the same obligation: each
+    /// owns a `waitpid`, and GNU allows exactly one owner
+    /// (src/process.c:1080-1088).  See `process/reap.rs`.
     child: ChildOwnership,
     /// OS-level output pipe for non-blocking reads (pipe mode).  With no
     /// explicit `:stderr`, this is one shared pipe carrying both stdout and
@@ -1695,7 +1695,13 @@ const _: () = {
 // the -184 shift from retiring superseded `tier_i: TierI` in ITU-2, the -16
 // shift from deleting the dead `hash_table_test_registry` slot, and the -32
 // shift from moving `require_stack`/`loads_in_progress` to World
-// `GlobalState` slots in r7 B9).
+// `GlobalState` slots in r7 B9, and the +64 shift from GNU's single-kboard
+// state inside the inline `command_loop` slot: `KeyboardRuntime`'s input lock
+// and kboard stack, +32, and each `KBoard`'s locked-out input queue, +32;
+// and the -24 shift from dropping `KBoard`'s copies of the
+// `defining-kbd-macro` and `last-kbd-macro` slots, and the -24 shift from
+// #1297 replacing `named_call_cache: FxHashMap` (32B) with direct-mapped
+// `NamedCallCache` (`Box<[NamedCallSlot; 4096]>`, 8B)).
 #[cfg(all(
     target_arch = "x86_64",
     target_os = "linux",
@@ -1703,8 +1709,8 @@ const _: () = {
     not(any(test, feature = "test-support"))
 ))]
 const _: () = {
-    assert!(core::mem::offset_of!(super::super::Context, processes) == 4760);
-    assert!(core::mem::offset_of!(super::super::Context, jit_root_stack_ptr) == 6456);
+    assert!(core::mem::offset_of!(super::super::Context, processes) == 4800);
+    assert!(core::mem::offset_of!(super::super::Context, jit_root_stack_ptr) == 6472);
 };
 
 /// Process allocation and round-robin discovery share one manager lifetime.
@@ -1729,10 +1735,6 @@ pub struct ProcessIdState {
     /// record as an ordinary root again. Written by retirement (insert) and
     /// by the major arming in take_retired_processes_for_gc.
     pub must_force_major: std::collections::HashSet<ProcessId>,
-    /// Heap collection count when the current automatic batch was armed.
-    /// Finish compares it: a cycle that completed settles the taken records,
-    /// while an abandoned cycle puts their forced-major debt back.
-    pub armed_retired_generation: Option<usize>,
     /// Reusable read buffer for `read_*_output_result` so each async read
     /// avoids allocating and zero-filling a fresh `read-process-output-max`
     /// buffer (64 KiB by default, up to 1 MiB+). Kept inside boxed
@@ -4544,7 +4546,6 @@ impl ProcessManager {
                 update_tick: 0,
                 armed_retired_processes: std::collections::HashSet::new(),
                 must_force_major: std::collections::HashSet::new(),
-                armed_retired_generation: None,
                 read_scratch: ProcessReadScratch::new(),
                 lock_withheld_reads: Vec::new(),
                 green_fd_wait_control: None,
@@ -4603,24 +4604,18 @@ impl ProcessManager {
     /// resolve through the manager during a concurrent mark; only the armed
     /// ids are skipped by the root walk.
     ///
-    /// `arm_all` is true when this cycle is a major (forced or naturally
-    /// due): every record is armed and every taken id stops owing a major.
-    /// A minor cycle arms nothing: decided records stay in the root walk as
-    /// before #776, and the arm-time ephemeron is created again only when
-    /// the next major is due.
+    /// Arm every retired process record as an ephemeron for a major collection
+    /// (explicit, forced, or naturally due) and settle every owed forced major.
+    /// A minor cycle does not call this method: retired records stay in the
+    /// ordinary root walk until the next major is due.
     pub(crate) fn take_retired_processes_for_gc(
         &mut self,
-        arm_all: bool,
     ) -> (Vec<(ProcessId, Vec<Value>)>, Vec<ProcessId>) {
-        let ids: Vec<ProcessId> = if arm_all {
-            self.deleted_processes.keys().copied().collect()
-        } else {
-            self.deleted_processes
-                .keys()
-                .copied()
-                .filter(|id| self.ids.must_force_major.contains(id))
-                .collect()
-        };
+        debug_assert!(
+            self.ids.armed_retired_processes.is_empty(),
+            "previous retired-process ephemeron arm must be settled before re-arming"
+        );
+        let ids: Vec<ProcessId> = self.deleted_processes.keys().copied().collect();
         let ephemerons = ids
             .iter()
             .filter_map(|id| {
@@ -4630,10 +4625,8 @@ impl ProcessManager {
             })
             .collect();
         self.ids.armed_retired_processes.extend(ids.iter().copied());
-        if arm_all {
-            for id in &ids {
-                self.ids.must_force_major.remove(id);
-            }
+        for id in &ids {
+            self.ids.must_force_major.remove(id);
         }
         (ephemerons, ids)
     }
@@ -4655,21 +4648,6 @@ impl ProcessManager {
             self.ids.armed_retired_processes.is_empty(),
             "finish must disarm every retired id"
         );
-    }
-
-    /// Record the heap generation at which this automatic batch was armed.
-    pub(crate) fn note_armed_retired_generation(&mut self, generation: usize) {
-        self.ids.armed_retired_generation = Some(generation);
-    }
-
-    /// The generation recorded when the current automatic batch was armed.
-    pub(crate) fn armed_retired_generation(&self) -> Option<usize> {
-        self.ids.armed_retired_generation
-    }
-
-    /// Finish consumed the generation; a later batch records its own.
-    pub(crate) fn clear_armed_retired_generation(&mut self) {
-        self.ids.armed_retired_generation = None;
     }
 
     /// Disarm without reclaiming: an abandoned cycle restores every record

@@ -1,10 +1,8 @@
 /// Batch 461: looking-back, skip-chars, scan-lists, time-date deep.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx461_looking_back_at() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -19,7 +17,6 @@ fn div_cx461_looking_back_at() {
 
 #[test]
 fn div_cx461_skip_chars_forward_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 7 4 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -36,7 +33,6 @@ fn div_cx461_skip_chars_forward_backward() {
 
 #[test]
 fn div_cx461_scan_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (scan-error \"Unbalanced parentheses\" 1 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -50,7 +46,6 @@ fn div_cx461_scan_lists() {
 
 #[test]
 fn div_cx461_scan_sexps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (12 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -62,7 +57,6 @@ fn div_cx461_scan_sexps() {
 
 #[test]
 fn div_cx461_time_to_days() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 738886)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((t1 (encode-time 0 0 0 1 1 2024 nil)))
@@ -74,7 +68,6 @@ fn div_cx461_time_to_days() {
 
 #[test]
 fn div_cx461_date_to_day_to_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (739053 (26222 25408))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (date-to-day "(2024-06-16)")
@@ -85,7 +78,6 @@ fn div_cx461_date_to_day_to_time() {
 
 #[test]
 fn div_cx461_float_time_nil_t() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1704085200.0 error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((t1 (encode-time 0 0 0 1 1 2024 nil)))
@@ -97,7 +89,6 @@ fn div_cx461_float_time_nil_t() {
 
 #[test]
 fn div_cx461_time_seconds_to_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (86400.0 3600.0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (time-to-seconds (seconds-to-time 86400))
@@ -108,7 +99,6 @@ fn div_cx461_time_seconds_to_time() {
 
 #[test]
 fn div_cx461_date_leap_year() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'calendar)
@@ -122,7 +112,6 @@ fn div_cx461_date_leap_year() {
 
 #[test]
 fn div_cx461_days_between() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'calendar)
@@ -133,7 +122,6 @@ fn div_cx461_days_between() {
 
 #[test]
 fn div_cx461_safe_region_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s "hello"))
@@ -147,7 +135,6 @@ fn div_cx461_safe_region_ops() {
 
 #[test]
 fn div_cx461_syntax_propertize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK \"#'foo #'bar\"""##]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -161,7 +148,6 @@ fn div_cx461_syntax_propertize() {
 
 #[test]
 fn div_cx461_looking_at_non_greedy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"aab\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -175,7 +161,6 @@ fn div_cx461_looking_at_non_greedy() {
 
 #[test]
 fn div_cx461_skip_syntax_forward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -190,7 +175,6 @@ fn div_cx461_skip_syntax_forward() {
 
 #[test]
 fn div_cx461_capitalize_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"Hello World Foo Bar\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

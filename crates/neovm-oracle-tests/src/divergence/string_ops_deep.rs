@@ -1,12 +1,9 @@
 //! Divergence tests: string manipulation, substring, split, join deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_string_split() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"foo\" \"bar\" \"baz\") (\"foo\" \"bar\" \"baz\") (\"foo\" \"bar\" \"baz\") (\"foo\"))""#
     ]];
@@ -22,8 +19,6 @@ fn divergence_string_split() {
 
 #[test]
 fn divergence_string_split_omit_nulls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((\"foo\" \"bar\" \"baz\") (\"foo\" \"bar\") (\"\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -37,8 +32,6 @@ fn divergence_string_split_omit_nulls() {
 
 #[test]
 fn divergence_string_join_mapconcat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"foo, bar, baz\" \"FOO-BAR\" \"a|b|c\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -51,8 +44,6 @@ fn divergence_string_join_mapconcat() {
 
 #[test]
 fn divergence_string_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t \"bar baz bar quux bar\" \"XXX\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -65,8 +56,6 @@ fn divergence_string_replace() {
 
 #[test]
 fn divergence_string_truncate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t \"Hello\" \"Hello World\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -79,8 +68,6 @@ fn divergence_string_truncate() {
 
 #[test]
 fn divergence_string_pad() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t \"hello     \" \"hello-----\" \"hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -94,8 +81,6 @@ fn divergence_string_pad() {
 
 #[test]
 fn divergence_string_trim() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t \"hello\" \"hello  \" \"  hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -111,8 +96,6 @@ fn divergence_string_trim() {
 
 #[test]
 fn divergence_string_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t \"hello\" \"hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -126,8 +109,6 @@ fn divergence_string_lines() {
 
 #[test]
 fn divergence_case_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"HELLO WORLD\" \"hello world\" \"Hello World\" \"Hello World\")""#
     ]];
@@ -143,8 +124,6 @@ fn divergence_case_changes() {
 
 #[test]
 fn divergence_string_reverse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t \"olleh\" (3 2 1) [3 2 1])""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

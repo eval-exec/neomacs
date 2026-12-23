@@ -5,9 +5,13 @@
 //! fixed hinting target cannot reproduce FT_LOAD_TARGET_LIGHT. Keep native
 //! rasterization on the atlas owner and retain the shared layout advances.
 
+use super::variations::{
+    ResolvedAxisCoord, WeightFallback, extract_swash_variation_axes, resolve_variation_coords,
+};
 use super::{GlyphRenderMode, RasterContent, RasterGlyphImage};
 use cosmic_text::{CacheKey, CacheKeyFlags, Font};
-use freetype::{Face, Library, Matrix, RenderMode, Vector, bitmap::PixelMode};
+use freetype::{Face, Library, Matrix, RenderMode, Vector, bitmap::PixelMode, ffi};
+use neomacs_display_protocol::font::{FontSynthesis, FontVariationCoord};
 use neomacs_font_materializer::fontconfig::{
     FontRenderMode, FontRenderOptions as RenderOptions, FontconfigContext, SurfaceFontOptions,
 };
@@ -16,6 +20,154 @@ use std::{borrow::Borrow, sync::Arc};
 use swash::TableProvider;
 
 const MAX_PIXELS: usize = 4 * 1024 * 1024;
+/// FreeType's standard synthetic-oblique horizontal shear (`FT_GlyphSlot_Oblique`
+/// in FreeType `src/base/ftsynth.c`, `0x0366A / 65536 ≈ tan(12°)`).
+const OBLIQUE_SHEAR_16_16: ffi::FT_Fixed = 0x0366A;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct FreeTypeFaceKey {
+    font_id: fontdb::ID,
+    variations: Vec<ResolvedAxisCoord>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SlantTransform {
+    Upright,
+    Oblique,
+}
+
+impl SlantTransform {
+    fn matrix(self) -> Matrix {
+        let xy = match self {
+            Self::Upright => 0,
+            Self::Oblique => OBLIQUE_SHEAR_16_16,
+        };
+        Matrix {
+            xx: 0x10000,
+            xy,
+            yx: 0,
+            yy: 0x10000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BoldSynthesis {
+    None,
+    Embolden,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct GlyphSynthesisPlan {
+    slant: SlantTransform,
+    bold: BoldSynthesis,
+}
+
+impl GlyphSynthesisPlan {
+    fn from_request(flags: CacheKeyFlags, synthesis: FontSynthesis) -> Self {
+        let slant = if flags.contains(CacheKeyFlags::FAKE_ITALIC) || synthesis.italic() {
+            SlantTransform::Oblique
+        } else {
+            SlantTransform::Upright
+        };
+        let bold = if synthesis.bold() {
+            BoldSynthesis::Embolden
+        } else {
+            BoldSynthesis::None
+        };
+        Self { slant, bold }
+    }
+
+    fn weight_fallback(self, font_weight: u16) -> WeightFallback {
+        match self.bold {
+            BoldSynthesis::None => WeightFallback::Allow(font_weight),
+            BoldSynthesis::Embolden => WeightFallback::Suppress,
+        }
+    }
+}
+
+/// RAII guard for a FreeType `FT_MM_Var` descriptor allocated by
+/// `FT_Get_MM_Var`, tied to the borrowing lifetime of its owning [`Library`].
+struct MmVarGuard<'a> {
+    library: &'a Library,
+    ptr: *mut ffi::FT_MM_Var,
+}
+
+impl<'a> MmVarGuard<'a> {
+    fn get(library: &'a Library, face: &mut Face<FontBacking>) -> Option<Self> {
+        let mut ptr: *mut ffi::FT_MM_Var = std::ptr::null_mut();
+        // SAFETY: `face.raw_mut()` is a live `FT_Face`; on success FreeType
+        // allocates `*mut FT_MM_Var` owned by `library` and freed in `Drop`.
+        let err = unsafe { ffi::FT_Get_MM_Var(face.raw_mut(), &mut ptr) };
+        if err != 0 || ptr.is_null() {
+            return None;
+        }
+        Some(Self { library, ptr })
+    }
+
+    fn axes(&self) -> &[ffi::FT_Var_Axis] {
+        // SAFETY: `self.ptr` is a live `FT_MM_Var` returned by `FT_Get_MM_Var`.
+        let mm = unsafe { &*self.ptr };
+        let count = usize::try_from(mm.num_axis).unwrap_or(0);
+        if count == 0 || mm.axis.is_null() {
+            &[]
+        } else {
+            // SAFETY: `mm.axis` points to `mm.num_axis` valid `FT_Var_Axis` entries.
+            unsafe { std::slice::from_raw_parts(mm.axis, count) }
+        }
+    }
+}
+
+impl Drop for MmVarGuard<'_> {
+    fn drop(&mut self) {
+        // SAFETY: `self.ptr` was allocated by `FT_Get_MM_Var` on `self.library`,
+        // which is guaranteed alive by the `'a` borrow.
+        unsafe {
+            let _ = ffi::FT_Done_MM_Var(self.library.raw(), self.ptr);
+        }
+    }
+}
+
+/// Convert a finite OpenType design-space value to FreeType's 16.16 fixed-point
+/// representation, clamped in `f64` to `[min, max]` before casting so extreme
+/// or reversed axis bounds cannot overflow `FT_Fixed`.
+fn ft_fixed_from_design_value(value: f32, min: ffi::FT_Fixed, max: ffi::FT_Fixed) -> ffi::FT_Fixed {
+    let lo = (min as f64).min(max as f64);
+    let hi = (min as f64).max(max as f64);
+    let scaled = (f64::from(value) * 65536.0).round();
+    scaled.clamp(lo, hi) as ffi::FT_Fixed
+}
+
+fn apply_variation_coords(
+    library: &Library,
+    face: &mut Face<FontBacking>,
+    variations: &[ResolvedAxisCoord],
+) -> bool {
+    let Some(mm_var) = MmVarGuard::get(library, face) else {
+        return false;
+    };
+    let axes = mm_var.axes();
+    if axes.is_empty() {
+        return false;
+    }
+    let Ok(num_coords) = ffi::FT_UInt::try_from(axes.len()) else {
+        return false;
+    };
+    let coords: Vec<ffi::FT_Fixed> = axes
+        .iter()
+        .map(|axis| {
+            let axis_tag = u32::try_from(axis.tag).ok();
+            axis_tag
+                .and_then(|tag| variations.iter().find(|coord| coord.tag() == tag))
+                .map_or(axis.def, |coord| {
+                    ft_fixed_from_design_value(coord.value(), axis.minimum, axis.maximum)
+                })
+        })
+        .collect();
+    // SAFETY: `face.raw_mut()` is live and `coords` has `num_coords` entries
+    // matching `mm_var.axes()` in order.
+    unsafe { ffi::FT_Set_Var_Design_Coordinates(face.raw_mut(), num_coords, coords.as_ptr()) == 0 }
+}
 
 struct FontBacking(Arc<Font>);
 
@@ -34,7 +186,9 @@ pub(super) struct NativeRasterizer {
     library: Option<Library>,
     // Face retains the exact cosmic Font, which owns its immutable backing.
     // No font-data copy or independent file lookup occurs when opening a face.
-    faces: FxHashMap<fontdb::ID, Option<OpenedFace>>,
+    // Variable instances are cached per resolved axis coordinate set so
+    // alternating weights (e.g. Regular/Bold) never re-run FT_Set_Var_Design_Coordinates.
+    faces: FxHashMap<FreeTypeFaceKey, Option<OpenedFace>>,
     options: FxHashMap<(fontdb::ID, u32), Option<RenderOptions>>,
     surface_options: SurfaceFontOptions,
 }
@@ -76,13 +230,15 @@ impl NativeRasterizer {
         info: &fontdb::FaceInfo,
         key: CacheKey,
         mode: GlyphRenderMode,
+        explicit_variations: &[FontVariationCoord],
+        synthesis: FontSynthesis,
     ) -> Option<RasterGlyphImage> {
         let swash_face = source.as_swash();
-        // These sources need their existing variation, synthesis or artwork
-        // replay contracts. A monochrome outline must not replace that ink.
-        if swash_face.variations().next().is_some()
-            || key.flags.contains(CacheKeyFlags::FAKE_ITALIC)
-            || key.flags.contains(CacheKeyFlags::PIXEL_FONT)
+        // Pixel fonts and embedded bitmap/color artwork tables keep their
+        // existing replay contracts. Variable fonts (`fvar`) and synthetic
+        // oblique/bold are rasterized natively through FreeType so they retain
+        // Fontconfig hinting and LCD subpixel filtering.
+        if key.flags.contains(CacheKeyFlags::PIXEL_FONT)
             || [*b"sbix", *b"CBDT", *b"EBDT", *b"COLR", *b"SVG "]
                 .iter()
                 .any(|tag| swash_face.table_by_tag(u32::from_be_bytes(*tag)).is_some())
@@ -94,6 +250,13 @@ impl NativeRasterizer {
         if !size.is_finite() || size <= 0.0 || size > 8192.0 || size_26_6 < 1.0 {
             return None;
         }
+        let plan = GlyphSynthesisPlan::from_request(key.flags, synthesis);
+        let font_axes = extract_swash_variation_axes(swash_face);
+        let variations = resolve_variation_coords(
+            &font_axes,
+            explicit_variations,
+            plan.weight_fallback(key.font_weight.0),
+        );
         let options = *self
             .options
             .entry((key.font_id, key.font_size_bits))
@@ -101,22 +264,32 @@ impl NativeRasterizer {
             .as_ref()?;
         let options = options.for_surface(self.surface_options);
         let library = self.library.as_ref()?;
+        let face_key = FreeTypeFaceKey {
+            font_id: key.font_id,
+            variations,
+        };
         let opened = self
             .faces
-            .entry(key.font_id)
-            .or_insert_with(|| {
-                let face = library
+            .entry(face_key)
+            .or_insert_with_key(|entry_key| {
+                let mut face = library
                     .new_memory_face2(
                         FontBacking(Arc::clone(source)),
                         isize::try_from(info.index).ok()?,
                     )
                     .ok()?;
-                (face.is_scalable() && !face.has_fixed_sizes() && !face.has_color()).then_some(
-                    OpenedFace {
-                        face,
-                        size_26_6: None,
-                    },
-                )
+                if !face.is_scalable() || face.has_fixed_sizes() || face.has_color() {
+                    return None;
+                }
+                if !entry_key.variations.is_empty()
+                    && !apply_variation_coords(library, &mut face, &entry_key.variations)
+                {
+                    return None;
+                }
+                Some(OpenedFace {
+                    face,
+                    size_26_6: None,
+                })
             })
             .as_mut()?;
         // The cache key size already includes backing scale. 72 DPI makes
@@ -127,12 +300,7 @@ impl NativeRasterizer {
             opened.size_26_6 = Some(size_26_6);
         }
         let face = &opened.face;
-        let mut matrix = Matrix {
-            xx: 65536,
-            xy: 0,
-            yx: 0,
-            yy: 65536,
-        };
+        let mut matrix = plan.slant.matrix();
         // CacheKey bins use the Swash/native-adapter convention: positive y
         // moves ink upwards, just as FreeType's outline coordinates do.
         let mut delta = Vector {
@@ -156,6 +324,15 @@ impl NativeRasterizer {
             ),
         )
         .ok()?;
+        if matches!(plan.bold, BoldSynthesis::Embolden) {
+            // SAFETY: `load_glyph` succeeded on a live `FT_Face` without
+            // `FT_LOAD_RENDER`, so `face.raw().glyph` is a valid glyph slot
+            // holding the loaded outline prior to `render_glyph`.
+            let slot_ptr = face.raw().glyph;
+            if !slot_ptr.is_null() {
+                unsafe { ffi::FT_GlyphSlot_Embolden(slot_ptr) };
+            }
+        }
         face.glyph().render_glyph(render_mode).ok()?;
         let slot = face.glyph();
         let bitmap = slot.bitmap();

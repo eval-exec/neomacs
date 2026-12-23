@@ -5,8 +5,6 @@
 //! inheritance, copy-keymap independence, keymapp predicate,
 //! keymap-prompt for menu keymaps, and key binding inheritance chains.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_keymap_comprehensive_make_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((full (make-keymap))
        (sparse (make-sparse-keymap))
@@ -61,8 +57,6 @@ fn oracle_prop_keymap_comprehensive_make_variants() {
 
 #[test]
 fn oracle_prop_keymap_comprehensive_define_key_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((m (make-sparse-keymap)))
   ;; Vector key sequence (most common)
@@ -106,8 +100,6 @@ fn oracle_prop_keymap_comprehensive_define_key_sequences() {
 
 #[test]
 fn oracle_prop_keymap_comprehensive_lookup_key_detailed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((m (make-sparse-keymap)))
   (define-key m [?a] 'cmd-a)
@@ -150,8 +142,6 @@ fn oracle_prop_keymap_comprehensive_lookup_key_detailed() {
 
 #[test]
 fn oracle_prop_keymap_comprehensive_parent_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((gp (make-sparse-keymap))
       (p  (make-sparse-keymap))
@@ -206,8 +196,6 @@ fn oracle_prop_keymap_comprehensive_parent_inheritance() {
 
 #[test]
 fn oracle_prop_keymap_comprehensive_copy_independence_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((orig (make-sparse-keymap)))
   ;; Build a prefix key structure
@@ -258,8 +246,6 @@ fn oracle_prop_keymap_comprehensive_copy_independence_deep() {
 
 #[test]
 fn oracle_prop_keymap_comprehensive_keymapp_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  ;; Proper keymaps
@@ -304,8 +290,6 @@ fn oracle_prop_keymap_comprehensive_keymapp_edge_cases() {
 
 #[test]
 fn oracle_prop_keymap_comprehensive_keymap_prompt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  ;; Keymap with prompt
@@ -349,8 +333,6 @@ fn oracle_prop_keymap_comprehensive_keymap_prompt() {
 
 #[test]
 fn oracle_prop_keymap_comprehensive_dispatch_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((global-map (make-sparse-keymap))
       (mode-map (make-sparse-keymap))
@@ -415,8 +397,6 @@ fn oracle_prop_keymap_comprehensive_dispatch_system() {
 
 #[test]
 fn oracle_prop_keymap_comprehensive_map_keymap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((m (make-sparse-keymap)))
   (define-key m [?a] 'cmd-a)

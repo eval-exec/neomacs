@@ -3,7 +3,7 @@
 //! primitive opcodes remain frameless, while Bcall records original operands.
 use super::*;
 use crate::emacs_core::eval::Context;
-use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin3, SubrSpec};
 use neovm_value::error::{FlowKind, FlowResultExt};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -54,7 +54,7 @@ fn assert_native_frame(ctx: &Context) {
     }
 }
 
-fn collect_native_slots(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+fn collect_native_slots(ctx: &mut Context, args: &[Value]) -> EvalResult {
     assert_native_frame(ctx);
     HITS.fetch_add(1, Ordering::Relaxed);
     let mut encoded = args.len() as i64;
@@ -73,11 +73,37 @@ fn collect_native_slots(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
 
 fn new_context(minimum: u16, maximum: Option<u16>) -> Context {
     let mut ctx = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
-    ctx.register_subr(SubrSpec::new(
-        NAME,
-        NativeFn::ContextVec(collect_native_slots),
-        SubrArity::new(minimum, maximum),
-    ));
+    let spec = match (minimum, maximum) {
+        (min, None) => SubrSpec::variadic(NAME, collect_native_slots, min),
+        (0, Some(0)) => SubrSpec::fixed0(NAME, |ctx| collect_native_slots(ctx, &[])),
+        (0, Some(1)) => SubrSpec::fixed1(
+            NAME,
+            |ctx, a0| collect_native_slots(ctx, &[a0]),
+            FixedMin1::Zero,
+        ),
+        (1, Some(1)) => SubrSpec::fixed1(
+            NAME,
+            |ctx, a0| collect_native_slots(ctx, &[a0]),
+            FixedMin1::One,
+        ),
+        (1, Some(2)) => SubrSpec::fixed2(
+            NAME,
+            |ctx, a0, a1| collect_native_slots(ctx, &[a0, a1]),
+            FixedMin2::One,
+        ),
+        (1, Some(3)) => SubrSpec::fixed3(
+            NAME,
+            |ctx, a0, a1, a2| collect_native_slots(ctx, &[a0, a1, a2]),
+            FixedMin3::One,
+        ),
+        (2, Some(3)) => SubrSpec::fixed3(
+            NAME,
+            |ctx, a0, a1, a2| collect_native_slots(ctx, &[a0, a1, a2]),
+            FixedMin3::Two,
+        ),
+        other => panic!("unsupported test arity {other:?}"),
+    };
+    ctx.register_subr(spec);
     HITS.store(0, Ordering::Relaxed);
     EXPECT_BCALL.store(false, Ordering::Relaxed);
     ctx
@@ -202,7 +228,7 @@ fn fixed_width_vm_special_checks_original_arity_before_padding() {
     }
 }
 
-fn collect_heap_after_gc(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+fn collect_heap_after_gc(ctx: &mut Context, args: &[Value]) -> EvalResult {
     assert_native_frame(ctx);
     assert_eq!(args.len(), 3);
     assert!(args[1].is_nil() && args[2].is_nil());
@@ -225,10 +251,10 @@ fn collect_heap_after_gc(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
 fn fixed_width_vm_special_facades_root_heap_arguments_during_exact_gc() {
     for route in [PrimitiveRoute::ByName, PrimitiveRoute::ById] {
         let mut ctx = new_context(1, Some(3));
-        ctx.register_subr(SubrSpec::new(
+        ctx.register_subr(SubrSpec::fixed3(
             NAME,
-            NativeFn::ContextVec(collect_heap_after_gc),
-            SubrArity::new(1, Some(3)),
+            |ctx, a0, a1, a2| collect_heap_after_gc(ctx, &[a0, a1, a2]),
+            FixedMin3::One,
         ));
         // No quoted constant, global variable or explicit root owns this cons.
         // Only the primitive call's staged supplied span must retain it.

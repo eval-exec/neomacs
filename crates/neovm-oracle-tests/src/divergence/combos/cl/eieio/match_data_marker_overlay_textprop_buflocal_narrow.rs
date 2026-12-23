@@ -2,12 +2,9 @@
 //! Tests match-data interactions with EIEIO objects, overlays, and editing operations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_match_data_basic_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -58,8 +55,6 @@ fn combo_eieio_match_data_basic_search() {
 
 #[test]
 fn combo_eieio_match_data_edit_after_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -119,8 +114,6 @@ fn combo_eieio_match_data_edit_after_match() {
 
 #[test]
 fn combo_eieio_match_data_narrow_restricted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -184,8 +177,6 @@ fn combo_eieio_match_data_narrow_restricted() {
 
 #[test]
 fn combo_eieio_match_data_replace_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -242,8 +233,6 @@ fn combo_eieio_match_data_replace_sequence() {
 
 #[test]
 fn combo_eieio_match_data_overlay_markers_integrity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function mis)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

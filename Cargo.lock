@@ -1095,7 +1095,7 @@ dependencies = [
 [[package]]
 name = "cosmic-text"
 version = "0.18.2"
-source = "git+https://github.com/neomacs-deps/cosmic-text?rev=5951ae9b0a4c794e594c56f596ba04e5f57416a1#5951ae9b0a4c794e594c56f596ba04e5f57416a1"
+source = "git+https://github.com/neomacs-deps/cosmic-text?rev=4d03b839bfbaf87c1a8426059b17208826c88b7f#4d03b839bfbaf87c1a8426059b17208826c88b7f"
 dependencies = [
  "bitflags 2.13.1",
  "fontdb",
@@ -1726,7 +1726,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 [[package]]
 name = "dpi"
 version = "0.1.2"
-source = "git+https://github.com/neomacs-deps/winit?rev=7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4#7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 
 [[package]]
 name = "dwrote"
@@ -3827,6 +3827,7 @@ dependencies = [
  "neomacs-diagnostics",
  "neomacs-display-protocol",
  "neomacs-display-runtime",
+ "neomacs-font-materializer",
  "neomacs-infra",
  "neomacs-layout-engine",
  "neomacs-terminfo",
@@ -3895,6 +3896,7 @@ version = "0.0.22"
 dependencies = [
  "bitflags 2.13.1",
  "neomacs-infra",
+ "neomacs-test-env",
  "neovm-display-identity",
  "num_enum",
  "nutype",
@@ -3985,6 +3987,8 @@ dependencies = [
  "freetype-rs",
  "neomacs-display-protocol",
  "neomacs-test-fonts",
+ "objc2-core-foundation",
+ "objc2-core-text",
  "resvg",
  "sys-locale",
  "tempfile",
@@ -3992,6 +3996,7 @@ dependencies = [
  "tiny-skia",
  "tracing",
  "ttf-parser",
+ "windows 0.62.2",
  "yeslogic-fontconfig-sys",
 ]
 
@@ -4033,8 +4038,10 @@ version = "0.0.22"
 dependencies = [
  "fs4",
  "getrandom 0.4.3",
+ "jpeg-encoder",
  "neomacs-atomic-publish",
  "neomacs-test-env",
+ "png",
  "sha2",
  "tempfile",
  "thiserror 2.0.20",
@@ -4076,6 +4083,7 @@ dependencies = [
  "tracing-test",
  "ttf-parser",
  "winapi",
+ "windows-sys 0.61.2",
  "wio",
  "yeslogic-fontconfig-sys",
 ]
@@ -4137,6 +4145,7 @@ dependencies = [
  "gstreamer-pbutils",
  "linux-perf-data",
  "neomacs-atomic-publish",
+ "neomacs-display-protocol",
  "neomacs-infra",
  "neomacs-melpa-test-support",
  "neomacs-test-env",
@@ -4169,6 +4178,7 @@ dependencies = [
  "jpeg-encoder",
  "libc",
  "naga",
+ "neomacs-atomic-publish",
  "neomacs-display-protocol",
  "neomacs-font-materializer",
  "neomacs-infra",
@@ -4183,7 +4193,9 @@ dependencies = [
  "pollster",
  "resvg",
  "rustc-hash 2.1.3",
+ "sha2",
  "simplecss",
+ "strum",
  "svgtypes",
  "swash",
  "tempfile",
@@ -4193,6 +4205,7 @@ dependencies = [
  "wgpu",
  "wgpu-hal",
  "winapi",
+ "wio",
  "zune-jpeg",
 ]
 
@@ -4404,6 +4417,7 @@ dependencies = [
  "quick-xml 0.41.0",
  "regex",
  "regex-automata",
+ "ring",
  "rusqlite",
  "rustc-hash 2.1.3",
  "rustix 1.1.6",
@@ -4467,6 +4481,7 @@ dependencies = [
  "thiserror 2.0.20",
  "tracing",
  "visibility",
+ "x11rb 0.13.2",
 ]
 
 [[package]]
@@ -4650,6 +4665,7 @@ name = "neovm-text"
 version = "0.0.22"
 dependencies = [
  "bitflags 2.13.1",
+ "criterion",
  "encoding_rs",
  "enumflags2",
  "flate2",
@@ -8621,7 +8637,7 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.1"
-source = "git+https://github.com/neomacs-deps/wgpu?rev=d8bf664393b1b964959d5afe94c6c1c4092e243d#d8bf664393b1b964959d5afe94c6c1c4092e243d"
+source = "git+https://github.com/neomacs-deps/wgpu?rev=2bee14621e8ed55eb96bd44ffbe1bbe8ba1ea0c4#2bee14621e8ed55eb96bd44ffbe1bbe8ba1ea0c4"
 dependencies = [
  "android_system_properties",
  "arrayvec",
@@ -9154,7 +9170,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "winit"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4#7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "bitflags 2.13.1",
  "cfg_aliases 0.2.2",
@@ -9180,7 +9196,7 @@ dependencies = [
 [[package]]
 name = "winit-android"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4#7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "android-activity",
  "bitflags 2.13.1",
@@ -9195,7 +9211,7 @@ dependencies = [
 [[package]]
 name = "winit-appkit"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4#7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "bitflags 2.13.1",
  "block2",
@@ -9217,7 +9233,7 @@ dependencies = [
 [[package]]
 name = "winit-common"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4#7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "block2",
  "dpi",
@@ -9235,7 +9251,7 @@ dependencies = [
 [[package]]
 name = "winit-core"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4#7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "bitflags 2.13.1",
  "cursor-icon",
@@ -9249,7 +9265,7 @@ dependencies = [
 [[package]]
 name = "winit-orbital"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4#7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "bitflags 2.13.1",
  "dpi",
@@ -9265,7 +9281,7 @@ dependencies = [
 [[package]]
 name = "winit-uikit"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4#7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "bitflags 2.13.1",
  "block2",
@@ -9285,7 +9301,7 @@ dependencies = [
 [[package]]
 name = "winit-wayland"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4#7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "bitflags 2.13.1",
  "calloop",
@@ -9312,7 +9328,7 @@ dependencies = [
 [[package]]
 name = "winit-web"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4#7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "atomic-waker",
  "bitflags 2.13.1",
@@ -9334,7 +9350,7 @@ dependencies = [
 [[package]]
 name = "winit-win32"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4#7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "bitflags 2.13.1",
  "cursor-icon",
@@ -9354,7 +9370,7 @@ dependencies = [
 [[package]]
 name = "winit-x11"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4#7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "bitflags 2.13.1",
  "bytemuck",

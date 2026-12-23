@@ -289,8 +289,9 @@ fn pentry_catalog_parallel_tables_are_dense_and_canonical() {
             ParallelClass::Scalar => scalar += 1,
         }
     }
-    // Five post-P3 clipboard primitives are World. Sealed and scalar stay put.
-    assert_eq!((world, sealed, scalar), (1_664, 40, 34));
+    // Post-P3 World registrations (clipboard primitives + hash-table/sxhash
+    // Bcall leaves). Sealed and scalar stay put.
+    assert_eq!((world, sealed, scalar), (1_679, 40, 34));
     eprintln!(
         "parallel catalog: entries={} world={} sealed={} scalar={} typed_variants={} declarations={}",
         INVENTORY.len(),

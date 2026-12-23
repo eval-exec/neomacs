@@ -1,12 +1,10 @@
 //! Oracle parity for text-property search + similar areas.
 //! GNU src/textprop.c.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_next_property_change_finds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (switch-to-buffer (get-buffer-create "*npc2*")) (erase-buffer) (insert "abcdef") (put-text-property 2 5 'x 'y) (next-property-change 1))"#,
@@ -17,7 +15,6 @@ fn oracle_next_property_change_finds() {
 
 #[test]
 fn oracle_next_property_change_none() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 7)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (switch-to-buffer (get-buffer-create "*npcn*")) (erase-buffer) (insert "abcdef") (list (next-property-change 1) (next-property-change 1 nil t)))"#,
@@ -28,7 +25,6 @@ fn oracle_next_property_change_none() {
 
 #[test]
 fn oracle_text_property_any_none() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (switch-to-buffer (get-buffer-create "*tpa2*")) (erase-buffer) (insert "abcdef") (text-property-any 1 4 'x nil))"#,
@@ -39,7 +35,6 @@ fn oracle_text_property_any_none() {
 
 #[test]
 fn oracle_text_property_any_found() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (switch-to-buffer (get-buffer-create "*tpaf*")) (erase-buffer) (insert "abcdef") (put-text-property 2 4 'x 'y) (text-property-any 1 5 'x nil))"#,
@@ -50,7 +45,6 @@ fn oracle_text_property_any_found() {
 
 #[test]
 fn oracle_text_property_any_finds_explicit_value_after_nil_gap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (switch-to-buffer (get-buffer-create "*tpafy*")) (erase-buffer) (insert "abcdef") (put-text-property 2 4 'x 'y) (text-property-any 1 5 'x 'y))"#,
@@ -61,7 +55,6 @@ fn oracle_text_property_any_finds_explicit_value_after_nil_gap() {
 
 #[test]
 fn oracle_text_property_not_all_respects_nil_gap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 1)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (switch-to-buffer (get-buffer-create "*tpna*")) (erase-buffer) (insert "abcdef") (put-text-property 2 4 'x 'y) (list (text-property-not-all 1 5 'x nil) (text-property-not-all 1 5 'x 'y)))"#,
@@ -72,7 +65,6 @@ fn oracle_text_property_not_all_respects_nil_gap() {
 
 #[test]
 fn oracle_get_char_property_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (switch-to-buffer (get-buffer-create "*gcp*")) (erase-buffer) (insert "abcdef") (get-char-property 3 'x))"#,
@@ -83,7 +75,6 @@ fn oracle_get_char_property_default() {
 
 #[test]
 fn oracle_get_char_property_with_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK found""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (switch-to-buffer (get-buffer-create "*gcp2*")) (erase-buffer) (insert "abcdef") (put-text-property 2 4 'x 'found) (get-char-property 3 'x))"#,
@@ -94,7 +85,6 @@ fn oracle_get_char_property_with_prop() {
 
 #[test]
 fn oracle_put_text_property_multiple_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (switch-to-buffer (get-buffer-create "*mtp2*")) (erase-buffer) (insert "abcdef") (put-text-property 1 4 'a 1) (put-text-property 1 4 'b 2) (list (get-text-property 2 'a) (get-text-property 2 'b)))"#,
@@ -105,7 +95,6 @@ fn oracle_put_text_property_multiple_props() {
 
 #[test]
 fn oracle_previous_char_property_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 5""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (switch-to-buffer (get-buffer-create "*ppc*")) (erase-buffer) (insert "abcdef") (put-text-property 2 5 'x 'y) (goto-char 6) (previous-property-change (point)))"#,

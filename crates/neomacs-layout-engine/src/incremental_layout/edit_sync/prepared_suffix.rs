@@ -112,6 +112,9 @@ pub(super) struct SuffixOrigin {
 }
 
 impl SuffixOrigin {
+    pub(super) fn new(source: CharPos0, row: EditSyncRowIndex, y: EditSyncWindowY) -> Self {
+        Self { source, row, y }
+    }
     pub(super) fn from_row(
         index: EditSyncRowIndex,
         row: &GlyphRow,
@@ -134,10 +137,38 @@ impl SuffixOrigin {
     }
 }
 
+/// Outcome of advancing a backward-scroll synchronization target past retained
+/// rows whose start position has already been overshot by the current walk
+/// (GNU `try_window_reusing_current_matrix`, `src/xdisp.c:21872-21897`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum BackwardScrollSyncCheck {
+    /// This preparation does not advance targets on overshoot (edit sync).
+    KeepCurrent,
+    /// Advanced to a later retained row whose `start_charpos > start`.
+    ArmNext(EditSyncStop),
+    /// Matched an advanced retained row immediately at this boundary.
+    Reached(EditSyncReached),
+    /// Exhausted all admissible retained rows; disarm sync.
+    Exhausted,
+}
+
 #[derive(Clone, Debug)]
 enum PreparedFrontiers {
     Conservative,
-    IndependentNewline { conservative: SuffixOrigin },
+    IndependentNewline {
+        conservative: SuffixOrigin,
+    },
+    /// Backward scroll synchronization (GNU `try_window_reusing_current_matrix`,
+    /// `src/xdisp.c:21872-21897`): the walk begins targeting `origins[0]`
+    /// (the old top row), and if a clean line break overshoots the active
+    /// target (for example, because `origins[0]` began after an invisible
+    /// prefix that is now absorbed into the preceding row), advances through
+    /// admissible subsequent retained rows in strictly increasing `source`
+    /// order.
+    BackwardScroll {
+        origins: Vec<SuffixOrigin>,
+        active: usize,
+    },
 }
 
 /// Immutable retained artifacts belong to this exclusive replay attempt.
@@ -197,21 +228,79 @@ impl PreparedEditSuffix {
             frontiers: PreparedFrontiers::IndependentNewline { conservative },
         }
     }
+    pub(super) fn for_backward_scroll(union: EditSyncPlan, origins: Vec<SuffixOrigin>) -> Self {
+        debug_assert!(
+            !origins.is_empty() && origins[0].source.get() == union.stop_charpos,
+            "backward scroll origins must begin at the union's first row"
+        );
+        Self {
+            union,
+            frontiers: PreparedFrontiers::BackwardScroll { origins, active: 0 },
+        }
+    }
     pub(crate) fn face_rows(&self) -> impl Iterator<Item = &GlyphRow> {
         self.union.face_rows()
     }
     pub(crate) fn conservative_stop(&self) -> EditSyncStop {
-        match self.frontiers {
+        match &self.frontiers {
             PreparedFrontiers::Conservative => self.union.stop(),
             PreparedFrontiers::IndependentNewline { conservative } => conservative.stop(),
+            PreparedFrontiers::BackwardScroll { origins, active } => origins
+                .get(*active)
+                .copied()
+                .map_or_else(|| self.union.stop(), SuffixOrigin::stop),
         }
     }
     pub(crate) fn conservative_source_position(&self) -> LayoutCharPos0 {
         LayoutCharPos0::new(self.conservative_stop().stop_charpos as i64)
     }
+    pub(crate) fn reset_for_retry(&mut self) {
+        match &mut self.frontiers {
+            PreparedFrontiers::Conservative | PreparedFrontiers::IndependentNewline { .. } => {}
+            PreparedFrontiers::BackwardScroll { active, .. } => {
+                *active = 0;
+            }
+        }
+    }
+    pub(crate) fn advance_backward_scroll_stop(
+        &mut self,
+        start: LayoutCharPos0,
+        window_y: f32,
+        display_row_index: usize,
+    ) -> BackwardScrollSyncCheck {
+        match &mut self.frontiers {
+            PreparedFrontiers::Conservative | PreparedFrontiers::IndependentNewline { .. } => {
+                BackwardScrollSyncCheck::KeepCurrent
+            }
+            PreparedFrontiers::BackwardScroll { origins, active } => {
+                let Ok(start_pos) = usize::try_from(start.get()) else {
+                    return BackwardScrollSyncCheck::KeepCurrent;
+                };
+                while *active < origins.len() && origins[*active].source.get() < start_pos {
+                    *active += 1;
+                }
+                let Some(&origin) = origins.get(*active) else {
+                    return BackwardScrollSyncCheck::Exhausted;
+                };
+                let stop = origin.stop();
+                if origin.source.get() == start_pos {
+                    match stop.reached_at(start, window_y, display_row_index) {
+                        Some(reached) => BackwardScrollSyncCheck::Reached(reached),
+                        // Matched in buffer position, but moved UP vertically:
+                        // reusing the suffix would leave space at the bottom.
+                        None => BackwardScrollSyncCheck::Exhausted,
+                    }
+                } else {
+                    BackwardScrollSyncCheck::ArmNext(stop)
+                }
+            }
+        }
+    }
     pub(crate) fn restart_interest(&self, source: LayoutCharPos0) -> RestartInterest {
         match self.frontiers {
-            PreparedFrontiers::Conservative => RestartInterest::NotApplicable,
+            PreparedFrontiers::Conservative | PreparedFrontiers::BackwardScroll { .. } => {
+                RestartInterest::NotApplicable
+            }
             PreparedFrontiers::IndependentNewline { .. } => {
                 if usize::try_from(source.get()).ok() == Some(self.union.stop_charpos) {
                     RestartInterest::Candidate
@@ -223,7 +312,9 @@ impl PreparedEditSuffix {
     }
     pub(crate) fn select_restart(self, restart: SourceLineRestart<'_>) -> RestartSelection {
         let reason = match self.frontiers {
-            PreparedFrontiers::Conservative => RestartFrontierRefusal::NoIndependentFrontier,
+            PreparedFrontiers::Conservative | PreparedFrontiers::BackwardScroll { .. } => {
+                RestartFrontierRefusal::NoIndependentFrontier
+            }
             PreparedFrontiers::IndependentNewline { .. } => {
                 if let Some(reached) = self.union.stop().reached_at(
                     restart.source_position(),
@@ -248,6 +339,13 @@ impl PreparedEditSuffix {
             PreparedFrontiers::Conservative => {}
             PreparedFrontiers::IndependentNewline { conservative } => {
                 self.union.select_suffix(conservative)
+            }
+            PreparedFrontiers::BackwardScroll { origins, active } => {
+                if active > 0
+                    && let Some(&origin) = origins.get(active)
+                {
+                    self.union.select_suffix(origin);
+                }
             }
         }
         SelectedEditSync {

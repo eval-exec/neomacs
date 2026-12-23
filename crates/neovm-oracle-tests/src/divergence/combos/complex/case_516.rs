@@ -1,10 +1,8 @@
 /// Batch 516: pcase deep pattern matching, cl-loop more complex clauses.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx516_pcase_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"string: hello\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(pcase "hello"
@@ -17,7 +15,6 @@ fn div_cx516_pcase_string() {
 
 #[test]
 fn div_cx516_pcase_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 6""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(pcase [1 2 3]
@@ -30,7 +27,6 @@ fn div_cx516_pcase_vector() {
 
 #[test]
 fn div_cx516_pcase_backquote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (c b a)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(pcase '(a b c)
@@ -43,7 +39,6 @@ fn div_cx516_pcase_backquote() {
 
 #[test]
 fn div_cx516_pcase_or() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :answer""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(pcase 42
@@ -57,7 +52,6 @@ fn div_cx516_pcase_or() {
 
 #[test]
 fn div_cx516_pcase_app() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"sqrt: 5.0\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(pcase 25
@@ -72,7 +66,6 @@ fn div_cx516_pcase_app() {
 
 #[test]
 fn div_cx516_pcase_cl_struct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 7""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'cl-lib)
@@ -88,7 +81,6 @@ fn div_cx516_pcase_cl_struct() {
 
 #[test]
 fn div_cx516_cl_loop_finish() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(cl-loop for i from 1 to 10
@@ -101,7 +93,6 @@ fn div_cx516_cl_loop_finish() {
 
 #[test]
 fn div_cx516_cl_loop_counting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(cl-loop for i in '(1 2 3 4 5)
@@ -113,7 +104,6 @@ fn div_cx516_cl_loop_counting() {
 
 #[test]
 fn div_cx516_pcase_guard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :high""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((x 5))
@@ -127,7 +117,6 @@ fn div_cx516_pcase_guard() {
 
 #[test]
 fn div_cx516_pcase_pred() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :matched""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(pcase '(2 . 4)
@@ -144,7 +133,6 @@ fn div_cx516_pcase_pred() {
 
 #[test]
 fn div_cx516_cl_loop_by() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(cl-loop for i from 0 to 10 by 3 collect i)
@@ -155,7 +143,6 @@ fn div_cx516_cl_loop_by() {
 
 #[test]
 fn div_cx516_cl_loop_unless() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(cl-loop for i in '(1 2 3 4 5)
@@ -167,7 +154,6 @@ fn div_cx516_cl_loop_unless() {
 
 #[test]
 fn div_cx516_cl_loop_thereis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(cl-loop for i in '(1 3 5 2 4)
@@ -179,7 +165,6 @@ fn div_cx516_cl_loop_thereis() {
 
 #[test]
 fn div_cx516_cl_loop_named() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(cl-loop named cx516-loop
@@ -192,7 +177,6 @@ fn div_cx516_cl_loop_named() {
 
 #[test]
 fn div_cx516_cl_loop_multiple_for() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(cl-loop for i in '(a b c)

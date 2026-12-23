@@ -380,15 +380,14 @@ fn serialize_into(
 
         ValueKind::Veclike(VecLikeType::HashTable) => {
             check_container_depth(depth)?;
-            let table = value.as_hash_table().unwrap().clone();
+            let table = value.as_hash_table().unwrap();
             // GNU's `json_out_object_hash` walks the table with `DOHASH`
             // (src/json.c), i.e. the slot order `maphash` visits.  The
             // storage's hash index is in hash order, and iterating it made a
             // two-member object serialize "s" before "k" where GNU preserved
             // the parse order (`json_roundtrip` in the oracle suite).
-            let entries = table.data.keyed_entries_in_slot_order();
             out.push('{');
-            for (index, (_, entry)) in entries.iter().enumerate() {
+            for (index, entry) in table.data.entries_in_slot_order().enumerate() {
                 if index > 0 {
                     out.push(',');
                 }
@@ -695,14 +694,10 @@ fn json_utf8_decode_error(start: usize, end: usize) -> Flow {
 // Keep guarded mutation out of the inactive insertion clone.
 #[cold]
 #[inline(never)]
-fn insert_json_hash_member_concurrent(
-    table_value: Value,
-    hash_key: HashKey,
-    key_value: Value,
-    value: Value,
-) {
+fn insert_json_hash_member_concurrent(table_value: Value, key_value: Value, value: Value) {
     let _ = table_value.with_hash_table_mut_concurrent(|table| {
-        table.insert(hash_key, key_value, value);
+        table.insert_value_unchecked(key_value, value);
+        table.size = table.size.saturating_add(1);
     });
 }
 
@@ -1279,16 +1274,13 @@ impl<'a> JsonParser<'a> {
 
             {
                 let key_val = Value::string(&key);
-                // A JSON member name becomes a Lisp STRING key, so it must
-                // be keyed the way any Lisp string is -- `HashKey::Text` is a
-                // runtime tag and a `gethash` probe would never match it.
-                let hash_key = HashKey::from_str(key);
                 // SAFETY: the entry dispatch selected inactive Tier-H, and
                 // the entire parser extent above has no callback or GC safe
                 // point that could change that selection.
                 let _ = unsafe {
                     ht.with_hash_table_mut_inactive(|table| {
-                        table.insert(hash_key, key_val, val);
+                        table.insert_value_unchecked(key_val, val);
+                        table.size = table.size.saturating_add(1);
                     })
                 };
             }
@@ -1325,11 +1317,7 @@ impl<'a> JsonParser<'a> {
 
             {
                 let key_val = Value::string(&key);
-                // A JSON member name becomes a Lisp STRING key, so it must
-                // be keyed the way any Lisp string is -- `HashKey::Text` is a
-                // runtime tag and a `gethash` probe would never match it.
-                let hash_key = HashKey::from_str(key);
-                insert_json_hash_member_concurrent(ht, hash_key, key_val, val);
+                insert_json_hash_member_concurrent(ht, key_val, val);
             }
 
             c = self.skip_ws_consume()?;
@@ -1423,16 +1411,16 @@ impl<'a> JsonParser<'a> {
 /// - `:null-object VALUE` — Lisp value to serialize as JSON null (default: :null)
 /// - `:false-object VALUE` — Lisp value to serialize as JSON false (default: :false)
 #[cfg(test)]
-pub(crate) fn builtin_json_serialize(args: Vec<Value>) -> EvalResult {
-    json_serialize_with_symbols(args, SymbolMode::Bare)
+pub(crate) fn builtin_json_serialize(args: &[Value]) -> EvalResult {
+    json_serialize_with_symbols(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
-pub fn builtin_json_serialize_in_state<H: TextHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_json_serialize_in_state<H: TextHost>(host: &mut H, args: &[Value]) -> EvalResult {
     json_serialize_with_symbols(args, host.symbol_mode())
 }
 
-fn json_serialize_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+fn json_serialize_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_min_args("json-serialize", &args, 1)?;
     let opts = parse_serialize_kwargs(&args, 1, mode)?;
     let json = serialize_to_json(&args[0], &opts, 0)?;
@@ -1454,19 +1442,16 @@ fn json_serialize_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult
 /// - `:null-object VALUE` — Lisp value for JSON null (default: :null)
 /// - `:false-object VALUE` — Lisp value for JSON false (default: :false)
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn builtin_json_parse_string(args: Vec<Value>) -> EvalResult {
-    json_parse_string_with_symbols(args, SymbolMode::Bare)
+pub(crate) fn builtin_json_parse_string(args: &[Value]) -> EvalResult {
+    json_parse_string_with_symbols(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
-pub fn builtin_json_parse_string_in_state<H: TextHost>(
-    host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_json_parse_string_in_state<H: TextHost>(host: &mut H, args: &[Value]) -> EvalResult {
     json_parse_string_with_symbols(args, host.symbol_mode())
 }
 
-fn json_parse_string_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+fn json_parse_string_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_min_args("json-parse-string", &args, 1)?;
     let input = match args[0].kind() {
         ValueKind::String => args[0]
@@ -1500,7 +1485,7 @@ fn json_parse_string_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalRes
 /// current point (after leading whitespace), leaves trailing buffer content
 /// untouched, and advances point to just after the parsed value.
 #[doc(hidden)]
-pub fn builtin_json_parse_buffer<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_json_parse_buffer<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     let opts = parse_parse_kwargs(&args, 0, host.symbol_mode())?;
     let (input, point_base) = {
         let (edit, _vars) = host.edit_and_vars();
@@ -1557,7 +1542,7 @@ fn json_insertion_at_point(
 ///
 /// Keyword arguments mirror `json-serialize` (`:null-object`, `:false-object`).
 #[doc(hidden)]
-pub fn builtin_json_insert<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_json_insert<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("json-insert", &args, 1)?;
     let opts = parse_serialize_kwargs(&args, 1, host.symbol_mode())?;
     let json = serialize_to_json(&args[0], &opts, 0)?;

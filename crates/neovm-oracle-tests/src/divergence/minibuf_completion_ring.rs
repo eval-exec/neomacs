@@ -1,12 +1,9 @@
 //! Divergence tests: minibuffer, completion, and ring data structure.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_minibuffer_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable minibuf-window)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -20,8 +17,6 @@ fn divergence_minibuffer_variables() {
 
 #[test]
 fn divergence_minibuffer_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -36,8 +31,6 @@ fn divergence_minibuffer_window() {
 
 #[test]
 fn divergence_minibuffer_contents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -50,8 +43,6 @@ fn divergence_minibuffer_contents() {
 
 #[test]
 fn divergence_completion_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -65,8 +56,6 @@ fn divergence_completion_functions() {
 
 #[test]
 fn divergence_all_completions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"alpha\" \"alphabetic\") \"alpha\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((coll '(("alpha") ("beta") ("gamma") ("alphabetic"))))
@@ -78,8 +67,6 @@ fn divergence_all_completions() {
 
 #[test]
 fn divergence_completion_regexp_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"alpha\") (\"lph\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((completion-regexp-list '("lph")))
@@ -91,8 +78,6 @@ fn divergence_completion_regexp_list() {
 
 #[test]
 fn divergence_ring_create_and_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (c b a 3 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'ring)
@@ -111,8 +96,6 @@ fn divergence_ring_create_and_access() {
 
 #[test]
 fn divergence_ring_overflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 3 2 3 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'ring)
@@ -130,8 +113,6 @@ fn divergence_ring_overflow() {
 
 #[test]
 fn divergence_ring_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (c a 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'ring)
@@ -149,8 +130,6 @@ fn divergence_ring_remove() {
 
 #[test]
 fn divergence_ring_elements() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((5 1 4 1 3) (0 5 . [3 1 4 1 5]))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'ring)

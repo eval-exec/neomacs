@@ -88,7 +88,6 @@ fn publish_image_cache_event(
         neomacs_renderer_wgpu::ImageCacheEvent::Ready { load, metadata } => {
             let metadata = neovm_core::emacs_core::image_catalog::ResolvedImageMetadata {
                 layout: metadata.layout,
-                reported: metadata.reported,
                 background: metadata.background,
                 background_transparent: metadata.background_transparent,
                 mask: metadata.mask,
@@ -630,7 +629,7 @@ impl RenderApp {
     pub(super) fn synchronize_image_residency(&mut self) {
         let mut retained = self.frame_windows.retained_images();
         for pending in self.pending_child_frames.values() {
-            retained.extend(pending.state.referenced_images().iter());
+            retained.extend(pending.media.images().iter());
         }
         retained.extend(self.toolbar.textures().values().copied());
         if let Some(renderer) = self.renderer.as_mut() {
@@ -1142,6 +1141,7 @@ fn terminal_cell_face(
         font_fontset: None,
         font_slant: None,
         font_width: None,
+        preferred_charset: None,
     }
 }
 

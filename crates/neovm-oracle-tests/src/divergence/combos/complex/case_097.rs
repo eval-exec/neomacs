@@ -3,11 +3,9 @@
 //! across inheritance chains.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx97_face_attribute_inheritance_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] neo-cx97-base italic unspecified \"yellow\")""#
     ]];
@@ -37,7 +35,6 @@ fn div_cx97_face_attribute_inheritance_chain() {
 
 #[test]
 fn div_cx97_face_attribute_with_inherited_resolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 4) 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -57,7 +54,6 @@ fn div_cx97_face_attribute_with_inherited_resolution() {
 
 #[test]
 fn div_cx97_face_all_attributes_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t (:family . \"default\") (:height . 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -73,7 +69,6 @@ fn div_cx97_face_all_attributes_query() {
 
 #[test]
 fn div_cx97_set_face_attribute_temporary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -92,7 +87,6 @@ fn div_cx97_set_face_attribute_temporary() {
 
 #[test]
 fn div_cx97_face_id_assignment_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (186 187 188 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -114,7 +108,6 @@ fn div_cx97_face_id_assignment_order() {
 
 #[test]
 fn div_cx97_custom_variable_persistence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -135,7 +128,6 @@ fn div_cx97_custom_variable_persistence() {
 
 #[test]
 fn div_cx97_face_documentation_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Basic default face.\" \"Basic bold face.\" \"Basic italic face.\")""#
     ]];
@@ -153,7 +145,6 @@ fn div_cx97_face_documentation_query() {
 
 #[test]
 fn div_cx97_face_underline_color_simple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -173,7 +164,6 @@ fn div_cx97_face_underline_color_simple() {
 
 #[test]
 fn div_cx97_face_attribute_height_integer_or_float() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -190,7 +180,6 @@ fn div_cx97_face_attribute_height_integer_or_float() {
 
 #[test]
 fn div_cx97_face_list_all_known_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (t t (default) (bold default) (italic bold default))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -208,7 +197,6 @@ fn div_cx97_face_list_all_known_faces() {
 
 #[test]
 fn div_cx97_face_spec_attr_in_frame_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"unspecified-fg\" \"unspecified-bg\" \"default\" 1 normal)""#
     ]];
@@ -227,7 +215,6 @@ fn div_cx97_face_spec_attr_in_frame_query() {
 
 #[test]
 fn div_cx97_face_attribute_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

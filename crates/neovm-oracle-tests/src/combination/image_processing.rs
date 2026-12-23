@@ -5,8 +5,6 @@
 //! (morphological), image rotate 90/180/270, crop and pad,
 //! brightness/contrast adjust.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_imgproc_convolution_kernels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Image is a vector of vectors (row-major). Pixel values 0-255.
   (fset 'neovm--img-make
@@ -118,8 +114,6 @@ fn oracle_prop_imgproc_convolution_kernels() {
 
 #[test]
 fn oracle_prop_imgproc_histogram() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--img-histogram
     (lambda (img num-bins max-val)
@@ -178,8 +172,6 @@ Bins values into NUM-BINS buckets over [0, MAX-VAL]."
 
 #[test]
 fn oracle_prop_imgproc_threshold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--img-threshold
     (lambda (img thresh high low)
@@ -246,8 +238,6 @@ fn oracle_prop_imgproc_threshold() {
 
 #[test]
 fn oracle_prop_imgproc_morphological() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Binary image morphological ops. 1 = foreground, 0 = background.
   ;; 3x3 cross structuring element.
@@ -353,8 +343,6 @@ Pixel is 1 if center OR any 4-neighbor is 1."
 
 #[test]
 fn oracle_prop_imgproc_rotation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--img-rotate90
     (lambda (img)
@@ -432,8 +420,6 @@ fn oracle_prop_imgproc_rotation() {
 
 #[test]
 fn oracle_prop_imgproc_crop_and_pad() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--img-crop
     (lambda (img r1 c1 r2 c2)
@@ -517,8 +503,6 @@ fn oracle_prop_imgproc_crop_and_pad() {
 
 #[test]
 fn oracle_prop_imgproc_brightness_contrast() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--img-clamp
     (lambda (val lo hi)

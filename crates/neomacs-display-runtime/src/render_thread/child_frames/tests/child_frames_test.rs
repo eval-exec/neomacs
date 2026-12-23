@@ -237,7 +237,7 @@ fn nested_child_composes_parent_relative_offsets_once_and_clips_to_root() {
             neomacs_display_protocol::RootSurfaceRect::new(115.0, 92.0, 85.0, 68.0).unwrap(),
         )
     );
-    assert_eq!(mgr.hit_test(199.0, 159.0).unwrap().0, 30);
+    assert_eq!(mgr.hit_test(199.0, 159.0).unwrap().frame_id().get(), 30);
     assert_eq!(mgr.hit_test(201.0, 159.0), None);
 }
 
@@ -317,7 +317,11 @@ fn negative_child_origin_is_preserved_and_hit_testing_uses_the_clipped_extent() 
             neomacs_display_protocol::RootSurfaceRect::new(0.0, 0.0, 35.0, 23.0).unwrap(),
         )
     );
-    assert_eq!(mgr.hit_test(0.0, 0.0), Some((20, 5.0, 7.0)));
+    let hit = mgr.hit_test(0.0, 0.0).expect("hit clipped child");
+    assert_eq!(
+        (hit.frame_id().get(), hit.local_x(), hit.local_y()),
+        (20, 5.0, 7.0)
+    );
 }
 
 #[test]
@@ -611,10 +615,10 @@ fn hit_test_single_frame_inside() {
     // Click inside the frame
     let result = mgr.hit_test(150.0, 250.0);
     assert!(result.is_some());
-    let (frame_id, local_x, local_y) = result.unwrap();
-    assert_eq!(frame_id, 1);
-    assert_eq!(local_x, 50.0); // 150 - 100
-    assert_eq!(local_y, 50.0); // 250 - 200
+    let hit = result.unwrap();
+    assert_eq!(hit.frame_id().get(), 1);
+    assert_eq!(hit.local_x(), 50.0); // 150 - 100
+    assert_eq!(hit.local_y(), 50.0); // 250 - 200
 }
 
 #[test]
@@ -640,9 +644,9 @@ fn hit_test_frame_boundary_top_left_corner() {
     // Exact top-left corner (inclusive)
     let result = mgr.hit_test(100.0, 200.0);
     assert!(result.is_some());
-    let (_, lx, ly) = result.unwrap();
-    assert_eq!(lx, 0.0);
-    assert_eq!(ly, 0.0);
+    let hit = result.unwrap();
+    assert_eq!(hit.local_x(), 0.0);
+    assert_eq!(hit.local_y(), 0.0);
 }
 
 #[test]
@@ -671,10 +675,10 @@ fn hit_test_overlapping_frames_returns_topmost() {
     // Click in overlap region (100, 100)
     let result = mgr.hit_test(100.0, 100.0);
     assert!(result.is_some());
-    let (frame_id, local_x, local_y) = result.unwrap();
-    assert_eq!(frame_id, 2); // Topmost (higher z_order)
-    assert_eq!(local_x, 50.0); // 100 - 50
-    assert_eq!(local_y, 50.0); // 100 - 50
+    let hit = result.unwrap();
+    assert_eq!(hit.frame_id().get(), 2); // Topmost (higher z_order)
+    assert_eq!(hit.local_x(), 50.0); // 100 - 50
+    assert_eq!(hit.local_y(), 50.0); // 100 - 50
 }
 
 #[test]
@@ -689,10 +693,10 @@ fn hit_test_overlapping_frames_returns_lower_when_top_not_hit() {
     // Click in area only covered by Frame A (25, 25)
     let result = mgr.hit_test(25.0, 25.0);
     assert!(result.is_some());
-    let (frame_id, local_x, local_y) = result.unwrap();
-    assert_eq!(frame_id, 1); // Only frame A covers this point
-    assert_eq!(local_x, 25.0);
-    assert_eq!(local_y, 25.0);
+    let hit = result.unwrap();
+    assert_eq!(hit.frame_id().get(), 1); // Only frame A covers this point
+    assert_eq!(hit.local_x(), 25.0);
+    assert_eq!(hit.local_y(), 25.0);
 }
 
 #[test]
@@ -715,7 +719,7 @@ fn hit_test_three_overlapping_layers() {
     mgr.update_frame(make_child_buf(3, 0.0, 0.0, 200.0, 200.0, 10));
 
     let result = mgr.hit_test(100.0, 100.0);
-    assert_eq!(result.unwrap().0, 3); // Topmost z_order=10
+    assert_eq!(result.unwrap().frame_id().get(), 3); // Topmost z_order=10
 }
 
 // ===================================================================
@@ -949,7 +953,7 @@ fn hit_test_after_prune_stale() {
     // Hit test on frame 2's position should hit
     let result = mgr.hit_test(250.0, 50.0);
     assert!(result.is_some());
-    assert_eq!(result.unwrap().0, 2);
+    assert_eq!(result.unwrap().frame_id().get(), 2);
 }
 
 // ===================================================================
@@ -965,14 +969,14 @@ fn hit_test_respects_updated_z_order() {
     mgr.update_frame(make_child_buf(2, 0.0, 0.0, 200.0, 200.0, 5));
 
     // Frame 1 is on top
-    assert_eq!(mgr.hit_test(100.0, 100.0).unwrap().0, 1);
+    assert_eq!(mgr.hit_test(100.0, 100.0).unwrap().frame_id().get(), 1);
 
     // Swap z-orders by updating
     mgr.update_frame(make_child_buf(1, 0.0, 0.0, 200.0, 200.0, 1));
     mgr.update_frame(make_child_buf(2, 0.0, 0.0, 200.0, 200.0, 20));
 
     // Now frame 2 is on top
-    assert_eq!(mgr.hit_test(100.0, 100.0).unwrap().0, 2);
+    assert_eq!(mgr.hit_test(100.0, 100.0).unwrap().frame_id().get(), 2);
 }
 
 // ===================================================================
@@ -1320,4 +1324,51 @@ fn finished_drifts_clear_so_the_retained_path_returns() {
     assert!(mgr.clear_finished_drifts(sample_at(origin, 200)));
     assert!(!mgr.has_animation_activity());
     assert!(mgr.frames.get(&1).unwrap().drift.is_none());
+}
+
+#[test]
+fn root_child_origin_offsets_child_placement_clip_and_hit_test() {
+    let mut mgr = ChildFrameManager::new();
+    let mut root = FrameGlyphBuffer::with_size(672.0, 646.0);
+    root.set_frame_identity(
+        neomacs_display_protocol::DisplayFrameId::new(TEST_ROOT_FRAME_ID),
+        neomacs_display_protocol::DisplayFrameId::new(0),
+        0.0,
+        0.0,
+        i32::MIN,
+        false,
+        0.0,
+        neomacs_display_protocol::Color::BLACK,
+        false,
+        1.0,
+    );
+    root.set_child_origin_in_frame(
+        neomacs_display_protocol::ChildFrameOrigin::new(0.0, 34.0).unwrap(),
+    );
+    mgr.set_root_frame(Some(&root));
+
+    // Child at parent-native (236, 478) must land at root surface (236, 512).
+    mgr.update_frame(make_child_buf(1, 236.0, 478.0, 200.0, 100.0, 1));
+    let entry = mgr.frames.get(&1).expect("child entry");
+    assert_eq!((entry.abs_x, entry.abs_y), (236.0, 512.0));
+    assert_eq!(
+        entry.clip_in_root,
+        neomacs_display_protocol::PresentedClip::Rect(
+            neomacs_display_protocol::RootSurfaceRect::new(236.0, 512.0, 200.0, 100.0).unwrap()
+        )
+    );
+
+    // Hit-testing uses root surface coordinates: y=480 (old buggy top) misses,
+    // y=520 hits inside the child at local y=8.
+    assert!(mgr.hit_test(250.0, 480.0).is_none());
+    let hit = mgr.hit_test(250.0, 520.0).expect("hit inside child");
+    assert_eq!(hit.frame_id().get(), 1);
+    assert_eq!((hit.local_x(), hit.local_y()), (14.0, 8.0));
+
+    // Toggling the root frame's external bar height to 0 immediately recomputes
+    // child placement without requiring a child frame resend.
+    root.set_child_origin_in_frame(neomacs_display_protocol::ChildFrameOrigin::zero());
+    mgr.set_root_frame(Some(&root));
+    let updated = mgr.frames.get(&1).expect("updated child entry");
+    assert_eq!((updated.abs_x, updated.abs_y), (236.0, 478.0));
 }

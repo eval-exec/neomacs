@@ -5,12 +5,9 @@
 //! helpers in `lisp/emacs-lisp/ring.el`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_ring_insert_ref_remove_and_wraparound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'ring)
@@ -47,8 +44,6 @@ fn oracle_prop_ring_insert_ref_remove_and_wraparound() {
 
 #[test]
 fn oracle_prop_ring_beginning_copy_resize_and_extend() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'ring)
@@ -76,8 +71,6 @@ fn oracle_prop_ring_beginning_copy_resize_and_extend() {
 
 #[test]
 fn oracle_prop_ring_member_next_previous_and_remove_insert_extend() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'ring)
@@ -105,8 +98,6 @@ fn oracle_prop_ring_member_next_previous_and_remove_insert_extend() {
 
 #[test]
 fn oracle_prop_ring_errors_and_sequence_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'ring)

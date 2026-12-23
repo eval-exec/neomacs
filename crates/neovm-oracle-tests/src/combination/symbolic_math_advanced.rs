@@ -7,8 +7,6 @@
 //! bindings, polynomial operations (degree, leading term, GCD via Euclidean
 //! algorithm), expression substitution, and common subexpression elimination.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -17,8 +15,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_symmath_adv_extended_expressions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Expression evaluator supporting: +, -, *, /, expt, sin, cos, log, exp, sqrt, abs
   (fset 'neovm--sma-eval
@@ -92,8 +88,6 @@ fn oracle_prop_symmath_adv_extended_expressions() {
 
 #[test]
 fn oracle_prop_symmath_adv_simplification_rules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--sma-simplify
     (lambda (expr)
@@ -195,8 +189,6 @@ fn oracle_prop_symmath_adv_simplification_rules() {
 
 #[test]
 fn oracle_prop_symmath_adv_differentiation_chain_rule() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Full symbolic differentiation with chain rule for all supported ops
   (fset 'neovm--sma-diff
@@ -298,8 +290,6 @@ fn oracle_prop_symmath_adv_differentiation_chain_rule() {
 
 #[test]
 fn oracle_prop_symmath_adv_partial_differentiation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Reuse the differentiator
   (fset 'neovm--sma-pd
@@ -394,8 +384,6 @@ fn oracle_prop_symmath_adv_partial_differentiation() {
 
 #[test]
 fn oracle_prop_symmath_adv_polynomial_gcd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Polynomial: sorted alist ((degree . coeff) ...) descending degree
 
@@ -533,8 +521,6 @@ fn oracle_prop_symmath_adv_polynomial_gcd() {
 
 #[test]
 fn oracle_prop_symmath_adv_substitution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--sma-subst
     (lambda (expr var replacement)
@@ -587,8 +573,6 @@ fn oracle_prop_symmath_adv_substitution() {
 
 #[test]
 fn oracle_prop_symmath_adv_cse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Common subexpression elimination: find repeated subexpressions
   ;; and count them.
@@ -668,8 +652,6 @@ fn oracle_prop_symmath_adv_cse() {
 
 #[test]
 fn oracle_prop_symmath_adv_diff_simplify_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Combined diff + simplify (minimal versions for pipeline test)
   (fset 'neovm--sma-ds-diff
@@ -758,8 +740,6 @@ fn oracle_prop_symmath_adv_diff_simplify_pipeline() {
 
 #[test]
 fn oracle_prop_symmath_adv_tree_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--sma-depth
     (lambda (expr)

@@ -2,11 +2,9 @@
 //! `spell-fu` spell check availability and predicates.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx217_flyspell_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -27,7 +25,6 @@ fn div_cx217_flyspell_availability() {
 
 #[test]
 fn div_cx217_ispell_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -49,7 +46,6 @@ fn div_cx217_ispell_availability() {
 
 #[test]
 fn div_cx217_ispell_local_dictionary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -66,7 +62,6 @@ fn div_cx217_ispell_local_dictionary() {
 
 #[test]
 fn div_cx217_spell_fu_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -81,7 +76,6 @@ fn div_cx217_spell_fu_availability() {
 
 #[test]
 fn div_cx217_flyspell_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -97,7 +91,6 @@ fn div_cx217_flyspell_predicates() {
 
 #[test]
 fn div_cx217_flyspell_correct_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -113,7 +106,6 @@ fn div_cx217_flyspell_correct_availability() {
 
 #[test]
 fn div_cx217_which_key_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -129,7 +121,6 @@ fn div_cx217_which_key_availability() {
 
 #[test]
 fn div_cx217_helm_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -145,7 +136,6 @@ fn div_cx217_helm_availability() {
 
 #[test]
 fn div_cx217_ivy_counsel_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -162,7 +152,6 @@ fn div_cx217_ivy_counsel_availability() {
 
 #[test]
 fn div_cx217_flyspell_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

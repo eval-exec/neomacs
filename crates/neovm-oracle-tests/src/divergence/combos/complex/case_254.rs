@@ -3,11 +3,9 @@
 //! `flymake` diagnostics availability.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx254_dir_locals_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t ((neo-cx254-var . \"test-value\")) ((neo-cx254-elisp . t)))""#
     ]];
@@ -38,7 +36,6 @@ fn div_cx254_dir_locals_read() {
 
 #[test]
 fn div_cx254_dir_locals_find() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -56,7 +53,6 @@ fn div_cx254_dir_locals_find() {
 
 #[test]
 fn div_cx254_project_root_finding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable e)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -85,7 +81,6 @@ fn div_cx254_project_root_finding() {
 
 #[test]
 fn div_cx254_vc_backend_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -105,7 +100,6 @@ fn div_cx254_vc_backend_detection() {
 
 #[test]
 fn div_cx254_compilation_mode_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -126,7 +120,6 @@ fn div_cx254_compilation_mode_navigation() {
 
 #[test]
 fn div_cx254_flymake_diagnostics_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -147,7 +140,6 @@ fn div_cx254_flymake_diagnostics_availability() {
 
 #[test]
 fn div_cx254_flymake_diagnostic_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -165,7 +157,6 @@ fn div_cx254_flymake_diagnostic_functions() {
 
 #[test]
 fn div_cx254_next_error_navigation_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -182,7 +173,6 @@ fn div_cx254_next_error_navigation_availability() {
 
 #[test]
 fn div_cx254_project_files_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -201,7 +191,6 @@ fn div_cx254_project_files_query() {
 
 #[test]
 fn div_cx254_project_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

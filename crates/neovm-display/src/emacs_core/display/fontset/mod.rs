@@ -27,13 +27,14 @@ pub(crate) use native_policy::publish_charset_preference;
 pub use native_policy::{
     AsciiFontProbe, CapturedFontsetChain, CapturedFontsetStageGroups, FontSelectionRevision,
     FontsetCaptureError, FontsetRenderingEntry, FontsetRenderingSpec,
-    capture_default_fontset_chain, capture_fontset_chain, native_font_name,
+    capture_default_fontset_chain, capture_fontset_chain, entry_matches_preferred_charset,
+    entry_repertory_charset, native_font_name, repertory_charset_matches,
     stored_spec_matches_ascii_font,
 };
 use native_policy::{SharedFontsetEntries, StoredFontsetEntry};
 pub use rescale::{
     FontRescaleMatcher, FontRescaleRule, FontRescaleRules, FontRescaleSpec,
-    capture_face_font_rescale_rules, rescale_pattern_string,
+    capture_face_font_rescale_rules, capture_face_font_rescale_rules_arc, rescale_pattern_string,
 };
 use strum::{EnumString, IntoStaticStr};
 
@@ -320,33 +321,63 @@ impl FontsetRegistry {
         ch: char,
         matches: &dyn Fn(&StoredFontSpec) -> bool,
     ) -> FontsetRenderingGroups {
+        self.rendering_groups_for_fontset_char_matching_charset(fontset, ch, None, matches)
+    }
+
+    fn rendering_groups_for_fontset_char_matching_charset(
+        &self,
+        fontset: Option<&str>,
+        ch: char,
+        preferred_charset: Option<SymId>,
+        matches: &dyn Fn(&StoredFontSpec) -> bool,
+    ) -> FontsetRenderingGroups {
         let code = ch as u32;
         let default_name = fontset_name_spelling(DEFAULT_FONTSET_NAME);
         let default_data = self.fontsets.get(&default_name);
         if let Some(base_name) = self.resolve_rendering_base(fontset)
             && let Some(base_data) = self.fontsets.get(&base_name)
         {
-            let (base_specific, base_fallback) =
-                base_data.rendering_groups_for_char_matching(code, matches);
-            let (default_specific, default_fallback) = default_data
-                .map(|data| data.rendering_groups_for_char_matching(code, matches))
+            let (base_specific, base_fallback, base_fallback_repertories) = base_data
+                .rendering_groups_for_char_matching_charset(code, preferred_charset, matches);
+            let base_specific_range = base_data.specific_range_bounds(code);
+            let (default_specific, default_fallback, default_fallback_repertories) = default_data
+                .map(|data| {
+                    data.rendering_groups_for_char_matching_charset(
+                        code,
+                        preferred_charset,
+                        matches,
+                    )
+                })
                 .unwrap_or_default();
+            let default_specific_range =
+                default_data.and_then(|data| data.specific_range_bounds(code));
             return FontsetRenderingGroups {
                 base_specific,
+                base_specific_range,
                 default_specific,
+                default_specific_range,
                 base_fallback,
+                base_fallback_repertories,
                 default_fallback,
+                default_fallback_repertories,
                 has_separate_default: true,
             };
         }
-        let (base_specific, base_fallback) = default_data
-            .map(|data| data.rendering_groups_for_char_matching(code, matches))
+        let (base_specific, base_fallback, base_fallback_repertories) = default_data
+            .map(|data| {
+                data.rendering_groups_for_char_matching_charset(code, preferred_charset, matches)
+            })
             .unwrap_or_default();
+        let base_specific_range = default_data.and_then(|data| data.specific_range_bounds(code));
         FontsetRenderingGroups {
             base_specific,
+            base_specific_range,
             default_specific: Vec::new(),
+            default_specific_range: None,
             base_fallback,
+            base_fallback_repertories,
             default_fallback: Vec::new(),
+            default_fallback_repertories: Vec::new(),
             has_separate_default: false,
         }
     }
@@ -423,6 +454,11 @@ impl FontsetData {
             .unwrap_or_default()
     }
 
+    /// Inclusive `(from, to)` bounds of the character-specific font group covering `code`.
+    fn specific_range_bounds(&self, code: u32) -> Option<(u32, u32)> {
+        self.find_range(code).map(|range| (range.from, range.to))
+    }
+
     /// Raw (definition-order) fallback entries.
     fn raw_fallback_entries(&self) -> SharedFontsetEntries {
         self.fallback.clone().unwrap_or_default()
@@ -438,10 +474,12 @@ impl FontsetData {
     }
 
     /// The entries rendering tries for `code`, in GNU's charset-priority order
-    /// plus `fontset_find_font`'s repertory-first step.
+    /// (with optional `charset` text-property repertory preference when
+    /// `preferred_charset` is `Some`, matching GNU `fontset_find_font`
+    /// `src/fontset.c:573-592`, `:984-1003`).
     fn specific_in_charset_order(&self, code: u32) -> SharedFontsetEntries {
         self.find_range(code)
-            .map(|range| range.entries.in_charset_order().with_repertory_first(code))
+            .map(|range| range.entries.in_charset_order())
             .unwrap_or_default()
     }
 
@@ -453,32 +491,53 @@ impl FontsetData {
             .unwrap_or_default()
     }
 
+    #[cfg(test)]
     fn rendering_groups_for_char_matching(
         &self,
         code: u32,
         matches: &dyn Fn(&StoredFontSpec) -> bool,
     ) -> (Vec<FontSpecEntry>, Vec<FontSpecEntry>) {
+        let (specific, fallback, _) =
+            self.rendering_groups_for_char_matching_charset(code, None, matches);
+        (specific, fallback)
+    }
+
+    fn rendering_groups_for_char_matching_charset(
+        &self,
+        code: u32,
+        preferred_charset: Option<SymId>,
+        matches: &dyn Fn(&StoredFontSpec) -> bool,
+    ) -> (Vec<FontSpecEntry>, Vec<FontSpecEntry>, Vec<Option<SymId>>) {
         let specific = self
             .find_range(code)
             .map(|range| {
                 range
                     .entries
                     .in_charset_order_matching(matches)
-                    .with_repertory_first(code)
+                    .with_preferred_charset(preferred_charset)
             })
             .unwrap_or_default();
+        // Fallback groups keep their pure charset-priority order here so
+        // `order_fallback_group` never pollutes stored fallback promotion state
+        // with a per-lookup `charset` text property; explicit `preferred_charset`
+        // preference is applied AFTER restoring stored fallback order (GNU
+        // `src/fontset.c:573-616`), using the lightweight `repertory` charset
+        // symbols captured alongside each fallback entry before `for_rendering`
+        // strips definition metadata.
         let fallback = self
             .fallback
             .as_ref()
-            .map(|entries| {
-                entries
-                    .in_charset_order_matching(matches)
-                    .with_repertory_first(code)
-            })
+            .map(|entries| entries.in_charset_order_matching(matches))
             .unwrap_or_default();
+        let fallback_repertories = fallback
+            .as_slice()
+            .iter()
+            .map(|entry| entry_repertory_charset(entry.original()))
+            .collect();
         (
             lookup_group(&specific, code, FontsetLookupPurpose::Rendering),
             lookup_group(&fallback, code, FontsetLookupPurpose::Rendering),
+            fallback_repertories,
         )
     }
 
@@ -817,7 +876,13 @@ impl StoredFontSpecExt for StoredFontSpec {
             otf: self.otf.clone(),
             size: self.size,
             definition: None,
-            ascii_match: Default::default(),
+            // Preserve `:script` representative-char constraints for native
+            // candidate discovery (GNU `ftfont_spec_pattern` `src/ftfont.c:785-799`).
+            ascii_match: StoredFontMatchProps {
+                foundry: None,
+                adstyle: None,
+                script: self.ascii_match.script.clone(),
+            },
         }
     }
 
@@ -1246,9 +1311,13 @@ pub fn matching_entries_for_char(ch: char) -> Vec<FontSpecEntry> {
 #[derive(Clone, Debug)]
 pub struct FontsetRenderingGroups<T = FontSpecEntry> {
     pub base_specific: Vec<T>,
+    pub base_specific_range: Option<(u32, u32)>,
     pub default_specific: Vec<T>,
+    pub default_specific_range: Option<(u32, u32)>,
     pub base_fallback: Vec<T>,
+    pub base_fallback_repertories: Vec<Option<SymId>>,
     pub default_fallback: Vec<T>,
+    pub default_fallback_repertories: Vec<Option<SymId>>,
     pub has_separate_default: bool,
 }
 
@@ -1256,9 +1325,13 @@ impl<T> Default for FontsetRenderingGroups<T> {
     fn default() -> Self {
         Self {
             base_specific: Vec::new(),
+            base_specific_range: None,
             default_specific: Vec::new(),
+            default_specific_range: None,
             base_fallback: Vec::new(),
+            base_fallback_repertories: Vec::new(),
             default_fallback: Vec::new(),
+            default_fallback_repertories: Vec::new(),
             has_separate_default: false,
         }
     }
@@ -1284,10 +1357,185 @@ pub fn rendering_groups_for_fontset_char_matching(
     ch: char,
     matches: &dyn Fn(&StoredFontSpec) -> bool,
 ) -> FontsetRenderingGroups {
+    rendering_groups_for_fontset_char_matching_charset(fontset, ch, None, matches)
+}
+
+/// Same four-stage groups as [`rendering_groups_for_fontset_char_matching`],
+/// plus GNU `fontset_find_font`'s optional `charset` text-property repertory
+/// promotion (`src/fontset.c:573-592`, `:984-1003`, `:1050-1065`).
+pub fn rendering_groups_for_fontset_char_matching_charset(
+    fontset: Option<&str>,
+    ch: char,
+    preferred_charset: Option<SymId>,
+    matches: &dyn Fn(&StoredFontSpec) -> bool,
+) -> FontsetRenderingGroups {
     registry()
         .read()
-        .map(|slot| slot.rendering_groups_for_fontset_char_matching(fontset, ch, matches))
+        .map(|slot| {
+            slot.rendering_groups_for_fontset_char_matching_charset(
+                fontset,
+                ch,
+                preferred_charset,
+                matches,
+            )
+        })
         .unwrap_or_default()
+}
+
+/// Resolve an explicit `charset` text/overlay property value to a canonical
+/// preferred fontset repertory charset, remapping through the provided
+/// `font-encoding-charset-alist` Lisp value exactly like GNU
+/// `face_for_char` / `font_for_char` (`src/fontset.c:991-1003`, `:1058-1070`).
+///
+/// Uses Floyd's tortoise-and-hare cycle detection so a circular outer alist
+/// terminates in finite time while preserving exact `assq_no_quit`
+/// first-entry-wins semantics for finite lists.
+pub fn preferred_charset_from_property_with_alist(prop: Value, alist: Value) -> Option<SymId> {
+    let mut charset = prop.as_bare_symbol_id()?;
+    if !charset_exists(resolve_sym(charset)) {
+        return None;
+    }
+    let mut slow = alist;
+    let mut fast = alist;
+    let mut advance_slow = false;
+    while fast.is_cons() {
+        let entry = fast.cons_car();
+        // Match GNU `assq_no_quit (charset, Vfont_encoding_charset_alist)`:
+        // stop at the first entry whose key matches and validate only its cdr.
+        if entry.is_cons() && entry.cons_car().as_bare_symbol_id() == Some(charset) {
+            if let Some(mapped) = entry.cons_cdr().as_bare_symbol_id()
+                && charset_exists(resolve_sym(mapped))
+            {
+                charset = mapped;
+            }
+            break;
+        }
+        fast = fast.cons_cdr();
+        if advance_slow {
+            slow = slow.cons_cdr();
+        }
+        advance_slow = !advance_slow;
+        if fast.is_cons() && fast.bits() == slow.bits() {
+            break;
+        }
+    }
+    // Match GNU `CHARSET_SYMBOL_ID (charset)` (`src/fontset.c:999`): resolve
+    // any charset alias to its canonical charset symbol on the evaluator thread.
+    Some(charset_canonical_name(charset))
+}
+
+/// Snapshot `font-encoding-charset-alist` into GC-free `(source, mapped)` pairs
+/// preserving GNU `assq_no_quit` first-entry-wins semantics (including entries
+/// whose cdr is not a valid charset, stored as `(source, None)` so later
+/// entries for the same key cannot shadow them).
+///
+/// Uses Floyd's tortoise-and-hare cycle detection on outer cons cells so a
+/// circular `font-encoding-charset-alist` terminates immediately rather than
+/// freezing redisplay.
+pub fn parse_font_encoding_charset_alist(alist: Value) -> Vec<(SymId, Option<SymId>)> {
+    let mut pairs: Vec<(SymId, Option<SymId>)> = Vec::new();
+    let mut slow = alist;
+    let mut fast = alist;
+    let mut advance_slow = false;
+    while fast.is_cons() {
+        let entry = fast.cons_car();
+        if entry.is_cons()
+            && let Some(key) = entry.cons_car().as_bare_symbol_id()
+            && !pairs.iter().any(|(existing, _)| *existing == key)
+        {
+            let target = entry
+                .cons_cdr()
+                .as_bare_symbol_id()
+                .filter(|mapped| charset_exists(resolve_sym(*mapped)));
+            pairs.push((key, target));
+        }
+        fast = fast.cons_cdr();
+        if advance_slow {
+            slow = slow.cons_cdr();
+        }
+        advance_slow = !advance_slow;
+        if fast.is_cons() && fast.bits() == slow.bits() {
+            break;
+        }
+    }
+    pairs
+}
+
+/// Compare a live `font-encoding-charset-alist` value against a previously
+/// parsed [`parse_font_encoding_charset_alist`] snapshot without allocating.
+///
+/// Mirrors [`parse_font_encoding_charset_alist`] exactly: first-entry-wins per
+/// source symbol (including invalid targets recorded as `None`), with Floyd's
+/// tortoise-and-hare cycle detection on the outer list spine.
+pub fn font_encoding_charset_alist_matches_pairs(
+    alist: Value,
+    pairs: &[(SymId, Option<SymId>)],
+) -> bool {
+    let mut matched = 0usize;
+    let mut slow = alist;
+    let mut fast = alist;
+    let mut advance_slow = false;
+    while fast.is_cons() {
+        let entry = fast.cons_car();
+        if entry.is_cons()
+            && let Some(key) = entry.cons_car().as_bare_symbol_id()
+            && !pairs[..matched]
+                .iter()
+                .any(|(existing, _)| *existing == key)
+        {
+            let Some(&(expected_key, expected_target)) = pairs.get(matched) else {
+                return false;
+            };
+            if expected_key != key {
+                return false;
+            }
+            let target = entry
+                .cons_cdr()
+                .as_bare_symbol_id()
+                .filter(|mapped| charset_exists(resolve_sym(*mapped)));
+            if expected_target != target {
+                return false;
+            }
+            matched += 1;
+        }
+        fast = fast.cons_cdr();
+        if advance_slow {
+            slow = slow.cons_cdr();
+        }
+        advance_slow = !advance_slow;
+        if fast.is_cons() && fast.bits() == slow.bits() {
+            break;
+        }
+    }
+    matched == pairs.len()
+}
+
+/// Resolve an explicit `charset` text/overlay property value using a
+/// pre-parsed [`parse_font_encoding_charset_alist`] snapshot.
+pub fn preferred_charset_from_property_with_pairs(
+    prop: Value,
+    pairs: &[(SymId, Option<SymId>)],
+) -> Option<SymId> {
+    let mut charset = prop.as_bare_symbol_id()?;
+    if !charset_exists(resolve_sym(charset)) {
+        return None;
+    }
+    if let Some((_, Some(mapped))) = pairs.iter().find(|(key, _)| *key == charset) {
+        charset = *mapped;
+    }
+    Some(charset_canonical_name(charset))
+}
+
+/// Resolve an explicit `charset` text/overlay property value to a preferred
+/// fontset repertory charset, remapping through `font-encoding-charset-alist`
+/// exactly like GNU `face_for_char` / `font_for_char`
+/// (`src/fontset.c:991-1003`, `:1058-1070`).
+pub fn preferred_charset_from_property(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    prop: Value,
+) -> Option<SymId> {
+    let alist = eval.visible_variable_value_or_nil("font-encoding-charset-alist");
+    preferred_charset_from_property_with_alist(prop, alist)
 }
 
 /// Whether `fontset`'s chains for `ch` contain a penalized entry whose order
@@ -1303,19 +1551,24 @@ pub fn fontset_char_needs_ascii_font_for_reordering(fontset: Option<&str>, ch: c
 /// `reorder_font_vector`'s `:lang` penalty matches the active language
 /// environment on both canonical and detached-worker lookups.
 pub fn refresh_current_iso639_language(eval: &neovm_eval::emacs_core::eval::Context) -> bool {
+    let Some(value) = eval.builtin_var_value_by_name("current-iso639-language") else {
+        return native_policy::publish_current_iso639_languages_slice(&[]);
+    };
+    if value.is_nil() {
+        return native_policy::publish_current_iso639_languages_slice(&[]);
+    }
+    if let Some(id) = value.as_bare_symbol_id() {
+        return native_policy::publish_current_iso639_languages_slice(&[id]);
+    }
     let mut languages = Vec::new();
-    if let Some(value) = eval.builtin_var_value_by_name("current-iso639-language") {
-        if let Some(id) = value.as_bare_symbol_id() {
-            languages.push(id);
-        } else if value.is_cons() {
-            for item in list_to_vec(&value) {
-                if let Some(id) = item.as_bare_symbol_id() {
-                    languages.push(id);
-                }
+    if value.is_cons() {
+        for item in list_to_vec(&value) {
+            if let Some(id) = item.as_bare_symbol_id() {
+                languages.push(id);
             }
         }
     }
-    native_policy::publish_current_iso639_languages(languages)
+    native_policy::publish_current_iso639_languages_slice(&languages)
 }
 
 fn lookup_group(
@@ -1335,29 +1588,6 @@ pub(crate) fn matching_entries_for_fontset(name: &str, ch: char) -> Vec<FontSpec
     registry()
         .read()
         .map(|slot| slot.matching_entries_for_char(&name, ch, FontsetLookupPurpose::Rendering))
-        .unwrap_or_default()
-}
-
-/// Declared entries for `ch` in definition order, without rendering's
-/// charset-priority or repertory-first reordering and without pattern-query
-/// encoding filtering. Returns the original entries with their definition and
-/// `ascii_match` metadata intact. Used to inspect the full declared fontset
-/// contents.
-#[cfg(feature = "test-support")]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn declared_entries_for_fontset(name: &str, ch: char) -> Vec<FontSpecEntry> {
-    let name = fontset_name_spelling(name);
-    registry()
-        .read()
-        .map(|slot| {
-            let code = ch as u32;
-            let Some(data) = slot.fontsets.get(&name) else {
-                return Vec::new();
-            };
-            let mut entries = data.raw_specific_entries(code).to_original_entries();
-            entries.extend(data.raw_fallback_entries().to_original_entries());
-            entries
-        })
         .unwrap_or_default()
 }
 
@@ -1644,7 +1874,7 @@ fn ascii_fontname_for_spec(font_spec: &Value) -> Option<FontNameSpelling> {
     match font_spec.kind() {
         ValueKind::String => font_spec.as_lisp_string().map(FontNameSpelling::from),
         ValueKind::Veclike(VecLikeType::Vector) => {
-            let rendered = crate::emacs_core::font::font_xlfd_name(vec![*font_spec, Value::NIL])
+            let rendered = crate::emacs_core::font::font_xlfd_name(&[*font_spec, Value::NIL])
                 .ok()
                 .filter(|value| value.is_string())
                 .and_then(|value| crate::emacs_core::font::font_string_text(&value))?;
@@ -1652,7 +1882,7 @@ fn ascii_fontname_for_spec(font_spec: &Value) -> Option<FontNameSpelling> {
         }
         ValueKind::Cons => {
             let spec = font_spec_vector_from_cons(font_spec);
-            let rendered = crate::emacs_core::font::font_xlfd_name(vec![spec, Value::NIL])
+            let rendered = crate::emacs_core::font::font_xlfd_name(&[spec, Value::NIL])
                 .ok()
                 .filter(|value| value.is_string())
                 .and_then(|value| crate::emacs_core::font::font_string_text(&value))?;
@@ -2438,11 +2668,7 @@ fn frame_font_object_for_fontset(
 ) -> Option<Value> {
     eval.frame_manager()
         .get(frame_id)
-        .and_then(|frame| {
-            frame
-                .frame_font
-                .or_else(|| frame.fixed_parameter(crate::window::FrameQueryParam::FontParameter))
-        })
+        .and_then(|frame| frame.frame_font)
         .filter(crate::emacs_core::font::is_font_object)
 }
 
@@ -2697,15 +2923,7 @@ pub fn fontset_arg_for_set_fontset_font(
         // GNU reaches this through `error()`, which formats the message
         // with `format-message`, so the literal apostrophe is requoted by
         // the effective `text-quoting-style` before it becomes signal data.
-        let quoting = neovm_text::emacs_core::coding::effective_text_quoting_style(
-            eval.variables(),
-            eval.symbol_mode(),
-        );
-        let message = neovm_text::emacs_core::coding::requote_c_error_message(
-            "Can't use fontsets in non-GUI frames",
-            quoting,
-        );
-        return Err(signal("error", vec![Value::string(message)]));
+        return Err(eval.signal_c_error("Can't use fontsets in non-GUI frames"));
     }
     Ok(match ensure_frame_fontset(eval, frame_id) {
         Some(name) => Value::string(name),

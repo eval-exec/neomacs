@@ -43,6 +43,13 @@ pub enum RootSurfaceSpace {}
 pub struct LogicalPixels(f32);
 
 impl LogicalPixels {
+    pub const ZERO: Self = Self(0.0);
+
+    #[must_use]
+    pub const fn from_u32(value: u32) -> Self {
+        Self(value as f32)
+    }
+
     pub fn new(value: f32) -> Result<Self, GeometryError> {
         if value.is_finite() {
             Ok(Self(value))
@@ -102,6 +109,15 @@ pub struct GeometryPoint<Space, Unit> {
 }
 
 impl<Space, Unit: GeometryUnit> GeometryPoint<Space, Unit> {
+    #[must_use]
+    pub(crate) const fn from_validated_units(x: Unit, y: Unit) -> Self {
+        Self {
+            x,
+            y,
+            space: PhantomData,
+        }
+    }
+
     pub fn try_from_units(x: Unit, y: Unit) -> Result<Self, GeometryError> {
         if !x.valid_coordinate() || !y.valid_coordinate() {
             return Err(GeometryError::InvalidGeometry);

@@ -6,11 +6,9 @@
 //! substring, and char-after in an RTL region.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_utf8_bidi_direction_across_scripts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (right-to-left left-to-right left-to-right left-to-right right-to-left)""#
     ]];
@@ -28,7 +26,6 @@ fn div_utf8_bidi_direction_across_scripts() {
 
 #[test]
 fn div_utf8_bidi_paragraph_direction_variable_honored() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (left-to-right left-to-right)""#]];
     // Forcing the paragraph direction via the variable.
     crate::common::assert_oracle_parity_expect(
@@ -44,7 +41,6 @@ fn div_utf8_bidi_paragraph_direction_variable_honored() {
 
 #[test]
 fn div_utf8_bidi_mixed_direction_substring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"abcאבגdef\" (97 98 99 1488 1489 1490 100 101 102) 10)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -61,7 +57,6 @@ fn div_utf8_bidi_mixed_direction_substring() {
 
 #[test]
 fn div_utf8_char_after_in_rtl_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1513 1500 1493 1501)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -77,7 +72,6 @@ fn div_utf8_char_after_in_rtl_region() {
 
 #[test]
 fn div_utf8_sort_lines_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"apple\\ncafé\\nzoo\\n世界\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -92,7 +86,6 @@ fn div_utf8_sort_lines_multibyte() {
 
 #[test]
 fn div_utf8_upcase_region_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"CAFÉ STRASSE\"""#]];
     crate::common::assert_oracle_parity_expect(
         r#"

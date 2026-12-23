@@ -5,10 +5,9 @@
 //! org-capture template fill, org-compat primitives,
 //! org-entities all backends, multi-temp-buffer stress.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn strict_babel_esoteric_langs_2() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:ob-lilypond ob-lilypond :ob-octave ob-octave :ob-sass ob-sass :ob-sqlite ob-sqlite :ob-maxima ob-maxima :ob-forth ob-forth)""#
     ]];
@@ -26,7 +25,6 @@ fn strict_babel_esoteric_langs_2() {
 }
 #[test]
 fn strict_agenda_file_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:agenda-files-bound t :file-p t :file-to-front-fbound t :remove-file-fbound nil :agenda-files-list 0)""#
     ]];
@@ -43,7 +41,6 @@ fn strict_agenda_file_interaction() {
 }
 #[test]
 fn strict_element_normalize_obscure_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((special-block (:type \"abstract\") \"abstract\\n  content\\nend\") (paragraph nil \"line1\\n\\n\\nline2\") (center-block nil \"c1\\nc2\\n  c3\\nc4\"))""#
     ]];
@@ -58,7 +55,6 @@ fn strict_element_normalize_obscure_types() {
 }
 #[test]
 fn strict_capture_template_fill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:fill-template-fbound t :set-plist-fbound t :get-fbound t)""#
     ]];
@@ -73,7 +69,6 @@ fn strict_capture_template_fill() {
 }
 #[test]
 fn strict_compat_primitives() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:buffer-substring nil :format-time t :time-less-p t :time-= nil :time-since t)""#
     ]];
@@ -90,7 +85,6 @@ fn strict_compat_primitives() {
 }
 #[test]
 fn strict_entities_all_backends() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:name \"alpha\" :latex \"\\\\alpha\" :latex-math t :html \"&alpha;\" :ascii \"alpha\" :latin1 \"alpha\" :utf8 \"α\")""#
     ]];
@@ -103,7 +97,6 @@ fn strict_entities_all_backends() {
 }
 #[test]
 fn strict_multibuffer_parallel_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 13 3 9 5 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((r '()))
@@ -117,7 +110,6 @@ fn strict_multibuffer_parallel_stress() {
 }
 #[test]
 fn strict_org_sort_list_with_checkboxes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:sorted \"- [X] apple\\n- [ ] mango\\n- [ ] zebra\\n\") (:item-checkboxes (on off off)))""#
     ]];
@@ -135,7 +127,6 @@ fn strict_org_sort_list_with_checkboxes() {
 }
 #[test]
 fn strict_org_deadline_with_repeater() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:deadline \"<2024-01-15 Mon +1w>\") (:deadline-obj (timestamp (:standard-properties [18 nil nil nil 38 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-15 Mon +1w>\" :year-start 2024 :month-start 1 :day-start 15 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 15 :hour-end nil :minute-end nil :repeater-type cumulate :repeater-value 1 :repeater-unit week))))""#
     ]];
@@ -152,7 +143,6 @@ fn strict_org_deadline_with_repeater() {
 }
 #[test]
 fn strict_org_export_dispatcher() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:dispatch-fbound t :keybind-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ox) (list

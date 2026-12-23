@@ -35,7 +35,7 @@ fn modify_frame_parameters_after_live_font_change_delivers_gui_resize_immediatel
 
     crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
         &mut ev,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             Value::string("Noto Sans Mono-16"),
@@ -73,7 +73,7 @@ fn modify_frame_parameters_after_live_font_change_delivers_gui_resize_immediatel
                 .is_some_and(|pending| !pending.is_queued()),
             "explicit width/height must be delivered immediately and not stay queued"
         );
-        (expected_width, frame.gui_geometry_hints())
+        (expected_width, frame.gui_geometry_hints(Default::default()))
     };
 
     {
@@ -118,7 +118,7 @@ fn modify_frame_parameters_after_live_font_change_delivers_gui_resize_immediatel
         ev.frame_manager()
             .get(fid)
             .expect("frame should exist")
-            .gui_geometry_hints()
+            .gui_geometry_hints(Default::default())
     );
 }
 
@@ -242,7 +242,7 @@ fn set_frame_size_syncs_resize_event_before_followup_frame_width_queries() {
         ev.frame_manager()
             .get(fid)
             .expect("frame should exist")
-            .gui_geometry_hints()
+            .gui_geometry_hints(Default::default())
     );
 }
 
@@ -278,7 +278,10 @@ fn timer_deferred_make_frame_invisible_removes_gui_child_overlay_from_display_ho
         Value::cons(Value::symbol("height"), Value::fixnum(5)),
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    neovm_display::test_utils::window_cmds_host::register_startup_minibuffer_frame(
+        &mut ev, parent_id,
+    );
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(created.as_frame_id().expect("child frame id"));
 
     ev.eval_str(
@@ -354,7 +357,7 @@ fn x_create_frame_syncs_pending_resize_before_adopting_opening_gui_frame() {
         Value::cons(Value::symbol("name"), Value::string("Neomacs")),
         Value::cons(Value::symbol("title"), Value::string("Neomacs")),
     ]);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
 
     let created_id = crate::window::FrameId(
         created
@@ -373,4 +376,48 @@ fn x_create_frame_syncs_pending_resize_before_adopting_opening_gui_frame() {
     assert_eq!(requests[0].frame_id, created_id);
     assert_eq!(requests[0].width, 1500);
     assert_eq!(requests[0].height, 1900);
+}
+
+/// The resize request a `set-frame-size` sends carries the WM hints, and
+/// under `frame-resize-pixelwise` those use one-pixel increments, as GNU's
+/// `xg_wm_set_size_hint` does (`src/gtkutil.c:2032-2033`).  Without the
+/// variable they are the cell.
+#[test]
+fn set_frame_size_sends_pixelwise_increments_when_frame_resize_pixelwise() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let fid = ev.frame_manager_mut().create_frame("F1", 1300, 1188, buf);
+    {
+        let frame = ev
+            .frame_manager_mut()
+            .get_mut(fid)
+            .expect("frame should exist");
+        frame.install_backend_less_gui_kind(WindowSystemKind::X);
+        frame.char_width = 16.0;
+        frame.char_height = 33.0;
+    }
+    let host = RecordingDisplayHost::new();
+    let resized = host.resized.clone();
+    ev.set_display_host(Box::new(host));
+    for (pixelwise, increments) in [("nil", (16, 33)), ("t", (1, 1))] {
+        resized.borrow_mut().clear();
+        ev.eval_str(&format!(
+            "(let ((frame-resize-pixelwise {pixelwise})
+                   (x-wait-for-event-timeout nil))
+               (set-frame-size (selected-frame) 100 40))"
+        ))
+        .expect("set-frame-size");
+        let requests = resized.borrow();
+        let request = requests.last().expect("a resize request");
+        assert_eq!(
+            (
+                request.geometry_hints.width_inc,
+                request.geometry_hints.height_inc
+            ),
+            increments,
+            "frame-resize-pixelwise {pixelwise}"
+        );
+    }
 }

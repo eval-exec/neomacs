@@ -1,12 +1,9 @@
 //! Divergence tests: encoding + buffer + marker + minibuffer history combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_multibyte_insert_marker_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"A\\303\\251\\303\\251BC\" 1 8 7 \"A\\303\\251\\303\\251BC\\342\\202\\254\" 10 8 nil)""#
     ]];
@@ -34,8 +31,6 @@ fn divergence_multibyte_insert_marker_positions() {
 
 #[test]
 fn divergence_encode_decode_buffer_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil 18 15 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -54,8 +49,6 @@ fn divergence_encode_decode_buffer_roundtrip() {
 
 #[test]
 fn divergence_buffer_local_marker_encoding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 t 7 t \"A\\303\\251\\303\\251BCDE\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -78,8 +71,6 @@ fn divergence_buffer_local_marker_encoding() {
 
 #[test]
 fn divergence_charset_conversion_after_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -100,8 +91,6 @@ fn divergence_charset_conversion_after_edit() {
 
 #[test]
 fn divergence_substring_multibyte_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"A\" \"A\\303\" \"\\303છ\" 5 t nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -122,8 +111,6 @@ fn divergence_substring_multibyte_boundary() {
 
 #[test]
 fn divergence_narrow_multibyte_search_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 4 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -144,8 +131,6 @@ fn divergence_narrow_multibyte_search_marker() {
 
 #[test]
 fn divergence_replace_multibyte_preserves_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"A\\303છ\\303\u{a0c}\" (1 2 3 4 5))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -167,8 +152,6 @@ fn divergence_replace_multibyte_preserves_markers() {
 
 #[test]
 fn divergence_case_change_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil t t 6 6 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -187,8 +170,6 @@ fn divergence_case_change_multibyte() {
 
 #[test]
 fn divergence_buffer_multibyte_undo_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"ST\\303\\251ART\\303\\240\" 9 \"ST\\303\\251ART\" 7 \"ST\\303\\251ART\" 7 nil)""#
     ]];
@@ -216,8 +197,6 @@ fn divergence_buffer_multibyte_undo_sequence() {
 
 #[test]
 fn divergence_char_after_multibyte_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (65 4194243 2715 4194243 2572 t nil nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -17,6 +17,7 @@ use crate::emacs_core::eval::{
     CommandLoopDiagnostic, CommandLoopExit, ConditionFrame, Context, ModeLineUpdateTarget,
     ResumeTarget, ShutdownRequest, format_startup_value,
 };
+use crate::emacs_core::forward::KeyboardVariable;
 use crate::emacs_core::intern::{SymId, WellKnown, format_symbol_name_for_diagnostic};
 use crate::emacs_core::value::{Value, ValueKind, eq_value_swp, equal_value};
 
@@ -84,9 +85,9 @@ pub(crate) trait CommandLoopHost {
     fn dispatch_command_in_loop(&mut self, command: Value) -> EvalResult;
     fn execute_kbd_macro_iteration_via_command_loop(&mut self) -> EvalResult;
     fn update_active_region_selection_after_command(&mut self) -> EvalResult;
-    fn this_command_name_for_log(&self) -> String;
-    fn command_value_for_log(value: Value) -> String;
-    fn command_keys_for_log(keys: &[Value]) -> String;
+    fn this_command_name_for_log(&self) -> crate::emacs_core::print::DiagnosticText;
+    fn command_value_for_log(value: Value) -> crate::emacs_core::print::DiagnosticText;
+    fn command_keys_for_log(keys: &[Value]) -> crate::emacs_core::print::DiagnosticText;
     fn recursive_edit_inner(&mut self) -> EvalResult;
     fn minibuffer_command_loop_inner(&mut self) -> EvalResult;
     fn interrupt_for_input_event_if_requested(
@@ -156,6 +157,19 @@ impl CommandLoopHost for Context {
         // caller's dynamic environment, as GNU macros.c does.
         let specpdl_count = self.specpdl().len();
         let result = (|| -> EvalResult {
+            // GNU `Frecursive_edit` (keyboard.c:829-830): a recursive edit
+            // inside another command loop reads only from the selected
+            // frame's keyboard until it returns.  The outermost loop reads
+            // from every keyboard, and a minibuffer locks in `read_minibuf`.
+            if increment_depth
+                && self.recursive_command_loop_depth() > 0
+                && let Some(frame) = self.frame_manager().selected_frame().map(|frame| frame.id)
+            {
+                self.lock_input_to_single_kboard(
+                    crate::emacs_core::eval::SingleKboardScope::RecursiveEdit(frame),
+                )?;
+            }
+
             // E7-P D1 / HIGH #5: atomically bind GNU's two outer
             // `recursive_edit_1` baseline symbols (`inhibit-redisplay`,
             // `undo-auto--undoably-changed-buffers`) and, when entering the
@@ -179,7 +193,11 @@ impl CommandLoopHost for Context {
                 });
             }
 
-            let result = self.command_loop_inner();
+            let result = if catches_exit {
+                self.with_nested_redisplay_release_scope(|ctx| ctx.command_loop_inner())
+            } else {
+                self.command_loop_inner()
+            };
 
             if catches_exit {
                 self.pop_condition_frame();
@@ -295,7 +313,7 @@ impl CommandLoopHost for Context {
                 Ok(value) if outermost_command_loop && self.command_loop_noninteractive() => {
                     // GNU keyboard.c:1145 — end of file in batch run
                     tracing::info!("command_loop_inner: noninteractive EOF, calling kill-emacs");
-                    match super::super::builtins::symbols::builtin_kill_emacs(self, vec![Value::T])
+                    match super::super::builtins::symbols::builtin_kill_emacs(self, &[Value::T])
                         .kinded()
                     {
                         Err(FlowKind::Shutdown(_)) | Ok(_) => {}
@@ -394,15 +412,19 @@ impl CommandLoopHost for Context {
                 }
                 let error_msg = self.command_error_message(&sig);
                 let data = self.signal_error_data_value(&sig);
-                self.report_command_error(data, "")?;
+                self.report_command_error(
+                    data,
+                    "",
+                    neovm_eval::emacs_core::eval::CommandErrorQuitPolicy::ResetTopLevel,
+                )?;
                 if cfg!(test) {
                     let last_phase = self
                         .builtin_var_value(NEOVM_STARTUP_LAST_PHASE.id())
-                        .map(|value| crate::emacs_core::print_value_with_eval(self, &value))
+                        .map(|value| crate::emacs_core::print::format_value_for_diagnostic(&value))
                         .unwrap_or_else(|| "nil".to_string());
                     let last_call = self
                         .builtin_var_value(NEOVM_STARTUP_LAST_CALL.id())
-                        .map(|value| crate::emacs_core::print_value_with_eval(self, &value))
+                        .map(|value| crate::emacs_core::print::format_value_for_diagnostic(&value))
                         .unwrap_or_else(|| "nil".to_string());
                     eprintln!(
                         "top-level startup signal: {} last-phase={} last-call={}",
@@ -531,12 +553,17 @@ impl CommandLoopHost for Context {
                     let diagnostic = self.capture_command_loop_diagnostic(&sig);
                     // GNU `cmd_error' clears both prefix arguments and key
                     // echoing before calling `cmd_error_internal'.
-                    self.assign_by_id(CommandLoopSymbol::PrefixArg.id(), Value::NIL);
-                    self.assign_by_id(CommandLoopSymbol::LastPrefixArg.id(), Value::NIL);
+                    let kb = self.current_kboard();
+                    self.kset(kb, KeyboardVariable::PrefixArg, Value::NIL);
+                    self.kset(kb, KeyboardVariable::LastPrefixArg, Value::NIL);
                     self.cancel_key_echo_state();
 
                     let data = self.signal_error_data_value(&sig);
-                    self.report_command_error(data, "")?;
+                    self.report_command_error(
+                        data,
+                        "",
+                        neovm_eval::emacs_core::eval::CommandErrorQuitPolicy::ResetTopLevel,
+                    )?;
 
                     // GNU only ever shows the message; the log is this port's
                     // diagnostic, so it follows GNU's own ranking of signals
@@ -557,7 +584,7 @@ impl CommandLoopHost for Context {
     /// dispatches through Lisp's buffer-local `command-error-function'.
     fn command_error_message(&mut self, sig: &SignalData) -> String {
         let error_data = make_signal_binding_value(sig);
-        crate::emacs_core::print::builtin_error_message_string(self, vec![error_data])
+        crate::emacs_core::print::builtin_error_message_string(self, &[error_data])
             .ok()
             .and_then(|value| {
                 value
@@ -574,14 +601,26 @@ impl CommandLoopHost for Context {
     /// rendered values in one owned record makes that ordering explicit and
     /// prevents later Lisp state changes from altering the event in flight.
     fn capture_command_loop_diagnostic(&mut self, sig: &SignalData) -> CommandLoopDiagnostic {
+        use crate::emacs_core::print::{DiagnosticBudget, DiagnosticText};
+
         CommandLoopDiagnostic::new(
             self.command_error_severity(sig),
-            format_symbol_name_for_diagnostic(sig.symbol),
-            self.command_error_message(sig),
-            crate::emacs_core::print::format_signal_data_with_eval(self, sig),
-            self.last_uncaught_signal_backtrace
-                .take()
-                .unwrap_or_default(),
+            DiagnosticText::from_symbol(sig.symbol, DiagnosticBudget::COMPACT),
+            DiagnosticText::from_str_bounded(
+                &self.command_error_message(sig),
+                DiagnosticBudget::SIGNAL.max_bytes,
+            ),
+            DiagnosticText::from_str_bounded(
+                &crate::emacs_core::print::format_signal_data_with_eval(self, sig),
+                DiagnosticBudget::SIGNAL.max_bytes,
+            ),
+            DiagnosticText::from_str_bounded(
+                self.last_uncaught_signal_backtrace
+                    .take()
+                    .as_deref()
+                    .unwrap_or(""),
+                4096,
+            ),
         )
     }
 
@@ -623,7 +662,13 @@ impl CommandLoopHost for Context {
             let outgoing_prefix_arg = self
                 .eval_symbol_by_id(CommandLoopSymbol::CurrentPrefixArg.id())
                 .unwrap_or(Value::NIL);
-            self.assign_by_id(CommandLoopSymbol::LastPrefixArg.id(), outgoing_prefix_arg);
+            // `kset_last_prefix_arg (current_kboard, Vcurrent_prefix_arg)`
+            // (`src/keyboard.c:1561`).
+            self.kset(
+                self.current_kboard(),
+                KeyboardVariable::LastPrefixArg,
+                outgoing_prefix_arg,
+            );
 
             // Reset this-command and related variables before reading
             // the next key sequence.  GNU keyboard.c:1416-1419 clears
@@ -727,7 +772,10 @@ impl CommandLoopHost for Context {
                 // owned `quit_flag` into an unread `quit-char` (#18052), so an
                 // empty key read never steals a runnable peer's `C-g`.
                 self.claim_pending_quit_for_idle_reader()?;
-                let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
+                let throw_on_input = self.variable_value_or_nil_without_buffer(
+                    neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+                    self.throw_on_input_symbol,
+                );
                 let quit_flag = self.raw_quit_flag_value();
                 let is_while_no_input =
                     !throw_on_input.is_nil() && equal_value(&quit_flag, &throw_on_input, 0);
@@ -979,13 +1027,16 @@ impl CommandLoopHost for Context {
             // kset_real_last_command near the bottom of command_loop_1).
             // Undo uses `last-command` to decide whether a following undo
             // continues the same undo chain or starts a redo.
+            // They are the current keyboard's (`kset_* (current_kboard, ...)`,
+            // `src/keyboard.c:1579-1582`).
+            let kb = self.current_kboard();
             if let Ok(this_cmd) = self.eval_symbol_by_id(CommandLoopSymbol::ThisCommand.id()) {
-                self.assign_by_id(CommandLoopSymbol::LastCommand.id(), this_cmd);
+                self.kset(kb, KeyboardVariable::LastCommand, this_cmd);
             }
             let real_this = self
                 .eval_symbol_by_id(CommandLoopSymbol::RealThisCommand.id())
                 .unwrap_or(Value::NIL);
-            self.assign_by_id(CommandLoopSymbol::RealLastCommand.id(), real_this);
+            self.kset(kb, KeyboardVariable::RealLastCommand, real_this);
 
             // GNU records the real command as last-repeatable-command for
             // ordinary key events.
@@ -993,7 +1044,7 @@ impl CommandLoopHost for Context {
                 .eval_symbol_by_id(CommandLoopSymbol::LastCommandEvent.id())
                 .unwrap_or(Value::NIL);
             if !last_event.is_cons() {
-                self.assign_by_id(CommandLoopSymbol::LastRepeatableCommand.id(), real_this);
+                self.kset(kb, KeyboardVariable::LastRepeatableCommand, real_this);
             }
 
             // Reset this-original-command for the next iteration so
@@ -1001,9 +1052,9 @@ impl CommandLoopHost for Context {
             // GNU's clear at the bottom of command_loop_1).
             self.assign_by_id(CommandLoopSymbol::ThisOriginalCommand.id(), Value::NIL);
 
-            if self.command_loop().keyboard.kboard.defining_kbd_macro
+            if self.defining_kbd_macro()
                 && self
-                    .eval_symbol_by_id(CommandLoopSymbol::PrefixArg.id())
+                    .kvar(self.current_kboard(), KeyboardVariable::PrefixArg)
                     .unwrap_or(Value::NIL)
                     .is_nil()
             {
@@ -1050,8 +1101,9 @@ impl CommandLoopHost for Context {
     /// `inhibit-redisplay` during startup and clears it from an initial
     /// `post-command-hook` before the first input wait/redisplay.
     fn command_loop_1_entry_prologue(&mut self) -> EvalResult {
-        self.assign_by_id(CommandLoopSymbol::PrefixArg.id(), Value::NIL);
-        self.assign_by_id(CommandLoopSymbol::LastPrefixArg.id(), Value::NIL);
+        let kb = self.current_kboard();
+        self.kset(kb, KeyboardVariable::PrefixArg, Value::NIL);
+        self.kset(kb, KeyboardVariable::LastPrefixArg, Value::NIL);
         self.assign_by_id(CommandLoopSymbol::DeactivateMark.id(), Value::NIL);
 
         // GNU `command_loop_1` clears `this_command_key_count` and
@@ -1079,22 +1131,26 @@ impl CommandLoopHost for Context {
             }
         }
 
+        // `kset_* (current_kboard, ...)` (`src/keyboard.c:1353-1356`); the
+        // hooks above may have made another keyboard current.
+        let kb = self.current_kboard();
         let this_command = self
             .eval_symbol_by_id(CommandLoopSymbol::ThisCommand.id())
             .unwrap_or(Value::NIL);
-        self.assign_by_id(CommandLoopSymbol::LastCommand.id(), this_command);
+        self.kset(kb, KeyboardVariable::LastCommand, this_command);
 
         let real_this_command = self
             .eval_symbol_by_id(CommandLoopSymbol::RealThisCommand.id())
             .unwrap_or(Value::NIL);
-        self.assign_by_id(CommandLoopSymbol::RealLastCommand.id(), real_this_command);
+        self.kset(kb, KeyboardVariable::RealLastCommand, real_this_command);
 
         let last_command_event = self
             .eval_symbol_by_id(CommandLoopSymbol::LastCommandEvent.id())
             .unwrap_or(Value::NIL);
         if !last_command_event.is_cons() {
-            self.assign_by_id(
-                CommandLoopSymbol::LastRepeatableCommand.id(),
+            self.kset(
+                kb,
+                KeyboardVariable::LastRepeatableCommand,
                 real_this_command,
             );
         }
@@ -1181,7 +1237,12 @@ impl CommandLoopHost for Context {
         if !saved_running {
             self.command_loop_mut().running = true;
         }
-        self.assign_by_id(CommandLoopSymbol::PrefixArg.id(), Value::NIL);
+        // `kset_prefix_arg (current_kboard, Qnil)` (`src/macros.c:366`).
+        self.kset(
+            self.current_kboard(),
+            KeyboardVariable::PrefixArg,
+            Value::NIL,
+        );
         let result = self.command_loop_2();
         if !saved_running && self.command_loop().running {
             self.command_loop_mut().running = false;
@@ -1288,32 +1349,36 @@ impl CommandLoopHost for Context {
         Ok(Value::NIL)
     }
 
-    fn this_command_name_for_log(&self) -> String {
+    fn this_command_name_for_log(&self) -> crate::emacs_core::print::DiagnosticText {
+        use crate::emacs_core::print::DiagnosticText;
+
         self.eval_symbol_by_id(CommandLoopSymbol::ThisCommand.id())
-            .map(|value| format!("{}", value))
-            .unwrap_or_else(|_| "<unbound>".to_string())
+            .map(|value| DiagnosticText::from_value(&value))
+            .unwrap_or_else(|_| DiagnosticText::from_static("<unbound>"))
     }
 
-    fn command_value_for_log(value: Value) -> String {
-        value
-            .as_bare_symbol_name()
-            .map(str::to_owned)
-            .unwrap_or_else(|| crate::emacs_core::print::print_value(&value))
+    fn command_value_for_log(value: Value) -> crate::emacs_core::print::DiagnosticText {
+        crate::emacs_core::print::DiagnosticText::from_value(&value)
     }
 
-    fn command_keys_for_log(keys: &[Value]) -> String {
-        keys.iter()
-            .map(|key| {
-                crate::emacs_core::keyboard::pure::describe_single_key_value(
-                    key,
-                    false,
-                    crate::tagged::SymbolMode::Bare,
-                )
-                .map(|description| crate::emacs_core::emacs_char::to_utf8_lossy(&description))
-                .unwrap_or_else(|_| crate::emacs_core::print::print_value(key))
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
+    fn command_keys_for_log(keys: &[Value]) -> crate::emacs_core::print::DiagnosticText {
+        use crate::emacs_core::print::{DiagnosticBudget, DiagnosticText};
+
+        let mut parts = Vec::with_capacity(keys.len().min(DiagnosticBudget::COMPACT.max_length));
+        for key in keys.iter().take(DiagnosticBudget::COMPACT.max_length) {
+            let rendered = crate::emacs_core::keyboard::pure::describe_single_key_value(
+                key,
+                false,
+                crate::tagged::SymbolMode::Bare,
+            )
+            .map(|description| crate::emacs_core::emacs_char::to_utf8_lossy(&description))
+            .unwrap_or_else(|_| crate::emacs_core::print::format_value_for_diagnostic(key));
+            parts.push(rendered);
+        }
+        if keys.len() > DiagnosticBudget::COMPACT.max_length {
+            parts.push("...".to_string());
+        }
+        DiagnosticText::from_str_bounded(&parts.join(" "), DiagnosticBudget::COMPACT.max_bytes)
     }
 
     #[tracing::instrument(skip_all, fields(depth = self.command_loop().recursive_depth, has_input = self.has_host_input()))]
@@ -1332,7 +1397,10 @@ impl CommandLoopHost for Context {
         &mut self,
         event: crate::keyboard::InputEvent,
     ) -> Result<bool, Flow> {
-        let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
+        let throw_on_input = self.variable_value_or_nil_without_buffer(
+            neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+            self.throw_on_input_symbol,
+        );
         if throw_on_input.is_nil() {
             return Ok(false);
         }

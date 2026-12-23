@@ -210,7 +210,7 @@ pub(crate) fn reset_w32_console_state_for_test() {
 
 /// `(w32-use-virtual-terminal-p)` — GNU `src/w32console.c:1208-1213`.
 #[doc(hidden)]
-pub fn builtin_w32_use_virtual_terminal_p(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_w32_use_virtual_terminal_p(_eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("w32-use-virtual-terminal-p", &args, 0)?;
     let enabled = with_w32_console_state(|state| state.virtual_terminal_mode().is_enabled());
     Ok(Value::bool_val(enabled))
@@ -218,7 +218,7 @@ pub fn builtin_w32_use_virtual_terminal_p(_eval: &mut Context, args: Vec<Value>)
 
 /// `(get-screen-color &optional VTP)` — GNU `src/w32console.c:1172-1189`.
 #[doc(hidden)]
-pub fn builtin_get_screen_color(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_get_screen_color(_eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_max_args("get-screen-color", &args, 1)?;
     let scope = W32ScreenColorScope::from_vtp_arg(args.first().copied().unwrap_or(Value::NIL));
     let (fg, bg) = with_w32_console_state(|state| state.screen_color(scope));
@@ -227,13 +227,13 @@ pub fn builtin_get_screen_color(_eval: &mut Context, args: Vec<Value>) -> EvalRe
 
 /// `(set-screen-color FOREGROUND BACKGROUND &optional VTP)` — GNU `src/w32console.c:1144-1170`.
 #[doc(hidden)]
-pub fn builtin_set_screen_color(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_set_screen_color(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("set-screen-color", &args, 2, 3)?;
     let fg = expect_wholenump(&args[0])?;
     let bg = expect_wholenump(&args[1])?;
     let scope = W32ScreenColorScope::from_vtp_arg(args.get(2).copied().unwrap_or(Value::NIL));
     with_w32_console_state(|state| state.set_screen_color(fg, bg, scope));
-    crate::emacs_core::window_cmds::builtin_recenter(eval, vec![Value::NIL, Value::T])?;
+    crate::emacs_core::window_cmds::builtin_recenter(eval, &[Value::NIL, Value::T])?;
     Ok(Value::T)
 }
 

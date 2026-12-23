@@ -312,8 +312,9 @@ impl LazyGnuCode {
     ///
     /// # Safety
     /// Some(range) only when the upper admission analysis proved sealed +
-    /// verified ops, no rest param, and nonrest <= max_stack <=
-    /// ITERATIVE_FRAME_LIMIT for this source; None (refusal) is always
+    /// verified ops, `range` covers `required..=nonrest` (so any `&rest` slot
+    /// is empty `nil` when admitted), and `entry_depth <= max_stack <=
+    /// ITERATIVE_FRAME_LIMIT` for this source; None (refusal) is always
     /// allowed.
     #[doc(hidden)]
     pub unsafe fn init_iterative_admission(&self, range: Option<IterativeArgRange>) {

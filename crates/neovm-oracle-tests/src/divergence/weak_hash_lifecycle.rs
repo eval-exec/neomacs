@@ -1,12 +1,9 @@
 //! Divergence tests: weak hash tables, finalizers, and object lifecycle.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_weak_hash_table_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (key t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ht (make-hash-table :weakness 'key)))
@@ -18,8 +15,6 @@ fn divergence_weak_hash_table_key() {
 
 #[test]
 fn divergence_weak_hash_table_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (value t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ht (make-hash-table :weakness 'value)))
@@ -31,8 +26,6 @@ fn divergence_weak_hash_table_value() {
 
 #[test]
 fn divergence_weak_hash_table_kv() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (key-or-value (key-or-value key-and-value))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ht (make-hash-table :weakness 'key-or-value)))
@@ -44,8 +37,6 @@ fn divergence_weak_hash_table_kv() {
 
 #[test]
 fn divergence_hash_table_equality() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (eq equal t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ht1 (make-hash-table :test 'eq))
@@ -60,8 +51,6 @@ fn divergence_hash_table_equality() {
 
 #[test]
 fn divergence_finalizer_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -74,8 +63,6 @@ fn divergence_finalizer_functions() {
 
 #[test]
 fn divergence_cons_indirect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 1 (2 3) 1 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((x (list 1 2 3)))
@@ -90,8 +77,6 @@ fn divergence_cons_indirect() {
 
 #[test]
 fn divergence_list_accessors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (a c e (c d e) (e) (a b c) 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((lst '(a b c d e)))
@@ -108,8 +93,6 @@ fn divergence_list_accessors() {
 
 #[test]
 fn divergence_number_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 1 15 120 94 33 1 1024)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -127,8 +110,6 @@ fn divergence_number_operations() {
 
 #[test]
 fn divergence_string_make_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t t 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((us (string ?a ?b ?c))
@@ -143,8 +124,6 @@ fn divergence_string_make_multibyte() {
 
 #[test]
 fn divergence_string_make_unibyte_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil 3 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((ms "abc")

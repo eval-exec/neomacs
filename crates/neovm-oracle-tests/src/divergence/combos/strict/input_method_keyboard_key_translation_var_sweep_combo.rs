@@ -3,11 +3,8 @@
 //! missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_input_method_current_default_verbose_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'current-input-method)
       (boundp 'current-input-method-title)
@@ -26,7 +23,6 @@ fn div_v8_input_method_current_default_verbose_var_sweep() {
 
 #[test]
 fn div_v8_key_translation_function_key_map_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'key-translation-map)
       (boundp 'function-key-map)
@@ -46,7 +42,6 @@ fn div_v8_key_translation_function_key_map_var_sweep() {
 
 #[test]
 fn div_v8_key_binding_overscroll_event_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'overriding-local-map)
       (boundp 'overriding-terminal-local-map)

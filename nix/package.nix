@@ -72,13 +72,13 @@ let
   );
   hostEmulator = pkgs.stdenv.hostPlatform.emulator pkgs.buildPackages;
   fingerprintRunner = lib.optionalString (hostEmulator != null) "${hostEmulator} ";
+  # Do not override VK_DRIVER_FILES, VK_ADD_DRIVER_FILES, or
+  # __EGL_VENDOR_LIBRARY_DIRS in the installed wrapper: Nixpkgs' vulkan-loader
+  # (-DSYSCONFDIR=/run/opengl-driver/share) and libglvnd already discover host
+  # NixOS drivers (including proprietary NVIDIA) and standard FHS paths without
+  # duplicating GPUs or leaking Vulkan overrides into Emacs subprocesses.
   linuxWrapArgs =
-    lib.optionals pkgs.stdenv.hostPlatform.isLinux [
-      "--set-default"
-      "VK_DRIVER_FILES"
-      "$(echo ${pkgs.mesa}/share/vulkan/icd.d/*.json | tr ' ' ':')"
-    ]
-    ++ lib.optionals (pkgs.stdenv.hostPlatform.isLinux && videoEnabled) [
+    lib.optionals (pkgs.stdenv.hostPlatform.isLinux && videoEnabled) [
       "--set-default"
       "GST_PLUGIN_SYSTEM_PATH_1_0"
       gstreamerRuntime.pluginSystemPath
@@ -107,6 +107,22 @@ let
           ":"
           "${wpeWebkit}/libexec/wpe-webkit-2.0"
         ];
+  wrapArgs =
+    lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
+      "--prefix"
+      "LD_LIBRARY_PATH"
+      ":"
+      "\"${pkgs.lib.makeLibraryPath runtimeLibs}\""
+    ]
+    ++ [
+      "--set-default"
+      "RUST_LOG"
+      "info"
+      "--set-default"
+      "NEOMACS_RUNTIME_ROOT"
+      "\"$out/share/neomacs\""
+    ]
+    ++ linuxWrapArgs;
 in
 craneLib.buildPackage (
   commonArgs
@@ -193,10 +209,7 @@ craneLib.buildPackage (
       ln -s neomacsclient "$out/bin/emacsclient"
 
       wrapProgram "$out/bin/neomacs" \
-        ${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin "--prefix LD_LIBRARY_PATH : \"${pkgs.lib.makeLibraryPath runtimeLibs}\""} \
-        --set-default RUST_LOG info \
-        --set-default NEOMACS_RUNTIME_ROOT "$out/share/neomacs" \
-        ${lib.concatStringsSep " \\\n        " linuxWrapArgs}
+        ${lib.concatStringsSep " \\\n        " wrapArgs}
     '';
 
     postFixup = lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''

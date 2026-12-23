@@ -45,6 +45,7 @@ impl ThreadManager {
             before_issuer: layout::BeforeIssuerReservation::new(),
             ids,
             current_thread: CurrentThreadOrdinal::MAIN,
+            main_thread_value: value,
             tail: layout::TailReservation::new(),
         }
     }
@@ -102,7 +103,11 @@ impl ThreadManager {
     }
 
     #[doc(hidden)]
+    #[inline]
     pub fn live_value(&self, native: u64) -> Option<Value> {
+        if native == CurrentThreadOrdinal::MAIN.native_key() {
+            return Some(self.main_thread_value);
+        }
         self.threads
             .get(&self.ids.thread_from_native_key(native)?)
             .copied()
@@ -123,7 +128,15 @@ impl ThreadManager {
     }
 
     #[doc(hidden)]
+    #[inline]
     pub fn get_thread(&self, native: u64) -> Option<&ThreadPayload> {
+        if native == CurrentThreadOrdinal::MAIN.native_key() {
+            // SAFETY: `main_thread_value` is allocated as `ThreadObj` in
+            // `ThreadManager::new`, rooted permanently in `self.threads`, and
+            // never removed.
+            let ptr = self.main_thread_value.as_veclike_ptr()?.cast::<ThreadObj>();
+            return Some(unsafe { (*ptr).payload() });
+        }
         self.thread_payload(self.live_value(native)?)
     }
 
@@ -200,6 +213,9 @@ impl ThreadManager {
     }
 
     pub(crate) fn discard_unstarted_thread(&mut self, native: u64) {
+        if native == CurrentThreadOrdinal::MAIN.native_key() {
+            return;
+        }
         if let Some(id) = self.ids.thread_from_native_key(native) {
             self.threads.remove(&id);
         }

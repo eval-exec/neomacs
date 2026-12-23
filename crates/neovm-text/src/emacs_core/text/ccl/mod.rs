@@ -194,7 +194,10 @@ impl CclVariableHooks {
         // SAFETY: the raw view is reconstructed from a value this signature's
         // `'a` keeps live for the duration of the call.
         let view = unsafe { V::view_from_raw(raw) };
-        view.value_by_name(name)
+        view.value_by_name_without_buffer(
+            neovm_value::symbol::BufferlessAccess::NoBufferInScope,
+            name,
+        )
     }
 
     /// # Safety
@@ -1399,12 +1402,12 @@ pub(crate) fn execute_compiled_ccl_with_symbols(
 /// This accepts program objects that match the minimum CCL header shape used by Emacs.
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_ccl_program_p_impl(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_ccl_program_p_impl(args: &[Value]) -> EvalResult {
     builtin_ccl_program_p_impl_with_symbols(args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
-pub fn builtin_ccl_program_p_impl_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+pub fn builtin_ccl_program_p_impl_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("ccl-program-p", &args, 1)?;
     let is_program = resolve_ccl_program_designator(&args[0], mode)
         .is_some_and(|program| is_valid_ccl_program(&program, mode));
@@ -1417,12 +1420,12 @@ pub fn builtin_ccl_program_p_impl_with_symbols(args: Vec<Value>, mode: SymbolMod
 /// back into the 8-element vector.
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_ccl_execute_impl(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_ccl_execute_impl(args: &[Value]) -> EvalResult {
     builtin_ccl_execute_impl_with_symbols(args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
-pub fn builtin_ccl_execute_impl_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+pub fn builtin_ccl_execute_impl_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("ccl-execute", &args, 2)?;
     if !args[1].is_vector() {
         return Err(signal(
@@ -1515,13 +1518,13 @@ fn ccl_output_string(output: Vec<i64>, unibyte: bool) -> Value {
 
 /// (ccl-execute-on-string CCL-PROGRAM STATUS STRING &optional CONTINUE UNIBYTE-P) -> STRING
 #[cfg(test)]
-pub(crate) fn builtin_ccl_execute_on_string_impl(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_ccl_execute_on_string_impl(args: &[Value]) -> EvalResult {
     builtin_ccl_execute_on_string_impl_with_symbols(args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
 pub fn builtin_ccl_execute_on_string_impl_with_symbols(
-    args: Vec<Value>,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_min_args("ccl-execute-on-string", &args, 3)?;
@@ -1598,13 +1601,13 @@ pub fn builtin_ccl_execute_on_string_impl_with_symbols(
 /// Stub: accepts and discards the CCL program registration.
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_register_ccl_program_impl(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_register_ccl_program_impl(args: &[Value]) -> EvalResult {
     builtin_register_ccl_program_impl_with_symbols(args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
 pub fn builtin_register_ccl_program_impl_with_symbols(
-    args: Vec<Value>,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("register-ccl-program", &args, 2)?;
@@ -1642,13 +1645,13 @@ pub fn builtin_register_ccl_program_impl_with_symbols(
 /// Stub: accepts and discards the code conversion map.
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_register_code_conversion_map_impl(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_register_code_conversion_map_impl(args: &[Value]) -> EvalResult {
     builtin_register_code_conversion_map_impl_with_symbols(args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
 pub fn builtin_register_code_conversion_map_impl_with_symbols(
-    args: Vec<Value>,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("register-code-conversion-map", &args, 2)?;

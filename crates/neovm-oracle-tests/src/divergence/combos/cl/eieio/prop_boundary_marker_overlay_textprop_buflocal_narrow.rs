@@ -4,12 +4,9 @@
 //! + buflocal + narrow + undo.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_prop_boundary_textprop_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -75,8 +72,6 @@ fn combo_eieio_prop_boundary_textprop_navigation() {
 
 #[test]
 fn combo_eieio_prop_boundary_char_prop_with_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -155,8 +150,6 @@ fn combo_eieio_prop_boundary_char_prop_with_overlay() {
 
 #[test]
 fn combo_eieio_prop_boundary_narrow_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -225,8 +218,6 @@ fn combo_eieio_prop_boundary_narrow_navigation() {
 
 #[test]
 fn combo_eieio_prop_boundary_overlay_face_priority_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -297,8 +288,6 @@ fn combo_eieio_prop_boundary_overlay_face_priority_change() {
 
 #[test]
 fn combo_eieio_prop_boundary_undo_restores_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable n1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

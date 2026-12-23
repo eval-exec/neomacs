@@ -5,8 +5,6 @@
 //! with character ranges, search within narrowed regions,
 //! `case-fold-search` interaction.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_search_forward_comprehensive_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "alpha beta alpha gamma alpha delta alpha epsilon alpha")
   (goto-char (point-min))
@@ -67,8 +63,6 @@ fn oracle_prop_search_forward_comprehensive_params() {
 
 #[test]
 fn oracle_prop_search_backward_comprehensive_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "one two three one two three one two three")
   (list
@@ -121,8 +115,6 @@ fn oracle_prop_search_backward_comprehensive_params() {
 
 #[test]
 fn oracle_prop_re_search_forward_complex_regexps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "2025-01-15 error: disk full\n")
   (insert "2025-02-28 warn: memory high\n")
@@ -184,8 +176,6 @@ fn oracle_prop_re_search_forward_complex_regexps() {
 
 #[test]
 fn oracle_prop_re_search_backward_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "(defun foo (x y)\n  \"Docstring for foo.\"\n  (+ x y))\n\n")
   (insert "(defun bar (a &optional b)\n  \"Docstring for bar.\"\n  (list a b))\n\n")
@@ -232,8 +222,6 @@ fn oracle_prop_re_search_backward_complex() {
 
 #[test]
 fn oracle_prop_looking_at_various_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "  (defun my-func (x)\n    (1+ x))\n\n;; comment\n42\n")
   (list
@@ -283,8 +271,6 @@ fn oracle_prop_looking_at_various_positions() {
 
 #[test]
 fn oracle_prop_skip_chars_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "   hello123world   456   ")
   (list
@@ -342,8 +328,6 @@ fn oracle_prop_skip_chars_comprehensive() {
 
 #[test]
 fn oracle_prop_search_in_narrowed_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "HEADER: important\nline 1: alpha\nline 2: beta\nline 3: alpha\nline 4: gamma\nFOOTER: end\n")
   (list
@@ -398,8 +382,6 @@ fn oracle_prop_search_in_narrowed_region() {
 
 #[test]
 fn oracle_prop_search_case_fold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "Hello World HELLO world hElLo WoRlD")
   (list
@@ -458,8 +440,6 @@ fn oracle_prop_search_case_fold() {
 
 #[test]
 fn oracle_prop_search_complex_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "/* Block comment */\n")
   (insert "int x = 10;   // line comment\n")

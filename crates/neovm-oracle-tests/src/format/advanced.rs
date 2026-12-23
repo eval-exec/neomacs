@@ -2,8 +2,6 @@
 //! all format specs (`%d`, `%x`, `%o`, `%e`, `%f`, `%g`, `%s`, `%S`,
 //! `%c`), width/padding/precision, and complex formatting pipelines.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_format_integer_specs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (format "%d" 42)
                         (format "%d" -42)
                         (format "%d" 0)
@@ -28,8 +24,6 @@ fn oracle_prop_format_integer_specs() {
 
 #[test]
 fn oracle_prop_format_integer_flag_width_precision_edge_specs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The fixnum integer field is laid out without temporary Strings; these
     // are the sign, alternate-form, precision-zero-suppression and width
     // combinations where a layout mistake changes bytes.
@@ -76,8 +70,6 @@ fn oracle_prop_format_integer_flag_width_precision_edge_specs() {
 
 #[test]
 fn oracle_prop_format_fixnum_fields_copy_property_spans() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The direct fixnum field writer records its FormatSourceSpan from the
     // planned field length. These rows pin the copied property intervals on
     // a fully propertized control, on a numeric field ahead of a propertized
@@ -105,8 +97,6 @@ fn oracle_prop_format_fixnum_fields_copy_property_spans() {
 
 #[test]
 fn oracle_prop_format_width_padding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (format "%10d" 42)
                         (format "%-10d" 42)
                         (format "%010d" 42)
@@ -125,8 +115,6 @@ fn oracle_prop_format_width_padding() {
 
 #[test]
 fn oracle_prop_format_float_specs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (format "%f" 3.14159)
                         (format "%.2f" 3.14159)
                         (format "%.0f" 3.14159)
@@ -142,8 +130,6 @@ fn oracle_prop_format_float_specs() {
 
 #[test]
 fn oracle_prop_format_float_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (format "%10.2f" 3.14)
                         (format "%-10.2f" 3.14)
                         (format "%010.2f" 3.14))"#;
@@ -157,8 +143,6 @@ fn oracle_prop_format_float_width() {
 
 #[test]
 fn oracle_prop_format_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (format "%c" 65)
                         (format "%c" ?a)
                         (format "%c" ?Z)
@@ -173,8 +157,6 @@ fn oracle_prop_format_char() {
 
 #[test]
 fn oracle_prop_format_s_vs_S() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (format "%s" "hello")
                         (format "%S" "hello")
                         (format "%s" 42)
@@ -195,8 +177,6 @@ fn oracle_prop_format_s_vs_S() {
 
 #[test]
 fn oracle_prop_format_multiple_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     (format "%s is %d years old" "Alice" 30)
                     (format "[%5d] %-20s %6.2f" 1 "item" 9.99)
@@ -214,8 +194,6 @@ fn oracle_prop_format_multiple_args() {
 
 #[test]
 fn oracle_prop_format_literal_percent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (format "100%%")
                         (format "%d%%" 42)
                         (format "%%s is not a format"))"#;
@@ -229,8 +207,6 @@ fn oracle_prop_format_literal_percent() {
 
 #[test]
 fn oracle_prop_format_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a formatted table
     let form = r#"(let ((header (format "%-12s %6s %10s" "Name" "Age" "Score"))
                         (sep (make-string 30 ?-))
@@ -261,8 +237,6 @@ fn oracle_prop_format_table() {
 
 #[test]
 fn oracle_prop_format_number_formatter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Format numbers in various human-readable ways
     let form = r#"(let ((format-bytes
                          (lambda (n)

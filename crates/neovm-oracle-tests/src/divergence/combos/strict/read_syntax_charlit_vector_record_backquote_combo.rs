@@ -4,11 +4,8 @@
 //! read-from-string trailing/leading-junk + error conditions.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_read_char_literal_escape_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (read "?\\C-a")
       (read "?\\M-a")
@@ -32,7 +29,6 @@ fn div_v8_read_char_literal_escape_matrix() {
 
 #[test]
 fn div_v8_read_vector_record_function_backquote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((safe (lambda (s) (condition-case err (read s) (error (cons 'err (cadr err)))))))
   (list (funcall safe "#(1 2 3)")
@@ -52,7 +48,6 @@ fn div_v8_read_vector_record_function_backquote() {
 
 #[test]
 fn div_v8_read_from_string_matrix_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (read-from-string "42 trailing")
       (read-from-string "(a b c) junk")

@@ -1,15 +1,11 @@
 //! Oracle parity tests for `string-match`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_err_kind, assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_match_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 1""#]];
     let (oracle_hit, neovm_hit) =
         crate::common::eval_oracle_and_neovm_expect(r#"(string-match "b+" "abbb")"#, expect);
@@ -23,8 +19,6 @@ fn oracle_prop_string_match_basics() {
 
 #[test]
 fn oracle_prop_string_match_wrong_type_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument stringp 1)""#]];
     let (oracle, neovm) =
         crate::common::eval_oracle_and_neovm_expect(r#"(string-match 1 "abc")"#, expect);
@@ -33,8 +27,6 @@ fn oracle_prop_string_match_wrong_type_error() {
 
 #[test]
 fn oracle_prop_string_match_char_class_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (oracle, neovm) =
         crate::common::eval_oracle_and_neovm_expect(r#"(string-match "[z-a]" "z")"#, expect);
@@ -63,8 +55,6 @@ fn oracle_prop_string_match_char_class_edge_cases() {
 
 #[test]
 fn oracle_prop_string_match_zero_length_at_start_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU `string-match` reports the zero-length match at START and leaves it
     // to callers that loop over matches to advance explicitly.
     let form = r#"(let ((line "a,b,c")
@@ -103,8 +93,6 @@ proptest! {
     fn oracle_prop_string_match_index_for_simple_prefix(
         n in 0usize..20usize,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let haystack = format!("{}a", "b".repeat(n));
         let form = format!(r#"(string-match "a" "{}")"#, haystack);
         let expected = n.to_string();

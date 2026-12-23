@@ -5,12 +5,10 @@
 //! org-entities, org-feed.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// org-table deeper: formulas and field calculations.
 #[test]
 fn div_cx434_org_table_formula() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not at a table\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-table)
@@ -27,7 +25,6 @@ fn div_cx434_org_table_formula() {
 /// org-archive: heading archiving.
 #[test]
 fn div_cx434_org_archive_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-archive)
@@ -44,7 +41,6 @@ fn div_cx434_org_archive_ops() {
 /// org-map-entries: mapping over headings.
 #[test]
 fn div_cx434_org_map_entries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -60,7 +56,6 @@ fn div_cx434_org_map_entries() {
 /// org-sort: sorting entries in org-mode.
 #[test]
 fn div_cx434_org_sort_entries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Nothing to sort\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -77,7 +72,6 @@ fn div_cx434_org_sort_entries() {
 /// org-properties: property drawer operations.
 #[test]
 fn div_cx434_org_properties_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"test\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -94,7 +88,6 @@ fn div_cx434_org_properties_ops() {
 /// org-drawers: drawer operations.
 #[test]
 fn div_cx434_org_drawers_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -112,7 +105,6 @@ fn div_cx434_org_drawers_ops() {
 /// org-date-range: date range operations.
 #[test]
 fn div_cx434_org_date_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -126,7 +118,6 @@ fn div_cx434_org_date_range() {
 /// org-effort: effort estimate operations.
 #[test]
 fn div_cx434_org_effort_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"2:00\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -143,7 +134,6 @@ fn div_cx434_org_effort_ops() {
 /// org-repeat: repeater cookies.
 #[test]
 fn div_cx434_org_repeat_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -160,7 +150,6 @@ fn div_cx434_org_repeat_ops() {
 /// org-columns: column view operations.
 #[test]
 fn div_cx434_org_columns_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-colview)
@@ -177,7 +166,6 @@ fn div_cx434_org_columns_ops() {
 /// org-id: ID property operations.
 #[test]
 fn div_cx434_org_id_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"‘org-id-get’ expects a file-visiting buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -195,7 +183,6 @@ fn div_cx434_org_id_ops() {
 /// org-habit: habit tracking.
 #[test]
 fn div_cx434_org_habit_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-habit)
@@ -212,7 +199,6 @@ fn div_cx434_org_habit_ops() {
 /// org-inlinetask: inline task operations.
 #[test]
 fn div_cx434_org_inlinetask_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-inlinetask)
@@ -230,7 +216,6 @@ fn div_cx434_org_inlinetask_ops() {
 /// org-entities: entity normalization.
 #[test]
 fn div_cx434_org_entities_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-entities-get)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-entities)
@@ -245,7 +230,6 @@ fn div_cx434_org_entities_ops() {
 /// org-attach: attachment operations.
 #[test]
 fn div_cx434_org_attach_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-attach)
@@ -260,7 +244,6 @@ fn div_cx434_org_attach_ops() {
 /// org-timer: org-mode timer operations.
 #[test]
 fn div_cx434_org_timer_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-timer)

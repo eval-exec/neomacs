@@ -4,8 +4,6 @@
 //! patterns (restart on error), actor registry (named actors), and
 //! request-reply patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_actor_basic_mailbox() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; An actor is a plist: (:name name :behavior fn :mailbox list :state plist)
   ;; behavior fn: (lambda (self state message) ...) -> (list new-state &rest actions)
@@ -159,8 +155,6 @@ fn oracle_prop_actor_basic_mailbox() {
 
 #[test]
 fn oracle_prop_actor_become_behavior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-ab-registry nil)
   (defvar neovm--test-ab-log nil)
@@ -289,8 +283,6 @@ fn oracle_prop_actor_become_behavior() {
 
 #[test]
 fn oracle_prop_actor_supervision() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-sup-actors nil)
   (defvar neovm--test-sup-log nil)
@@ -411,8 +403,6 @@ fn oracle_prop_actor_supervision() {
 
 #[test]
 fn oracle_prop_actor_registry_broadcast() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-reg-actors nil)
   (defvar neovm--test-reg-groups nil)
@@ -547,8 +537,6 @@ fn oracle_prop_actor_registry_broadcast() {
 
 #[test]
 fn oracle_prop_actor_request_reply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-rr-actors nil)
   (defvar neovm--test-rr-next-id 0)
@@ -681,8 +669,6 @@ fn oracle_prop_actor_request_reply() {
 
 #[test]
 fn oracle_prop_actor_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-pipe-actors nil)
 
@@ -790,8 +776,6 @@ fn oracle_prop_actor_pipeline() {
 
 #[test]
 fn oracle_prop_actor_stash_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-stash-actors nil)
 

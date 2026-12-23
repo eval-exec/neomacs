@@ -104,6 +104,7 @@ neomacs-display-runtime = { workspace = true, default-features = false }
 neomacs-webview.workspace = true
 neomacs-allocator = { workspace = true, optional = true }
 neomacs-layout-engine.workspace = true
+neomacs-font-materializer.workspace = true
 neomacs-diagnostics.workspace = true
 neovm-core.workspace = true
 serde.workspace = true

@@ -10,13 +10,16 @@ use neomacs_display_protocol::font::{
     ResolvedFontIdentity,
 };
 use neomacs_display_protocol::geometry::DeviceScale;
+use neovm_core::emacs_core::display_host::{DriverPixelSize, NonPositivePixelSize};
 use neovm_core::face::{FontSlant, FontWidth};
 use std::fmt::{Display, Formatter};
-#[cfg(any(windows, test))]
 use std::num::NonZeroU32;
 #[cfg(any(target_os = "macos", windows))]
 use std::path::Path;
 
+#[cfg(any(target_os = "macos", windows))]
+mod candidate_cache;
+pub mod family_list;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -28,6 +31,8 @@ mod windows;
 
 #[cfg(target_os = "linux")]
 pub use linux::FontconfigBackend;
+#[cfg(target_os = "linux")]
+pub use linux::family_list as linux_family_list;
 #[cfg(target_os = "macos")]
 pub use macos::CoreTextBackend;
 #[cfg(target_os = "macos")]
@@ -40,6 +45,8 @@ pub use windows::DirectWriteBackend;
 pub(crate) use windows::DirectWriteFaceCache;
 #[cfg(all(test, windows))]
 pub(crate) use windows::exact_directwrite_face_opens;
+#[cfg(windows)]
+pub use windows::w32_frame_family_list;
 
 /// A non-empty platform font-family name.
 ///
@@ -56,6 +63,13 @@ impl FontFamilyName {
         (!name.is_empty()).then(|| Self(name.to_owned()))
     }
 
+    /// A family name exactly as a platform enumeration reported it.  GNU's
+    /// `list_family` drivers keep surrounding spaces; only an empty name is
+    /// not a name.  Lookup inputs use [`Self::new`], which trims.
+    pub fn listed(name: String) -> Option<Self> {
+        (!name.is_empty()).then_some(Self(name))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -63,6 +77,19 @@ impl FontFamilyName {
     pub fn into_string(self) -> String {
         self.0
     }
+}
+
+/// FAMILIES at their first occurrence, in order.  The CoreText listing keeps
+/// the one-name-per-family form it has always had.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn distinct_families(
+    families: impl IntoIterator<Item = FontFamilyName>,
+) -> Vec<FontFamilyName> {
+    let mut seen = std::collections::HashSet::new();
+    families
+        .into_iter()
+        .filter(|family| seen.insert(family.clone()))
+        .collect()
 }
 
 impl AsRef<str> for FontFamilyName {
@@ -154,6 +181,41 @@ impl GdiPixelSize {
     /// GNU `w32font_open_internal` sets `logfont.lfHeight = -size` (`src/w32font.c:1075`).
     pub(crate) const fn negated_lf_height(self) -> i32 {
         -(self.0.get() as i32)
+    }
+}
+
+/// GNU `w32font_open_internal`'s `logfont.lfHeight = -size`
+/// (`src/w32font.c:1072-1075`), by the sign of the entity's pixel size.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GdiLfHeight {
+    /// A positive size: negative `lfHeight`, the character em.
+    CharacterEm(GdiPixelSize),
+    /// Size 0: `lfHeight` 0, which lets GDI's font mapper pick its default
+    /// height.
+    MapperDefault,
+    /// A negative size: positive `lfHeight`, the character-cell height.
+    CellHeight(NonZeroU32),
+}
+
+#[cfg(any(windows, test))]
+impl GdiLfHeight {
+    /// The LOGFONT height w32font asks for when GNU hands it `requested`.
+    pub(crate) fn for_driver_chosen(requested: NonPositivePixelSize) -> Self {
+        match NonZeroU32::new(requested.get().unsigned_abs()) {
+            Some(cell) => Self::CellHeight(cell),
+            None => Self::MapperDefault,
+        }
+    }
+
+    pub(crate) fn lf_height(self) -> i32 {
+        match self {
+            Self::CharacterEm(size) => size.negated_lf_height(),
+            Self::MapperDefault => 0,
+            // `unsigned_abs` of an `i32` fits back into `i32` except for
+            // `i32::MIN`, whose magnitude saturates.
+            Self::CellHeight(cell) => i32::try_from(cell.get()).unwrap_or(i32::MAX),
+        }
     }
 }
 
@@ -338,6 +400,8 @@ pub(crate) struct GdiTextMetric {
     /// `tmExternalLeading`. The cell height does not include this.
     #[cfg_attr(not(test), allow(dead_code))]
     pub external_leading: i32,
+    /// `tmInternalLeading`: the part of `tmHeight` above the character em.
+    pub internal_leading: i32,
     pub ave_char_width: i32,
     pub max_char_width: i32,
 }
@@ -348,6 +412,13 @@ impl GdiTextMetric {
     /// `height = ascent + descent` (the `tmHeight + tmExternalLeading`
     /// assignment is commented out), `max_width = tmMaxCharWidth`, and
     /// `space_width = average_width = tmAveCharWidth`.
+    /// The character em GDI realized: `tmHeight - tmInternalLeading`,
+    /// where `tmHeight = tmAscent + tmDescent`.
+    pub(crate) fn character_em(self) -> Option<NonZeroU32> {
+        let em = self.ascent + self.descent - self.internal_leading;
+        u32::try_from(em).ok().and_then(NonZeroU32::new)
+    }
+
     pub(crate) fn cell(self, pixel_size: u32) -> crate::font::probe::FontPxMetrics {
         let pixel_size = pixel_size.max(1);
         crate::font::probe::FontPxMetrics {
@@ -482,7 +553,7 @@ pub struct PlatformFontMetadata {
 /// `Unknown` is intentionally not treated as scalable. A backend uses it only
 /// when its native catalog cannot classify the face and the target's legacy
 /// materializer must inspect the exact file before GNU size scoring.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PlatformFontSize {
     Scalable,
     Fixed {
@@ -749,6 +820,10 @@ pub struct FontCandidateQuery {
     pub scope: FontCandidateScope,
     pub required: RequiredFontCoverage,
     pub charset_ranges: Vec<(u32, u32)>,
+    /// GNU vector `script-representative-chars` constraint (`src/ftfont.c:889-899`,
+    /// `:1043-1056`): `None` is unconstrained; `Some(chars)` requires a candidate
+    /// to cover at least one codepoint in `chars` (an empty vec matches nothing).
+    pub any_of_chars: Option<Vec<u32>>,
     pub languages: Vec<String>,
     pub requested_weight: u16,
     pub requested_slant: FontSlant,
@@ -767,11 +842,21 @@ impl FontCandidateQuery {
         if !self.required.chars().all(|ch| supports(u32::from(ch))) {
             return false;
         }
-        self.charset_ranges.iter().all(|&(first, second)| {
+        if !self.charset_ranges.iter().all(|&(first, second)| {
             let from = first.min(second);
             let to = first.max(second);
             (from..=to).all(|codepoint| char::from_u32(codepoint).is_some() && supports(codepoint))
-        })
+        }) {
+            return false;
+        }
+        if let Some(any_of) = self.any_of_chars.as_deref()
+            && !any_of
+                .iter()
+                .any(|&codepoint| char::from_u32(codepoint).is_some() && supports(codepoint))
+        {
+            return false;
+        }
+        true
     }
 
     /// Whether a catalog's supported-language list satisfies this query.
@@ -882,6 +967,162 @@ pub struct FontCandidate {
     pub matched: PlatformFontCandidate,
 }
 
+/// How far a [`FontBackend`] supports GNU `fontset_find_font`'s Phase 1
+/// charless (`RequiredFontCoverage::Any`) discovery (`src/fontset.c:660`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CharlessDiscovery {
+    /// Backend `list_candidates` requires a concrete target character (used by
+    /// synthetic test mocks that match only `RequiredFontCoverage::Character`).
+    #[default]
+    CharacterRequired,
+    /// Named-family discovery works charlessly, while `NativeFallback` requires
+    /// a target character (macOS CoreText, Windows DirectWrite).
+    NamedFamilies,
+    /// Both named-family and unconstrained (`NativeFallback`) discovery work
+    /// charlessly (Linux Fontconfig, matching GNU `ftfont.c`).
+    Full,
+}
+
+/// GNU `font_open_entity` retries a font with zero metrics at the next
+/// pixel size, giving up once it passes the request plus 15
+/// (`src/font.c:2968-2979`).
+const GNU_FONT_OPEN_RETRY_SPAN: i32 = 15;
+
+/// What a native driver opens when GNU hands it a pixel size of zero or less.
+///
+/// GNU passes such a size to `driver->open_font` unchanged and keeps the
+/// driver's own `font->pixel_size` (`src/font.c:2935-2985`), so the drivers
+/// disagree: CoreText opens its default size, the Cairo driver yields an
+/// unusable font that `font_open_entity` grows to the first usable size, and
+/// w32font renders at GDI's height for `lfHeight = -size` while reporting the
+/// request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+pub enum DriverChosenOpen {
+    /// The driver opened a size of its own and reports it (`macfont_open`).
+    NativeSize(NonZeroU32),
+    /// `font_open_entity`'s retry loop reached this first usable size.
+    FirstUsable(NonZeroU32),
+    /// The driver rendered `render` but reports the request
+    /// (`w32font_open_internal`).
+    ReportsRequest {
+        render: NonZeroU32,
+        requested: NonPositivePixelSize,
+    },
+    /// No size inside GNU's retry window opens; the open returns nil.
+    Unopenable,
+}
+
+impl DriverChosenOpen {
+    /// GNU's generic path for a driver whose fonts at sizes of zero or less
+    /// have no metrics (`ftcrfont_open`, `src/ftcrfont.c:150-152`): the retry
+    /// loop tries the request through the request plus 16 and opens 1px, the
+    /// first usable outline size, if the window reaches it.
+    pub fn retry_to_first_usable(requested: NonPositivePixelSize) -> Self {
+        if requested.get() >= -GNU_FONT_OPEN_RETRY_SPAN {
+            Self::FirstUsable(NonZeroU32::MIN)
+        } else {
+            Self::Unopenable
+        }
+    }
+
+    /// The size to rasterize and measure, or `None` when nothing opens.
+    pub fn render_px(self) -> Option<NonZeroU32> {
+        match self {
+            Self::NativeSize(size) | Self::FirstUsable(size) => Some(size),
+            Self::ReportsRequest { render, .. } => Some(render),
+            Self::Unopenable => None,
+        }
+    }
+
+    /// GNU `font->pixel_size` for the opened font.
+    pub fn reported(self) -> Option<DriverPixelSize> {
+        match self {
+            Self::NativeSize(size) | Self::FirstUsable(size) => Some(DriverPixelSize::Opened(size)),
+            Self::ReportsRequest { requested, .. } => Some(DriverPixelSize::AsRequested(requested)),
+            Self::Unopenable => None,
+        }
+    }
+}
+
+/// The strike a Lisp font query opens, and the pixel size its driver
+/// reports for it (GNU `font->pixel_size`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueryOpening {
+    pub render: NonZeroU32,
+    pub reported: DriverPixelSize,
+}
+
+impl QueryOpening {
+    /// An exact size opens and reports itself.
+    pub const fn exact(pixels: NonZeroU32) -> Self {
+        Self {
+            render: pixels,
+            reported: DriverPixelSize::Opened(pixels),
+        }
+    }
+
+    /// GNU `font->pixel_size` once the strike is measured. A driver that
+    /// reports what it opened reports the strike that was actually usable,
+    /// which `font_open_entity`'s retry may have grown past the request
+    /// (`src/ftcrfont.c:207`); a driver that repeats the request keeps it.
+    pub fn reported_for_strike(self, strike: u32) -> DriverPixelSize {
+        match self.reported {
+            DriverPixelSize::Opened(_) => DriverPixelSize::opened_strike(strike),
+            DriverPixelSize::AsRequested(requested) => DriverPixelSize::AsRequested(requested),
+        }
+    }
+
+    /// What a driver opened for a size of zero or less; `None` when nothing
+    /// opens.
+    pub fn driver_chosen(opened: DriverChosenOpen) -> Option<Self> {
+        Some(Self {
+            render: opened.render_px()?,
+            reported: opened.reported()?,
+        })
+    }
+}
+
+/// A face a font listing publishes.
+///
+/// GNU drivers list entities from catalog descriptors and open nothing
+/// until `font_open_entity` (`macfont_list`, `ftfont_list`). Finalization
+/// that only checks a file locator stays eager, so a listed entity is one the
+/// backend can open; work that materializes the font itself waits until the
+/// face is first opened, measured, or queried for coverage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListedFace {
+    Finalized(PlatformFontMatch),
+    /// The native asset is materialized on first use.
+    Deferred(PlatformFontCandidate),
+}
+
+impl ListedFace {
+    pub fn identity(&self) -> &ResolvedFontIdentity {
+        match self {
+            Self::Finalized(matched) => &matched.identity,
+            Self::Deferred(candidate) => &candidate.identity,
+        }
+    }
+
+    pub fn metadata(&self) -> &PlatformFontMetadata {
+        match self {
+            Self::Finalized(matched) => &matched.metadata,
+            Self::Deferred(candidate) => &candidate.metadata,
+        }
+    }
+
+    pub fn family(&self) -> &str {
+        &self.metadata().family
+    }
+
+    pub(crate) fn set_metadata(&mut self, metadata: PlatformFontMetadata) {
+        match self {
+            Self::Finalized(matched) => matched.metadata = metadata,
+            Self::Deferred(candidate) => candidate.metadata = metadata,
+        }
+    }
+}
+
 /// A driver-selected entity must not pass through the list operation's
 /// style filters again. Backends using shared selection provide candidates
 /// instead, preserving their platform-specific enumeration policy.
@@ -949,14 +1190,32 @@ pub trait FontBackend: Send {
         FontDriverMatch::Enumerated(self.list_candidates(query))
     }
 
+    /// Open `matched` at a pixel size of zero or less, as GNU's driver
+    /// `open_font` does when `font_open_entity` passes one on.
+    ///
+    /// The default is GNU's generic path for a driver that, like the Cairo
+    /// driver, yields an unusable font at such a size. Drivers that open a
+    /// usable font of their own choosing (CoreText, w32font) override it.
+    fn open_driver_chosen(
+        &self,
+        _matched: &PlatformFontMatch,
+        requested: NonPositivePixelSize,
+    ) -> DriverChosenOpen {
+        DriverChosenOpen::retry_to_first_usable(requested)
+    }
+
     /// Native platform implementation represented by this adapter.
     fn kind(&self) -> FontBackendKind;
 
-    /// Enumerate the font families visible to this platform adapter.
+    /// The frame's `font-family-list` on this platform.
     ///
-    /// This is GNU's `font_driver::list_family` operation.  It is deliberately
-    /// required rather than defaulted: a new platform backend must implement
-    /// the public `font-family-list` contract before it can compile.
+    /// GNU's `Ffont_family_list` concatenates the `list_family` answers of
+    /// every font driver on the frame and removes no name that an earlier
+    /// driver already listed (`src/font.c:4442-4462`), so the order and any
+    /// repetition are this backend's contract; the resolver passes the list
+    /// through unchanged.  It is deliberately required rather than
+    /// defaulted: a new platform backend must implement the public
+    /// `font-family-list` contract before it can compile.
     fn list_families(&self) -> Vec<FontFamilyName>;
 
     /// Resolve a generic family alias ("monospace", "sans-serif", …) to the
@@ -1006,6 +1265,12 @@ pub trait FontBackend: Send {
             .collect()
     }
 
+    /// How far this backend supports GNU `fontset_find_font`'s Phase 1 charless
+    /// (`RequiredFontCoverage::Any`) lookup (`src/fontset.c:660`).
+    fn charless_discovery(&self) -> CharlessDiscovery {
+        CharlessDiscovery::CharacterRequired
+    }
+
     /// Check whether an already-opened font covers `ch`, matching GNU
     /// `font_has_char` (`src/font.c:3043-3072`, `src/ftfont.c:1555-1582`,
     /// `src/macfont.m:2849-2875`).
@@ -1014,16 +1279,28 @@ pub trait FontBackend: Send {
     /// (cached per backend instance and cleared on catalog generation bumps) so
     /// unseen characters never re-enumerate the entire system font catalog.
     fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
-        let query = FontCandidateQuery {
+        let mut query = FontCandidateQuery {
             scope: FontCandidateScope::All,
             required: RequiredFontCoverage::Character(ch),
             charset_ranges: Vec::new(),
+            any_of_chars: None,
             languages: Vec::new(),
             requested_weight: matched.weight().unwrap_or(400),
             requested_slant: matched.slant(),
             requested_width: FontWidth::Normal,
             direction: TextDirection::for_char(ch),
         };
+        if let Some(family) = FontFamilyName::new(matched.family()) {
+            query.scope = FontCandidateScope::Family(family);
+            if self
+                .list_candidates_for_identity(&query, &matched.identity)
+                .iter()
+                .any(|candidate| candidate.matched.identity == matched.identity)
+            {
+                return true;
+            }
+            query.scope = FontCandidateScope::All;
+        }
         self.list_candidates_for_identity(&query, &matched.identity)
             .iter()
             .any(|candidate| candidate.matched.identity == matched.identity)
@@ -1039,6 +1316,14 @@ pub trait FontBackend: Send {
     /// win or be promoted).
     fn catalog_known_uncovered_char(&self, _ch: char) -> bool {
         false
+    }
+
+    /// Finalize a candidate that a font listing publishes.
+    ///
+    /// The default finalizes now. A backend whose finalization materializes
+    /// the font itself defers that work to first use (see [`ListedFace`]).
+    fn finalize_listed(&self, matched: PlatformFontCandidate) -> Option<ListedFace> {
+        self.finalize_match(matched).map(ListedFace::Finalized)
     }
 
     /// Enrich the selected candidate into an exact renderer identity.
@@ -1077,13 +1362,14 @@ pub trait FontBackend: Send {
     }
 
     /// Observe whether the native catalog changed since the previous safe
-    /// point. Implementations must coalesce OS callbacks or rate-limit native
-    /// polling; this method is called from the evaluator redisplay path.
+    /// point. This runs on the evaluator redisplay path, so implementations
+    /// only read a publication; native freshness work belongs to the
+    /// process's catalog monitor.
     fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange;
 
-    /// Force an immediate native catalog freshness check and invalidate
-    /// backend caches, bypassing steady-state rate limits and publishing an
-    /// invalidation edge to peer services. Used by Lisp `(clear-font-cache)`.
+    /// Rebuild the native catalog now and invalidate backend caches,
+    /// publishing one change that peer services also observe. Used by Lisp
+    /// `(clear-font-cache)`.
     fn force_refresh_catalog(&mut self) -> crate::font::catalog::FontCatalogChange {
         self.advance_catalog_generation();
         crate::font::catalog::FontCatalogChange::Changed

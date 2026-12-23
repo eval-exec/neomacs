@@ -113,6 +113,54 @@ pub(super) enum CapturedFrame {
 }
 
 const MAX_WPE_BUFFER_DIMENSION: u32 = 8_192;
+
+/// Validated WPE toplevel scale clamped against [`MAX_WPE_BUFFER_DIMENSION`].
+///
+/// Preserves the caller's CSS/logical dimensions while guaranteeing that both
+/// the `f64` toplevel scale and WebKit's narrowed `f32` intrinsic device scale
+/// satisfy `ceil(max(width, height) * scale) <= MAX_WPE_BUFFER_DIMENSION` so
+/// `capture_render_buffer` never silently drops frames on oversize HiDPI views.
+///
+/// Note: on extreme aspect ratios where `max(width, height) > 8_192` and the
+/// minor axis is tiny (e.g. `100_000 x 1`), clamping below `1.0` can collapse
+/// the minor axis below 1 device pixel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct WpeBackingScale(f32);
+
+impl WpeBackingScale {
+    #[must_use]
+    pub(super) fn resolve(
+        logical_width: u32,
+        logical_height: u32,
+        requested: neomacs_display_protocol::DeviceScale,
+    ) -> Self {
+        let requested = requested.get();
+        let max_logical = logical_width.max(logical_height);
+        if max_logical == 0 {
+            return Self(requested);
+        }
+        let ceiling = f64::from(MAX_WPE_BUFFER_DIMENSION);
+        let max_logical_f64 = f64::from(max_logical);
+        let max_scale = (ceiling / max_logical_f64) as f32;
+        let mut clamped = requested.min(max_scale);
+        while (max_logical_f64 * f64::from(clamped)).ceil() > ceiling && clamped > f32::from_bits(1)
+        {
+            clamped = clamped.next_down();
+        }
+        Self(clamped.max(f32::from_bits(1)))
+    }
+
+    #[must_use]
+    pub(super) const fn get(self) -> f64 {
+        self.0 as f64
+    }
+
+    #[must_use]
+    pub(super) const fn as_f32(self) -> f32 {
+        self.0
+    }
+}
+
 const SOFTWARE_PIXEL_BYTES_PER_PIXEL: usize = 4;
 const MAX_SOFTWARE_FRAME_BYTES: usize = MAX_WPE_BUFFER_DIMENSION as usize
     * MAX_WPE_BUFFER_DIMENSION as usize
@@ -522,6 +570,9 @@ pub struct WpeWebView {
     pub width: u32,
     pub height: u32,
 
+    /// Requested presentation scale before clamping to `MAX_WPE_BUFFER_DIMENSION`.
+    requested_scale: neomacs_display_protocol::DeviceScale,
+
     /// Page title
     pub title: Option<String>,
 
@@ -719,6 +770,15 @@ impl WpeWebView {
             if toplevel.is_null() {
                 tracing::warn!("WpeWebView::new: custom view has no toplevel");
             } else {
+                let initial_scale = WpeBackingScale::resolve(
+                    width,
+                    height,
+                    neomacs_display_protocol::DeviceScale::ONE,
+                )
+                .get();
+                if plat::wpe_toplevel_get_scale(toplevel) != initial_scale {
+                    plat::wpe_toplevel_scale_changed(toplevel, initial_scale);
+                }
                 plat::wpe_toplevel_resize(toplevel, width as i32, height as i32);
             }
 
@@ -740,6 +800,7 @@ impl WpeWebView {
                 state: WpeViewState::Ready,
                 width,
                 height,
+                requested_scale: neomacs_display_protocol::DeviceScale::ONE,
                 title: None,
                 progress: 0.0,
                 web_view,
@@ -909,12 +970,57 @@ impl WpeWebView {
         }
     }
 
+    /// Change the backing resolution without changing CSS or input coordinates.
+    pub(super) fn set_scale(
+        &mut self,
+        scale: neomacs_display_protocol::DeviceScale,
+    ) -> Result<(), String> {
+        self.requested_scale = scale;
+        self.apply_backing_scale()
+    }
+
+    fn apply_backing_scale(&self) -> Result<(), String> {
+        let effective =
+            WpeBackingScale::resolve(self.width, self.height, self.requested_scale).get();
+        // SAFETY: the reactor owns this live view and borrows its toplevel only here.
+        unsafe {
+            let toplevel = plat::wpe_view_get_toplevel(self.wpe_view);
+            if toplevel.is_null() {
+                return Err("WPE view has no toplevel".into());
+            }
+            if plat::wpe_toplevel_get_scale(toplevel) != effective {
+                plat::wpe_toplevel_scale_changed(toplevel, effective);
+            }
+        }
+        Ok(())
+    }
+
     /// Resize the view
     pub fn resize(&mut self, width: u32, height: u32) {
         self.width = width;
         self.height = height;
+        let effective =
+            WpeBackingScale::resolve(self.width, self.height, self.requested_scale).get();
+        // Lower the backing scale before growing the logical view so WPE never
+        // observes a transient oversize buffer, and raise it only after
+        // shrinking the logical view for the same reason.
+        // SAFETY: the reactor owns this live view and borrows its toplevel only here.
+        let current_scale = unsafe {
+            let toplevel = plat::wpe_view_get_toplevel(self.wpe_view);
+            (!toplevel.is_null()).then(|| plat::wpe_toplevel_get_scale(toplevel))
+        };
+        if current_scale.is_some_and(|current| effective < current)
+            && let Err(error) = self.apply_backing_scale()
+        {
+            tracing::warn!(view = ?self.view_id, %error, "failed to clamp WPE backing scale before resize");
+        }
         unsafe {
             plat::wpe_view_resized(self.wpe_view, width as i32, height as i32);
+        }
+        if current_scale.is_none_or(|current| effective > current)
+            && let Err(error) = self.apply_backing_scale()
+        {
+            tracing::warn!(view = ?self.view_id, %error, "failed to reapply WPE backing scale after resize");
         }
     }
 

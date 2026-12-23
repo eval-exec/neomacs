@@ -1,12 +1,9 @@
 //! Divergence tests: format + string manipulation + char property combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_format_complex_specs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"1 + 2 = 3\" \"00042\" \"hello     |\" \"     hello|\" \"3.142\" \"ff\" \"10\" \"A\" \"list has 5 items\" \"%100\")""#
     ]];
@@ -28,8 +25,6 @@ fn divergence_format_complex_specs() {
 
 #[test]
 fn divergence_string_props_after_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t 11 t 14 t 14 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -50,8 +45,6 @@ fn divergence_string_props_after_format() {
 
 #[test]
 fn divergence_string_multibyte_concat_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 t 4 nil 7 nil 7 nil \"é\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -75,8 +68,6 @@ fn divergence_string_multibyte_concat_props() {
 
 #[test]
 fn divergence_replace_regex_in_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"abcNUMdefNUM\" t \"hello-X world-X\" t \"(abc) (def)\" t \"no match\" t)""#
     ]];
@@ -100,8 +91,6 @@ fn divergence_replace_regex_in_string() {
 
 #[test]
 fn divergence_string_search_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 t nil t 6 t nil t \"world\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -121,8 +110,6 @@ fn divergence_string_search_various() {
 
 #[test]
 fn divergence_split_string_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"a\" \"b\" \"c\") t (\"a\" \"b\" \"\" \"c\") t (\"a\" \"b\" \"c\") t (\"\") t)""#
     ]];
@@ -142,8 +129,6 @@ fn divergence_split_string_boundary() {
 
 #[test]
 fn divergence_string_case_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"HELLO WORLD\" t \"hello world\" t \"Hello World\" t \"Hello World Foo\" t)""#
     ]];
@@ -163,8 +148,6 @@ fn divergence_string_case_operations() {
 
 #[test]
 fn divergence_string_pad_trim() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"hello     \" t \"hello\" t \"hello\" t \"hello  \" t \"  hello\" t)""#
     ]];
@@ -186,8 +169,6 @@ fn divergence_string_pad_trim() {
 
 #[test]
 fn divergence_string_reverse_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function string-reverse)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -205,8 +186,6 @@ fn divergence_string_reverse_multibyte() {
 
 #[test]
 fn divergence_string_bytes_vs_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 nil 6 t t t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

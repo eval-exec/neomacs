@@ -1,15 +1,11 @@
 //! Oracle parity tests for equality primitives.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_err_kind, eval_oracle_and_neovm, run_neovm_eval};
 
 #[test]
 fn oracle_prop_eq_symbol_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(eq 'x 'x)";
     let (oracle, neovm) = eval_oracle_and_neovm(form);
 
@@ -20,8 +16,6 @@ fn oracle_prop_eq_symbol_identity() {
 
 #[test]
 fn oracle_prop_eq_symbol_distinct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(eq 'x 'y)";
     let (oracle, neovm) = eval_oracle_and_neovm(form);
 
@@ -32,8 +26,6 @@ fn oracle_prop_eq_symbol_distinct() {
 
 #[test]
 fn oracle_prop_eq_wrong_arity_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(eq 1)";
     let (oracle, neovm) = eval_oracle_and_neovm(form);
 
@@ -42,8 +34,6 @@ fn oracle_prop_eq_wrong_arity_error() {
 
 #[test]
 fn oracle_prop_eq_float_corner_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(list (eq 1.0 1.0) (let ((x 1.0)) (eq x x)) (eq 0.0 -0.0) (eql 0.0 -0.0))";
     let (oracle, neovm) = eval_oracle_and_neovm(form);
 
@@ -57,8 +47,6 @@ fn oracle_prop_eq_float_corner_cases() {
 /// infinite-loop bug in faces.el).
 #[test]
 fn oracle_prop_eq_float_through_setq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // (let ((x 1.0)) (eq x (setq x x)))  — setq returns the same float
     let form = r####"(let ((x 1.0)) (eq x (setq x x)))"####;
     let (oracle, neovm) = eval_oracle_and_neovm(form);
@@ -72,8 +60,6 @@ fn oracle_prop_eq_float_through_setq() {
 /// AST expression).
 #[test]
 fn oracle_prop_eq_float_from_funcall() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(let ((x 1.5)) (eq x (identity x)))"####;
     let (oracle, neovm) = eval_oracle_and_neovm(form);
 
@@ -86,8 +72,6 @@ fn oracle_prop_eq_float_from_funcall() {
 /// assigns the same value from a function return.
 #[test]
 fn oracle_prop_eq_float_macroexpand_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulates: (not (eq form (setq new-form (macroexpand-1 form env))))
     // where macroexpand-1 returns the same float unchanged.
     let form = r####"
@@ -107,8 +91,6 @@ fn oracle_prop_eq_float_macroexpand_pattern() {
 /// Two distinct float literals should not be eq (different allocations).
 #[test]
 fn oracle_prop_eq_float_distinct_literals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(eq 3.14 3.14)";
     let (oracle, neovm) = eval_oracle_and_neovm(form);
 
@@ -120,8 +102,6 @@ fn oracle_prop_eq_float_distinct_literals() {
 /// Different float values should never be eq.
 #[test]
 fn oracle_prop_eq_float_different_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((x 1.0) (y 2.0)) (eq x y))";
     let (oracle, neovm) = eval_oracle_and_neovm(form);
 
@@ -133,8 +113,6 @@ fn oracle_prop_eq_float_different_values() {
 /// Calling `eq` through funcall should preserve float identity semantics.
 #[test]
 fn oracle_prop_eq_float_via_funcall() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(funcall 'eq 1.0 1.0)";
     let (oracle, neovm) = eval_oracle_and_neovm(form);
 
@@ -145,8 +123,6 @@ fn oracle_prop_eq_float_via_funcall() {
 /// `eq` compares identity, not numeric value, for computed floats.
 #[test]
 fn oracle_prop_eq_computed_floats_not_identical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(eq (+ 0.5 0.5) (- 2.0 1.0))";
     let (oracle, neovm) = eval_oracle_and_neovm(form);
 
@@ -157,8 +133,6 @@ fn oracle_prop_eq_computed_floats_not_identical() {
 /// Two separate calls returning equal float payloads are not `eq`.
 #[test]
 fn oracle_prop_eq_function_returned_floats_not_identical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((f (lambda () (+ 0.5 0.5)))) (eq (funcall f) (funcall f)))";
     let (oracle, neovm) = eval_oracle_and_neovm(form);
 
@@ -282,8 +256,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(eq {} {})", a, b);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
 
@@ -295,8 +267,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(eql {} {})", a, b);
         let expected = if a == b { "OK t" } else { "OK nil" };
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
@@ -311,8 +281,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(equal (list {} {}) (list {} {}))", a, b, a, b);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
 
@@ -327,7 +295,6 @@ proptest! {
         b in -100_000i64..100_000i64,
         c in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
         prop_assume!(a != c || b != c);
 
         let form = format!("(equal (list {} {}) (list {} {}))", a, b, c, c);

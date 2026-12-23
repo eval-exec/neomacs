@@ -2,12 +2,9 @@
 //! Tests setf generalized variable interactions with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_setf_char_at_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -43,8 +40,6 @@ fn combo_setf_char_at_marker_overlay_undo() {
 
 #[test]
 fn combo_setf_marker_overlay_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -80,8 +75,6 @@ fn combo_setf_marker_overlay_textprop() {
 
 #[test]
 fn combo_setf_narrow_marker_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -116,8 +109,6 @@ fn combo_setf_narrow_marker_undo() {
 
 #[test]
 fn combo_setf_buffer_substring_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -152,8 +143,6 @@ fn combo_setf_buffer_substring_overlay() {
 
 #[test]
 fn combo_setf_textprop_overlay_clone() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

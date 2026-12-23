@@ -148,12 +148,28 @@ pub fn split_symbol_modifiers(mut name: &str) -> (String, &str) {
     (prefix, name)
 }
 
-fn describe_symbol_key(name: &str, no_angles: bool) -> Vec<u8> {
-    let (prefix, base) = split_symbol_modifiers(name);
+/// Describe a symbol key event, preserving GNU `Fsingle_key_description`'s
+/// per-branch string shape (`src/keymap.c:2340-2364`).
+///
+/// With `no_angles` non-nil GNU returns `Fsymbol_name (key)` with its own
+/// representation. Otherwise it scans the ASCII modifier prefix, inserts
+/// `<`/`>`, and calls `build_string (buffer)`, whose `make_string` rule
+/// classifies the bracketed bytes as unibyte/multibyte.
+fn describe_symbol_key(name: &crate::heap_types::LispString, no_angles: bool) -> KeyDescription {
     if no_angles {
-        return format!("{prefix}{base}").into_bytes();
+        return KeyDescription::from_lisp_string(name);
     }
-    format!("{prefix}<{base}>").into_bytes()
+    let sym = name.as_bytes();
+    let mut i = 0;
+    while i + 3 < sym.len() && sym[i + 1] == b'-' && b"CMSsHA".contains(&sym[i]) {
+        i += 2;
+    }
+    let mut out = Vec::with_capacity(sym.len() + 2);
+    out.extend_from_slice(&sym[..i]);
+    out.push(b'<');
+    out.extend_from_slice(&sym[i..]);
+    out.push(b'>');
+    KeyDescription::from_auto_emacs_bytes(out)
 }
 
 /// Append CODE to OUT in Emacs's internal multibyte encoding, GNU's
@@ -182,27 +198,17 @@ fn describe_int_key(code: i64) -> Result<Vec<u8>, Flow> {
 
     let ctrl = (mods & KEY_CHAR_CTRL) != 0;
     let meta = (mods & KEY_CHAR_META) != 0;
-    let shift = (mods & KEY_CHAR_SHIFT) != 0;
-    let super_ = (mods & KEY_CHAR_SUPER) != 0;
 
     let push_prefixes = |out: &mut Vec<u8>, with_ctrl: bool| {
-        if (mods & KEY_CHAR_ALT) != 0 {
-            out.extend_from_slice(b"A-");
-        }
-        if with_ctrl {
-            out.extend_from_slice(b"C-");
-        }
-        if (mods & KEY_CHAR_HYPER) != 0 {
-            out.extend_from_slice(b"H-");
-        }
-        if meta {
-            out.extend_from_slice(b"M-");
-        }
-        if shift {
-            out.extend_from_slice(b"S-");
-        }
-        if super_ {
-            out.extend_from_slice(b"s-");
+        let effective = if with_ctrl {
+            mods | KEY_CHAR_CTRL
+        } else {
+            mods & !KEY_CHAR_CTRL
+        };
+        for &(bit, prefix) in &KEY_MODIFIER_PREFIXES {
+            if (effective & bit) != 0 {
+                out.extend_from_slice(prefix.as_bytes());
+            }
         }
     };
 
@@ -233,32 +239,159 @@ fn describe_int_key(code: i64) -> Result<Vec<u8>, Flow> {
     Ok(out)
 }
 
-/// A single key event's description, as Emacs-encoded BYTES.
+/// A single key event's description as Lisp text, mirroring GNU
+/// `Fsingle_key_description`'s two string shapes (`keymap.c:2333-2366`).
 ///
 /// Bytes rather than a `String` because a description can contain characters
 /// that are not Unicode scalar values -- an eight-bit raw byte is the whole
-/// point of ledger entry 56. Callers that need Lisp text build a multibyte
-/// string from these bytes, as GNU's `Fsingle_key_description` does with
-/// `make_specified_string (..., multibyte=1)`; callers that only want a Rust
-/// string for a message or a log convert lossily at their own call site, where
-/// the loss is visible.
+/// point of ledger entry 56. The enum makes GNU's representation choice
+/// explicit instead of carrying a boolean beside the bytes:
+///
+/// - [`Self::Multibyte`] is `make_specified_string (tem, -1, p - tem, 1)`:
+///   integer character events (and fixnum intervals built from them) are
+///   always multibyte, even when they contain only ASCII (`"a"`, `"TAB"`).
+/// - [`Self::Unibyte`] is the result of `build_string`, `Fsymbol_name`, or
+///   `Fcopy_sequence` whose contents/flag are unibyte (ASCII symbol events
+///   such as `<tab>`, and copied unibyte string events).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyDescription {
+    Unibyte(Vec<u8>),
+    Multibyte(Vec<u8>),
+}
+
+impl KeyDescription {
+    fn from_lisp_string(string: &crate::heap_types::LispString) -> Self {
+        let bytes = string.as_bytes().to_vec();
+        if string.is_multibyte() {
+            Self::Multibyte(bytes)
+        } else {
+            Self::Unibyte(bytes)
+        }
+    }
+
+    /// Classify raw Emacs bytes with GNU `make_string`'s rule (`alloc.c:2209`):
+    /// valid non-ASCII multibyte sequences select `Multibyte`; ASCII-only or
+    /// invalid byte sequences stay `Unibyte`.
+    fn from_auto_emacs_bytes(bytes: Vec<u8>) -> Self {
+        let metrics = crate::emacs_char::parse_str_as_multibyte(&bytes);
+        if bytes.len() == metrics.chars || bytes.len() != metrics.nbytes {
+            Self::Unibyte(bytes)
+        } else {
+            Self::Multibyte(bytes)
+        }
+    }
+
+    /// Borrow the Emacs-encoded bytes, regardless of the multibyte flag.
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Unibyte(bytes) | Self::Multibyte(bytes) => bytes,
+        }
+    }
+
+    /// Consume the description and return its Emacs-encoded bytes.
+    pub fn into_bytes(self) -> Vec<u8> {
+        match self {
+            Self::Unibyte(bytes) | Self::Multibyte(bytes) => bytes,
+        }
+    }
+
+    /// Whether GNU's result is a multibyte Lisp string.
+    pub fn is_multibyte(&self) -> bool {
+        matches!(self, Self::Multibyte(_))
+    }
+
+    /// GNU `concat` of two description components: the result is multibyte if
+    /// either side is; a unibyte side's high bytes are promoted to eight-bit
+    /// Emacs characters exactly as `LispString::concat` does.
+    pub fn concat(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Unibyte(mut left), Self::Unibyte(right)) => {
+                left.extend_from_slice(&right);
+                Self::Unibyte(left)
+            }
+            (Self::Unibyte(left), Self::Multibyte(mut right)) => {
+                let mut bytes = crate::emacs_char::str_to_multibyte(&left);
+                bytes.extend_from_slice(&right);
+                Self::Multibyte(bytes)
+            }
+            (Self::Multibyte(mut left), Self::Unibyte(right)) => {
+                left.extend_from_slice(&crate::emacs_char::str_to_multibyte(&right));
+                Self::Multibyte(left)
+            }
+            (Self::Multibyte(mut left), Self::Multibyte(right)) => {
+                left.extend_from_slice(&right);
+                Self::Multibyte(left)
+            }
+        }
+    }
+
+    /// Join key-description components with an unibyte separator using
+    /// `Fconcat` semantics: an empty sequence is `empty_unibyte_string`, and
+    /// the result promotes only if a component is multibyte.
+    pub fn join_with_unibyte_separator<I>(parts: I, separator: &[u8]) -> Self
+    where
+        I: IntoIterator<Item = Self>,
+    {
+        let mut iter = parts.into_iter();
+        let Some(first) = iter.next() else {
+            return Self::Unibyte(Vec::new());
+        };
+        let sep = || Self::Unibyte(separator.to_vec());
+        let mut result = first;
+        for part in iter {
+            result = result.concat(sep()).concat(part);
+        }
+        result
+    }
+
+    /// Rebuild the exact Lisp string GNU returns, preserving representation.
+    pub fn into_lisp_string(self) -> crate::heap_types::LispString {
+        match self {
+            Self::Unibyte(bytes) => crate::heap_types::LispString::from_unibyte(bytes),
+            Self::Multibyte(bytes) => crate::heap_types::LispString::from_emacs_bytes(bytes),
+        }
+    }
+}
+
+/// A single key event's description, as Emacs-encoded BYTES.
+///
+/// Callers that need Lisp text should use [`describe_single_key_text`] so the
+/// unibyte/multibyte flag is preserved; this byte-only entry point remains
+/// for Rust-side labels (messages, logs) that decode lossily.
 pub fn describe_single_key_value(
     value: &Value,
     no_angles: bool,
     mode: SymbolMode,
 ) -> Result<Vec<u8>, Flow> {
+    describe_single_key_text(value, no_angles, mode).map(KeyDescription::into_bytes)
+}
+
+/// Describe one key event, preserving GNU's unibyte/multibyte choice.
+pub fn describe_single_key_text(
+    value: &Value,
+    no_angles: bool,
+    mode: SymbolMode,
+) -> Result<KeyDescription, Flow> {
     let value = mode.unwrap(*value);
+    let describe_symbol =
+        |name: &crate::heap_types::LispString| describe_symbol_key(name, no_angles);
     match value.kind() {
-        ValueKind::Fixnum(n) => describe_int_key(n),
-        ValueKind::Symbol(id) => Ok(describe_symbol_key(resolve_sym(id), no_angles)),
-        ValueKind::T => Ok(describe_symbol_key("t", no_angles)),
-        ValueKind::Nil => Ok(describe_symbol_key("nil", no_angles)),
-        // A string key description is already Emacs text: pass its bytes
-        // through rather than decoding, so a raw byte in it survives too.
-        ValueKind::String => Ok(value
-            .as_lisp_string()
-            .map(|ls| ls.as_bytes().to_vec())
-            .expect("ValueKind::String must carry LispString payload")),
+        // GNU `make_specified_string (tem, -1, ..., 1)`: always multibyte.
+        ValueKind::Fixnum(n) => describe_int_key(n).map(KeyDescription::Multibyte),
+        ValueKind::Symbol(id) => Ok(describe_symbol(crate::intern::resolve_sym_lisp_string(id))),
+        ValueKind::T => Ok(describe_symbol(crate::intern::resolve_sym_lisp_string(
+            crate::intern::T_SYM_ID,
+        ))),
+        ValueKind::Nil => Ok(describe_symbol(crate::intern::resolve_sym_lisp_string(
+            crate::intern::NIL_SYM_ID,
+        ))),
+        // GNU `Fcopy_sequence (key)`: preserve both the bytes and the input
+        // string's multibyte flag, rather than decoding.
+        ValueKind::String => Ok(KeyDescription::from_lisp_string(
+            value
+                .as_lisp_string()
+                .expect("ValueKind::String must carry LispString payload"),
+        )),
         ValueKind::Cons => {
             // A cons of two fixnums is AN INTERVAL FROM A MAP-CHAR-TABLE, and
             // GNU renders it FROM..TO (keymap.c:2322-2329). It has no
@@ -272,14 +405,14 @@ pub fn describe_single_key_value(
             // every row beneath it.
             if let (Some(_), Some(_)) = (value.cons_car().as_fixnum(), value.cons_cdr().as_fixnum())
             {
-                let mut out = describe_single_key_value(&value.cons_car(), no_angles, mode)?;
-                out.extend_from_slice(b"..");
-                out.extend_from_slice(&describe_single_key_value(
-                    &value.cons_cdr(),
-                    no_angles,
-                    mode,
-                )?);
-                return Ok(out);
+                // GNU `concat3` of two multibyte fixnum descriptions and the
+                // unibyte ".." separator: the result is multibyte.
+                let left = describe_single_key_text(&value.cons_car(), no_angles, mode)?;
+                let right = describe_single_key_text(&value.cons_cdr(), no_angles, mode)?;
+                let mut bytes = left.into_bytes();
+                bytes.extend_from_slice(b"..");
+                bytes.extend_from_slice(&right.into_bytes());
+                return Ok(KeyDescription::Multibyte(bytes));
             }
             if let Some(items) = list_to_vec(&value) {
                 // GNU lucid_event_type_list_p excludes position-bearing
@@ -294,7 +427,7 @@ pub fn describe_single_key_value(
                 if lucid {
                     let converted = convert_lucid_event_list(&items, mode)
                         .ok_or_else(invalid_single_key_error)?;
-                    return describe_single_key_value(&converted, no_angles, mode);
+                    return describe_single_key_text(&converted, no_angles, mode);
                 }
             }
             // GNU EVENT_HEAD strips exactly one event wrapper, ignoring its
@@ -303,11 +436,129 @@ pub fn describe_single_key_value(
             if head.is_cons() {
                 Err(invalid_single_key_error())
             } else {
-                describe_single_key_value(&head, no_angles, mode)
+                describe_single_key_text(&head, no_angles, mode)
             }
         }
         _ => Err(invalid_single_key_error()),
     }
+}
+
+/// GNU `Fkey_description`'s `add_meta` state: a lone `meta_prefix_char` is
+/// held so the following event can absorb the meta bit, or rendered literally
+/// when that event cannot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MetaPrefixState {
+    Idle,
+    Pending,
+}
+
+/// GNU `Fkey_description` (`src/keymap.c:2104-2185`) over an event sequence.
+///
+/// A lone ESC (27) folds the meta bit onto the next event when that event is a
+/// non-meta fixnum other than ESC itself; otherwise the pending ESC is
+/// rendered literally and the current event processed normally. Components are
+/// joined with unibyte `" "` under `Fconcat` semantics, and an empty sequence
+/// returns `empty_unibyte_string`.
+pub fn describe_key_sequence(
+    events: &[Value],
+    symbol_mode: SymbolMode,
+) -> Result<KeyDescription, Flow> {
+    const META_PREFIX_CHAR: i64 = 27;
+    let mut rendered: Vec<KeyDescription> = Vec::with_capacity(events.len());
+    let mut meta_prefix = MetaPrefixState::Idle;
+    for event in events {
+        let event_fixnum = event.as_fixnum();
+        if meta_prefix == MetaPrefixState::Pending {
+            let absorbs_meta = match event_fixnum {
+                Some(code) if code != META_PREFIX_CHAR && (code & KEY_CHAR_META) == 0 => Some(code),
+                _ => None,
+            };
+            match absorbs_meta {
+                Some(code) => {
+                    rendered.push(describe_single_key_text(
+                        &Value::fixnum(code | KEY_CHAR_META),
+                        false,
+                        symbol_mode,
+                    )?);
+                    meta_prefix = MetaPrefixState::Idle;
+                    continue;
+                }
+                None => {
+                    rendered.push(describe_single_key_text(
+                        &Value::fixnum(META_PREFIX_CHAR),
+                        false,
+                        symbol_mode,
+                    )?);
+                    if event_fixnum == Some(META_PREFIX_CHAR) {
+                        // Still pending: the following event may absorb it.
+                        continue;
+                    }
+                    meta_prefix = MetaPrefixState::Idle;
+                }
+            }
+        } else if event_fixnum == Some(META_PREFIX_CHAR) {
+            meta_prefix = MetaPrefixState::Pending;
+            continue;
+        }
+        rendered.push(describe_single_key_text(event, false, symbol_mode)?);
+    }
+    if meta_prefix == MetaPrefixState::Pending {
+        rendered.push(describe_single_key_text(
+            &Value::fixnum(META_PREFIX_CHAR),
+            false,
+            symbol_mode,
+        )?);
+    }
+    Ok(KeyDescription::join_with_unibyte_separator(rendered, b" "))
+}
+
+/// GNU `Ftext_char_description`'s validation and rendering (`keymap.c:2395`).
+///
+/// The printable/control ASCII arms use `make_string` and are unibyte; a
+/// non-ASCII character uses `make_multibyte_string` and is always multibyte.
+pub fn describe_text_char(value: Value) -> Result<KeyDescription, Flow> {
+    let code = match value.kind() {
+        ValueKind::Fixnum(n) if (0..=KEY_CHAR_CODE_MASK).contains(&n) => n,
+        _ => {
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("characterp"), value],
+            ));
+        }
+    };
+    let rendered: Vec<u8> = match code {
+        0 => b"^@".to_vec(),
+        1..=26 => {
+            let mut bytes = vec![b'^'];
+            bytes.push(
+                char::from_u32((code as u32) + 64).expect("control-letter rendering must be ASCII")
+                    as u8,
+            );
+            bytes
+        }
+        27 => b"^[".to_vec(),
+        28 => b"^\\".to_vec(),
+        29 => b"^]".to_vec(),
+        30 => b"^^".to_vec(),
+        31 => b"^_".to_vec(),
+        127 => b"^?".to_vec(),
+        // GNU splits on `ASCII_CHAR_P (c)` (`keymap.c:2406`): a printable ASCII
+        // character takes the `make_string` arm and is UNIBYTE.
+        32..=126 => vec![code as u8],
+        // GNU's non-ASCII arm: `CHAR_STRING (c, str)` then
+        // `make_multibyte_string (str, 1, len)` (`keymap.c:2406-2411`) -- one
+        // character, encoded, whether or not it is a Unicode scalar value.
+        _ => {
+            let Some(ch) = EmacsChar::from_code(code as u32) else {
+                return Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("characterp"), value],
+                ));
+            };
+            return Ok(KeyDescription::Multibyte(ch.to_emacs_bytes()));
+        }
+    };
+    Ok(KeyDescription::Unibyte(rendered))
 }
 
 pub fn key_sequence_values(value: &Value, mode: SymbolMode) -> Result<Vec<Value>, Flow> {
@@ -544,42 +795,48 @@ pub fn convert_lucid_event_list(items: &[Value], mode: SymbolMode) -> Option<Val
     }
 }
 
+/// Canonical GNU Emacs keyboard modifier prefixes matching
+/// `apply_modifiers_uncached` (`src/keyboard.c:7495-7500`) and
+/// `Fsingle_key_description` (`src/keymap.c:2240-2260`): `A-C-H-M-S-s-`.
+const KEY_MODIFIER_PREFIXES: [(i64, &str); 6] = [
+    (KEY_CHAR_ALT, "A-"),
+    (KEY_CHAR_CTRL, "C-"),
+    (KEY_CHAR_HYPER, "H-"),
+    (KEY_CHAR_META, "M-"),
+    (KEY_CHAR_SHIFT, "S-"),
+    (KEY_CHAR_SUPER, "s-"),
+];
+
+/// Canonical GNU Emacs mouse/pointer modifier prefixes matching
+/// `apply_modifiers_uncached` (`src/keyboard.c:7501-7505`):
+/// `double-triple-up-down-drag-`.
+/// The `click` modifier is denoted by the absence of down/drag/etc.
+const MOUSE_MODIFIER_PREFIXES: [(i64, &str); 5] = [
+    (EVENT_MOD_DOUBLE, "double-"),
+    (EVENT_MOD_TRIPLE, "triple-"),
+    (EVENT_MOD_UP, "up-"),
+    (EVENT_MOD_DOWN, "down-"),
+    (EVENT_MOD_DRAG, "drag-"),
+];
+
+/// Append GNU Emacs's canonical event modifier prefixes for `bits` onto `out`
+/// (`apply_modifiers_uncached`, `src/keyboard.c:7495-7505`).
+pub fn push_event_modifier_prefix(bits: i64, out: &mut String) {
+    for &(bit, prefix) in &KEY_MODIFIER_PREFIXES {
+        if (bits & bit) != 0 {
+            out.push_str(prefix);
+        }
+    }
+    for &(bit, prefix) in &MOUSE_MODIFIER_PREFIXES {
+        if (bits & bit) != 0 {
+            out.push_str(prefix);
+        }
+    }
+}
+
 pub fn event_modifier_prefix(bits: i64) -> String {
     let mut out = String::new();
-    if (bits & KEY_CHAR_ALT) != 0 {
-        out.push_str("A-");
-    }
-    if (bits & KEY_CHAR_CTRL) != 0 {
-        out.push_str("C-");
-    }
-    if (bits & KEY_CHAR_HYPER) != 0 {
-        out.push_str("H-");
-    }
-    if (bits & KEY_CHAR_META) != 0 {
-        out.push_str("M-");
-    }
-    if (bits & KEY_CHAR_SHIFT) != 0 {
-        out.push_str("S-");
-    }
-    if (bits & KEY_CHAR_SUPER) != 0 {
-        out.push_str("s-");
-    }
-    if (bits & EVENT_MOD_DOUBLE) != 0 {
-        out.push_str("double-");
-    }
-    if (bits & EVENT_MOD_TRIPLE) != 0 {
-        out.push_str("triple-");
-    }
-    if (bits & EVENT_MOD_UP) != 0 {
-        out.push_str("up-");
-    }
-    if (bits & EVENT_MOD_DOWN) != 0 {
-        out.push_str("down-");
-    }
-    if (bits & EVENT_MOD_DRAG) != 0 {
-        out.push_str("drag-");
-    }
-    // The `click' modifier is denoted by the absence of down/drag/etc.
+    push_event_modifier_prefix(bits, &mut out);
     out
 }
 
@@ -593,11 +850,8 @@ pub fn register_bootstrap_vars(obarray: &mut crate::symbol::Obarray) {
     // variant too (`keyboard.c:10370-10372'), so only a fixnum works.
     obarray.define_special_variable("menu-prompt-more-char", Value::fixnum(32));
     // keyboard.c:14147 DEFVAR_KBOARD, `kset_system_key_alist (kb, Qnil)' at
-    // `keyboard.c:13123' for every new kboard.  GNU gives it a separate binding
-    // per terminal device; this port has no per-kboard storage, so it is
-    // modelled as one global special the way `overriding-terminal-local-map'
-    // (the other `DEFVAR_KBOARD' in this file) already is.  The per-terminal
-    // half of the semantics is a known gap, not something a nil default hides.
+    // `keyboard.c:13127' for every new kboard.  `defvar_object` adoption
+    // forwards it to per-keyboard slots (`forward::KeyboardVariable`).
     obarray.define_special_variable("system-key-alist", Value::NIL);
     // GNU `src/keyboard.c` defines these with DEFVAR_LISP.
     obarray.seed_value("help-char", Value::fixnum(8));
@@ -668,8 +922,8 @@ pub fn register_bootstrap_vars(obarray: &mut crate::symbol::Obarray) {
     obarray.define_special_variable("this-original-command", Value::NIL);
     // keyboard.c:13744 DEFVAR_LISP, zero-initialized to nil.
     obarray.define_special_variable("last-nonmenu-event", Value::NIL);
-    // keyboard.c:13803 DEFVAR_KBOARD; kboard slots start nil. NeoVM does not
-    // yet split keyboard state per terminal, so model it as a global special.
+    // keyboard.c:13803 DEFVAR_KBOARD; kboard slots start nil, and
+    // `defvar_object` adoption forwards it to per-keyboard slots.
     obarray.define_special_variable("last-repeatable-command", Value::NIL);
     // macros.c:427 / macros.c:442 DEFVAR_KBOARD; kboard slots start nil.
     obarray.define_special_variable("defining-kbd-macro", Value::NIL);

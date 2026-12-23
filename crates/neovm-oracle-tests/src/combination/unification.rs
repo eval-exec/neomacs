@@ -3,8 +3,6 @@
 //! application, occurs check, unification of atoms/variables/compound
 //! terms, and solving sets of equations via successive unification.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_unification_substitution_apply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Terms: variables are symbols starting with ? (?x, ?y, ?z)
     // Constants: other symbols (a, b, c) and integers
     // Compound terms: lists (f ?x b) meaning f applied to ?x and b
@@ -86,8 +82,6 @@ fn oracle_prop_unification_substitution_apply() {
 
 #[test]
 fn oracle_prop_unification_occurs_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--unify-var-p
@@ -145,8 +139,6 @@ fn oracle_prop_unification_occurs_check() {
 
 #[test]
 fn oracle_prop_unification_basic_unify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--unify-var-p
@@ -268,8 +260,6 @@ fn oracle_prop_unification_basic_unify() {
 
 #[test]
 fn oracle_prop_unification_compound_recursive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--unify-var-p
@@ -396,8 +386,6 @@ fn oracle_prop_unification_compound_recursive() {
 
 #[test]
 fn oracle_prop_unification_equation_solving() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--unify-var-p
@@ -531,8 +519,6 @@ fn oracle_prop_unification_equation_solving() {
 
 #[test]
 fn oracle_prop_unification_query_answering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define facts as ground terms, query with patterns containing variables,
     // find all matching substitutions.
     let form = r#"

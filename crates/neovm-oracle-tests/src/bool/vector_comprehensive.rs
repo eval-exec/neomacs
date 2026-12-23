@@ -5,8 +5,6 @@
 //! `bool-vector-intersection`, `bool-vector-set-difference`,
 //! `bool-vector-exclusive-or`, `aref`/`aset`, `length`, bit manipulation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_bool_vector_comprehensive_constructor_and_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((bv1 (bool-vector t nil t nil t))
        (bv2 (bool-vector))
        (bv3 (bool-vector nil nil nil))
@@ -48,8 +44,6 @@ fn oracle_prop_bool_vector_comprehensive_constructor_and_predicate() {
 
 #[test]
 fn oracle_prop_bool_vector_comprehensive_count_population() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; All nil
   (bool-vector-count-population (make-bool-vector 32 nil))
@@ -81,8 +75,6 @@ fn oracle_prop_bool_vector_comprehensive_count_population() {
 
 #[test]
 fn oracle_prop_bool_vector_comprehensive_count_consecutive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((bv (bool-vector t t t nil nil t t nil t)))
   (list
     ;; Count consecutive t from index 0
@@ -113,8 +105,6 @@ fn oracle_prop_bool_vector_comprehensive_count_consecutive() {
 
 #[test]
 fn oracle_prop_bool_vector_comprehensive_subsetp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Identical vectors: subset of each other
   (bool-vector-subsetp (bool-vector t nil t) (bool-vector t nil t))
@@ -144,8 +134,6 @@ fn oracle_prop_bool_vector_comprehensive_subsetp() {
 
 #[test]
 fn oracle_prop_bool_vector_comprehensive_not() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((bv (bool-vector t nil t nil t nil t nil))
        (neg (bool-vector-not bv)))
   (list
@@ -173,8 +161,6 @@ fn oracle_prop_bool_vector_comprehensive_not() {
 
 #[test]
 fn oracle_prop_bool_vector_comprehensive_union() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((a (bool-vector t nil t nil nil nil))
        (b (bool-vector nil nil t nil t t))
        (u (bool-vector-union a b)))
@@ -202,8 +188,6 @@ fn oracle_prop_bool_vector_comprehensive_union() {
 
 #[test]
 fn oracle_prop_bool_vector_comprehensive_intersection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((a (bool-vector t t nil t nil t))
        (b (bool-vector t nil nil t t t))
        (inter (bool-vector-intersection a b)))
@@ -230,8 +214,6 @@ fn oracle_prop_bool_vector_comprehensive_intersection() {
 
 #[test]
 fn oracle_prop_bool_vector_comprehensive_setdiff_xor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((a (bool-vector t t nil nil t t))
        (b (bool-vector t nil t nil t nil))
        (diff-ab (bool-vector-set-difference a b))
@@ -266,8 +248,6 @@ fn oracle_prop_bool_vector_comprehensive_setdiff_xor() {
 
 #[test]
 fn oracle_prop_bool_vector_comprehensive_bitset_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Represent small integer sets (0-31) as bool-vectors
   (fset 'neovm--bvc-make-set
@@ -333,8 +313,6 @@ fn oracle_prop_bool_vector_comprehensive_bitset_set_operations() {
 
 #[test]
 fn oracle_prop_bool_vector_comprehensive_in_place_destination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Several bool-vector bitwise ops accept an optional destination arg
     let form = r#"(let* ((a (bool-vector t nil t nil t nil t nil))
        (b (bool-vector nil t nil t nil t nil t))

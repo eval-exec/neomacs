@@ -7,12 +7,9 @@
 //! keep their lexical captures.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_dlet_macroexpansion_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (macroexpand '(dlet ((neovm--dl-x 1)
@@ -30,8 +27,6 @@ fn oracle_dlet_macroexpansion_shape() {
 
 #[test]
 fn oracle_dlet_temporarily_makes_lexical_variables_dynamic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((x 'outer)
       (after nil))
@@ -57,8 +52,6 @@ fn oracle_dlet_temporarily_makes_lexical_variables_dynamic() {
 
 #[test]
 fn oracle_dlet_omitted_initializers_and_unwind_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((x 'outer)
       (events nil))

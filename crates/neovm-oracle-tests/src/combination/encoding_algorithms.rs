@@ -5,8 +5,6 @@
 //! encode/decode, Morse code encode/decode, prefix-free encoding,
 //! simple checksum.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_encoding_base64_simple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Encode bytes into base64 alphabet manually.
     // Only handles complete 3-byte groups for simplicity.
     let form = r#"(let ((b64-table "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"))
@@ -82,8 +78,6 @@ fn oracle_prop_encoding_base64_simple() {
 
 #[test]
 fn oracle_prop_encoding_url_percent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Percent-encode a string: keep [A-Za-z0-9_.-~], encode rest as %XX.
     let form = r#"(let ((hex "0123456789ABCDEF")
                         (safe-p
@@ -148,8 +142,6 @@ fn oracle_prop_encoding_url_percent() {
 
 #[test]
 fn oracle_prop_encoding_roman_numerals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Integer to Roman and back.
     let form = r#"(let ((to-roman
                          (lambda (n)
@@ -196,8 +188,6 @@ fn oracle_prop_encoding_roman_numerals() {
 
 #[test]
 fn oracle_prop_encoding_morse_code() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((morse-table
                          '((?A . ".-") (?B . "-...") (?C . "-.-.") (?D . "-..")
                            (?E . ".") (?F . "..-.") (?G . "--.") (?H . "....")
@@ -264,8 +254,6 @@ fn oracle_prop_encoding_morse_code() {
 
 #[test]
 fn oracle_prop_encoding_prefix_free() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple Elias gamma coding: encode positive integer n as
     // floor(log2(n)) zeros followed by n in binary.
     // E.g.: 1->"1", 2->"010", 3->"011", 4->"00100", 10->"0001010"
@@ -325,8 +313,6 @@ fn oracle_prop_encoding_prefix_free() {
 
 #[test]
 fn oracle_prop_encoding_checksum_xor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple 8-bit checksum: XOR all bytes, then rotate and XOR with
     // length for a slightly stronger hash.
     let form = r#"(let ((checksum

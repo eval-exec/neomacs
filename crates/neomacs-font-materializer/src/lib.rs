@@ -9,6 +9,10 @@ pub mod color_glyph;
 #[cfg(target_os = "linux")]
 pub mod fontconfig;
 mod fontdb;
+pub mod native_catalog;
+/// Linux sources its whole catalog from Fontconfig.
+#[cfg(not(target_os = "linux"))]
+mod native_files;
 pub mod raster_sources;
 
 pub use color_glyph::{
@@ -17,7 +21,8 @@ pub use color_glyph::{
 };
 pub use fontdb::{
     FontDbLoadOutcome, FontDbSourceError, FontFileCache, LegacyBitmapFormat, PinnedFontFace,
-    reset_system_font_database, reset_system_font_system,
+    discover_system_font_catalog_ahead, reset_system_font_database, reset_system_font_system,
+    share_system_font_database,
 };
 pub use raster_sources::{
     ColorGlyphSource, SfntFaceRasterSources, classify_sfnt_face, classify_table_directory,

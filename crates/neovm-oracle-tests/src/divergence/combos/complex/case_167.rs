@@ -3,11 +3,9 @@
 //! driven parsing across modes.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx167_parse_partial_sexp_through_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 1 8 nil nil nil 0 nil nil (1) nil) (1 1 12 34 nil nil 0 nil 17 (1) nil) (0 nil 1 nil nil nil 0 nil nil nil nil) 34 17)""#
     ]];
@@ -27,7 +25,6 @@ fn div_cx167_parse_partial_sexp_through_string() {
 
 #[test]
 fn div_cx167_parse_partial_sexp_with_comments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 1 13 nil nil nil 0 nil nil (1) nil) nil (0 nil 29 nil nil nil 0 nil nil nil nil))""#
     ]];
@@ -45,7 +42,6 @@ fn div_cx167_parse_partial_sexp_with_comments() {
 
 #[test]
 fn div_cx167_scan_lists_nested_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (scan-error \"Unbalanced parentheses\" 1 31)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -64,7 +60,6 @@ fn div_cx167_scan_lists_nested_depth() {
 
 #[test]
 fn div_cx167_scan_sexps_paren_jump() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (14 16 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -81,7 +76,6 @@ fn div_cx167_scan_sexps_paren_jump() {
 
 #[test]
 fn div_cx167_forward_list_navigate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 8 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -104,7 +98,6 @@ fn div_cx167_forward_list_navigate() {
 
 #[test]
 fn div_cx167_backward_list_navigate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (9 5 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -127,7 +120,6 @@ fn div_cx167_backward_list_navigate() {
 
 #[test]
 fn div_cx167_up_list_navigate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (16 19 22)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -150,7 +142,6 @@ fn div_cx167_up_list_navigate() {
 
 #[test]
 fn div_cx167_down_list_navigate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 5 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -173,7 +164,6 @@ fn div_cx167_down_list_navigate() {
 
 #[test]
 fn div_cx167_parse_partial_sexp_in_string_with_braces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((0 nil 1 34 nil nil 0 nil 8 nil nil) 34 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -189,7 +179,6 @@ fn div_cx167_parse_partial_sexp_in_string_with_braces() {
 
 #[test]
 fn div_cx167_syntax_ppss_cached() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<killed buffer> 1 45)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -206,7 +195,6 @@ fn div_cx167_syntax_ppss_cached() {
 
 #[test]
 fn div_cx167_parse_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<killed buffer> 1 30)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -3,8 +3,6 @@
 //! Tests type-of for all basic types, nil/t/keywords, subrs, lambdas/closures,
 //! char-tables, bool-vectors, and a type-based dispatch system.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_type_of_all_basic_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-type-catalog
     (lambda ()
@@ -64,8 +60,6 @@ fn oracle_prop_type_of_all_basic_types() {
 
 #[test]
 fn oracle_prop_type_of_nil_t_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-special-symbols
     (lambda ()
@@ -103,8 +97,6 @@ fn oracle_prop_type_of_nil_t_keywords() {
 
 #[test]
 fn oracle_prop_type_of_subrs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-subr-types
     (lambda ()
@@ -142,8 +134,6 @@ fn oracle_prop_type_of_subrs() {
 
 #[test]
 fn oracle_prop_type_of_lambdas_closures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-lambda-types
     (lambda ()
@@ -187,8 +177,6 @@ fn oracle_prop_type_of_lambdas_closures() {
 
 #[test]
 fn oracle_prop_type_of_char_tables_bool_vectors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-special-container-types
     (lambda ()
@@ -236,8 +224,6 @@ fn oracle_prop_type_of_char_tables_bool_vectors() {
 
 #[test]
 fn oracle_prop_type_of_construction_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Verify that type-of is consistent regardless of how a value is constructed
   (fset 'neovm--test-type-consistency
@@ -291,8 +277,6 @@ fn oracle_prop_type_of_construction_consistency() {
 
 #[test]
 fn oracle_prop_type_of_dispatch_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Build a dynamic dispatch table that maps type names to handler functions
   (defvar neovm--test-dispatch-table nil)
@@ -401,8 +385,6 @@ fn oracle_prop_type_of_dispatch_system() {
 
 #[test]
 fn oracle_prop_type_of_heterogeneous_mapping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Build a heterogeneous collection and classify each element
   (fset 'neovm--test-classify-collection

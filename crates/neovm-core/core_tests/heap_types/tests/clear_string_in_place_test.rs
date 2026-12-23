@@ -42,7 +42,7 @@ fn clear_string_preserves_owner_and_invalidates_observed_reads() {
         let (_, reads) = capture(|| owner.as_str_owned());
         let reads = reads.expect("observed string dependency");
 
-        assert!(builtin_clear_string(vec![owner]).unwrap().is_nil());
+        assert!(builtin_clear_string(&[owner]).unwrap().is_nil());
 
         assert_eq!(alias.bits(), owner.bits());
         assert_eq!(alias.as_lisp_string().unwrap().as_bytes(), vec![0; len]);
@@ -75,7 +75,7 @@ fn clear_string_retains_small_owned_payload_storage() {
         let capacity = payload.owned_capacity();
         let owner = heap.alloc_string(payload);
         for _ in 0..2 {
-            assert!(builtin_clear_string(vec![owner]).unwrap().is_nil());
+            assert!(builtin_clear_string(&[owner]).unwrap().is_nil());
             let cleared = owner.as_lisp_string().unwrap();
             assert_eq!(cleared.data(), data);
             assert_eq!(cleared.owned_capacity(), capacity);
@@ -121,7 +121,7 @@ fn clear_string_materializes_borrowed_bytes_without_changing_the_source() {
         let alias = payload.borrowed_alias().unwrap();
         let owner = heap.alloc_string(payload);
 
-        assert!(builtin_clear_string(vec![owner]).unwrap().is_nil());
+        assert!(builtin_clear_string(&[owner]).unwrap().is_nil());
 
         let cleared = owner.as_lisp_string().unwrap();
         assert_eq!(heap_types_lisp_string_has_owned_storage(cleared), len != 0);
@@ -157,7 +157,7 @@ fn clear_string_keeps_immovable_owned_storage_and_demotes_shape() {
         let before_capacity = payload.owned_capacity();
         let owner = heap.alloc_string(payload);
         assert!(owner.as_lisp_string().unwrap().is_immovable());
-        assert!(builtin_clear_string(vec![owner]).unwrap().is_nil());
+        assert!(builtin_clear_string(&[owner]).unwrap().is_nil());
         // SAFETY: this heap owns the live string, with no intervening safepoint.
         let object = unsafe { &*owner.as_string_ptr().unwrap().cast::<StringObj>() };
         assert_eq!(object.data.data(), before_data);
@@ -165,7 +165,7 @@ fn clear_string_keeps_immovable_owned_storage_and_demotes_shape() {
         assert_eq!(object.data.is_immovable(), len == 0);
         assert_eq!(object.data.as_bytes(), vec![0; len]);
         assert!(object.data.has_trailing_nul());
-        assert!(builtin_clear_string(vec![owner]).unwrap().is_nil());
+        assert!(builtin_clear_string(&[owner]).unwrap().is_nil());
         assert_eq!(owner.as_lisp_string().unwrap().as_bytes(), vec![0; len]);
         assert_eq!(bytecode.as_slice(), original);
     }

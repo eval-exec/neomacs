@@ -5,8 +5,6 @@
 //! resource allocation (first-fit bin packing), round-robin scheduler
 //! simulation, and priority-based preemptive scheduling.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_sched_earliest_deadline_first() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Schedule jobs by earliest deadline. Each job: (name duration deadline).
     // Execute in deadline order, track completion times, report which miss deadlines.
     let form = r#"(progn
@@ -73,8 +69,6 @@ fn oracle_prop_sched_earliest_deadline_first() {
 
 #[test]
 fn oracle_prop_sched_interval_scheduling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Greedy interval scheduling: select maximum number of non-overlapping
     // intervals by sorting by end time and greedily selecting.
     let form = r#"(progn
@@ -131,8 +125,6 @@ fn oracle_prop_sched_interval_scheduling() {
 
 #[test]
 fn oracle_prop_sched_topological_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Kahn's algorithm: topological sort of tasks with dependencies.
     // Detect cycles. Schedule tasks respecting dependency order.
     let form = r#"(progn
@@ -208,8 +200,6 @@ fn oracle_prop_sched_topological_sort() {
 
 #[test]
 fn oracle_prop_sched_bin_packing_first_fit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // First-fit bin packing: assign items to bins of fixed capacity,
     // using the first bin that has enough remaining space.
     let form = r#"(progn
@@ -279,8 +269,6 @@ fn oracle_prop_sched_bin_packing_first_fit() {
 
 #[test]
 fn oracle_prop_sched_round_robin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate round-robin scheduling with a time quantum.
     // Each process has a burst time. Track turnaround and wait times.
     let form = r#"(progn
@@ -357,8 +345,6 @@ fn oracle_prop_sched_round_robin() {
 
 #[test]
 fn oracle_prop_sched_priority_preemptive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Priority scheduling with preemption: at each time unit, run the
     // highest-priority (lowest number) available process. Processes arrive
     // at different times.

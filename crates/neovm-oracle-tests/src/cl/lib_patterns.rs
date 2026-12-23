@@ -1,13 +1,9 @@
 //! Oracle parity tests for cl-lib patterns commonly used in Elisp.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cl_incf_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // cl-incf is a macro that expands to setq
     // Test the equivalent expansion
     let form = "(let ((x 5))
@@ -20,8 +16,6 @@ fn oracle_prop_cl_incf_pattern() {
 
 #[test]
 fn oracle_prop_cl_decf_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((x 10))
                   (setq x (- x 3))
                   x)";
@@ -32,8 +26,6 @@ fn oracle_prop_cl_decf_pattern() {
 
 #[test]
 fn oracle_prop_push_pop_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // push/pop are macros but we can test the expansion pattern
     let form = "(let ((stack nil))
                   (setq stack (cons 'a stack))
@@ -49,8 +41,6 @@ fn oracle_prop_push_pop_pattern() {
 
 #[test]
 fn oracle_prop_cl_loop_collect_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Manual implementation of cl-loop collect pattern
     let form = "(let ((result nil))
                   (dotimes (i 5)
@@ -63,8 +53,6 @@ fn oracle_prop_cl_loop_collect_pattern() {
 
 #[test]
 fn oracle_prop_cl_loop_sum_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((total 0))
                   (dolist (x '(1 2 3 4 5))
                     (setq total (+ total x)))
@@ -76,8 +64,6 @@ fn oracle_prop_cl_loop_sum_pattern() {
 
 #[test]
 fn oracle_prop_cl_loop_count_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((count 0))
                   (dolist (x '(1 -2 3 -4 5 -6))
                     (when (> x 0)
@@ -90,8 +76,6 @@ fn oracle_prop_cl_loop_count_pattern() {
 
 #[test]
 fn oracle_prop_cl_loop_maximize_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((best nil))
                   (dolist (x '(3 1 4 1 5 9 2 6))
                     (when (or (null best) (> x best))
@@ -104,8 +88,6 @@ fn oracle_prop_cl_loop_maximize_pattern() {
 
 #[test]
 fn oracle_prop_cl_loop_append_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((result nil))
                   (dolist (x '((1 2) (3 4) (5 6)))
                     (setq result (append result x)))
@@ -117,8 +99,6 @@ fn oracle_prop_cl_loop_append_pattern() {
 
 #[test]
 fn oracle_prop_cl_every_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // cl-every: all elements satisfy predicate
     let form = "(let ((all-positive t))
                   (dolist (x '(1 2 3 4 5))
@@ -132,8 +112,6 @@ fn oracle_prop_cl_every_pattern() {
 
 #[test]
 fn oracle_prop_cl_some_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // cl-some: at least one element satisfies predicate
     let form = "(catch 'found
                   (dolist (x '(1 -2 3 -4 5))
@@ -147,8 +125,6 @@ fn oracle_prop_cl_some_pattern() {
 
 #[test]
 fn oracle_prop_cl_remove_if_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((result nil))
                   (dolist (x '(1 -2 3 -4 5 -6))
                     (unless (< x 0)

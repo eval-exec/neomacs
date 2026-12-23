@@ -98,15 +98,29 @@ fn strip_reader_prefix(source: &str) -> (&str, bool) {
     }
 }
 
-fn strip_reader_prefix_lisp_string(source: &neovm_value::heap_types::LispString) -> (usize, bool) {
-    let bytes = source.as_bytes();
-    if !bytes.starts_with(b"#!") {
-        return (0, false);
+fn skip_shebang_prefix_in_buffer(
+    buffer: &mut neovm_edit::buffer::Buffer,
+    end_byte: neovm_edit::buffer::EmacsBytePos,
+) -> Result<(), Flow> {
+    let start = buffer.point_emacs_byte_pos();
+    if start.get() + 2 > end_byte.get() {
+        return Ok(());
     }
-    match bytes.iter().position(|&b| b == b'\n') {
-        Some(index) => (index + 1, false),
-        None => (0, true),
+    if buffer.emacs_byte_at_pos(start) != Some(b'#')
+        || buffer.emacs_byte_at_pos(neovm_edit::buffer::EmacsBytePos::new(start.get() + 1))
+            != Some(b'!')
+    {
+        return Ok(());
     }
+    let mut pos = start.get() + 2;
+    while pos < end_byte.get() {
+        if buffer.emacs_byte_at_pos(neovm_edit::buffer::EmacsBytePos::new(pos)) == Some(b'\n') {
+            buffer.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(pos + 1));
+            return Ok(());
+        }
+        pos += 1;
+    }
+    Err(signal(LispCondition::EndOfFile, vec![]))
 }
 
 fn signal_reader_error_for_eval_source(
@@ -132,109 +146,6 @@ fn signal_reader_error_for_eval_source(
             e.signal_data,
         ),
     }
-}
-
-pub(crate) fn eval_forms_from_lisp_source(
-    eval: &mut super::eval::Context,
-    source: &neovm_value::heap_types::LispString,
-    eof_source: Option<Value>,
-) -> EvalResult {
-    let evaluation = SourceFormEvaluation::resolve(eval);
-    eval_forms_from_lisp_source_streaming(eval, source, eof_source, evaluation)
-}
-
-fn eval_forms_from_lisp_source_streaming(
-    eval: &mut super::eval::Context,
-    source: &neovm_value::heap_types::LispString,
-    eof_source: Option<Value>,
-    evaluation: SourceFormEvaluation,
-) -> EvalResult {
-    let (start_pos, shebang_only_line) = strip_reader_prefix_lisp_string(source);
-    if shebang_only_line {
-        return Err(signal(LispCondition::EndOfFile, vec![]));
-    }
-    if source.as_bytes().is_empty() {
-        return Ok(Value::NIL);
-    }
-
-    let read_source = super::value_reader::LispReadSource::new(source);
-
-    // Bind `standard-input` to the shared load-read cursor so `(read)` inside an
-    // evaluated form reads the *next* top-level form from this same source, and
-    // the loop resumes after it — GNU `readevalloop`'s `specbind
-    // (Qstandard_input, readcharfun)` (lread.c), which fires for eval-buffer and
-    // eval-region too.  The cursor reads a heap copy of `source`; its bytes are
-    // identical, so the loop and `(read)` advance one shared byte offset.
-    let setup_specpdl_base = eval.specpdl.len();
-    let source_value = Value::heap_string(source.clone());
-    eval.push_specpdl_root(source_value);
-    eval.try_specbind_or_unwind_to(
-        setup_specpdl_base,
-        intern("standard-input"),
-        eval.load_read_stream_token.as_lisp_value(),
-    )?;
-    eval.load_read_cursors.push(super::eval::LoadReadCursor {
-        source: source_value,
-        eof_source,
-        pos: start_pos,
-        shorthands: super::eval::LoadReadShorthands::CurrentBinding,
-    });
-
-    let loop_result: Result<(), neovm_value::error::Flow> = (|| {
-        loop {
-            // Read at the shared cursor: a `(read)` in the previous form may have
-            // advanced it past forms the loop must now skip.
-            let pos = eval
-                .load_read_cursors
-                .last()
-                .expect("load-read cursor present during readevalloop")
-                .pos;
-            // GNU's reader consults the special variable at every symbol
-            // lookup (src/lread.c:4956-5010), and readevalloop evaluates each
-            // form before reading the next, so an evaluated form can change
-            // the binding for later forms.  Resolve it before every top-level
-            // read; a byte-backed source cannot run Lisp mid-form, so one form
-            // still reads with a fixed snapshot.
-            let shorthands = super::reader::current_read_symbol_shorthands(eval);
-            let read_result = read_source
-                .read_one_with_shorthands(pos, eval.variables(), shorthands.as_ref())
-                .map_err(|error| {
-                    super::reader::reset_obarray_after_reader_error(eval, &error);
-                    signal_reader_error_for_eval_source(error, eof_source)
-                })?;
-            let Some((form, next_pos)) = read_result else {
-                break;
-            };
-            if let Some(cursor) = eval.load_read_cursors.last_mut() {
-                cursor.pos = next_pos;
-            }
-            // GNU's readevalloop reads through `read`, which interns every
-            // symbol token into Vobarray as it reads (src/lread.c:4674-4709).
-            // This buffer loop reads the value directly, so publish the
-            // read form's canonical symbols before evaluating it, exactly as
-            // the file-loading streaming loops do.
-            super::reader::publish_read_symbols(eval, form);
-
-            let eval_roots = eval.save_specpdl_roots();
-            eval.push_specpdl_root(form);
-            evaluation.push_root(eval);
-            let eval_result = evaluation.evaluate(eval, form);
-            eval.restore_specpdl_roots(eval_roots);
-            eval_result?;
-        }
-        Ok(())
-    })();
-
-    // Unwind the load-read cursor and the `standard-input` binding + source root
-    // regardless of how the loop exited.
-    eval.load_read_cursors.pop();
-    let loop_result = eval
-        .unbind_to_with_result(setup_specpdl_base, loop_result.map(|()| Value::NIL))
-        .map(|_| ());
-
-    loop_result?;
-
-    Ok(Value::NIL)
 }
 
 fn map_eval_error_to_flow(err: neovm_value::error::EvalError) -> Flow {
@@ -325,29 +236,6 @@ fn record_eval_buffer_save_excursion(eval: &mut super::eval::Context) {
     eval.record_save_excursion();
 }
 
-pub(crate) fn eval_region_source_text_in_state(
-    buffers: &neovm_edit::buffer::BufferManager,
-    args: &[Value],
-) -> Result<neovm_value::heap_types::LispString, Flow> {
-    let (raw_start, raw_end) = eval_region_bounds_in_state(buffers, args)?;
-    let buffer = buffers
-        .current_buffer()
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-
-    if raw_start >= raw_end {
-        return Ok(neovm_value::heap_types::LispString::new(
-            String::new(),
-            buffer.get_multibyte(),
-        ));
-    }
-
-    let byte_range = EmacsByteRange::new(
-        buffer.lisp_pos_to_accessible_emacs_byte_pos(LispCharPos1::new(raw_start)),
-        buffer.lisp_pos_to_accessible_emacs_byte_pos(LispCharPos1::new(raw_end)),
-    );
-    Ok(buffer.buffer_substring_lisp_string_range(byte_range))
-}
-
 fn eval_region_bounds_in_state(
     buffers: &neovm_edit::buffer::BufferManager,
     args: &[Value],
@@ -384,7 +272,7 @@ fn eval_region_bounds_in_state(
 ///
 /// Evaluate all forms from BUFFER (or current buffer) and return nil.
 #[doc(hidden)]
-pub fn builtin_eval_buffer(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_eval_buffer(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_max_args("eval-buffer", &args, 5)?;
     let buffer_id = resolve_eval_buffer_id_in_state(&eval.edit.buffers, args.first())?;
     let source = eval_buffer_source_text_in_state(&eval.edit.buffers, args.first())?;
@@ -474,10 +362,10 @@ pub fn builtin_eval_buffer(eval: &mut super::eval::Context, args: Vec<Value>) ->
             // one readevalloop either way.  Reading the buffer text internally
             // would skip the hook and so skip Edebug entirely.
             FormReader::Lisp(reader) => {
-                let result = readevalloop_buffer_with_lisp_reader(
+                let result = readevalloop_buffer(
                     eval,
                     buffer_id,
-                    reader,
+                    FormReader::Lisp(reader),
                     BufferReadRegion::WholeAccessible,
                 );
                 if result.is_ok()
@@ -507,7 +395,12 @@ pub fn builtin_eval_buffer(eval: &mut super::eval::Context, args: Vec<Value>) ->
                 .map_err(map_eval_error_to_flow)
             }
             FormReader::Internal => {
-                let result = eval_forms_from_lisp_source(eval, &source, Some(buffer_value));
+                let result = readevalloop_buffer(
+                    eval,
+                    buffer_id,
+                    FormReader::Internal,
+                    BufferReadRegion::WholeAccessible,
+                );
                 if result.is_ok()
                     && let Some(filename) = filename.as_ref()
                 {
@@ -528,7 +421,7 @@ pub fn builtin_eval_buffer(eval: &mut super::eval::Context, args: Vec<Value>) ->
 ///
 /// Evaluate forms in the [START, END) region of the current buffer.
 #[doc(hidden)]
-pub fn builtin_eval_region(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_eval_region(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     // GNU `Feval_region' evaluates through `readevalloop', which opens a
     // fresh interpreter scope from the current buffer's `lexical-binding'.
     let specpdl_count = eval.specpdl.len();
@@ -541,35 +434,23 @@ pub fn builtin_eval_region(eval: &mut super::eval::Context, args: Vec<Value>) ->
 }
 
 fn eval_region_in_scope(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
-    if let FormReader::Lisp(read_function) = FormReader::resolve(eval, args.get(3).copied()) {
-        let (start, end) = eval_region_bounds_in_state(&eval.edit.buffers, args)?;
-        if start >= end {
-            return Ok(Value::NIL);
-        }
-        let buffer_id = eval
-            .edit
-            .buffers
-            .current_buffer()
-            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?
-            .id();
-        return readevalloop_buffer_with_lisp_reader(
-            eval,
-            buffer_id,
-            read_function,
-            BufferReadRegion::Bounded { start, end },
-        );
-    }
-
-    let source = eval_region_source_text_in_state(&eval.edit.buffers, args)?;
-    if source.as_bytes().is_empty() {
+    let reader = FormReader::resolve(eval, args.get(3).copied());
+    let (start, end) = eval_region_bounds_in_state(&eval.edit.buffers, args)?;
+    if start >= end {
         return Ok(Value::NIL);
     }
-    let buffer = eval
+    let buffer_id = eval
         .edit
         .buffers
         .current_buffer()
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-    eval_forms_from_lisp_source(eval, &source, Some(Value::make_buffer(buffer.id())))
+        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?
+        .id();
+    readevalloop_buffer(
+        eval,
+        buffer_id,
+        reader,
+        BufferReadRegion::Bounded { start, end },
+    )
 }
 
 /// Which function reads each top-level form of a `readevalloop`.
@@ -714,150 +595,297 @@ fn skip_to_next_form_in_buffer(
     }
 }
 
-/// GNU `readevalloop' over a buffer, with a Lisp function reading each form.
+/// GNU `readevalloop' over a live buffer, driven either by the internal live
+/// buffer reader (`FormReader::Internal`) or by a Lisp `READ-FUNCTION`
+/// (`FormReader::Lisp`).
 ///
-/// The reader is the SOLE reader of each form: it reads from the buffer at
-/// point and leaves point after the form it consumed.  Edebug relies on exactly
-/// that (`edebug-read-and-maybe-wrap-form' reads the current buffer at point),
-/// and on being handed the buffer itself as the stream -- `edebug--read'
-/// instruments only when `(eq stream (current-buffer))'
-/// (lisp/emacs-lisp/edebug.el:441-458).
-fn readevalloop_buffer_with_lisp_reader(
+/// Reading directly from `buffer_id` ensures both mid-parse user hash-table
+/// callbacks and evaluated forms observe live buffer edits, point, narrowing,
+/// and `standard-input` bound to the buffer itself (matching GNU `src/lread.c`).
+fn readevalloop_buffer(
     eval: &mut super::eval::Context,
     buffer_id: neovm_edit::buffer::BufferId,
-    read_function: Value,
+    reader: FormReader,
     region: BufferReadRegion,
 ) -> EvalResult {
     let buffer_value = Value::make_buffer(buffer_id);
     let evaluation = SourceFormEvaluation::resolve(eval);
 
     let gc_roots = eval.save_specpdl_roots();
-    eval.push_specpdl_root(read_function);
+    if let FormReader::Lisp(read_function) = reader {
+        eval.push_specpdl_root(read_function);
+    }
     eval.push_specpdl_root(buffer_value);
     evaluation.push_root(eval);
+
+    // For `eval-region` (`Bounded`), track both the read continuation (`start`,
+    // matching GNU `start = Fpoint_marker ()`, src/lread.c:2330) and the
+    // selection end (`end`) in edit-tracked buffer markers. That keeps both
+    // boundaries accurate across insertions/deletions performed by evaluated
+    // forms or hash callbacks while ignoring ordinary point movement.
+    let bounded_markers = match region {
+        BufferReadRegion::Bounded { start, end } => {
+            let start_marker = neovm_edit::emacs_core::marker::make_registered_buffer_marker(
+                &mut eval.edit.buffers,
+                buffer_id,
+                LispCharPos1::new(start),
+                false,
+            );
+            let end_marker = neovm_edit::emacs_core::marker::make_registered_buffer_marker(
+                &mut eval.edit.buffers,
+                buffer_id,
+                LispCharPos1::new(end),
+                false,
+            );
+            eval.push_specpdl_root(start_marker);
+            eval.push_specpdl_root(end_marker);
+            Some((start_marker, end_marker))
+        }
+        BufferReadRegion::WholeAccessible => None,
+    };
+
     let outer_specpdl = eval.specpdl.len();
     // GNU: `specbind (Qstandard_input, readcharfun);' (src/lread.c:2207), so a
-    // bare `(read)' inside an evaluated form reads on from the same buffer.
+    // bare `(read)' inside an evaluated form or hash callback reads on from
+    // the same live buffer.
     if let Err(flow) =
         eval.try_specbind_or_unwind_to(outer_specpdl, intern("standard-input"), buffer_value)
     {
+        if let Some((start_marker, end_marker)) = bounded_markers {
+            let _ = neovm_edit::emacs_core::marker::builtin_set_marker_in_buffers(
+                &mut eval.edit.buffers,
+                &[start_marker, Value::NIL, Value::NIL],
+            );
+            let _ = neovm_edit::emacs_core::marker::builtin_set_marker_in_buffers(
+                &mut eval.edit.buffers,
+                &[end_marker, Value::NIL, Value::NIL],
+            );
+        }
         eval.restore_specpdl_roots(gc_roots);
         return Err(flow);
     }
 
+    let mut shebang_pending = matches!(reader, FormReader::Internal);
     if let BufferReadRegion::WholeAccessible = region {
         // `BUF_TEMP_SET_PT (XBUFFER (buf), BUF_BEGV (XBUFFER (buf)));'
         // (src/lread.c:2411) -- note GNU sets the point of BUF, which need not
         // be the current buffer, and does not switch to it.
         if let Some(buffer) = eval.edit.buffers.get_mut(buffer_id) {
-            let begv = buffer.accessible_emacs_byte_region().start();
-            buffer.goto_emacs_byte_pos(begv);
+            let accessible = buffer.accessible_emacs_byte_region();
+            buffer.goto_emacs_byte_pos(accessible.start());
+            if shebang_pending {
+                shebang_pending = false;
+                if let Err(flow) = skip_shebang_prefix_in_buffer(buffer, accessible.end()) {
+                    let result = eval.unbind_to_with_result(outer_specpdl, Err(flow));
+                    eval.restore_specpdl_roots(gc_roots);
+                    return result;
+                }
+            }
         }
     }
 
     let result = (|| {
-        // `Bounded' unwinds an excursion after every read, so it cannot leave the
-        // cursor in the buffer's point; GNU carries it in the loop's START
-        // (`start = Fpoint_marker ()', src/lread.c:2330).  `WholeAccessible'
-        // reads straight from the buffer's own point, which nothing unwinds.
-        let mut next_start = match region {
-            BufferReadRegion::Bounded { start, .. } => start,
-            BufferReadRegion::WholeAccessible => 0,
-        };
         loop {
             // GNU `readevalloop` captures the reader's advanced point *before*
             // evaluating the returned form: Edebug's transformed form is allowed
             // to move point without changing where the next read begins.
             let iteration_specpdl = eval.specpdl.len();
-            let mut read_result = (|| -> Result<Option<(Value, i64)>, Flow> {
-                let end = match region {
-                    BufferReadRegion::Bounded { end, .. } => {
-                        // GNU saves the caller's excursion, switches to the source
-                        // buffer, saves that buffer's point/restriction, and only
-                        // then invokes READ-FUNCTION (src/lread.c:2237-2258).
-                        eval.record_save_excursion();
-                        eval.set_current_buffer_unrecorded(buffer_id)?;
-                        eval.record_save_excursion();
-                        if let Some(state) = eval.edit.buffers.save_current_restriction_state() {
-                            eval.specpdl
-                                .push(super::eval::SpecBinding::save_restriction(state));
-                        }
-                        Some(end)
+            let mut read_result = (|| -> Result<Option<Value>, Flow> {
+                if bounded_markers.is_some() {
+                    // GNU saves the caller's excursion, switches to the source
+                    // buffer, saves that buffer's point/restriction, and only
+                    // then reads (src/lread.c:2237-2258).
+                    eval.record_save_excursion();
+                    eval.set_current_buffer_unrecorded(buffer_id)?;
+                    eval.record_save_excursion();
+                    if let Some(state) = eval.edit.buffers.save_current_restriction_state() {
+                        eval.specpdl
+                            .push(super::eval::SpecBinding::save_restriction(state));
                     }
-                    BufferReadRegion::WholeAccessible => None,
-                };
+                }
 
                 let end_byte = {
                     let buffer = eval.edit.buffers.get(buffer_id).ok_or_else(|| {
                         signal("error", vec![Value::string("Reading from killed buffer")])
                     })?;
-                    match end {
-                        Some(end) => {
-                            buffer.lisp_pos_to_accessible_emacs_byte_pos(LispCharPos1::new(end))
+                    match bounded_markers {
+                        Some((_, end_marker)) => {
+                            let end_pos =
+                                neovm_edit::emacs_core::marker::marker_logical_fields(&end_marker)
+                                    .and_then(|(buf, pos, _)| {
+                                        (buf == Some(buffer_id)).then_some(pos)
+                                    })
+                                    .flatten()
+                                    .ok_or_else(|| {
+                                        signal(
+                                            "error",
+                                            vec![Value::string("Reading from killed buffer")],
+                                        )
+                                    })?;
+                            buffer.lisp_pos_to_accessible_emacs_byte_pos(end_pos)
                         }
                         None => buffer.accessible_emacs_byte_region().end(),
                     }
                 };
-                if let BufferReadRegion::Bounded { .. } = region {
-                    let (accessible_start, start_byte) = {
-                        let buffer = eval
-                            .edit
-                            .buffers
-                            .get(buffer_id)
-                            .expect("buffer checked live above");
-                        (
-                            buffer.accessible_emacs_byte_region().start(),
-                            buffer.lisp_pos_to_accessible_emacs_byte_pos(LispCharPos1::new(
-                                next_start,
-                            )),
-                        )
-                    };
+                if let Some((start_marker, _)) = bounded_markers {
+                    let (accessible_start, start_byte) =
+                        {
+                            let buffer = eval
+                                .edit
+                                .buffers
+                                .get(buffer_id)
+                                .expect("buffer checked live above");
+                            let start_pos = neovm_edit::emacs_core::marker::marker_logical_fields(
+                                &start_marker,
+                            )
+                            .and_then(|(buf, pos, _)| (buf == Some(buffer_id)).then_some(pos))
+                            .flatten()
+                            .ok_or_else(|| {
+                                signal("error", vec![Value::string("Reading from killed buffer")])
+                            })?;
+                            (
+                                buffer.accessible_emacs_byte_region().start(),
+                                buffer.lisp_pos_to_accessible_emacs_byte_pos(start_pos),
+                            )
+                        };
                     let buffer = eval
                         .edit
                         .buffers
                         .get_mut(buffer_id)
                         .expect("buffer checked live");
+                    let clamped_end = end_byte.max(accessible_start);
                     buffer.narrow_to_emacs_byte_range(EmacsByteRange::new(
                         accessible_start,
-                        end_byte,
+                        clamped_end,
                     ));
-                    buffer.goto_emacs_byte_pos(start_byte);
+                    buffer.goto_emacs_byte_pos(start_byte.min(clamped_end));
+                    if shebang_pending {
+                        shebang_pending = false;
+                        skip_shebang_prefix_in_buffer(buffer, clamped_end)?;
+                    }
                 }
 
-                let buffer = eval.edit.buffers.get_mut(buffer_id).ok_or_else(|| {
-                    signal("error", vec![Value::string("Reading from killed buffer")])
-                })?;
-                if !skip_to_next_form_in_buffer(buffer, end_byte) {
-                    return Ok(None);
-                }
-                let form_start = buffer.point_lisp_char_pos().as_i64();
+                let (form, after_read) = match reader {
+                    FormReader::Lisp(read_function) => {
+                        let buffer = eval.edit.buffers.get_mut(buffer_id).ok_or_else(|| {
+                            signal("error", vec![Value::string("Reading from killed buffer")])
+                        })?;
+                        if !skip_to_next_form_in_buffer(buffer, end_byte) {
+                            return Ok(None);
+                        }
+                        let form_start = buffer.point_lisp_char_pos().as_i64();
 
-                let form = eval.funcall_general(read_function, vec![buffer_value])?;
-                let after_read = eval
-                    .edit
-                    .buffers
-                    .get(buffer_id)
-                    .ok_or_else(|| {
-                        signal("error", vec![Value::string("Reading from killed buffer")])
-                    })?
-                    .point_lisp_char_pos()
-                    .as_i64();
-                if after_read <= form_start {
-                    return Err(signal(
-                        "error",
-                        vec![Value::string(
-                            "eval-region read function did not advance the input stream",
-                        )],
-                    ));
+                        let form = eval.funcall_general(read_function, vec![buffer_value])?;
+                        let after_read = eval
+                            .edit
+                            .buffers
+                            .get(buffer_id)
+                            .ok_or_else(|| {
+                                signal("error", vec![Value::string("Reading from killed buffer")])
+                            })?
+                            .point_lisp_char_pos();
+                        if after_read.as_i64() <= form_start {
+                            return Err(signal(
+                                "error",
+                                vec![Value::string(
+                                    "eval-region read function did not advance the input stream",
+                                )],
+                            ));
+                        }
+                        (form, after_read)
+                    }
+                    FormReader::Internal => {
+                        let (point_byte, current_end_byte) = {
+                            let buffer = eval.edit.buffers.get(buffer_id).ok_or_else(|| {
+                                signal("error", vec![Value::string("Reading from killed buffer")])
+                            })?;
+                            (
+                                buffer.point_emacs_byte_pos(),
+                                buffer.accessible_emacs_byte_region().end(),
+                            )
+                        };
+                        let effective_end = end_byte.min(current_end_byte);
+                        if point_byte >= effective_end {
+                            return Ok(None);
+                        }
+                        match super::value_reader::read_one_from_buffer_live(
+                            eval,
+                            buffer_id,
+                            EmacsByteRange::new(point_byte, effective_end),
+                            super::value_reader::BufferReadcharOffsetOrigin::BufferPoint,
+                            super::value_reader::SymbolPositionMode::Bare,
+                            super::value_reader::LiveShorthands::Live,
+                            super::value_reader::LiveStreamSync::BufferPoint(buffer_id),
+                        ) {
+                            Ok((Some(form), new_pt)) => {
+                                let _ = eval
+                                    .edit
+                                    .buffers
+                                    .goto_buffer_emacs_byte_pos(buffer_id, new_pt);
+                                let after_read = eval
+                                    .edit
+                                    .buffers
+                                    .get(buffer_id)
+                                    .map(|buffer| buffer.point_lisp_char_pos())
+                                    .unwrap_or_else(|| LispCharPos1::new(1));
+                                (form, after_read)
+                            }
+                            Ok((None, new_pt)) => {
+                                let _ = eval
+                                    .edit
+                                    .buffers
+                                    .goto_buffer_emacs_byte_pos(buffer_id, new_pt);
+                                return Ok(None);
+                            }
+                            Err(super::value_reader::LiveReadError::Read(error)) => {
+                                let current_end = eval
+                                    .edit
+                                    .buffers
+                                    .get(buffer_id)
+                                    .map(|buf| buf.accessible_emacs_byte_region().end())
+                                    .unwrap_or(effective_end);
+                                let stopped_at =
+                                    neovm_edit::buffer::EmacsBytePos::new(error.position)
+                                        .min(current_end);
+                                let _ = eval
+                                    .edit
+                                    .buffers
+                                    .goto_buffer_emacs_byte_pos(buffer_id, stopped_at);
+                                super::reader::reset_obarray_after_reader_error(eval, &error);
+                                return Err(signal_reader_error_for_eval_source(
+                                    error,
+                                    Some(buffer_value),
+                                ));
+                            }
+                            Err(super::value_reader::LiveReadError::CallbackFlow {
+                                flow, ..
+                            }) => return Err(flow),
+                        }
+                    }
+                };
+
+                // Record the reader's stop position into `start_marker` BEFORE
+                // unwinding the excursion and BEFORE evaluating `form`, so
+                // edits during evaluation shift the continuation while ordinary
+                // point movement does not.
+                if let Some((start_marker, _)) = bounded_markers {
+                    let _ = neovm_edit::emacs_core::marker::builtin_set_marker_in_buffers(
+                        &mut eval.edit.buffers,
+                        &[
+                            start_marker,
+                            Value::fixnum(after_read.as_i64()),
+                            buffer_value,
+                        ],
+                    );
                 }
-                Ok(Some((form, after_read)))
+                Ok(Some(form))
             })();
 
             // `Bounded' unwinds the excursion/restriction it recorded above; the
-            // reader's advanced point survives in `after_read'.
-            if let BufferReadRegion::Bounded { .. } = region {
+            // reader's advanced position survives in `start_marker'.
+            if bounded_markers.is_some() {
                 let root_scope = eval.save_vm_roots();
-                if let Ok(Some((form, _))) = &read_result {
+                if let Ok(Some(form)) = &read_result {
                     eval.push_vm_frame_root(*form);
                 }
                 read_result = match read_result {
@@ -875,19 +903,29 @@ fn readevalloop_buffer_with_lisp_reader(
                 eval.restore_vm_roots(root_scope);
             }
 
-            let Some((form, after_read)) = read_result? else {
+            let Some(form) = read_result? else {
                 return Ok(Value::NIL);
             };
-            next_start = after_read;
 
             let form_roots = eval.save_specpdl_roots();
             eval.push_specpdl_root(form);
+            super::reader::publish_read_symbols(eval, form);
             let eval_result = evaluation.evaluate(eval, form);
             eval.restore_specpdl_roots(form_roots);
             eval_result?;
         }
     })();
 
+    if let Some((start_marker, end_marker)) = bounded_markers {
+        let _ = neovm_edit::emacs_core::marker::builtin_set_marker_in_buffers(
+            &mut eval.edit.buffers,
+            &[start_marker, Value::NIL, Value::NIL],
+        );
+        let _ = neovm_edit::emacs_core::marker::builtin_set_marker_in_buffers(
+            &mut eval.edit.buffers,
+            &[end_marker, Value::NIL, Value::NIL],
+        );
+    }
     let result = eval.unbind_to_with_result(outer_specpdl, result);
     eval.restore_specpdl_roots(gc_roots);
     result
@@ -904,11 +942,12 @@ fn readevalloop_buffer_with_lisp_reader(
 #[doc(hidden)]
 pub fn builtin_get_load_suffixes(
     vars: crate::emacs_core::eval::VariableView<'_>,
-    args: Vec<Value>,
+    buf: Option<&neovm_edit::buffer::Buffer>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("get-load-suffixes", &args, 0)?;
     Ok(Value::list(
-        super::load::LoadSuffixPlan::from_obarray(vars)?.required_values(),
+        super::load::LoadSuffixPlan::from_buffer(vars, buf)?.required_values(),
     ))
 }
 
@@ -1053,7 +1092,7 @@ pub(crate) fn path_has_module_suffix_for_os(path: &str, os: &str) -> bool {
 ///
 /// Search PATH for FILENAME with each suffix in SUFFIXES.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_locate_file(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_locate_file(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("locate-file", &args, 2)?;
     expect_max_args("locate-file", &args, 4)?;
     let filename = expect_lisp_string(&args[0])?;
@@ -1085,10 +1124,7 @@ pub(crate) fn builtin_locate_file(eval: &mut super::eval::Context, args: Vec<Val
 ///
 /// Internal variant of `locate-file`; currently uses the same lookup behavior.
 #[doc(hidden)]
-pub fn builtin_locate_file_internal(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_locate_file_internal(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("locate-file-internal", &args, 2)?;
     expect_max_args("locate-file-internal", &args, 4)?;
     let filename = expect_lisp_string(&args[0])?;
@@ -1237,11 +1273,14 @@ fn locate_file_expand_name(
     name: &LispString,
     default_dir: Option<&LispString>,
 ) -> Result<LispString, Flow> {
-    let mut args = vec![Value::heap_string(name.clone())];
-    if let Some(dir) = default_dir {
-        args.push(Value::heap_string(dir.clone()));
-    }
-    let expanded = crate::emacs_core::eval::lifecycle::expand_file_name_entry(eval, args)?;
+    let name_val = Value::heap_string(name.clone());
+    let expanded = match default_dir {
+        Some(dir) => crate::emacs_core::eval::lifecycle::expand_file_name_entry(
+            eval,
+            &[name_val, Value::heap_string(dir.clone())],
+        )?,
+        None => crate::emacs_core::eval::lifecycle::expand_file_name_entry(eval, &[name_val])?,
+    };
     Ok(expanded
         .as_lisp_string()
         .expect("expand-file-name should return a string")
@@ -1352,7 +1391,7 @@ pub mod test_support {
 
     pub fn builtin_locate_file(
         eval: &mut super::super::eval::Context,
-        args: Vec<neovm_value::value::Value>,
+        args: &[neovm_value::value::Value],
     ) -> neovm_value::error::EvalResult {
         super::builtin_locate_file(eval, args)
     }

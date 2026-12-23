@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_h4_quoted_printable_ascii_encode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"plain\" \"Hello, World!\" 5)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_h4_quoted_printable_ascii_encode() {
 
 #[test]
 fn div_h4_quoted_printable_multibyte_error_message() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Multibyte character in QP encoding region\")""#]];
     // Divergence surfaced 2026-06-27:
@@ -45,7 +42,6 @@ fn div_h4_quoted_printable_multibyte_error_message() {
 
 #[test]
 fn div_h4_quoted_printable_decode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"café 日本\" \"no encoding here\" \"softbreak\")""#]];
     crate::common::assert_oracle_parity_with_load_expect(
@@ -61,7 +57,6 @@ fn div_h4_quoted_printable_decode() {
 
 #[test]
 fn div_h4_mail_extract_address_components() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"John Doe\" \"john@example.com\") (nil \"john@example.com\") (nil \"john@example.com\"))""#
     ]];
@@ -78,7 +73,6 @@ fn div_h4_mail_extract_address_components() {
 
 #[test]
 fn div_h4_ietf_drums_parse_simple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"john@example.com\" . \"John\") (\"john@example.com\"))""#
     ]];
@@ -94,7 +88,6 @@ fn div_h4_ietf_drums_parse_simple() {
 
 #[test]
 fn div_h4_ietf_drums_group_address_comma() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"group:a@b.com,c@d.com;\")""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK ("group:a@b.com,c@d.com;")

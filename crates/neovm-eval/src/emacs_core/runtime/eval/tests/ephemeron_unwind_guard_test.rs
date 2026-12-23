@@ -222,7 +222,7 @@ fn an_abandoned_forced_major_keeps_the_debt_for_the_next_cycle() {
         "a fresh retirement owes its deciding major"
     );
 
-    let (_ephemerons, taken) = ev.processes_mut().take_retired_processes_for_gc(true);
+    let (_ephemerons, taken) = ev.processes_mut().take_retired_processes_for_gc();
     assert!(taken.contains(&records.process));
     assert!(
         !ev.processes().has_pending_forced_retired_process(),
@@ -235,9 +235,86 @@ fn an_abandoned_forced_major_keeps_the_debt_for_the_next_cycle() {
         ev.processes().has_pending_forced_retired_process(),
         "an abandoned major must keep the debt for the next automatic cycle"
     );
-    let (_again, taken_again) = ev.processes_mut().take_retired_processes_for_gc(true);
+    let (_again, taken_again) = ev.processes_mut().take_retired_processes_for_gc();
     assert!(
         taken_again.contains(&records.process),
         "the next forced major arms the record again"
     );
+    ev.processes_mut()
+        .abandon_armed_retired_processes(&taken_again);
+}
+
+#[test]
+fn issue_green_baton_drains_and_settles_in_flight_automatic_ephemerons() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    ev.setup_thread_locals();
+    // Move past the first partition cycle so concurrent major pacing is active.
+    // SAFETY: test owns this Context exclusively on its thread.
+    unsafe { ev.tagged_heap_mut() }.set_gc_threshold(64);
+    while ev.gc_count_for_test() == 0 {
+        for _ in 0..64 {
+            let _ = Value::cons(Value::fixnum(1), Value::NIL);
+        }
+        ev.gc_safe_point();
+    }
+
+    let records = arm_unreferenced_records(&mut ev);
+    ev.processes_mut().note_retired_process(records.process);
+    // SAFETY: test owns this Context exclusively on its thread.
+    unsafe { ev.tagged_heap_mut() }.set_gc_threshold(256);
+
+    // Drive safe points until the forced major launches concurrently (or finishes).
+    let mut saw_concurrent = false;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        for _ in 0..64 {
+            let _ = Value::cons(Value::fixnum(1), Value::NIL);
+        }
+        ev.gc_safe_point();
+        if ev.tagged_heap().concurrent_mark_running() {
+            saw_concurrent = true;
+            break;
+        }
+        if ev
+            .buffer_manager()
+            .dead_buffer_last_name_value(records.buffer)
+            .is_none()
+        {
+            break;
+        }
+    }
+
+    // Drain via `issue_green_baton` (which routes through `drain_heap_to_quiescent`):
+    // whether concurrent mark was still running or already settled, no armed
+    // dead-object state may leak across the Baton handoff.
+    let baton = ev
+        .issue_green_baton()
+        .expect("issue_green_baton should drain cleanly");
+    assert!(
+        ev.tagged_heap().explicit_ephemeron_arm_is_clear(),
+        "issue_green_baton must leave heap ephemeron arm clear (saw_concurrent={saw_concurrent})"
+    );
+    assert!(
+        ev.buffer_manager()
+            .dead_buffer_last_name_value(records.buffer)
+            .is_none(),
+        "unreferenced killed buffer must be reclaimed during drain"
+    );
+    assert!(
+        !ev.frames.deleted_frames.contains_key(&records.frame),
+        "unreferenced deleted frame must be reclaimed during drain"
+    );
+    assert!(
+        ev.processes()
+            .retired_process_fields(records.process)
+            .is_none(),
+        "unreferenced retired process must be reclaimed during drain"
+    );
+    drop(baton);
+
+    // A subsequent explicit collection must succeed cleanly without tripping
+    // armed-set emptiness assertions.
+    ev.gc_collect_exact_flow()
+        .expect("subsequent explicit GC after baton drain should succeed");
+    assert!(ev.tagged_heap().explicit_ephemeron_arm_is_clear());
 }

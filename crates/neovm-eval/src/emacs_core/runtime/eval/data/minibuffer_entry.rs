@@ -5,10 +5,13 @@
 //! command module for `MinibufferManagerExt`.
 
 use super::minibuffer::{
-    CompletionStyle, CompletionTable, MinibufferHistory, MinibufferManager, MinibufferState,
+    CommandLoopLevel, CompletionStyle, CompletionTable, MinibufferHistory, MinibufferManager,
+    MinibufferState,
 };
 use crate::emacs_core::eval::VariableView;
-use neovm_edit::buffer::{BufferId, BufferManager, CharPos0, EmacsByteLen};
+use neovm_edit::buffer::{
+    BufferManager, CharPos0, EmacsByteLen, MinibufferDepth, PooledMinibuffer,
+};
 use neovm_value::error::{
     EvalResult, Flow, LispCondition, expect_max_args, expect_min_args, signal,
 };
@@ -110,19 +113,19 @@ impl MinibufferInitialContents {
 
 pub trait MinibufferStateExt {
     fn new(
-        buffer_id: BufferId,
+        minibuffer: PooledMinibuffer,
+        command_loop_level: CommandLoopLevel,
         prompt: LispString,
         initial: Option<&MinibufferInitialContents>,
-        depth: usize,
     ) -> Self;
 }
 
 impl MinibufferStateExt for MinibufferState {
     fn new(
-        buffer_id: BufferId,
+        minibuffer: PooledMinibuffer,
+        command_loop_level: CommandLoopLevel,
         prompt: LispString,
         initial: Option<&MinibufferInitialContents>,
-        depth: usize,
     ) -> Self {
         let initial_text = initial
             .map(|contents| contents.text.clone())
@@ -133,7 +136,8 @@ impl MinibufferStateExt for MinibufferState {
             .get();
         let prompt_end = prompt.sbytes();
         Self {
-            buffer_id,
+            minibuffer,
+            command_loop_level,
             prompt,
             prompt_end,
             initial_input: initial_text.clone(),
@@ -145,8 +149,6 @@ impl MinibufferStateExt for MinibufferState {
             require_match: Value::NIL,
             default_value: None,
             active: true,
-            depth,
-            command_loop_depth: 0,
         }
     }
 }
@@ -203,6 +205,12 @@ impl MinibufferEntryPermit {
         self.depth.get()
     }
 
+    /// The pool depth this entry's minibuffer serves (GNU `get_minibuffer
+    /// (minibuf_level + 1)`, `src/minibuf.c:663`).
+    pub fn minibuffer_depth(&self) -> neovm_edit::buffer::MinibufferDepth {
+        neovm_edit::buffer::MinibufferDepth::new(self.depth.get())
+    }
+
     #[doc(hidden)]
     pub fn level(&self) -> MinibufferEntryLevel {
         MinibufferEntryLevel::from_depth(self.depth)
@@ -220,15 +228,18 @@ pub trait MinibufferManagerExt {
     fn enter_with_permit(
         &mut self,
         permit: MinibufferEntryPermit,
-        buffer_id: BufferId,
+        minibuffer: PooledMinibuffer,
+        command_loop_level: CommandLoopLevel,
         prompt: &LispString,
         initial: Option<&MinibufferInitialContents>,
         history_name: Option<SymId>,
     ) -> &mut MinibufferState;
 
+    /// Enter a session at the top-level command loop (a fixture entry for
+    /// callers with no command loop running).
     fn read_from_minibuffer_lisp(
         &mut self,
-        buffer_id: BufferId,
+        minibuffer: PooledMinibuffer,
         prompt: &LispString,
         initial: Option<&LispString>,
         history_name: Option<SymId>,
@@ -236,7 +247,7 @@ pub trait MinibufferManagerExt {
 
     fn read_from_minibuffer(
         &mut self,
-        buffer_id: BufferId,
+        minibuffer: PooledMinibuffer,
         prompt: &str,
         initial: Option<&str>,
         history_name: Option<SymId>,
@@ -266,15 +277,23 @@ pub trait MinibufferManagerExt {
 
     fn add_to_history_lisp(&mut self, name: SymId, value: LispString, max_length: usize);
 
-    fn history_length_from_obarray(vars: VariableView<'_>) -> usize;
+    fn history_length_from_obarray(
+        vars: VariableView<'_>,
+        buf: Option<&neovm_edit::buffer::Buffer>,
+    ) -> usize;
 
     fn current(&self) -> Option<&MinibufferState>;
 
     fn current_mut(&mut self) -> Option<&mut MinibufferState>;
 
-    fn is_active(&self) -> bool;
+    /// GNU `minibuf_level` as a pool depth: the innermost active depth, or
+    /// [`MinibufferDepth::INACTIVE`] when no minibuffer is active.
+    fn innermost_depth(&self) -> MinibufferDepth;
 
-    fn has_buffer(&self, buffer_id: BufferId) -> bool;
+    /// The session serving DEPTH, `1..=minibuf_level`.
+    fn session(&self, depth: MinibufferDepth) -> Option<&MinibufferState>;
+
+    fn is_active(&self) -> bool;
 
     fn set_completion_style(&mut self, style: CompletionStyle);
 }
@@ -324,7 +343,8 @@ impl MinibufferManagerExt for MinibufferManager {
     fn enter_with_permit(
         &mut self,
         permit: MinibufferEntryPermit,
-        buffer_id: BufferId,
+        minibuffer: PooledMinibuffer,
+        command_loop_level: CommandLoopLevel,
         prompt: &LispString,
         initial: Option<&MinibufferInitialContents>,
         history_name: Option<SymId>,
@@ -334,8 +354,16 @@ impl MinibufferManagerExt for MinibufferManager {
             permit.parent_depth,
             "minibuffer stack changed after entry was admitted"
         );
+        // GNU `read_minibuf` takes `get_minibuffer (minibuf_level + 1)`
+        // (`src/minibuf.c:663`): the session at depth N edits the pool's
+        // buffer for depth N.
+        assert_eq!(
+            minibuffer.depth(),
+            permit.minibuffer_depth(),
+            "a minibuffer session must edit the pool buffer of its own depth"
+        );
         let mut state =
-            MinibufferState::new(buffer_id, prompt.clone(), initial, permit.depth.get());
+            MinibufferState::new(minibuffer, command_loop_level, prompt.clone(), initial);
 
         if let Some(name) = history_name {
             state.history = self.history.get(name).to_vec();
@@ -353,7 +381,7 @@ impl MinibufferManagerExt for MinibufferManager {
     /// The caller can further configure it (completion table, require-match, default).
     fn read_from_minibuffer_lisp(
         &mut self,
-        buffer_id: BufferId,
+        minibuffer: PooledMinibuffer,
         prompt: &LispString,
         initial: Option<&LispString>,
         history_name: Option<SymId>,
@@ -362,20 +390,27 @@ impl MinibufferManagerExt for MinibufferManager {
             .prepare_entry(RecursiveMinibufferPolicy::Allow)
             .map_err(MinibufferEntryRejection::into_flow)?;
         let initial = initial.cloned().map(MinibufferInitialContents::at_end);
-        Ok(self.enter_with_permit(permit, buffer_id, prompt, initial.as_ref(), history_name))
+        Ok(self.enter_with_permit(
+            permit,
+            minibuffer,
+            CommandLoopLevel::TOP_LEVEL,
+            prompt,
+            initial.as_ref(),
+            history_name,
+        ))
     }
 
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     fn read_from_minibuffer(
         &mut self,
-        buffer_id: BufferId,
+        minibuffer: PooledMinibuffer,
         prompt: &str,
         initial: Option<&str>,
         history_name: Option<SymId>,
     ) -> Result<&mut MinibufferState, Flow> {
         let prompt = LispString::from_utf8(prompt);
         let initial = initial.map(LispString::from_utf8);
-        self.read_from_minibuffer_lisp(buffer_id, &prompt, initial.as_ref(), history_name)
+        self.read_from_minibuffer_lisp(minibuffer, &prompt, initial.as_ref(), history_name)
     }
 
     /// Attempt to complete the current minibuffer content.
@@ -510,9 +545,12 @@ impl MinibufferManagerExt for MinibufferManager {
         self.history.add(name, value, max_length);
     }
 
-    /// Read the effective `history-length` from the obarray, defaulting to 100.
-    fn history_length_from_obarray(vars: VariableView<'_>) -> usize {
-        match vars.value_by_name("history-length") {
+    /// Read the effective `history-length`, defaulting to 100.
+    fn history_length_from_obarray(
+        vars: VariableView<'_>,
+        buf: Option<&neovm_edit::buffer::Buffer>,
+    ) -> usize {
+        match vars.value_in_buffer(buf, neovm_value::intern::intern("history-length")) {
             Some(v) if v.is_fixnum() && v.xfixnum() > 0 => v.xfixnum() as usize,
             _ => 100,
         }
@@ -533,10 +571,17 @@ impl MinibufferManagerExt for MinibufferManager {
         self.state_stack.last().is_some_and(|s| s.active)
     }
 
-    fn has_buffer(&self, buffer_id: BufferId) -> bool {
-        self.state_stack
-            .iter()
-            .any(|state| state.buffer_id == buffer_id)
+    fn innermost_depth(&self) -> MinibufferDepth {
+        MinibufferDepth::new(self.state_stack.len())
+    }
+
+    fn session(&self, depth: MinibufferDepth) -> Option<&MinibufferState> {
+        // Session N sits at index N - 1: `enter_with_permit` admits depth
+        // `len + 1` only and asserts the pool depth matches.
+        depth
+            .get()
+            .checked_sub(1)
+            .and_then(|index| self.state_stack.get(index))
     }
 
     /// Set the completion style.
@@ -724,12 +769,18 @@ mod depth_limit_tests {
         crate::test_utils::init_test_tracing();
         let mut mgr = MinibufferManager::new();
         mgr.max_depth = 2;
+        let mut buffers = BufferManager::new();
+        let mut pooled = |depth| {
+            buffers
+                .acquire_minibuffer(neovm_edit::buffer::MinibufferDepth::new(depth))
+                .minibuffer()
+        };
 
-        mgr.read_from_minibuffer(BufferId(1), "1: ", None, None)
+        mgr.read_from_minibuffer(pooled(1), "1: ", None, None)
             .unwrap();
-        mgr.read_from_minibuffer(BufferId(2), "2: ", None, None)
+        mgr.read_from_minibuffer(pooled(2), "2: ", None, None)
             .unwrap();
-        let result = mgr.read_from_minibuffer(BufferId(3), "3: ", None, None);
+        let result = mgr.read_from_minibuffer(pooled(3), "3: ", None, None);
         assert!(result.is_err());
     }
 }
@@ -1122,8 +1173,11 @@ fn gnu_compare_strings(a: &[u32], b: &[u32], len: usize, ignore_case: bool) -> S
 }
 
 fn is_global_obarray_proxy_in_state(vars: VariableView<'_>, value: &Value) -> bool {
-    vars.value(CompletionStateVariable::Obarray.symbol_id())
-        .is_some_and(|proxy| proxy == *value)
+    vars.value_without_buffer(
+        neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+        CompletionStateVariable::Obarray.symbol_id(),
+    )
+    .is_some_and(|proxy| proxy == *value)
 }
 
 fn completion_candidates_from_global_obarray_in_state(
@@ -1665,7 +1719,7 @@ fn direct_hash_completion_candidate(
     symbols_with_pos_enabled: bool,
 ) -> Option<CompletionCandidate> {
     let table = collection.as_hash_table()?;
-    if table.user_cmp_function.is_some() {
+    if table.user_cmp_function().is_some() {
         return None;
     }
     let probe = Value::heap_string(string.clone());
@@ -1681,9 +1735,9 @@ fn direct_hash_completion_candidate(
 }
 
 fn completion_candidates_from_hash_table(collection: Value) -> Vec<CompletionCandidate> {
-    let table = collection.as_hash_table().unwrap().clone();
+    let table = collection.as_hash_table().unwrap();
     let mut candidates = Vec::new();
-    for (_, entry) in table.data.keyed_entries_in_slot_order() {
+    for entry in table.data.entries_in_slot_order() {
         let value = entry.value;
         let visible_key = entry.key;
         if let Some(completion) = completion_text_from_value(&visible_key) {
@@ -1827,7 +1881,7 @@ fn completion_candidates_root_holder(candidates: &[CompletionCandidate]) -> Valu
 
 pub fn builtin_try_completion(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let candidates = completion_candidates_from_collection(eval, &args[1])?;
     let ignore_case = completion_ignore_case(eval.variables(), &eval.edit.buffers);
@@ -1841,7 +1895,7 @@ pub fn builtin_try_completion(
     }
     let result = builtin_try_completion_with_candidates(
         eval,
-        &args,
+        args,
         candidates,
         ignore_case,
         &regexps,
@@ -1853,7 +1907,7 @@ pub fn builtin_try_completion(
 
 pub fn builtin_all_completions(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let candidates = completion_candidates_from_collection(eval, &args[1])?;
     let ignore_case = completion_ignore_case(eval.variables(), &eval.edit.buffers);
@@ -1867,7 +1921,7 @@ pub fn builtin_all_completions(
     }
     let result = builtin_all_completions_with_candidates(
         eval,
-        &args,
+        args,
         candidates,
         ignore_case,
         &regexps,
@@ -1879,7 +1933,7 @@ pub fn builtin_all_completions(
 
 pub fn builtin_test_completion(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     // GNU answers a hash-table collection with one `hash_find' and only walks
     // the table when that misses. Taking the same shortcut keeps this off the
@@ -1907,7 +1961,7 @@ pub fn builtin_test_completion(
                     );
                 return builtin_test_completion_with_candidates(
                     eval,
-                    &args,
+                    args,
                     Some(vec![candidate]),
                     ignore_case,
                     &regexps,
@@ -1932,7 +1986,7 @@ pub fn builtin_test_completion(
     }
     let result = builtin_test_completion_with_candidates(
         eval,
-        &args,
+        args,
         candidates,
         ignore_case,
         &regexps,

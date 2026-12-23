@@ -1,12 +1,9 @@
 //! Divergence tests: accessibility, mouse, drag-n-drop, menu deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_accessibility_vars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -20,8 +17,6 @@ fn divergence_accessibility_vars() {
 
 #[test]
 fn divergence_mouse_event_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -35,8 +30,6 @@ fn divergence_mouse_event_functions() {
 
 #[test]
 fn divergence_drag_n_drop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Both pinned GNU reference builds bind x-begin-drag: the XOBJ DEFUN on
     // linux-gtk3 and Lisp preload on the NS build (live macro-expansion dump,
     // a360712c9d27), so the answer is attested per host even though it agrees.
@@ -72,8 +65,6 @@ fn divergence_drag_n_drop() {
 /// (not registered by Neo).
 #[test]
 fn divergence_mac_x11_only_subrs_are_void_on_ns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = crate::common::host_expect!(
         LinuxGnu => r#""OK (36 36)""#,
         MacosDarwin => r#""OK (36 0)""#,
@@ -151,8 +142,6 @@ fn divergence_mac_x11_only_subrs_are_void_on_ns() {
 /// GNU sources cited there.)
 #[test]
 fn divergence_x_file_dialog_is_bound_on_every_surface() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = crate::common::host_expect!(
         LinuxGnu => r#""OK (t (prompt dir &optional default-filename mustmatch only-dir-p) (error \"Window system frame should be used\") (error \"Window system frame should be used\") (error \"Window system frame should be used\") (error \"Window system frame should be used\"))""#,
         MacosDarwin => r#""OK (t (prompt dir &optional default-filename mustmatch only-dir-p) (error \"Window system is not in use or not initialized\") (error \"Window system is not in use or not initialized\") (error \"Window system is not in use or not initialized\") (error \"Window system is not in use or not initialized\"))""#,
@@ -303,8 +292,6 @@ fn x_file_dialog_returns_an_absolute_name_on_every_arm() {
 
 #[test]
 fn divergence_menu_bar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -318,8 +305,6 @@ fn divergence_menu_bar() {
 
 #[test]
 fn divergence_tool_bar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -332,8 +317,6 @@ fn divergence_tool_bar() {
 
 #[test]
 fn divergence_tab_bar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -347,8 +330,6 @@ fn divergence_tab_bar() {
 
 #[test]
 fn divergence_scroll_bar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -361,8 +342,6 @@ fn divergence_scroll_bar() {
 
 #[test]
 fn divergence_tooltip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -375,8 +354,6 @@ fn divergence_tooltip() {
 
 #[test]
 fn divergence_notification_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -389,8 +366,6 @@ fn divergence_notification_functions() {
 
 #[test]
 fn divergence_sound_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -403,8 +378,6 @@ fn divergence_sound_functions() {
 
 #[test]
 fn x_synchronize_batch_and_void_contract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = crate::common::host_expect!(
         LinuxGnu => r#""OK (t (error \"X windows are not in use or not initialized\") (error \"X windows are not in use or not initialized\") (error \"X windows are not in use or not initialized\") (error \"Window system frame should be used\") (error \"Terminal 0 is not an X display\") (error \"Display :99999 can’t be opened\") (wrong-type-argument frame-live-p 42) (wrong-number-of-arguments x-synchronize 0) (wrong-number-of-arguments x-synchronize 3))""#,
         MacosDarwin => r#""OK (nil (void-function x-synchronize) (void-function x-synchronize) (void-function x-synchronize) (void-function x-synchronize) (void-function x-synchronize) (void-function x-synchronize) (void-function x-synchronize) (void-function x-synchronize) (void-function x-synchronize))""#,

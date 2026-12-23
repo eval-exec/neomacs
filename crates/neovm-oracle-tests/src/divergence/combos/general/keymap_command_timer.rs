@@ -6,7 +6,6 @@
 //! and the command loop's this-command lifecycle.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ---------------------------------------------------------------------------
 // key-binding with nested keymaps
@@ -14,8 +13,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_key_binding_lookup_through_parent_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (p-override gp-only p-only c-only nil p-override gp-only gp-cmd)""#
     ]];
@@ -45,8 +42,6 @@ fn combo_key_binding_lookup_through_parent_chain() {
 
 #[test]
 fn combo_key_binding_with_char_and_vector_input() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (x-cmd y-cmd ret-cmd x-cmd y-cmd)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -69,8 +64,6 @@ fn combo_key_binding_with_char_and_vector_input() {
 
 #[test]
 fn combo_key_binding_with_remap_and_command_execute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil forward-char)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -90,8 +83,6 @@ fn combo_key_binding_with_remap_and_command_execute() {
 
 #[test]
 fn combo_multiple_remap_layers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (backward-char goto-char nil t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -119,8 +110,6 @@ fn combo_multiple_remap_layers() {
 
 #[test]
 fn combo_key_description_multibyte_and_special_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"C-a\" \"M-x\" \"C-M-x\" \"C-x C-f\" \"<return>\" \"<tab>\" \"<escape>\" \"<backspace>\" \"<delete>\" \"C-x C-c\" \"SPC\" \"SPC h\" \"\")""#
     ]];
@@ -145,8 +134,6 @@ fn combo_key_description_multibyte_and_special_keys() {
 
 #[test]
 fn combo_single_key_description_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"KEY must be an integer, cons, symbol, or string\")""#
     ]];
@@ -172,8 +159,6 @@ fn combo_single_key_description_edge_cases() {
 
 #[test]
 fn combo_keymap_parent_cycle_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((a-cmd b-cmd t nil) a-cmd nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -196,8 +181,6 @@ fn combo_keymap_parent_cycle_detection() {
 
 #[test]
 fn combo_keymap_prompt_and_metadata() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t t x-cmd)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -218,8 +201,6 @@ fn combo_keymap_prompt_and_metadata() {
 
 #[test]
 fn combo_accessible_keymaps_from_global_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-every)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -233,8 +214,6 @@ fn combo_accessible_keymaps_from_global_map() {
 
 #[test]
 fn combo_map_keymap_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((97 cmd-a) (98 cmd-b) (99 cmd-c))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -258,8 +237,6 @@ fn combo_map_keymap_iteration() {
 
 #[test]
 fn combo_advice_around_command_sees_this_command() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((nil nil nil) (nil nil nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -281,8 +258,6 @@ fn combo_advice_around_command_sees_this_command() {
 
 #[test]
 fn combo_advice_before_mutates_prefix_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument commandp snap-my-prefix)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -306,8 +281,6 @@ fn combo_advice_before_mutates_prefix_arg() {
 
 #[test]
 fn combo_timer_modifies_global_keymap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (self-insert-command timer-cmd t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -331,8 +304,6 @@ fn combo_timer_modifies_global_keymap() {
 
 #[test]
 fn combo_buffer_local_post_command_hook_with_timer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (nil ((timer-callback #<killed buffer> test-cmd)))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -368,8 +339,6 @@ fn combo_buffer_local_post_command_hook_with_timer() {
 
 #[test]
 fn combo_buffer_local_variables_seen_by_timer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (buffer-local-value t \" combo-buflocal-var\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -398,8 +367,6 @@ fn combo_buffer_local_variables_seen_by_timer() {
 
 #[test]
 fn combo_keyboard_macro_variables_initial_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable executing-macro)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -414,8 +381,6 @@ fn combo_keyboard_macro_variables_initial_state() {
 
 #[test]
 fn combo_defining_kbd_macro_variable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -432,8 +397,6 @@ fn combo_defining_kbd_macro_variable() {
 
 #[test]
 fn combo_last_command_event_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -446,8 +409,6 @@ fn combo_last_command_event_type() {
 
 #[test]
 fn combo_last_nonmenu_event_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -466,8 +427,6 @@ fn combo_last_nonmenu_event_type() {
 
 #[test]
 fn combo_define_key_vector_vs_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (find-file save-buffer find-file save-buffer t t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -487,8 +446,6 @@ fn combo_define_key_vector_vs_string() {
 
 #[test]
 fn combo_key_translation_map_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK [24]""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -510,8 +467,6 @@ fn combo_key_translation_map_lookup() {
 
 #[test]
 fn combo_current_active_maps_with_minor_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -539,8 +494,6 @@ fn combo_current_active_maps_with_minor_modes() {
 
 #[test]
 fn combo_make_dense_keymap_vs_sparse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t dense-cmd sparse-cmd t t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -562,8 +515,6 @@ fn combo_make_dense_keymap_vs_sparse() {
 
 #[test]
 fn combo_keymap_fallback_to_default_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument arrayp keymap)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -585,8 +536,6 @@ fn combo_keymap_fallback_to_default_binding() {
 
 #[test]
 fn combo_global_map_identity_and_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (test-cmd t Control-X-prefix)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

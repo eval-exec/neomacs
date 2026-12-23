@@ -43,6 +43,7 @@ fn settled_point(
 
 use super::*;
 use crate::display_row::append_context::DisplayRowLineWrap;
+use crate::font::frame_fonts::FrameFonts;
 
 // GNU mule-conf.el:1013-1017 installs this during Lisp loadup. Bare
 // contexts need that definition before resolving an iso10646-1 font rule.
@@ -57,7 +58,7 @@ fn install_loadup_unicode_bmp() {
         Value::fixnum(255),
     ]);
     args[11] = Value::fixnum(0);
-    neovm_core::emacs_core::charset::builtin_define_charset_internal(args)
+    neovm_core::emacs_core::charset::builtin_define_charset_internal(&args)
         .expect("define loadup Unicode BMP charset");
 }
 
@@ -134,6 +135,10 @@ mod overline_margin;
 mod sparse_exhaustion_test;
 #[path = "../../tests/engine_trailing_whitespace_test.rs"]
 mod trailing_whitespace;
+#[path = "../../tests/engine_tty_chrome_test.rs"]
+mod tty_chrome;
+#[path = "../../tests/engine_unibyte_layout_test.rs"]
+mod unibyte_layout;
 
 #[path = "../../tests/engine_display_motion_test.rs"]
 mod display_motion;
@@ -161,11 +166,17 @@ mod edit_sync_engine_test;
 mod edit_sync_prove_first_engine_test;
 #[path = "face_overlay_replay_test.rs"]
 mod face_overlay_replay_test;
+#[path = "issue_1141_min_width_test.rs"]
+mod issue_1141_min_width_test;
 #[path = "issue_828_mode_line_pixel_test.rs"]
 mod issue_828_mode_line_pixel_test;
 
+#[path = "display_line_numbers_scroll_perf_test.rs"]
+mod display_line_numbers_scroll_perf_test;
 #[path = "fontset_context_test.rs"]
 mod fontset_context_test;
+#[path = "ghostel_perf_bench_test.rs"]
+mod ghostel_perf_bench_test;
 #[path = "../../tests/engine_layout_validity_test.rs"]
 mod layout_validity;
 #[path = "lazy_text_hit_test.rs"]
@@ -199,8 +210,12 @@ mod scroll_back_engine_test;
 mod scroll_input_policy_test;
 #[path = "scroll_surface_test.rs"]
 mod scroll_surface_test;
+#[path = "shifted_position_below_viewport_test.rs"]
+mod shifted_position_below_viewport_test;
 #[path = "single_pass_whole_run_engine_test.rs"]
 mod single_pass_whole_run_engine_test;
+#[path = "text_extent_and_prepared_fonts_test.rs"]
+mod text_extent_and_prepared_fonts_test;
 #[path = "text_snapshot_cow_test.rs"]
 mod text_snapshot_cow_test;
 
@@ -1452,7 +1467,7 @@ fn captured_cursor_info_builds_from_active_face_state() {
                 row_height: 18.0,
                 ascent: 13.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         );
     let active_face = DisplayRowActiveFaceState::new(face, measured);
 
@@ -1506,7 +1521,7 @@ fn captured_cursor_info_builds_display_box_from_active_face_state() {
                 row_height: 18.0,
                 ascent: 13.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         );
     let active_face = DisplayRowActiveFaceState::new(face, measured);
 
@@ -1562,7 +1577,7 @@ fn captured_cursor_info_builds_line_break_from_active_face_state() {
                 row_height: 18.0,
                 ascent: 13.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         );
     let active_face = DisplayRowActiveFaceState::new(face, measured);
 
@@ -1754,7 +1769,11 @@ fn captured_cursor_info_resolves_explicit_slot_width_before_style_width() {
     let mut params = test_window_params();
     params.x_stretch_cursor = true;
 
-    let width = cursor.resolved_slot_width(CursorStyle::FilledBox, b"\t", &params);
+    let width = cursor.resolved_slot_width(
+        CursorStyle::FilledBox,
+        crate::unicode::EmacsTextSlice::multibyte(b"\t"),
+        &params,
+    );
 
     assert_eq!(width, 18.0);
 }
@@ -1783,7 +1802,11 @@ fn captured_cursor_info_resolves_missing_slot_width_from_style_width() {
     let mut params = test_window_params();
     params.x_stretch_cursor = true;
 
-    let width = cursor.resolved_slot_width(CursorStyle::FilledBox, b"\t", &params);
+    let width = cursor.resolved_slot_width(
+        CursorStyle::FilledBox,
+        crate::unicode::EmacsTextSlice::multibyte(b"\t"),
+        &params,
+    );
 
     assert_eq!(width, 56.0);
 }
@@ -1862,7 +1885,17 @@ fn captured_text_window_cursor_publish_context_publishes_captured_cursor() {
     params.cursor_color = 0x00ffffff;
 
     let outcome = CapturedTextWindowCursorPublishContext::new(
-        &params, b"abc", 0, 10.0, 20.0, 20.0, 64.0, 8.0, 16.0, 4, false,
+        &params,
+        crate::unicode::EmacsTextSlice::multibyte(b"abc"),
+        0,
+        10.0,
+        20.0,
+        20.0,
+        64.0,
+        8.0,
+        16.0,
+        4,
+        false,
     )
     .publish_captured_cursor(
         cursor,
@@ -2358,7 +2391,7 @@ fn render_buffer_text_source_shadow_row(
     );
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -3680,8 +3713,7 @@ fn layout_bench_warm() {
     // every body row and reuses none — the full-rebuild floor a keystroke pays.
     let stats = engine.last_layout_stats().clone();
     let shape_calls = engine
-        .font_metrics
-        .as_ref()
+        .font_metrics_service()
         .map(|m| m.shape_calls())
         .unwrap_or(0);
     panic!(
@@ -5419,7 +5451,7 @@ fn laying_out_one_frame_keeps_another_frames_retained_matrices() {
     // one row, which the probe-pass exclusion never retains.)
     engine.layout_frame_rust(&mut eval, frame_a);
     assert!(
-        engine.cursor_only_window_ids.contains(&key_a),
+        engine.verbatim_body_replays.contains_key(&key_a),
         "frame A's window must still take a fast path after an unrelated frame \
          was laid out (stats {:?})",
         engine.layout_stats
@@ -8586,6 +8618,11 @@ fn layout_frame_rust_display_table_face_preserves_attributes_and_height() {
     let frame_id =
         eval.frame_manager_mut()
             .create_frame("display-table-full-face", 360, 180, buf_id);
+    // `:height' faces are realized only on window-system frames.
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
     assert!(eval.frame_manager_mut().select_frame(frame_id));
     let face_setup = eval.eval_str_each(
         "(internal-set-lisp-face-attribute \
@@ -9262,6 +9299,45 @@ fn layout_frame_rust_lays_out_selective_display() {
     let trace = layout_trace_with_buffer_setup(text, 360, 180, setup);
 
     assert!(!trace.matrix_rows.is_empty());
+}
+
+#[test]
+fn selective_display_carriage_return_at_eob_without_newline_reaches_zv() {
+    // Regression for issue #1098: when selective-display hides a '\r' tail on
+    // the final line with no trailing newline, skipping to EOB must land at
+    // `walk_end` (not `walk_end + 1`) so the final row records EOB / ZV.
+    let text = "line 1\nline 2\nline 3\nhead\rhidden-tail-at-eob";
+    let setup = |buffer: &mut neovm_core::buffer::Buffer, _buf_id: BufferId, _text: &str| {
+        buffer.set_buffer_local("selective-display", Value::T);
+    };
+    let trace = layout_trace_with_buffer_setup(text, 360, 180, setup);
+    let text_rows: Vec<&RowTrace> = trace
+        .matrix_rows
+        .iter()
+        .filter(|row| row.enabled && row.role == GlyphRowRole::Text)
+        .collect();
+    let last_row = text_rows.last().expect("expected at least one text row");
+    assert_eq!(
+        last_row.end_charpos,
+        text.chars().count(),
+        "final selective-display row must reach ZV (0-based {}), got {:?}",
+        text.chars().count(),
+        last_row
+    );
+    assert!(
+        last_row.ends_at_zv,
+        "final selective-display row must set ends_at_zv, got {:?}",
+        last_row
+    );
+    let rendered = backend_trace_text_area_text(&trace);
+    assert!(
+        rendered.contains("head..."),
+        "expected visible selective-display prefix + ellipsis, got {rendered:?}"
+    );
+    assert!(
+        !rendered.contains("hidden-tail-at-eob"),
+        "expected '\\r' tail to be hidden, got {rendered:?}"
+    );
 }
 
 #[test]
@@ -23194,9 +23270,12 @@ fn display_row_measurement_face_distinguishes_semantic_font_identity() {
     let regular_face = measurement_policy.measurement_face(FaceId::new(42), &regular, None, 8.0);
     let bold_face = measurement_policy.measurement_face(FaceId::new(43), &bold, None, 8.0);
 
-    let regular_width = regular_face.advance_for_char(&mut font_metrics_svc, 'A', 8.0);
-    let bold_width = bold_face.advance_for_char(&mut font_metrics_svc, 'A', 8.0);
-    let repeated_regular_width = regular_face.advance_for_char(&mut font_metrics_svc, 'A', 8.0);
+    let regular_width =
+        regular_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics_svc), 'A', 8.0);
+    let bold_width =
+        bold_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics_svc), 'A', 8.0);
+    let repeated_regular_width =
+        regular_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics_svc), 'A', 8.0);
 
     assert!(
         regular_width > 0.0,
@@ -23223,7 +23302,8 @@ fn display_row_measurement_face_preserves_fractional_gui_cell_width_without_font
             .measurement_face(FaceId::new(42), &resolved, None, 7.2);
     let mut font_metrics_svc = None;
 
-    let width = current_face.advance_for_char(&mut font_metrics_svc, 'x', 7.2);
+    let width =
+        current_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics_svc), 'x', 7.2);
 
     assert_eq!(width, 7.2);
 }
@@ -23256,7 +23336,8 @@ fn display_row_glyph_measurement_face_carries_engine_measurement_policy() {
             .measurement_face(FaceId::new(42), &resolved, None, 7.2);
     let mut font_metrics_svc = None;
 
-    let width = current_face.glyph_advance_px(&mut font_metrics_svc, 'x', 1, 7.2);
+    let width =
+        current_face.glyph_advance_px(FrameFonts::of_optional(&mut font_metrics_svc), 'x', 1, 7.2);
 
     assert_eq!(width, 7.0);
 }
@@ -23934,6 +24015,11 @@ fn layout_frame_rust_grows_mode_line_height_for_tall_display_element() {
         let frame_id =
             eval.frame_manager_mut()
                 .create_frame("layout-window-mode-line-tall", 640, 160, buf_id);
+        // A tall display element grows only a window-system frame's mode line.
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
         let selected_window = eval
             .frame_manager()
             .get(frame_id)
@@ -24693,7 +24779,7 @@ fn layout_frame_rust_places_window_chrome_images_inside_each_window_clip() {
 fn header_line_cold_image_keeps_decoded_height_on_first_redisplay() {
     use neomacs_display_protocol::{
         ImageEmbeddedMetadata, ImageId, ImageLayoutExtent, ImageLoadAttempt, ImageLoadToken,
-        ImageMaskKind, ImageReportedExtent,
+        ImageMaskKind,
     };
     use neovm_core::emacs_core::image_catalog::{ImageSyncResolution, ResolvedImageMetadata};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -24713,7 +24799,6 @@ fn header_line_cold_image_keeps_decoded_height_on_first_redisplay() {
                     load,
                     metadata: ResolvedImageMetadata {
                         layout: extent,
-                        reported: ImageReportedExtent::new(80, 40),
                         background: 0,
                         background_transparent: true,
                         mask: ImageMaskKind::None,
@@ -24760,7 +24845,6 @@ fn header_line_cold_image_keeps_decoded_height_on_first_redisplay() {
                 load,
                 metadata: ResolvedImageMetadata {
                     layout: extent,
-                    reported: ImageReportedExtent::new(80, 40),
                     background: 0,
                     background_transparent: true,
                     mask: ImageMaskKind::None,
@@ -25511,7 +25595,7 @@ fn render_buffer_plain_item_source_shadow_row(
     );
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -25600,7 +25684,7 @@ fn render_buffer_plain_item_prefix_shadow_row_at(
     );
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -27193,7 +27277,7 @@ fn assert_segmented_plain_shadow_row(
         crate::display_row::face_state::stable_face_id_for_resolved(&mut face_ids, &base_resolved);
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -33225,7 +33309,9 @@ fn minibuffer_relayout_discards_fast_path_classification_from_rejected_attempt()
 fn resetting_speculative_frame_output_discards_fast_path_classification() {
     let mut engine = LayoutEngine::new_without_font_metrics();
     let window = neomacs_display_protocol::DisplayWindowId::new(7);
-    engine.cursor_only_window_ids.insert(window);
+    engine
+        .verbatim_body_replays
+        .insert(window, VerbatimBodyReplayKind::CursorOnly);
     engine.scroll_window_ids.insert(
         window,
         (
@@ -33240,7 +33326,7 @@ fn resetting_speculative_frame_output_discards_fast_path_classification() {
 
     engine.reset_frame_attempt_state();
 
-    assert!(engine.cursor_only_window_ids.is_empty());
+    assert!(engine.verbatim_body_replays.is_empty());
     assert!(engine.scroll_window_ids.is_empty());
     assert!(engine.edit_window_ids.is_empty());
 }
@@ -33471,7 +33557,7 @@ fn layout_frame_rust_renders_tab_bar_text_from_lisp_tab_bar_keymap() {
         .frame_list()
         .into_iter()
         .filter_map(|id| eval.frame_manager().get(id))
-        .map(|frame| frame.terminal_id)
+        .map(|frame| frame.terminal_id())
         .max()
         .unwrap_or(0)
         .checked_add(1)
@@ -34025,6 +34111,9 @@ fn layout_frame_rust_installs_frame_tab_bar_image_media() {
         .create_frame("layout-tab-bar-image", 640, 160, buf_id);
     {
         let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        // Tab-bar images are window-system media: a terminal frame never
+        // realizes fonts or images, even in a process that can.
+        frame.set_window_system(Some(Value::symbol("neo")));
         frame.tab_bar_height = 17;
     }
     eval.store_variable_by_name("layout-target-frame", Value::make_frame(frame_id.0));
@@ -34404,7 +34493,7 @@ fn test_cursor_width_for_style_hbar_uses_glyph_columns() {
 fn cursor_slot_width_policy_names_style_and_buffer_width_sources() {
     let mut params = test_window_params();
     params.char_width = 6.0;
-    let text = b"\t";
+    let text = crate::unicode::EmacsTextSlice::multibyte(b"\t");
 
     assert_eq!(
         CursorSlotWidthRequest::from_window_params(CursorStyle::Bar(2.5), text, 0, 1, &params)
@@ -34428,7 +34517,7 @@ fn cursor_slot_width_policy_names_style_and_buffer_width_sources() {
     assert_eq!(
         CursorSlotWidthRequest::from_window_params(
             CursorStyle::Hbar(2.0),
-            "你".as_bytes(),
+            crate::unicode::EmacsTextSlice::multibyte("你".as_bytes()),
             0,
             0,
             &params,
@@ -34436,13 +34525,26 @@ fn cursor_slot_width_policy_names_style_and_buffer_width_sources() {
         .width_policy(),
         CursorSlotWidthPolicy::GlyphColumns(2)
     );
+    // The exact same UTF-8 CJK bytes in a unibyte buffer are raw eight-bit
+    // bytes rendered as octal `\NNN`; the cursor sits on the 1-column `\` cell.
+    assert_eq!(
+        CursorSlotWidthRequest::from_window_params(
+            CursorStyle::Hbar(2.0),
+            crate::unicode::EmacsTextSlice::unibyte("你".as_bytes()),
+            0,
+            0,
+            &params,
+        )
+        .width_policy(),
+        CursorSlotWidthPolicy::GlyphColumns(1)
+    );
 }
 
 #[test]
 fn cursor_slot_width_policy_tab_clamp_uses_frame_char_width() {
     let mut params = test_window_params();
     params.char_width = 6.0;
-    let text = b"\t";
+    let text = crate::unicode::EmacsTextSlice::multibyte(b"\t");
 
     let policy =
         CursorSlotWidthRequest::from_window_params(CursorStyle::FilledBox, text, 0, 1, &params)
@@ -41841,8 +41943,8 @@ fn display_when_cursor_motion_reuses_rows_without_evaluating_like_gnu() {
     engine.layout_frame_rust(&mut eval, frame_id);
     assert!(
         engine
-            .cursor_only_window_ids
-            .contains(&DisplayWindowId::new(
+            .verbatim_body_replays
+            .contains_key(&DisplayWindowId::new(
                 eval.frame_manager()
                     .get(frame_id)
                     .unwrap()

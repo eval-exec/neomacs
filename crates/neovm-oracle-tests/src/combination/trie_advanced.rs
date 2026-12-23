@@ -5,8 +5,6 @@
 //! trie-based word frequency counter, and trie compression (path
 //! compression for single-child chains).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_trie_adv_prefix_counting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ta-make (lambda () (list nil)))
 
@@ -101,8 +97,6 @@ fn oracle_prop_trie_adv_prefix_counting() {
 
 #[test]
 fn oracle_prop_trie_adv_wildcard_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ta-make (lambda () (list nil)))
 
@@ -193,8 +187,6 @@ fn oracle_prop_trie_adv_wildcard_search() {
 
 #[test]
 fn oracle_prop_trie_adv_autocomplete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ta-make (lambda () (list nil)))
 
@@ -292,8 +284,6 @@ fn oracle_prop_trie_adv_autocomplete() {
 
 #[test]
 fn oracle_prop_trie_adv_longest_common_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ta-make (lambda () (list nil)))
 
@@ -382,8 +372,6 @@ fn oracle_prop_trie_adv_longest_common_prefix() {
 
 #[test]
 fn oracle_prop_trie_adv_frequency_counter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Trie that stores word frequency (count) at each end node
     let form = r#"(progn
   ;; Node: (count . children-alist) where count > 0 means word-end
@@ -503,8 +491,6 @@ fn oracle_prop_trie_adv_frequency_counter() {
 
 #[test]
 fn oracle_prop_trie_adv_path_compression() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Path compression: collapse chains of single-child nodes into
     // a single node with a multi-char label. This is similar to a
     // radix tree / patricia trie.

@@ -581,7 +581,7 @@ where
         // the widest line-number role Neomacs can emit so every row keeps one
         // stable buffer-text origin even when face remapping changes font size.
         let line_number_cell_width = if params.display_line_numbers.enabled() {
-            state.with_face_services(|face_resolver, font_metrics| {
+            state.with_face_services(|face_resolver, mut font_metrics| {
                 let faces = FrameFaces::new(face_resolver).for_window(buffer);
                 crate::display_row::walk_state::LineNumberTextPrefixFace::ALL
                     .into_iter()
@@ -657,8 +657,8 @@ where
         );
 
         // Phase 2 pure-scroll: lay ONLY the newly-exposed rows. Start the body
-        // walk at the exposed region (`text_y` + first row index); the unchanged
-        // `visibility_bottom_y` caps it at the window bottom — exactly the
+        // walk at the exposed region (`walk_origin` + first row index); the
+        // unchanged `walk_bottom_y` caps it at the walk stop — exactly the
         // newly-exposed row count. Chrome geometry is left intact (the mode-line
         // re-walks at the full-window bottom). The source reads from
         // `walk_start` so its text slice + byte indices align with the
@@ -670,7 +670,7 @@ where
             && params.measurement_pixels.is_none()
             && params.source_extent == crate::types::WindowSourceExtent::Viewport
         {
-            let face_line = state.with_face_services(|resolver, font_metrics| {
+            let face_line = state.with_face_services(|resolver, mut font_metrics| {
                 let metrics = font_metrics.as_mut()?;
                 shorter_face_line_at_window_start(
                     buffer,
@@ -687,7 +687,11 @@ where
         }
 
         let source_request = if let Some(scroll) = &scroll {
-            geometry.text_y = params.bounds.y + scroll.exposed_text_y;
+            // `scroll.exposed_text_y` is already the window-relative origin of
+            // the first regenerated row (including any active `vscroll`). Keep
+            // physical `geometry.text_y` immutable so EOB fillers, retry bounds,
+            // and physical visibility checks stay anchored to the real text area.
+            geometry.set_partial_replay_origin(params.bounds.y + scroll.exposed_text_y);
             geometry.display_text_row_base = scroll.exposed_row_base;
             // Phase 3 below-reuse: BOUND the walk to the edited line only — the
             // rows below it are reused (charpos-shifted) and supplied as reused

@@ -423,7 +423,7 @@ mod subr_impls {
             .is_some_and(|xwidget| !xwidget.buffer.is_nil())
     }
 
-    pub(super) fn create(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn create(eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("make-xwidget", &args, 4, 7)?;
         let type_ = expect_symbol(args[0])?;
         if !XwidgetType::Webkit.is_lisp_value(type_) {
@@ -437,7 +437,7 @@ mod subr_impls {
         let buffer = if buffer_arg.is_nil() {
             current_buffer_value(eval)?
         } else {
-            builtin_get_buffer_create(eval, vec![buffer_arg, Value::NIL])?
+            builtin_get_buffer_create(eval, &[buffer_arg, Value::NIL])?
         };
         let (xwidget_id, webview_id) = eval.xwidgets_mut().next_ids();
         let xwidget = Value::make_xwidget(
@@ -473,22 +473,22 @@ mod subr_impls {
         Ok(xwidget)
     }
 
-    pub(super) fn is_xwidget(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn is_xwidget(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidgetp", &args, 1, 1)?;
         Ok(Value::bool_val(args[0].is_xwidget()))
     }
 
-    pub(super) fn is_view(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn is_view(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-view-p", &args, 1, 1)?;
         Ok(Value::bool_val(args[0].is_xwidget_view()))
     }
 
-    pub(super) fn is_live(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn is_live(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-live-p", &args, 1, 1)?;
         Ok(Value::bool_val(xwidget_live_p_value(args[0])))
     }
 
-    pub(super) fn info(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn info(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-info", &args, 1, 1)?;
         let value = expect_live_xwidget(args[0])?;
         let xwidget = value.as_xwidget().unwrap();
@@ -500,7 +500,7 @@ mod subr_impls {
         ]))
     }
 
-    pub(super) fn view_info(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn view_info(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-view-info", &args, 1, 1)?;
         let value = expect_xwidget_view(args[0])?;
         let view = value.as_xwidget_view().unwrap();
@@ -514,19 +514,19 @@ mod subr_impls {
         ]))
     }
 
-    pub(super) fn view_model(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn view_model(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-view-model", &args, 1, 1)?;
         let value = expect_xwidget_view(args[0])?;
         Ok(value.as_xwidget_view().unwrap().model)
     }
 
-    pub(super) fn view_window(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn view_window(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-view-window", &args, 1, 1)?;
         let value = expect_xwidget_view(args[0])?;
         Ok(value.as_xwidget_view().unwrap().window)
     }
 
-    pub(super) fn lookup_view(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn lookup_view(eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-view-lookup", &args, 1, 2)?;
         let model = expect_live_xwidget(args[0])?;
         let window = match args.get(1).copied().filter(|window| !window.is_nil()) {
@@ -551,7 +551,7 @@ mod subr_impls {
         Ok(Value::NIL)
     }
 
-    pub(super) fn delete_view(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn delete_view(eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("delete-xwidget-view", &args, 1, 1)?;
         let value = expect_xwidget_view(args[0])?;
         eval.xwidgets_mut().internal_xwidget_view_list =
@@ -568,13 +568,13 @@ mod subr_impls {
         Ok(Value::NIL)
     }
 
-    pub(super) fn plist(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn plist(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-plist", &args, 1, 1)?;
         let value = expect_live_xwidget(args[0])?;
         Ok(value.as_xwidget().unwrap().plist)
     }
 
-    pub(super) fn set_plist(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn set_plist(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("set-xwidget-plist", &args, 2, 2)?;
         let value = expect_live_xwidget(args[0])?;
         let plist = args[1];
@@ -585,13 +585,13 @@ mod subr_impls {
         Ok(plist)
     }
 
-    pub(super) fn buffer(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn buffer(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-buffer", &args, 1, 1)?;
         let value = expect_xwidget(args[0])?;
         Ok(value.as_xwidget().unwrap().buffer)
     }
 
-    pub(super) fn set_buffer(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn set_buffer(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("set-xwidget-buffer", &args, 2, 2)?;
         let value = expect_live_xwidget(args[0])?;
         let buffer = expect_buffer(args[1])?;
@@ -601,7 +601,7 @@ mod subr_impls {
         Ok(Value::NIL)
     }
 
-    pub(super) fn query_on_exit(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn query_on_exit(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-query-on-exit-flag", &args, 1, 1)?;
         let value = expect_live_xwidget(args[0])?;
         Ok(Value::bool_val(
@@ -609,7 +609,7 @@ mod subr_impls {
         ))
     }
 
-    pub(super) fn set_query_on_exit(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn set_query_on_exit(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("set-xwidget-query-on-exit-flag", &args, 2, 2)?;
         let value = expect_live_xwidget(args[0])?;
         let flag = args[1];
@@ -619,12 +619,12 @@ mod subr_impls {
         Ok(flag)
     }
 
-    pub(super) fn buffer_xwidgets(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn buffer_xwidgets(eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("get-buffer-xwidgets", &args, 1, 1)?;
         if args[0].is_nil() {
             return Ok(Value::NIL);
         }
-        let buffer = builtin_get_buffer(&mut eval.edit.buffers, vec![args[0]])?;
+        let buffer = builtin_get_buffer(&mut eval.edit.buffers, &[args[0]])?;
         if buffer.is_nil() {
             return Ok(Value::NIL);
         }
@@ -641,7 +641,7 @@ mod subr_impls {
         Ok(result)
     }
 
-    pub(super) fn kill(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn kill(eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("kill-xwidget", &args, 1, 1)?;
         let value = expect_live_xwidget(args[0])?;
         let id = value.as_xwidget().unwrap().webview_id;
@@ -670,7 +670,7 @@ mod subr_impls {
         Ok(Value::NIL)
     }
 
-    pub(super) fn resize(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn resize(eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-resize", &args, 3, 3)?;
         let value = expect_live_xwidget(args[0])?;
         let width = expect_i32_wholenump(args[1])?;
@@ -692,21 +692,21 @@ mod subr_impls {
         Ok(Value::NIL)
     }
 
-    pub(super) fn webkit_uri(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn webkit_uri(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-webkit-uri", &args, 1, 1)?;
         let value = expect_live_webkit_xwidget(args[0])?;
         let id = value.as_xwidget().unwrap().webview_id;
         Ok(Value::string(_eval.xwidgets().webkit_uri(id)))
     }
 
-    pub(super) fn webkit_title(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn webkit_title(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-webkit-title", &args, 1, 1)?;
         let value = expect_live_webkit_xwidget(args[0])?;
         let id = value.as_xwidget().unwrap().webview_id;
         Ok(Value::string(_eval.xwidgets().webkit_title(id)))
     }
 
-    pub(super) fn navigate_webkit(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn navigate_webkit(eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-webkit-goto-uri", &args, 2, 2)?;
         let value = expect_live_webkit_xwidget(args[0])?;
         let uri = expect_string(args[1])?;
@@ -728,7 +728,7 @@ mod subr_impls {
         Ok(Value::NIL)
     }
 
-    pub(super) fn execute_script(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn execute_script(eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-webkit-execute-script", &args, 2, 3)?;
         let value = expect_live_webkit_xwidget(args[0])?;
         let script = expect_string(args[1])?;
@@ -765,14 +765,14 @@ mod subr_impls {
         Ok(Value::NIL)
     }
 
-    pub(super) fn estimated_load_progress(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn estimated_load_progress(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-webkit-estimated-load-progress", &args, 1, 1)?;
         let value = expect_live_webkit_xwidget(args[0])?;
         let id = value.as_xwidget().unwrap().webview_id;
         Ok(Value::make_float(_eval.xwidgets().webkit_load_progress(id)))
     }
 
-    pub(super) fn size_request(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    pub(super) fn size_request(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-size-request", &args, 1, 1)?;
         let value = expect_live_xwidget(args[0])?;
         let xwidget = value.as_xwidget().unwrap();

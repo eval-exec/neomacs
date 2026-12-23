@@ -5,8 +5,6 @@
 //! cellular automaton (Rule 30 and Rule 110), and Mealy/Moore machine
 //! implementations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_auto_dfa_multiples_of_5() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // DFA with 5 states representing remainder mod 5 when reading binary MSB-first.
     // Transition: new_state = (old_state * 2 + bit) mod 5
     // State 0 is accepting (remainder = 0).
@@ -95,8 +91,6 @@ fn oracle_prop_auto_dfa_multiples_of_5() {
 
 #[test]
 fn oracle_prop_auto_nfa_to_dfa_subset_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // NFA for "a(b|c)*d": start->a->loop(b|c)->d->accept
     // Convert to DFA using subset construction, then run both and compare.
     let form = r#"(progn
@@ -252,8 +246,6 @@ fn oracle_prop_auto_nfa_to_dfa_subset_construction() {
 
 #[test]
 fn oracle_prop_auto_pda_balanced_parens() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // PDA that validates multiple bracket types: (), [], {}.
     // Also computes max nesting depth and bracket counts.
     let form = r#"(progn
@@ -338,8 +330,6 @@ fn oracle_prop_auto_pda_balanced_parens() {
 
 #[test]
 fn oracle_prop_auto_cellular_rule30() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Rule 30: one of Wolfram's elementary CAs.
     // Rule number encodes the 8 possible 3-cell neighborhoods:
     // neighborhood -> new state via binary digits of rule number.
@@ -418,8 +408,6 @@ fn oracle_prop_auto_cellular_rule30() {
 
 #[test]
 fn oracle_prop_auto_cellular_rule110() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Rule 110 is known to be Turing-complete.
     // Run from a specific initial condition and verify deterministic evolution.
     let form = r#"(progn
@@ -492,8 +480,6 @@ fn oracle_prop_auto_cellular_rule110() {
 
 #[test]
 fn oracle_prop_auto_mealy_parity_checker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Mealy machine outputs parity bit after each input bit.
     // States: even-parity and odd-parity.
     // Also implements a packet framer: START + data + parity + END.
@@ -579,8 +565,6 @@ fn oracle_prop_auto_mealy_parity_checker() {
 
 #[test]
 fn oracle_prop_auto_moore_traffic_light() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Moore machine for traffic light: output depends only on state.
     // States: green, yellow, red, left-arrow.
     // Inputs: tick (timer expired), emergency, clear-emergency.

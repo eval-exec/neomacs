@@ -2,8 +2,6 @@
 //! NEWNAME (string), UNIQUE (nil vs t), return value, error on duplicate
 //! without UNIQUE, batch rename, and unique suffix generation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_rename_buffer_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // rename-buffer returns the new name; verify buffer-name changes
     let form = r#"(with-temp-buffer
   (insert "content")
@@ -36,8 +32,6 @@ fn oracle_prop_rename_buffer_basic() {
 
 #[test]
 fn oracle_prop_rename_buffer_return_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (let ((result (rename-buffer "*neovm-oracle-rename-ret*")))
     (list result
@@ -54,8 +48,6 @@ fn oracle_prop_rename_buffer_return_value() {
 
 #[test]
 fn oracle_prop_rename_buffer_duplicate_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Renaming to an existing buffer name without UNIQUE should signal an error
     let form = r#"(let ((b1 (generate-new-buffer "*neovm-oracle-dup-a*"))
                         (b2 (generate-new-buffer "*neovm-oracle-dup-b*")))
@@ -81,8 +73,6 @@ fn oracle_prop_rename_buffer_duplicate_error() {
 
 #[test]
 fn oracle_prop_rename_buffer_unique_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When UNIQUE is t and the name already exists, Emacs appends <N>
     let form = r#"(let ((b1 (generate-new-buffer "*neovm-oracle-uniq*"))
                         (b2 (generate-new-buffer "*neovm-oracle-uniq-src*")))
@@ -112,8 +102,6 @@ fn oracle_prop_rename_buffer_unique_flag() {
 
 #[test]
 fn oracle_prop_rename_buffer_unique_no_conflict() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // UNIQUE = t but no conflict: name should be exactly as requested
     let form = r#"(with-temp-buffer
   (let ((result (rename-buffer "*neovm-oracle-unique-noconflict*" t)))
@@ -130,8 +118,6 @@ fn oracle_prop_rename_buffer_unique_no_conflict() {
 
 #[test]
 fn oracle_prop_rename_buffer_successive_renames() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "data")
   (let ((names nil))
@@ -163,8 +149,6 @@ fn oracle_prop_rename_buffer_successive_renames() {
 
 #[test]
 fn oracle_prop_rename_buffer_batch_unique_suffixes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create several buffers and rename them all to the same base name with UNIQUE=t.
     // Each should get a different <N> suffix.
     let form = r#"(let ((buffers nil))
@@ -202,8 +186,6 @@ fn oracle_prop_rename_buffer_batch_unique_suffixes() {
 
 #[test]
 fn oracle_prop_rename_buffer_empty_string_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (condition-case err
       (progn
@@ -220,8 +202,6 @@ fn oracle_prop_rename_buffer_empty_string_error() {
 
 #[test]
 fn oracle_prop_rename_buffer_preserves_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "hello world")
   (goto-char 6)

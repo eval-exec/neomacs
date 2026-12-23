@@ -2,11 +2,8 @@
 //! pretty-print combo. Any nil-in-Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_pp_to_string_atom_list_and_quote_form_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (pp-to-string 'hello)
       (pp-to-string 42)
@@ -22,7 +19,6 @@ fn div_v8_pp_to_string_atom_list_and_quote_form_combo() {
 
 #[test]
 fn div_v8_pp_buffer_inserts_pretty_form_into_temp_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (pp '(alpha beta (gamma delta epsilon)
@@ -40,7 +36,6 @@ fn div_v8_pp_buffer_inserts_pretty_form_into_temp_buffer() {
 
 #[test]
 fn div_v8_pp_with_temp_buffer_round_trip_and_fill_column_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((long-data (make-list 40 'item))
       (fill-column 20))

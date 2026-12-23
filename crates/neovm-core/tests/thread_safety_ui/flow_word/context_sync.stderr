@@ -23,7 +23,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
   ::: $RUST/core/src/cell.rs
    |
    |   pub struct Cell<T: ?Sized> {
-   |   -------------------------- doesn't satisfy 10 bounds
+   |   -------------------------- doesn't satisfy 11 bounds
 ...
    |   pub struct RefCell<T: ?Sized> {
    |   ----------------------------- doesn't satisfy `RefCell<FaceAttrState>: std::marker::Sync`, `RefCell<TerminalLispRegistry>: std::marker::Sync`, `RefCell<ThreadProjectionTable>: std::marker::Sync` or `_: Sync`
@@ -38,6 +38,9 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
    |
   ::: $WORKSPACE/crates/neovm-eval/src/emacs_core/runtime/eval/protocol.rs
    |
+   |   pub trait GraphicalConnectionEstablisher {
+   |   ---------------------------------------- doesn't satisfy `_: Sync`
+...
    |   pub trait DisplayHost {
    |   --------------------- doesn't satisfy `(dyn DisplayHost + 'static): std::marker::Sync`
    |
@@ -49,7 +52,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
   ::: $RUST/core/src/ptr/non_null.rs
    |
    |   pub struct NonNull<T: PointeeSized> {
-   |   ----------------------------------- doesn't satisfy 41 bounds
+   |   ----------------------------------- doesn't satisfy 40 bounds
    |
   ::: $WORKSPACE/crates/neovm-value/src/cold_retained.rs
    |
@@ -87,7 +90,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
    | |     T: ?Sized,
    | |     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")] A: Allocator = Global,
    | | > {
-   | |_- doesn't satisfy 19 bounds
+   | |_- doesn't satisfy 21 bounds
 ...
    | / pub struct Weak<
    | |     T: ?Sized,
@@ -118,6 +121,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `NonNull<CommandLoop>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `NonNull<Option<(FrameId, u64)>>: std::marker::Sync`
+           which is required by `neovm_core::Context: std::marker::Sync`
+           `Rc<(dyn for<'a> Fn(&'a mut neovm_core::Context, FrameId, WindowId, WindowLayoutQueryScope) -> WindowLayoutQueryOutcome + 'static)>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `NonNull<Option<RedisplaySignature>>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
@@ -187,6 +192,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `NonNull<i64>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
+           `Rc<(dyn for<'a> Fn(&'a mut neovm_core::Context) -> RedisplayOutcome + 'static)>: std::marker::Sync`
+           which is required by `neovm_core::Context: std::marker::Sync`
            `*mut neovm_core::emacs_core::hashtab::HashTestGcInhibitAccounting: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `NonNull<neovm_core::buffer::buffer::BufferStorage>: std::marker::Sync`
@@ -223,8 +230,6 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `(dyn for<'a> FnMut(&'a mut neovm_core::Context, FrameId, WindowId, WindowLayoutQueryScope) -> WindowLayoutQueryOutcome + 'static): std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
-           `(dyn for<'a> FnMut(&'a mut neovm_core::Context) -> RedisplayOutcome + 'static): std::marker::Sync`
-           which is required by `neovm_core::Context: std::marker::Sync`
            `(dyn for<'a> FnMut(&'a mut neovm_core::Context, RedisplayMiniGeometryRequest) -> Result<TaggedValue, Flow> + 'static): std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `(dyn FontDriver + 'static): std::marker::Sync`
@@ -239,9 +244,13 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `(dyn TtyFrameHostFactory + 'static): std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
+           `Cell<eval::CachedFunctionEpoch>: std::marker::Sync`
+           which is required by `neovm_core::Context: std::marker::Sync`
            `Cell<SymId>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `Cell<eval::dispatch_class::FormHead>: std::marker::Sync`
+           which is required by `neovm_core::Context: std::marker::Sync`
+           `(dyn GraphicalConnectionEstablisher + 'static): std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `*const i64: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
@@ -270,6 +279,10 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `(dyn neovm_value::cold_retained::ColdRetained + 'static): std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `(dyn neovm_value::cold_retained::ColdRetained + 'static): Send`
+           which is required by `neovm_core::Context: std::marker::Sync`
+           `Rc<LispString>: std::marker::Sync`
+           which is required by `neovm_core::Context: std::marker::Sync`
+           `Rc<[u8]>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `Rc<neovm_core::face::FaceStorage>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
@@ -313,6 +326,10 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `*const (): Send`
            which is required by `neovm_core::Context: std::marker::Sync`
+           `Rc<(dyn for<'a> Fn(&'a mut neovm_core::Context) -> RedisplayOutcome + 'static)>: Send`
+           which is required by `neovm_core::Context: std::marker::Sync`
+           `Rc<(dyn for<'a> Fn(&'a mut neovm_core::Context, FrameId, WindowId, WindowLayoutQueryScope) -> WindowLayoutQueryOutcome + 'static)>: Send`
+           which is required by `neovm_core::Context: std::marker::Sync`
            `Rc<()>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `Rc<owned_roots::RootLeases>: Send`
@@ -353,15 +370,9 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `Cell<CanonicalArm>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
-           `(dyn for<'a> FnMut(&'a mut neovm_core::Context) -> RedisplayOutcome + 'static): Send`
-           which is required by `neovm_core::Context: std::marker::Sync`
            `(dyn for<'a> FnMut(&'a mut neovm_core::Context, RedisplayMiniGeometryRequest) -> Result<TaggedValue, Flow> + 'static): Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `(dyn FontDriver + 'static): Send`
-           which is required by `neovm_core::Context: std::marker::Sync`
-           `(dyn for<'a> FnMut(&'a mut neovm_core::Context, FrameId, WindowId, WindowLayoutQueryScope) -> WindowLayoutQueryOutcome + 'static): Send`
-           which is required by `neovm_core::Context: std::marker::Sync`
-           `NonNull<ByteCodeFunction>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `Cell<usize>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`

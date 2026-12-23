@@ -1,11 +1,9 @@
 //! GNU Emacs 31.1 prefix-help selection and ordinary command dispatch.
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// Neither Lisp reader executes prefix help or drops its final help event.
 #[test]
 fn prefix_help_readers_preserve_help_events_without_executing_commands() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(progn
           (defvar issue576-help-ran nil)
@@ -32,7 +30,6 @@ fn prefix_help_readers_preserve_help_events_without_executing_commands() {
 /// Prefix help observes normal command identity and pre/body/post ordering.
 #[test]
 fn prefix_help_command_runs_between_hooks_and_preserves_following_input() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(progn
           (defvar issue576-trace nil)
@@ -59,7 +56,6 @@ fn prefix_help_command_runs_between_hooks_and_preserves_following_input() {
 /// A binding for the full sequence wins over the prefix-help fallback.
 #[test]
 fn explicit_prefix_help_key_binding_takes_precedence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(progn
           (defvar issue576-selected nil)
@@ -78,7 +74,6 @@ fn explicit_prefix_help_key_binding_takes_precedence() {
 /// Hooks see a shifted prefix as translated even when its next event is help.
 #[test]
 fn shifted_prefix_help_finalizes_translation_before_command_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(progn
           (defvar issue576-trace nil)

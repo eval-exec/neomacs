@@ -843,7 +843,7 @@ fn f2_buffer_swap_text_invalidates_display_var_fingerprint_and_body_redisplay() 
 
     let swap_result = neovm_edit::emacs_core::buffer::builtin_buffer_swap_text(
         &mut eval,
-        vec![Value::make_buffer(buf_b)],
+        &[Value::make_buffer(buf_b)],
     );
     assert!(swap_result.is_ok(), "buffer-swap-text must succeed");
 

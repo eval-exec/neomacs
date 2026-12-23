@@ -23,6 +23,7 @@ pub mod font_defaults;
 pub mod gui_resources;
 pub mod macos_bundle_runtime;
 mod menus;
+pub mod native_window_id;
 mod presentation;
 mod presentation_feedback;
 pub mod redisplay;
@@ -37,6 +38,8 @@ mod wayland_toplevel_icon;
 mod window_chrome;
 mod window_icon;
 mod window_identity;
+#[cfg(target_os = "linux")]
+pub mod x11_core_fonts;
 
 pub mod render_thread;
 

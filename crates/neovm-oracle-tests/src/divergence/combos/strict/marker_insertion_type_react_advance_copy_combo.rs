@@ -4,11 +4,8 @@
 //! through delete-region / insert-before / insert-after sequences.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_marker_insertion_type_advance_vs_stay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "ABCDEF")
@@ -29,7 +26,6 @@ fn div_v8_marker_insertion_type_advance_vs_stay() {
 
 #[test]
 fn div_v8_marker_react_to_insertion_delete_combination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "0123456789")
@@ -50,7 +46,6 @@ fn div_v8_marker_react_to_insertion_delete_combination() {
 
 #[test]
 fn div_v8_marker_copy_isolation_delete_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "ABCDEFGHIJ")

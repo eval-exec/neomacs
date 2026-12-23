@@ -6,12 +6,9 @@
 //! cleanup via `iter-close`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_generator_basic_iteration_and_end_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'generator)
@@ -34,8 +31,6 @@ fn oracle_prop_generator_basic_iteration_and_end_value() {
 
 #[test]
 fn oracle_prop_generator_sent_values_and_independent_iterators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'generator)
@@ -66,8 +61,6 @@ fn oracle_prop_generator_sent_values_and_independent_iterators() {
 
 #[test]
 fn oracle_prop_generator_yield_from_and_iter_do_return_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'generator)
@@ -95,8 +88,6 @@ fn oracle_prop_generator_yield_from_and_iter_do_return_value() {
 
 #[test]
 fn oracle_prop_generator_close_runs_cleanup_and_then_ends() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'generator)

@@ -3,12 +3,8 @@
 //! 7431), respecting both `scroll-margin` (including buffer-local bindings)
 //! and `maximum-scroll-margin`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_recenter_honors_scroll_margin_and_maximum_scroll_margin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((40 171 171 176 192 192 192 171 171 181) (21 186 186 195 196 196 196 186 186 191) (21 190 190 192 192 192 192 190 190 191) (40 164 162 176 201 201 196 166 162 181) (168 195))""#
     ]];
@@ -47,8 +43,6 @@ fn oracle_recenter_honors_scroll_margin_and_maximum_scroll_margin() {
 
 #[test]
 fn oracle_scroll_and_vertical_motion_across_hunk_overlays_914() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((11601 101 59 nil 11601 t) (10 56 -6 50) (60 69 38 28))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -111,8 +105,6 @@ fn oracle_scroll_and_vertical_motion_across_hunk_overlays_914() {
 
 #[test]
 fn oracle_fontified_property_with_unrelated_and_semantic_overlays_914() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((t nil t) (from-ov nil) (nil from-cat nil) (nil from-alias) (nil))""#
     ]];
@@ -153,8 +145,6 @@ fn oracle_fontified_property_with_unrelated_and_semantic_overlays_914() {
 
 #[test]
 fn oracle_scroll_command_uninterned_minus_and_window_buffer_switch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU `scroll_command` (`src/window.c:6992-7023`):
     // - N5: `EQ (n, Qminus)` classifies whole-window backward scroll; an
     //   uninterned `(make-symbol "-")` is non-whole (`prefix-numeric-value` = 1)
@@ -227,8 +217,6 @@ fn oracle_scroll_command_uninterned_minus_and_window_buffer_switch() {
 
 #[test]
 fn oracle_scroll_command_list_prefix_args_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU `scroll_command` (`src/window.c:7007-7015`) + `Fprefix_numeric_value`
     // (`src/callint.c:807-828`): raw list prefix args such as `'(4)` (interactive
     // `C-u C-v`) and `'(16)` scroll by 4 / 16 lines, `'(-4)` and `-4` scroll
@@ -285,8 +273,6 @@ fn oracle_scroll_command_list_prefix_args_match_gnu() {
 
 #[test]
 fn oracle_scroll_context_lines_clamped_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU `sanitize_next_screen_context_lines` (`src/window.c:6233-6235`):
     // clamps `next-screen-context-lines` to `0..=1_000_000`, so `-5` behaves
     // identically to `0` rather than scrolling 5 lines too far.

@@ -1,15 +1,11 @@
 //! Oracle parity tests for `not`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_err_kind, assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_not_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     let (oracle_t, neovm_t) = crate::common::eval_oracle_and_neovm_expect("(not nil)", expect);
     assert_ok_eq("t", &oracle_t, &neovm_t);
@@ -21,8 +17,6 @@ fn oracle_prop_not_basics() {
 
 #[test]
 fn oracle_prop_not_wrong_arity_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments not 0)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect("(not)", expect);
     assert_err_kind(&oracle, &neovm, "wrong-number-of-arguments");
@@ -35,8 +29,6 @@ proptest! {
     fn oracle_prop_not_boolean_behavior(
         cond in any::<bool>(),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let arg = if cond { "t" } else { "nil" };
         let expected = if cond { "nil" } else { "t" };
         let form = format!("(not {})", arg);

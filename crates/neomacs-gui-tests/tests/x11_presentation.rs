@@ -114,9 +114,7 @@ fn x11_rich_scroll_inputs_have_native_output_receipts_across_resize() {
     let state_path = artifacts.join("state.json");
     let latency_path = artifacts.join("latency.jsonl");
     let receipt_path = latency_path.with_extension("receipt");
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut editor = Editor(
         Command::new(binary)
             .args(["-Q", "-l"])

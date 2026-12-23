@@ -131,6 +131,7 @@ pub(crate) struct OutputFrameIdentityInstallRequest {
     pub(crate) parent_id: DisplayFrameId,
     pub(crate) parent_x: f32,
     pub(crate) parent_y: f32,
+    pub(crate) external_bar_insets: neomacs_display_protocol::ExternalBarInsets,
     pub(crate) z_order: i32,
     pub(crate) undecorated: bool,
     pub(crate) border_width: f32,

@@ -2,11 +2,8 @@
 //! Any nil-in-Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_coding_system_read_write_alist_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'coding-system-for-read)
       (boundp 'coding-system-for-write)
@@ -27,7 +24,6 @@ fn div_v8_coding_system_read_write_alist_var_sweep() {
 
 #[test]
 fn div_v8_eol_mnemonic_charset_priority_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'eol-mnemonic-unix)
       (boundp 'eol-mnemonic-dos)
@@ -48,7 +44,6 @@ fn div_v8_eol_mnemonic_charset_priority_var_sweep() {
 
 #[test]
 fn div_v8_auto_coding_inhibit_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'auto-coding-alist)
       (boundp 'auto-coding-regexp-alist)

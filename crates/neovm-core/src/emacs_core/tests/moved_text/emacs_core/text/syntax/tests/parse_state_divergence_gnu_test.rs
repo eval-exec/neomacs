@@ -5,11 +5,10 @@
 
 use crate::test_utils::{oracle_expect_transcript, runtime_startup_eval_one};
 
-/// KNOWN DIVERGENCE, pinned (`neovm-oracle-tests` `syntax/parse_state.rs`
+/// Regression parity guard (formerly a pinned divergence paired with
+/// `neovm-oracle-tests` `syntax/parse_state.rs`
 /// `oracle_prop_stopbefore_prev_syntax_divergence`): after a STOPBEFORE stop
-/// GNU reports element 10 for the character before the stop; Neomacs reports
-/// the stop character's own syntax. The `pps_propertize` sweep leaves element 10 of
-/// STOPBEFORE rows out for this reason. Fails, on purpose, once fixed.
+/// GNU reports element 10 for the character before the stop (`src/syntax.c:3464-3467`).
 #[test]
 fn stopbefore_prev_syntax_divergence_is_pinned() {
     crate::test_utils::init_test_tracing();
@@ -23,9 +22,9 @@ fn stopbefore_prev_syntax_divergence_is_pinned() {
   (insert ". (d) /x")
   (list (parse-partial-sexp 1 5 nil t) (point)))
 "#;
-    assert_ne!(
+    assert_eq!(
         runtime_startup_eval_one(form),
         oracle_expect_transcript(r#""OK ((0 nil nil nil nil nil 0 nil nil nil nil) 3)""#),
-        "the STOPBEFORE element-10 divergence is fixed: flip both pins to parity"
+        "STOPBEFORE element 10 must match GNU Emacs 31.1"
     );
 }

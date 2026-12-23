@@ -5,11 +5,9 @@
 //! set-case-syntax-1, set-case-syntax-pair, with-case-table.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx450_thing_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -22,7 +20,6 @@ fn div_cx450_thing_at_point() {
 
 #[test]
 fn div_cx450_forward_sentence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 28""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -36,7 +33,6 @@ fn div_cx450_forward_sentence() {
 
 #[test]
 fn div_cx450_transpose_regions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"123abc\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -49,7 +45,6 @@ fn div_cx450_transpose_regions() {
 
 #[test]
 fn div_cx450_define_global_abbrev() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'abbrev)
@@ -62,7 +57,6 @@ fn div_cx450_define_global_abbrev() {
 
 #[test]
 fn div_cx450_abbrev_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"on my way\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'abbrev)
@@ -76,7 +70,6 @@ fn div_cx450_abbrev_expansion() {
 
 #[test]
 fn div_cx450_set_case_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 1) 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((tbl (copy-case-table)))
@@ -88,7 +81,6 @@ fn div_cx450_set_case_syntax() {
 
 #[test]
 fn div_cx450_with_case_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 1) 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ct (copy-case-table)))
@@ -101,7 +93,6 @@ fn div_cx450_with_case_table() {
 
 #[test]
 fn div_cx450_list_abbrevs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'abbrev)
@@ -113,7 +104,6 @@ fn div_cx450_list_abbrevs() {
 
 #[test]
 fn div_cx450_unexpand_abbrev() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'abbrev)
@@ -124,7 +114,6 @@ fn div_cx450_unexpand_abbrev() {
 
 #[test]
 fn div_cx450_add_global_abbrev() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'abbrev)
@@ -135,7 +124,6 @@ fn div_cx450_add_global_abbrev() {
 
 #[test]
 fn div_cx450_inverse_add_global_abbrev() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'abbrev)
@@ -146,7 +134,6 @@ fn div_cx450_inverse_add_global_abbrev() {
 
 #[test]
 fn div_cx450_edit_abbrevs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'abbrev)
@@ -157,7 +144,6 @@ fn div_cx450_edit_abbrevs() {
 
 #[test]
 fn div_cx450_replace_highlight() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'replace)
@@ -168,7 +154,6 @@ fn div_cx450_replace_highlight() {
 
 #[test]
 fn div_cx450_make_temp_file_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((n (make-temp-name "/tmp/neo-cx450-")))
@@ -179,7 +164,6 @@ fn div_cx450_make_temp_file_name() {
 
 #[test]
 fn div_cx450_file_name_all_completions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Hermetic: completes over a fixture directory created inside the
     // harness-controlled shared tempdir, not live /tmp, whose entry count
     // drifts with machine state (33 at the 2026-07-14 bless, 165 three days

@@ -14,7 +14,7 @@ use crate::display_text_window_row_lifecycle::{
     ForcedStartPointTarget, TextWindowBeginRequest, TextWindowCursorEffectsRequest,
     TextWindowVisibilityRetryOutcome,
 };
-use crate::font::metrics::FontMetricsService;
+use crate::font::frame_fonts::FrameFonts;
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::incremental_layout::ReusedMatrixRows;
 use crate::layout_effect::{LayoutEffect, WindowScrollEffect, WindowScrollHookSite};
@@ -59,12 +59,39 @@ impl ProducedSnapshotIdentity {
     }
 }
 
+/// Retention signature for a window pass.
+///
+/// Full-frame `Redisplay`/`Snapshot` passes carry a [`RetainedWindowKey`] so
+/// incremental fast paths and post-seal retention can validate reuse. Inert
+/// single-window queries (`SynchronousQuery`, `MiniPreparation`) discard all
+/// retained state on exit and never construct or hash a key.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum WindowRetentionKey {
+    Retained(crate::incremental_layout::RetainedWindowKey),
+    InertQuery,
+}
+
+impl WindowRetentionKey {
+    pub(crate) fn into_retained(self) -> Option<crate::incremental_layout::RetainedWindowKey> {
+        match self {
+            Self::Retained(key) => Some(key),
+            Self::InertQuery => None,
+        }
+    }
+
+    pub(crate) fn set_point(&mut self, point_charpos: i64) {
+        if let Self::Retained(key) = self {
+            key.point = point_charpos;
+        }
+    }
+}
+
 /// Body admission ends before GNU's late chrome callbacks. Original row inputs
 /// remain unchanged in this certificate even if chrome makes them stale.
 #[derive(Debug)]
 pub(crate) struct CompletedBodyCertificate {
     pub(crate) attempt: neovm_core::window::WindowLayoutAttemptFreshness,
-    pub(crate) key: crate::incremental_layout::RetainedWindowKey,
+    pub(crate) key: WindowRetentionKey,
     pub(crate) freshness: ProducedSnapshotIdentity,
     pub(crate) buffer_modiff: i64,
     pub(crate) sources: crate::cursor_source_dependencies::CursorSourceDependencies,
@@ -79,7 +106,7 @@ impl std::ops::Deref for CompletedBodyCertificate {
 pub(crate) struct BodyCompletionRequest<'a> {
     capture: &'a mut crate::cursor_source_dependencies::Capture,
     expected: neovm_core::window::WindowLayoutAttemptFreshness,
-    key: crate::incremental_layout::RetainedWindowKey,
+    key: WindowRetentionKey,
     freshness: ProducedSnapshotIdentity,
     buffer_modiff: i64,
     walk: BodySourceWalk,
@@ -88,7 +115,7 @@ impl<'a> BodyCompletionRequest<'a> {
     pub(crate) fn new(
         capture: &'a mut crate::cursor_source_dependencies::Capture,
         expected: neovm_core::window::WindowLayoutAttemptFreshness,
-        key: crate::incremental_layout::RetainedWindowKey,
+        key: WindowRetentionKey,
         freshness: ProducedSnapshotIdentity,
         buffer_modiff: i64,
         walk: BodySourceWalk,
@@ -142,7 +169,7 @@ impl<'a> BodyCompletionRequest<'a> {
         point_lisp: neovm_core::buffer::LispCharPos1,
     ) {
         self.expected = self.expected.with_clamped_window_point(point_lisp);
-        self.key.point = point_charpos;
+        self.key.set_point(point_charpos);
         if let ProducedSnapshotIdentity::Live(ref mut token) = self.freshness {
             token.window.point = point_lisp;
         }
@@ -190,7 +217,7 @@ pub(crate) struct BufferSourceRenderAttemptContext<
     FS: crate::neovm_bridge::FaceServices = crate::neovm_bridge::FaceResolver,
 > {
     output: BufferSourceOutputState<'a>,
-    font_metrics: &'a mut Option<FontMetricsService>,
+    font_metrics: FrameFonts<'a>,
     face_resolver: &'face FS,
     face_attempt: FrameFaceAttempt,
     window_snapshot: &'a mut Option<WindowPresentationSnapshot>,
@@ -243,23 +270,6 @@ pub(crate) enum WindowPositionPublication {
 }
 
 impl WindowPositionPublication {
-    /// Whether this walk is a transient synchronous layout query whose narrowed
-    /// buffer snapshot must not evict viewport-wide retained caches (such as
-    /// `RetainedCompositionAdvances`).
-    pub(crate) const fn is_transient_query(self) -> bool {
-        match self {
-            Self::SynchronousQueryEnd
-            | Self::SynchronousQueryTextExtent
-            | Self::SynchronousQueryPosition => true,
-            Self::Redisplay
-            | Self::Snapshot
-            | Self::RedisplayResumedScrollHook
-            | Self::RedisplayMiniEobFallback
-            | Self::RedisplayMinibufferMeasurement
-            | Self::InactiveEchoArea => false,
-        }
-    }
-
     /// A logical `window-end` query walks from the live start marker exactly.
     ///
     /// Redisplay may resolve a different source start to keep point visible;
@@ -352,6 +362,51 @@ pub(crate) struct BufferSourceRedisplayPublishRequest {
 // Built and consumed once per layout attempt on the frame hot path; boxing
 // the large variant would add a heap allocation per attempt.
 #[allow(clippy::large_enum_variant)]
+/// Producer-certified vertical translation proof for cached query geometry.
+///
+/// Only [`Self::Exact`] certifies integer vertical translation and may carry
+/// clean source-line restart rows; fractional row heights, fractional
+/// `line-spacing`, fractional `text_y`, or walks exceeding 256 rows degrade
+/// to [`Self::Inexact`] with no restart rows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum QueryTranslationProof {
+    #[default]
+    Inexact,
+    Exact {
+        restart_rows: Vec<(neovm_core::buffer::LispCharPos1, i64)>,
+    },
+}
+
+impl QueryTranslationProof {
+    pub(crate) fn is_exact(&self) -> bool {
+        matches!(self, Self::Exact { .. })
+    }
+
+    pub(crate) fn restart_rows(&self) -> &[(neovm_core::buffer::LispCharPos1, i64)] {
+        match self {
+            Self::Inexact => &[],
+            Self::Exact { restart_rows } => restart_rows,
+        }
+    }
+
+    pub(crate) fn retain_restart_rows(
+        &mut self,
+        f: impl FnMut(&(neovm_core::buffer::LispCharPos1, i64)) -> bool,
+    ) {
+        if let Self::Exact { restart_rows } = self {
+            restart_rows.retain(f);
+        }
+    }
+
+    pub(crate) fn normalize_restart_rows(&mut self, max_rows: usize) {
+        if let Self::Exact { restart_rows } = self {
+            restart_rows.sort_unstable_by_key(|(_, index)| *index);
+            restart_rows.dedup_by_key(|(_, index)| *index);
+            restart_rows.truncate(max_rows);
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum BufferSourceRenderAttemptOutcome {
     Skipped,
@@ -418,7 +473,7 @@ pub(crate) enum BufferSourceRenderAttemptOutcome {
     GlyphMatrixCapacityExhausted,
     Finished {
         redisplay_positions: TextWindowRedisplayPositions,
-        query_restart_rows: Vec<(neovm_core::buffer::LispCharPos1, i64)>,
+        query_translation_proof: QueryTranslationProof,
         query_row_coverage: QueryRowCoverage,
         /// Whether this source policy admits a stop inside an ordinary target
         /// glyph. Completed viewport metrics cannot certify such a prefix.
@@ -526,7 +581,7 @@ impl<'emit> BufferSourceOutputState<'emit> {
     pub(crate) fn source_render_state<'output, FS: crate::neovm_bridge::FaceServices>(
         &'output mut self,
         output_emitter: &'output mut WindowOutputEmitter,
-        font_metrics: &'output mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'output>,
         measurement_mode: DisplayRowMeasurementMode,
         overline_margin: crate::types::OverlineMargin,
         faces: WindowFaces<'output, FS>,
@@ -553,7 +608,7 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
     pub(crate) fn new(
         output: TextWindowOutputTarget<'a>,
         evaluator: &'a mut Context,
-        font_metrics: &'a mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'a>,
         face_resolver: &'face FS,
         face_attempt: FrameFaceAttempt,
         window_snapshot: &'a mut Option<WindowPresentationSnapshot>,
@@ -578,7 +633,7 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
     pub(crate) fn from_frame_output_owner(
         frame_output: &'a mut FrameOutputOwner,
         evaluator: &'a mut Context,
-        font_metrics: &'a mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'a>,
         face_resolver: &'face FS,
         face_attempt: FrameFaceAttempt,
         window_snapshot: &'a mut Option<WindowPresentationSnapshot>,
@@ -607,7 +662,7 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
     pub(crate) fn reborrow(&mut self) -> BufferSourceRenderAttemptContext<'_, 'face, FS> {
         BufferSourceRenderAttemptContext {
             output: self.output.reborrow(),
-            font_metrics: self.font_metrics,
+            font_metrics: self.font_metrics.reborrow(),
             face_resolver: self.face_resolver,
             face_attempt: self.face_attempt.clone(),
             window_snapshot: self.window_snapshot,
@@ -629,18 +684,15 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
             .realize_for_display(face, self.output.evaluator());
     }
 
-    pub(crate) fn with_face_services<R>(
-        &mut self,
-        f: impl FnOnce(&FS, &mut Option<FontMetricsService>) -> R,
-    ) -> R {
-        f(self.face_resolver, self.font_metrics)
+    pub(crate) fn with_face_services<R>(&mut self, f: impl FnOnce(&FS, FrameFonts<'_>) -> R) -> R {
+        f(self.face_resolver, self.font_metrics.reborrow())
     }
 
     pub(crate) fn into_parts(
         self,
     ) -> (
         BufferSourceOutputState<'a>,
-        &'a mut Option<FontMetricsService>,
+        FrameFonts<'a>,
         &'face FS,
         FrameFaceAttempt,
         &'a mut Option<WindowPresentationSnapshot>,

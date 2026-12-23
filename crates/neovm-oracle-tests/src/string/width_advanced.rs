@@ -4,8 +4,6 @@
 //! char-width for various character types, tab characters,
 //! control characters, and a complex truncate-to-display-width function.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_width_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (string-width "")
   (string-width "a")
@@ -36,8 +32,6 @@ fn oracle_prop_string_width_ascii() {
 
 #[test]
 fn oracle_prop_string_width_cjk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // CJK ideographs are typically double-width in a terminal/display
     let form = r#"(list
   (string-width "\u4e16")
@@ -60,8 +54,6 @@ fn oracle_prop_string_width_cjk() {
 
 #[test]
 fn oracle_prop_string_width_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Mixed: ASCII chars are width 1, CJK are width 2
   (string-width "hello\u4e16\u754c")
@@ -87,8 +79,6 @@ fn oracle_prop_string_width_mixed() {
 
 #[test]
 fn oracle_prop_char_width_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; ASCII characters: width 1
   (char-width ?a)
@@ -116,8 +106,6 @@ fn oracle_prop_char_width_various() {
 
 #[test]
 fn oracle_prop_string_width_tabs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Single tab
   (string-width "\t")
@@ -143,8 +131,6 @@ fn oracle_prop_string_width_tabs() {
 
 #[test]
 fn oracle_prop_string_width_control_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; NUL character
   (string-width (string 0))
@@ -172,8 +158,6 @@ fn oracle_prop_string_width_control_chars() {
 
 #[test]
 fn oracle_prop_string_width_combining() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic Latin with combining acute accent (U+0301)
   ;; "e" + combining acute = visual "e" with accent, but string-width counts columns
@@ -201,8 +185,6 @@ fn oracle_prop_string_width_combining() {
 
 #[test]
 fn oracle_prop_string_width_truncate_to_display_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a function that truncates a string to fit within
     // a maximum display width, appending an ellipsis indicator if truncated.
     // Must handle variable-width characters correctly.
@@ -259,8 +241,6 @@ fn oracle_prop_string_width_truncate_to_display_width() {
 
 #[test]
 fn oracle_prop_string_width_column_alignment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a function that pads strings to a fixed display width,
     // handling CJK characters properly.
     let form = r#"(progn

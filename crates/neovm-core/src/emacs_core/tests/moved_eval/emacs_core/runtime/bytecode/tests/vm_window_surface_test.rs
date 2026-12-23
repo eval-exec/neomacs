@@ -97,24 +97,27 @@ fn vm_interactive_minibuffer_query_builtins_use_shared_runtime_state() {
                  (equal (all-completions "ap" '("app" "ape" "bee")) '("app" "ape"))
                  (null (cancel-kbd-macro-events)))"#,
             |eval| {
-                let fid = {
+                {
                     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
                     crate::emacs_core::window_cmds::ensure_selected_frame_id_in_state(
                         frames,
                         &mut buffers,
-                    )
-                };
-                let minibuffer_buffer_id = {
-                    let frame = eval.frame_manager().get(fid).expect("selected frame");
-                    let minibuffer_wid = frame.minibuffer_window.expect("minibuffer window");
-                    frame
-                        .find_window(minibuffer_wid)
-                        .and_then(|window| window.buffer_id())
-                        .expect("minibuffer buffer")
-                };
-                eval.minibuffers_mut()
-                    .read_from_minibuffer(minibuffer_buffer_id, "M-x ", None, None)
-                    .expect("active minibuffer state");
+                    );
+                }
+                // A depth-1 session edits the pool's ` *Minibuf-1*`, shown in
+                // the mini-window as `read-from-minibuffer` shows it.
+                let depth_one = eval
+                    .edit
+                    .buffers
+                    .acquire_minibuffer(neovm_edit::buffer::MinibufferDepth::new(1))
+                    .minibuffer()
+                    .buffer();
+                eval.activate_minibuffer_window_for_buffer(
+                    depth_one,
+                    crate::heap_types::LispString::from_utf8("M-x "),
+                    None,
+                )
+                .expect("active minibuffer state");
                 eval.record_input_event(Value::fixnum(97));
                 eval.set_read_command_keys(vec![Value::fixnum(97)]);
             },
@@ -365,8 +368,12 @@ fn vm_minibuffer_builtins_use_shared_runtime_state() {
                     crate::emacs_core::minibuffer::default_minibuffer_prompt_properties(),
                 );
                 eval.buffer_manager_mut().set_current(minibuf_id);
+                let pooled_minibuffer = eval.edit.buffers.install_minibuffer_for_test(
+                    neovm_edit::buffer::MinibufferDepth::new(eval.minibuffers().depth() + 1),
+                    minibuf_id,
+                );
                 eval.minibuffers_mut()
-                    .read_from_minibuffer(minibuf_id, "Prompt: ", Some("vm-mini"), None)
+                    .read_from_minibuffer(pooled_minibuffer, "Prompt: ", Some("vm-mini"), None)
                     .expect("enter minibuffer");
             },
         ),
@@ -411,8 +418,12 @@ fn vm_abort_minibuffers_throws_a_minibuffer_quit_thunk_to_exit() {
                     crate::emacs_core::minibuffer::default_minibuffer_prompt_properties(),
                 );
                 eval.buffer_manager_mut().set_current(minibuf_id);
+                let pooled_minibuffer = eval.edit.buffers.install_minibuffer_for_test(
+                    neovm_edit::buffer::MinibufferDepth::new(eval.minibuffers().depth() + 1),
+                    minibuf_id,
+                );
                 eval.minibuffers_mut()
-                    .read_from_minibuffer(minibuf_id, "Prompt: ", Some("vm-mini"), None)
+                    .read_from_minibuffer(pooled_minibuffer, "Prompt: ", Some("vm-mini"), None)
                     .expect("enter minibuffer");
             },
         ),

@@ -1,7 +1,6 @@
 //! Zeta-strict combo tests for org-mode export and advanced features.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Zeta: org-element with complex export options
@@ -9,7 +8,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn zeta_export_options_title() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"My Title\" 0 8 (:parent (#(\"My Title\" 0 8 (:parent #3))))))""#
     ]];
@@ -28,7 +26,6 @@ fn zeta_export_options_title() {
 
 #[test]
 fn zeta_export_options_author() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"Test Author\" 0 11 (:parent (#(\"Test Author\" 0 11 (:parent #3))))))""#
     ]];
@@ -47,7 +44,6 @@ fn zeta_export_options_author() {
 
 #[test]
 fn zeta_export_options_email() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"test@example.org\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -64,7 +60,6 @@ fn zeta_export_options_email() {
 
 #[test]
 fn zeta_export_options_date() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"2024-01-15\" 0 10 (:parent (#(\"2024-01-15\" 0 10 (:parent #3))))))""#
     ]];
@@ -88,7 +83,6 @@ fn zeta_export_options_date() {
 
 #[test]
 fn zeta_export_options_description() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -105,7 +99,6 @@ fn zeta_export_options_description() {
 
 #[test]
 fn zeta_export_options_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -126,7 +119,6 @@ fn zeta_export_options_keywords() {
 
 #[test]
 fn zeta_export_headline_numbers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1) (1 1) (1 1 1) (1 2) (2) (2 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -149,7 +141,6 @@ fn zeta_export_headline_numbers() {
 
 #[test]
 fn zeta_export_relative_levels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 3 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -172,7 +163,6 @@ fn zeta_export_relative_levels() {
 
 #[test]
 fn zeta_export_numbered_headline_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -195,7 +185,6 @@ fn zeta_export_numbered_headline_p() {
 
 #[test]
 fn zeta_export_low_level_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil 1 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -223,7 +212,6 @@ fn zeta_export_low_level_p() {
 
 #[test]
 fn zeta_export_tags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"tag1\") (\"tag2\") nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -246,7 +234,6 @@ fn zeta_export_tags() {
 
 #[test]
 fn zeta_export_category() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"work\" \"work\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -273,7 +260,6 @@ fn zeta_export_category() {
 
 #[test]
 fn zeta_export_footnote_numbers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -296,7 +282,6 @@ fn zeta_export_footnote_numbers() {
 
 #[test]
 fn zeta_export_footnote_first_reference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -323,7 +308,6 @@ fn zeta_export_footnote_first_reference() {
 
 #[test]
 fn zeta_export_caption() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"My caption\" 0 10 (:parent (#(\"My caption\" 0 10 (:parent #3))))))""#
     ]];
@@ -343,7 +327,6 @@ fn zeta_export_caption() {
 
 #[test]
 fn zeta_export_caption_short() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#(\"long caption\" 0 12 (:parent (#(\"long caption\" 0 12 (:parent #4)))))) (#(\"short\" 0 5 (:parent (#(\"short\" 0 5 (:parent #4)))))))""#
     ]];
@@ -368,7 +351,6 @@ fn zeta_export_caption_short() {
 
 #[test]
 fn zeta_export_first_last_sibling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 2) 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -392,7 +374,6 @@ fn zeta_export_first_last_sibling() {
 
 #[test]
 fn zeta_export_node_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"myid\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -414,7 +395,6 @@ fn zeta_export_node_property() {
 
 #[test]
 fn zeta_export_optional_title() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-export-get-optional-title)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -441,7 +421,6 @@ fn zeta_export_optional_title() {
 
 #[test]
 fn zeta_export_filter_apply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"210\" \"20\" \"0\" \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -473,7 +452,6 @@ fn zeta_export_filter_apply() {
 
 #[test]
 fn zeta_export_define_backend() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((headline . my-headline-test)) #s(org-export-backend test nil ((headline . my-headline-test)) nil nil nil nil))""#
     ]];
@@ -491,7 +469,6 @@ fn zeta_export_define_backend() {
 
 #[test]
 fn zeta_export_derived_backend() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((parent) t (test))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -511,7 +488,6 @@ fn zeta_export_derived_backend() {
 
 #[test]
 fn zeta_export_get_all_transcoders() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (nil ((headline . ignore)) ((section . ignore) (headline . ignore)))""#
     ]];
@@ -537,7 +513,6 @@ fn zeta_export_get_all_transcoders() {
 
 #[test]
 fn zeta_export_get_all_options() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (nil ((:key1 value1)) ((:key2 value2) (:key1 value1)))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -562,7 +537,6 @@ fn zeta_export_get_all_options() {
 
 #[test]
 fn zeta_export_get_all_filters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (nil ((:filter-headline . ignore)) ((:filter-section . ignore) (:filter-headline . ignore)))""#
     ]];
@@ -593,7 +567,6 @@ fn zeta_export_get_all_filters() {
 
 #[test]
 fn zeta_export_block_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"HTML\" \"LATEX\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -611,7 +584,6 @@ fn zeta_export_block_types() {
 
 #[test]
 fn zeta_export_snippet_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"html\" \"latex\" \"ascii\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -633,7 +605,6 @@ fn zeta_export_snippet_types() {
 
 #[test]
 fn zeta_export_comments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -650,7 +621,6 @@ fn zeta_export_comments() {
 
 #[test]
 fn zeta_export_comment_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -671,7 +641,6 @@ fn zeta_export_comment_tree() {
 
 #[test]
 fn zeta_export_read_attribute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:a \"1\" :b \"2\") nil (:a nil :b nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -703,7 +672,6 @@ fn zeta_export_read_attribute() {
 
 #[test]
 fn zeta_collect_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (((\"TITLE\" \"My Title\") (\"AUTHOR\" \"Me\")) nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -731,7 +699,6 @@ fn zeta_collect_keywords() {
 
 #[test]
 fn zeta_get_outline_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (nil (\"H\") (\"H\") (\"H\") (\"H\") (\"This\" \"is\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -764,7 +731,6 @@ fn zeta_get_outline_path() {
 
 #[test]
 fn zeta_format_outline_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"one/two/three\" 0 3 (face org-level-1) 4 7 (face org-level-2) 8 13 (face org-level-3)) \"\" \"\" \">>\" #(\"one/tw o/three\" 0 3 (face org-level-1) 4 8 (face org-level-2) 9 14 (face org-level-3)) #(\">>|one|two|three\" 3 6 (face org-level-1) 7 10 (face org-level-2) 11 16 (face org-level-3)) #(\"one/two/..\" 0 3 (face org-level-1) 4 7 (face org-level-2)) #(\"on\" 0 2 (face org-level-1)))""#
     ]];
@@ -790,7 +756,6 @@ fn zeta_format_outline_path() {
 
 #[test]
 fn zeta_end_of_meta_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -819,7 +784,6 @@ fn zeta_end_of_meta_data() {
 
 #[test]
 fn zeta_end_of_subtree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -850,7 +814,6 @@ fn zeta_end_of_subtree() {
 
 #[test]
 fn zeta_forward_element() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -879,7 +842,6 @@ fn zeta_forward_element() {
 
 #[test]
 fn zeta_backward_element() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -916,7 +878,6 @@ fn zeta_backward_element() {
 
 #[test]
 fn zeta_up_element() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -945,7 +906,6 @@ fn zeta_up_element() {
 
 #[test]
 fn zeta_down_element() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -973,7 +933,6 @@ fn zeta_down_element() {
 
 #[test]
 fn zeta_move_subtree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-move-subtree)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1000,7 +959,6 @@ fn zeta_move_subtree() {
 
 #[test]
 fn zeta_promote_demote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* H\" \"** H\" \"* H1\\n** S1\\n** S2\" \"** H1\\n*** S1\\n*** S2\")""#
     ]];
@@ -1031,7 +989,6 @@ fn zeta_promote_demote() {
 
 #[test]
 fn zeta_next_visible_heading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1064,7 +1021,6 @@ fn zeta_next_visible_heading() {
 
 #[test]
 fn zeta_forward_heading_same_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

@@ -30,6 +30,8 @@ fn policy_from(values: &[(&str, Value)]) -> neomacs_display_protocol::ModifierPo
     neomacs_display_protocol::ModifierPolicy::from(parts)
 }
 
+/// Evaluate TEXT in EVAL.  The result lives in EVAL's heap, so the caller
+/// keeps EVAL alive for as long as it reads the value.
 fn evaluate(eval: &mut Context, text: &str) -> Value {
     eval.eval_str(text).expect("evaluation should succeed")
 }

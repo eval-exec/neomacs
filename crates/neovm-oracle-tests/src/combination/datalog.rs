@@ -3,8 +3,6 @@
 //! unification and backtracking, recursive rules for transitive closure,
 //! ancestor queries from parent facts, and path finding in a graph.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_datalog_facts_and_ground_queries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a Datalog engine with facts stored as lists of tuples.
     // A fact is (predicate arg1 arg2 ...).
     // A query is a fact pattern where symbols starting with ? are variables.
@@ -111,8 +107,6 @@ fn oracle_prop_datalog_facts_and_ground_queries() {
 
 #[test]
 fn oracle_prop_datalog_rules_with_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (fset 'neovm--dl-var-p
@@ -237,8 +231,6 @@ fn oracle_prop_datalog_rules_with_join() {
 
 #[test]
 fn oracle_prop_datalog_transitive_closure_ancestor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (fset 'neovm--dl-var-p
@@ -353,8 +345,6 @@ fn oracle_prop_datalog_transitive_closure_ancestor() {
 
 #[test]
 fn oracle_prop_datalog_graph_path_finding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (fset 'neovm--dl-var-p
@@ -482,8 +472,6 @@ fn oracle_prop_datalog_graph_path_finding() {
 
 #[test]
 fn oracle_prop_datalog_negation_as_failure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--dl-var-p
     (lambda (x) (and (symbolp x) (string-prefix-p "?" (symbol-name x)))))
@@ -592,8 +580,6 @@ fn oracle_prop_datalog_negation_as_failure() {
 
 #[test]
 fn oracle_prop_datalog_multi_predicate_aggregation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--dl-var-p
     (lambda (x) (and (symbolp x) (string-prefix-p "?" (symbol-name x)))))

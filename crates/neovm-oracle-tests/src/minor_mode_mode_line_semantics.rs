@@ -21,14 +21,11 @@
 //! every mode line.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// The default branch: `mode-line--minor-modes` returns the alist verbatim,
 /// so display order IS alist order.
 #[test]
 fn oracle_mode_line_minor_modes_follows_alist_order_by_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((mode-line-collapse-minor-modes nil)
       (minor-mode-alist '((mm-a " A") (mm-b " B") (mm-c " C"))))
@@ -45,8 +42,6 @@ fn oracle_mode_line_minor_modes_follows_alist_order_by_default() {
 /// The `(not MODES)` branch: the listed modes are hidden and the rest kept.
 #[test]
 fn oracle_mode_line_minor_modes_not_branch_hides_listed_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((mode-line-collapse-minor-modes '(not (mm-b)))
       (minor-mode-alist '((mm-a " A") (mm-b " B") (mm-c " C"))))
@@ -63,8 +58,6 @@ fn oracle_mode_line_minor_modes_not_branch_hides_listed_modes() {
 /// The plain-list branch: only the listed modes are shown.
 #[test]
 fn oracle_mode_line_minor_modes_list_branch_shows_only_listed_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((mode-line-collapse-minor-modes '(mm-b))
       (minor-mode-alist '((mm-a " A") (mm-b " B") (mm-c " C"))))
@@ -81,8 +74,6 @@ fn oracle_mode_line_minor_modes_list_branch_shows_only_listed_modes() {
 /// `t` collapses every lighter behind one indicator, so no mode shows.
 #[test]
 fn oracle_mode_line_minor_modes_t_branch_collapses_every_lighter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((mode-line-collapse-minor-modes t)
       (minor-mode-alist '((mm-a " A") (mm-b " B") (mm-c " C"))))
@@ -100,8 +91,6 @@ fn oracle_mode_line_minor_modes_t_branch_collapses_every_lighter() {
 /// depth.  The mode line's ordering inherits this.
 #[test]
 fn oracle_add_hook_prepends_by_default_and_obeys_append_and_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar mmo-hook nil)
@@ -137,8 +126,6 @@ fn oracle_add_hook_prepends_by_default_and_obeys_append_and_depth() {
 /// `void-variable` behaviour deliberately.
 #[test]
 fn oracle_add_to_list_prepends_by_default_and_appends_when_asked() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar mmo-default-order nil)
@@ -161,8 +148,6 @@ fn oracle_add_to_list_prepends_by_default_and_appends_when_asked() {
 /// load-order difference is visible as a reordered mode line.
 #[test]
 fn oracle_define_minor_mode_registers_lighter_at_definition_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((minor-mode-alist nil))
   (define-minor-mode mmo-mode-a "a" :lighter " AA")

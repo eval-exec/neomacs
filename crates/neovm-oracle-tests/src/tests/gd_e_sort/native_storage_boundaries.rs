@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_sort_native_storage_signal_and_lisp_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
       (require 'cl-lib)
       (defvar neovm--gde-native-vector nil)

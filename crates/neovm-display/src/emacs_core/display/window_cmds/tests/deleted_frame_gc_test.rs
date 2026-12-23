@@ -92,7 +92,7 @@ fn held_deleted_frame_keeps_its_object_registry_slot_and_parameters() {
     assert!(ev.frame_manager().deleted_windows.contains_key(&wid));
     assert!(ev.frame_manager().deleted_frames.contains_key(&id));
     // Unit runtime: text tombstone, so `framep` is `t`. GNU X prints `x`.
-    let framep = builtin_framep(&mut ev, vec![frame]).expect("framep");
+    let framep = builtin_framep(&mut ev, &[frame]).expect("framep");
     assert_eq!(framep, text_tombstone());
     assert!(
         ev.eval_str("(frame-live-p held-frame)")
@@ -151,7 +151,7 @@ fn materialized_window_keeps_its_deleted_frame_after_garbage_collect() {
         ])
     );
     // The window object keeps the frame, so `framep` is still the tombstone.
-    let framep = builtin_framep(&mut ev, vec![frame]).expect("framep");
+    let framep = builtin_framep(&mut ev, &[frame]).expect("framep");
     assert_eq!(framep, text_tombstone());
     assert!(ev.frame_manager().deleted_frames.contains_key(&id));
     assert!(ev.frame_manager().deleted_windows.contains_key(&wid));
@@ -192,7 +192,7 @@ fn queued_toolbar_click_keeps_a_deleted_frame() {
 
     assert_eq!(ev.event_frame_value(id.0), frame);
     assert_eq!(
-        builtin_framep(&mut ev, vec![frame]).expect("framep"),
+        builtin_framep(&mut ev, &[frame]).expect("framep"),
         text_tombstone()
     );
     assert!(ev.frame_manager().deleted_frames.contains_key(&id));
@@ -223,7 +223,7 @@ fn mouse_pixel_position_keeps_a_deleted_frame() {
     );
     assert_eq!(Value::registered_frame(id.0), Some(frame));
     assert_eq!(
-        builtin_framep(&mut ev, vec![frame]).expect("framep"),
+        builtin_framep(&mut ev, &[frame]).expect("framep"),
         text_tombstone()
     );
     assert!(ev.frame_manager().deleted_frames.contains_key(&id));
@@ -1114,5 +1114,188 @@ fn reached_dead_frame_reclaims_unreached_internal_parent_window() {
         !ev.frame_manager()
             .deleted_window_parameters
             .contains_key(&parent_wid)
+    );
+}
+
+#[test]
+fn automatic_major_gc_reclaims_unreferenced_deleted_frames_and_refreshes_mid_mark_params() {
+    let (mut ev, buf) = fresh();
+    // Bootstrap past the first partition cycle.
+    ev.eval_str("(setq frame-auto-boot (cons 1 2))")
+        .expect("bootstrap root");
+    let alloc_garbage = || {
+        let mut list = Value::NIL;
+        for i in 0..64 {
+            list = Value::cons(Value::fixnum(i), list);
+        }
+        list
+    };
+    // SAFETY: test owns this Context exclusively on its thread.
+    unsafe { ev.tagged_heap_mut() }.set_gc_threshold(64);
+    while ev.gc_count_for_test() == 0 {
+        let _ = alloc_garbage();
+        ev.gc_safe_point();
+    }
+
+    // 1. Orphan deleted frame + materialized window: no Lisp roots.
+    let orphan_id = ev
+        .frame_manager_mut()
+        .create_frame("auto-gc-orphan-frame", 80, 24, buf);
+    let orphan_frame = Value::make_frame(orphan_id.0);
+    let orphan_wid = root_window(&ev, orphan_id);
+    let _orphan_win = Value::make_window(orphan_wid.0);
+    ev.set_variable("tmp-orphan-frame", orphan_frame);
+    assert_eq!(
+        ev.eval_str("(delete-frame tmp-orphan-frame)")
+            .expect("delete orphan frame"),
+        Value::NIL
+    );
+    ev.set_variable("tmp-orphan-frame", Value::NIL);
+
+    // 2. Referenced deleted frame + materialized window: survives automatic GC
+    //    and retains a window parameter written mid-concurrent-mark.
+    let held_id = ev
+        .frame_manager_mut()
+        .create_frame("auto-gc-held-frame", 80, 24, buf);
+    let held_frame = Value::make_frame(held_id.0);
+    let held_wid = root_window(&ev, held_id);
+    let held_win = Value::make_window(held_wid.0);
+    let initial_param = Value::cons(Value::symbol("init"), Value::fixnum(1));
+    ev.frame_manager_mut()
+        .set_window_parameter(held_wid, Value::symbol("auto-tag"), initial_param);
+    ev.set_variable("held-auto-frame", held_frame);
+    ev.set_variable("held-auto-win", held_win);
+    assert_eq!(
+        ev.eval_str("(delete-frame held-auto-frame)")
+            .expect("delete held frame"),
+        Value::NIL
+    );
+
+    // 3. Deleted frame whose window is `old_selected_window` (no Lisp root):
+    //    GNU `staticpro(&Vold_selected_window)` keeps it rooted until
+    //    `old_selected_window` moves on.
+    let old_sel_frame_id =
+        ev.frame_manager_mut()
+            .create_frame("auto-gc-old-sel-frame", 80, 24, buf);
+    let old_sel_frame = Value::make_frame(old_sel_frame_id.0);
+    let old_sel_wid = root_window(&ev, old_sel_frame_id);
+    let old_sel_param = Value::cons(Value::symbol("old-sel"), Value::fixnum(7));
+    ev.frame_manager_mut().set_window_parameter(
+        old_sel_wid,
+        Value::symbol("old-sel-tag"),
+        old_sel_param,
+    );
+    ev.set_variable("tmp-old-sel-frame", old_sel_frame);
+    assert_eq!(
+        ev.eval_str("(delete-frame tmp-old-sel-frame)")
+            .expect("delete old-sel frame"),
+        Value::NIL
+    );
+    ev.set_variable("tmp-old-sel-frame", Value::NIL);
+    ev.frame_manager_mut().old_selected_window = Some(old_sel_wid);
+
+    assert!(ev.frame_manager().deleted_frames.contains_key(&orphan_id));
+    assert!(ev.frame_manager().deleted_windows.contains_key(&orphan_wid));
+    assert!(ev.frame_manager().deleted_frames.contains_key(&held_id));
+    assert!(
+        ev.frame_manager()
+            .deleted_frames
+            .contains_key(&old_sel_frame_id)
+    );
+
+    // Drive automatic GC cycles (without calling `garbage-collect`) until a
+    // natural major cycle completes.
+    // SAFETY: test owns this Context exclusively on its thread.
+    unsafe { ev.tagged_heap_mut() }.set_gc_threshold(1024);
+    let mut updated_mid_mark = false;
+    let start_gcs = ev.gc_count_for_test();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while ev.gc_count_for_test() < start_gcs + 70 && std::time::Instant::now() < deadline {
+        let _ = alloc_garbage();
+        ev.gc_safe_point();
+        if ev.tagged_heap().concurrent_mark_running() && !updated_mid_mark {
+            // Mutate a window parameter on the referenced deleted window while
+            // the concurrent mark is running; the value must survive termination.
+            ev.eval_str(
+                r#"(progn
+                     (set-window-parameter held-auto-win 'mid-mark (cons 'fresh 99))
+                     (setq mid-mark-weak (make-hash-table :test 'eq :weakness 'key))
+                     (puthash (window-parameter held-auto-win 'mid-mark) t mid-mark-weak))"#,
+            )
+            .expect("mid-mark window-parameter mutation");
+            updated_mid_mark = true;
+        }
+        if !ev.frame_manager().deleted_frames.contains_key(&orphan_id) && updated_mid_mark {
+            break;
+        }
+    }
+
+    assert!(
+        updated_mid_mark,
+        "test must observe an in-flight concurrent major mark"
+    );
+    assert!(
+        !ev.frame_manager().deleted_frames.contains_key(&orphan_id),
+        "automatic major GC must reclaim unreferenced deleted frame tombstones"
+    );
+    assert!(
+        !ev.frame_manager().deleted_windows.contains_key(&orphan_wid),
+        "automatic major GC must reclaim unreferenced deleted frame windows"
+    );
+    assert!(
+        Value::registered_frame(orphan_id.0).is_none(),
+        "automatic major GC must clear orphan frame from frame_registry"
+    );
+    assert!(
+        Value::registered_window(orphan_wid.0).is_none(),
+        "automatic major GC must clear orphan window from window_registry"
+    );
+    assert!(
+        ev.tagged_heap().explicit_ephemeron_arm_is_clear(),
+        "automatic major GC settlement must leave heap ephemeron arm clear"
+    );
+    assert!(ev.frame_manager().deleted_frames.contains_key(&held_id));
+    assert_eq!(Value::registered_frame(held_id.0), Some(held_frame));
+    assert_eq!(Value::registered_window(held_wid.0), Some(held_win));
+    assert_eq!(
+        ev.eval_str("(window-parameter held-auto-win 'auto-tag)")
+            .expect("initial param survives"),
+        initial_param
+    );
+    assert_eq!(
+        ev.eval_str("(cdr (window-parameter held-auto-win 'mid-mark))")
+            .expect("mid-mark param survives"),
+        Value::fixnum(99)
+    );
+    let weak = ev.eval_str("mid-mark-weak").expect("mid-mark weak table");
+    let count = weak
+        .with_hash_table_mut(|ht| ht.data.len())
+        .expect("mid-mark weak hash table");
+    assert_eq!(count, 1, "mid-mark param object stayed marked");
+
+    // `old_selected_window` kept its deleted frame and window parameters rooted.
+    assert!(
+        ev.frame_manager()
+            .deleted_frames
+            .contains_key(&old_sel_frame_id)
+    );
+    assert_eq!(
+        ev.eval_str("(cdr (window-parameter (old-selected-window) 'old-sel-tag))")
+            .expect("old-selected-window param must remain live"),
+        Value::fixnum(7)
+    );
+    // Once `old_selected_window` moves on, GC reclaims the deleted frame.
+    ev.frame_manager_mut().old_selected_window = None;
+    ev.eval_str("(garbage-collect)")
+        .expect("explicit GC after clearing old_selected_window");
+    assert!(
+        !ev.frame_manager()
+            .deleted_frames
+            .contains_key(&old_sel_frame_id)
+    );
+    assert!(
+        !ev.frame_manager()
+            .deleted_windows
+            .contains_key(&old_sel_wid)
     );
 }

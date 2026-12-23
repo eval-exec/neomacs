@@ -8,12 +8,9 @@
 //! buffer's edit pipeline (undo, markers, overlays, text properties).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_process_sentinel_buffer_state_after_finish() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"finished\" #(\"BEFORE-PROCESS-RUN-AFTEROUTPUT-TEXT\\n\" 0 6 (sect before) 18 24 (sect after)) 7 19 t middle before)""#
     ]];
@@ -52,8 +49,6 @@ fn combo_process_sentinel_buffer_state_after_finish() {
 
 #[test]
 fn combo_process_filter_insert_with_markers_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"1\\n2\\n3\\n4\\n5\\n\" ((1 6 t)) t (#(\"START-END\\nProcess seq-test finished\\n\" 0 5 (kind init)) 1 6 t all init))""#
     ]];
@@ -105,8 +100,6 @@ fn combo_process_filter_insert_with_markers_overlays() {
 
 #[test]
 fn combo_process_pipe_buffer_local_overlay_marker_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // shell-command-on-region with buffer-local vars, overlays, markers.
     crate::common::assert_oracle_parity_expect(
@@ -144,8 +137,6 @@ fn combo_process_pipe_buffer_local_overlay_marker_undo() {
 
 #[test]
 fn combo_process_insert_with_narrow_undo_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // Process output into narrowed buffer, then undo.
     crate::common::assert_oracle_parity_expect(

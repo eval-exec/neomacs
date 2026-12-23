@@ -124,6 +124,12 @@ impl FontBackend for RecordingBackend {
             }
         }
     }
+    fn charless_discovery(&self) -> crate::font_backend::CharlessDiscovery {
+        crate::font_backend::CharlessDiscovery::NamedFamilies
+    }
+    fn opened_font_has_char(&self, matched: &PlatformFontMatch, _ch: char) -> bool {
+        matched.family() == self.winner.as_str()
+    }
     fn advance_catalog_generation(&mut self) {}
     fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
         crate::font::catalog::FontCatalogChange::Unchanged

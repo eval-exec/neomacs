@@ -2965,7 +2965,7 @@ fn buffer_mark_marker_survives_gc_without_lisp_reference() {
 
     eval.gc_collect_exact();
 
-    let mark = neovm_edit::emacs_core::marker::builtin_mark_marker(&mut eval.edit.buffers, vec![])
+    let mark = neovm_edit::emacs_core::marker::builtin_mark_marker(&mut eval.edit.buffers)
         .expect("mark-marker should return a live marker after GC");
     assert!(mark.is_marker(), "mark-marker remains a marker after GC");
     let position = neovm_edit::emacs_core::marker::marker_position_as_int_with_buffers(
@@ -2984,7 +2984,7 @@ fn buffer_mark_marker_survives_gc_without_lisp_reference() {
     }
     // The typed reference kept by the buffer is the SAME object GC kept
     // alive: `mark-marker` returns it by pointer identity.
-    let same = neovm_edit::emacs_core::marker::builtin_mark_marker(&mut eval.edit.buffers, vec![])
+    let same = neovm_edit::emacs_core::marker::builtin_mark_marker(&mut eval.edit.buffers)
         .expect("mark-marker after GC");
     assert_eq!(
         same.as_veclike_ptr().map(|p| p as *const u8),
@@ -3002,7 +3002,7 @@ fn mark_marker_object_survives_gc_before_any_mark_is_set() {
     // object so `(mark-marker)` identity is stable across GC.
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let first = neovm_edit::emacs_core::marker::builtin_mark_marker(&mut eval.edit.buffers, vec![])
+    let first = neovm_edit::emacs_core::marker::builtin_mark_marker(&mut eval.edit.buffers)
         .expect("mark-marker");
     assert!(first.is_marker());
     assert_eq!(
@@ -3014,7 +3014,7 @@ fn mark_marker_object_survives_gc_before_any_mark_is_set() {
 
     eval.gc_collect_exact();
 
-    let again = neovm_edit::emacs_core::marker::builtin_mark_marker(&mut eval.edit.buffers, vec![])
+    let again = neovm_edit::emacs_core::marker::builtin_mark_marker(&mut eval.edit.buffers)
         .expect("mark-marker after GC");
     assert_eq!(
         again.as_veclike_ptr(),

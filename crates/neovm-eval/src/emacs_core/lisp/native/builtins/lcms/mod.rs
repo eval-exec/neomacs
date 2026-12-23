@@ -328,12 +328,12 @@ fn list3_floats(a: f64, b: f64, c: f64) -> Value {
     ])
 }
 
-pub(crate) fn lcms2_available_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn lcms2_available_p(args: &[Value]) -> EvalResult {
     expect_args("lcms2-available-p", &args, 0)?;
     Ok(Value::bool(lcms().is_some()))
 }
 
-pub(crate) fn lcms_cie_de2000(args: Vec<Value>) -> EvalResult {
+pub(crate) fn lcms_cie_de2000(args: &[Value]) -> EvalResult {
     expect_args_range("lcms-cie-de2000", &args, 2, 5)?;
     let Ok(lcms) = lcms_or_nil() else {
         return Ok(Value::NIL);
@@ -384,7 +384,7 @@ pub(crate) fn lcms_cie_de2000(args: Vec<Value>) -> EvalResult {
     }))
 }
 
-pub(crate) fn lcms_xyz_to_jch(args: Vec<Value>) -> EvalResult {
+pub(crate) fn lcms_xyz_to_jch(args: &[Value]) -> EvalResult {
     expect_args_range("lcms-xyz->jch", &args, 1, 3)?;
     let Ok(lcms) = lcms_or_nil() else {
         return Ok(Value::NIL);
@@ -399,7 +399,7 @@ pub(crate) fn lcms_xyz_to_jch(args: Vec<Value>) -> EvalResult {
     Ok(list3_floats(jch.j, jch.c, jch.h))
 }
 
-pub(crate) fn lcms_jch_to_xyz(args: Vec<Value>) -> EvalResult {
+pub(crate) fn lcms_jch_to_xyz(args: &[Value]) -> EvalResult {
     expect_args_range("lcms-jch->xyz", &args, 1, 3)?;
     let Ok(lcms) = lcms_or_nil() else {
         return Ok(Value::NIL);
@@ -414,7 +414,7 @@ pub(crate) fn lcms_jch_to_xyz(args: Vec<Value>) -> EvalResult {
     Ok(list3_floats(xyz.x / 100.0, xyz.y / 100.0, xyz.z / 100.0))
 }
 
-pub(crate) fn lcms_jch_to_jab(args: Vec<Value>) -> EvalResult {
+pub(crate) fn lcms_jch_to_jab(args: &[Value]) -> EvalResult {
     expect_args_range("lcms-jch->jab", &args, 1, 3)?;
     if lcms().is_none() {
         return Ok(Value::NIL);
@@ -429,7 +429,7 @@ pub(crate) fn lcms_jch_to_jab(args: Vec<Value>) -> EvalResult {
     Ok(list3_floats(jab.j, jab.a, jab.b))
 }
 
-pub(crate) fn lcms_jab_to_jch(args: Vec<Value>) -> EvalResult {
+pub(crate) fn lcms_jab_to_jch(args: &[Value]) -> EvalResult {
     expect_args_range("lcms-jab->jch", &args, 1, 3)?;
     if lcms().is_none() {
         return Ok(Value::NIL);
@@ -444,7 +444,7 @@ pub(crate) fn lcms_jab_to_jch(args: Vec<Value>) -> EvalResult {
     Ok(list3_floats(jch.j, jch.c, jch.h))
 }
 
-pub(crate) fn lcms_cam02_ucs(args: Vec<Value>) -> EvalResult {
+pub(crate) fn lcms_cam02_ucs(args: &[Value]) -> EvalResult {
     expect_args_range("lcms-cam02-ucs", &args, 2, 4)?;
     let Ok(lcms) = lcms_or_nil() else {
         return Ok(Value::NIL);
@@ -466,7 +466,7 @@ pub(crate) fn lcms_cam02_ucs(args: Vec<Value>) -> EvalResult {
     ))
 }
 
-pub(crate) fn lcms_temp_to_white_point(args: Vec<Value>) -> EvalResult {
+pub(crate) fn lcms_temp_to_white_point(args: &[Value]) -> EvalResult {
     expect_args("lcms-temp->white-point", &args, 1)?;
     let Ok(lcms) = lcms_or_nil() else {
         return Ok(Value::NIL);

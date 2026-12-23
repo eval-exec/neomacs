@@ -3,8 +3,6 @@
 //! addition, multiplication, evaluation at a point, differentiation,
 //! and polynomial GCD via the Euclidean algorithm.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_polynomial_representation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Polynomials are represented as sorted (descending exponent) lists
     // of (coefficient . exponent) pairs. Zero terms are removed.
     let form = r#"(progn
@@ -91,8 +87,6 @@ fn oracle_prop_polynomial_representation() {
 
 #[test]
 fn oracle_prop_polynomial_addition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Add two polynomials by concatenating and normalizing.
     let form = r#"(progn
   (fset 'neovm--poly-normalize
@@ -166,8 +160,6 @@ fn oracle_prop_polynomial_addition() {
 
 #[test]
 fn oracle_prop_polynomial_multiplication() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiply polynomials by distributing every term of one over the other.
     let form = r#"(progn
   (fset 'neovm--poly-normalize
@@ -244,8 +236,6 @@ fn oracle_prop_polynomial_multiplication() {
 
 #[test]
 fn oracle_prop_polynomial_evaluation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Evaluate a polynomial at a given x using Horner's method or direct sum.
     let form = r#"(progn
   ;; Direct evaluation: sum of c * x^e for each term
@@ -333,8 +323,6 @@ fn oracle_prop_polynomial_evaluation() {
 
 #[test]
 fn oracle_prop_polynomial_differentiation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Differentiate polynomials: d/dx(c*x^e) = c*e*x^(e-1).
     // Test single and higher-order derivatives.
     let form = r#"(progn
@@ -427,8 +415,6 @@ fn oracle_prop_polynomial_differentiation() {
 
 #[test]
 fn oracle_prop_polynomial_gcd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Polynomial GCD using the Euclidean algorithm with pseudo-remainder.
     // Also test: divisibility check, factoring out common factors.
     let form = r#"(progn

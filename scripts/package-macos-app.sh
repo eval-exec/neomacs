@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/package-macos-app.sh [--skip-build] [--no-smoke]
+Usage: scripts/package-macos-app.sh [--skip-build] [--no-smoke] [--icon PATH]
 
 Build and package NEO Emacs as a complete macOS .app bundle inside `.dmg`,
 `.zip`, and `.tar.gz` distribution containers.
@@ -15,6 +15,8 @@ via Contents/MacOS/libexec, GNU's ns_applibexecdir (see path_exec.rs).
 Options:
   --skip-build    Reuse target/release artifacts (or NEOMACS_RELEASE_DIR).
   --no-smoke      Do not smoke-test the packaged app.
+  --icon PATH     Use a custom `.icns` file instead of rendering the canonical
+                  window icon (applied to both the `.app` bundle and DMG).
 
 Environment:
   NEOMACS_RELEASE_DIR
@@ -42,6 +44,14 @@ USAGE
 
 skip_build=0
 smoke=1
+custom_icon=""
+custom_icon_stage=""
+
+cleanup_staged_icon() {
+  if [[ -n "$custom_icon_stage" ]]; then
+    rm -f "$custom_icon_stage"
+  fi
+}
 
 while (($#)); do
   case "$1" in
@@ -52,6 +62,15 @@ while (($#)); do
     --no-smoke)
       smoke=0
       shift
+      ;;
+    --icon)
+      if (($# < 2)) || [[ -z "$2" ]]; then
+        echo "--icon requires a path to a .icns file" >&2
+        usage >&2
+        exit 2
+      fi
+      custom_icon="$2"
+      shift 2
       ;;
     -h|--help)
       usage
@@ -64,6 +83,29 @@ while (($#)); do
       ;;
   esac
 done
+
+if [[ -n "$custom_icon" ]]; then
+  # Prefix relative paths with `./` so leading-dash filenames (e.g. `-brand.icns`)
+  # are never interpreted as flags by dirname/basename.
+  [[ "$custom_icon" == /* ]] || custom_icon="./$custom_icon"
+  if [[ ! -f "$custom_icon" || ! -r "$custom_icon" ]]; then
+    echo "custom icon not found or not readable: $custom_icon" >&2
+    exit 2
+  fi
+  custom_icon="$(cd "$(dirname "$custom_icon")" && pwd)/$(basename "$custom_icon")"
+  if [[ "$(LC_ALL=C od -An -N4 -tx1 "$custom_icon" | tr -d ' \n')" != "69636e73" ]]; then
+    echo "custom icon is not a valid .icns file (missing 'icns' header): $custom_icon" >&2
+    exit 2
+  fi
+  # Stage the custom icon outside $app_bundle before packaging deletes the old
+  # bundle, so `--icon dist/neomacs.app/Contents/Resources/neomacs.icns` works.
+  # Normalize to an absolute path before `cd "$repo_root"` in case TMPDIR is relative.
+  custom_icon_stage="$(mktemp "${TMPDIR:-/tmp}/neomacs-custom-icon.XXXXXX")"
+  [[ "$custom_icon_stage" == /* ]] || custom_icon_stage="./$custom_icon_stage"
+  custom_icon_stage="$(cd "$(dirname "$custom_icon_stage")" && pwd)/$(basename "$custom_icon_stage")"
+  trap cleanup_staged_icon EXIT
+  cp "$custom_icon" "$custom_icon_stage"
+fi
 
 get_version() {
   local v
@@ -267,22 +309,67 @@ cat >"$app_bundle/Contents/Info.plist" <<PLIST
   <true/>
   <key>CFBundleIconFile</key>
   <string>neomacs</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>${product_name} requires permission to send AppleEvents to other applications.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>${product_name} requires permission to access files in your Desktop folder.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>${product_name} requires permission to access files in your Documents folder.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>${product_name} requires permission to access files in your Downloads folder.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>${product_name} requires permission to access files on Removable Volumes.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>${product_name} requires permission to access files on Network Volumes.</string>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Plain Text</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.plain-text</string>
+      </array>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>JSON</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.json</string>
+      </array>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+    </dict>
+  </array>
 </dict>
 </plist>
 PLIST
 
-# The app icon is the canonical runtime window icon: the same SVG
-# `neomacs-display-runtime` embeds, rasterized by the same `resvg` path (see
-# `cargo xtask render-window-icon`) and assembled into an `.icns` with
+# The default app icon is rendered from the canonical runtime window icon: the
+# same SVG `neomacs-display-runtime` embeds, framed in Apple's macOS HIG tile
+# layout by `cargo xtask render-window-icon` and assembled into an `.icns` with
 # `iconutil`.  macOS has no SVG icon format and `sips` cannot read SVG, so a
 # silent `|| true` here is what once shipped DMGs whose .app had no icon at
-# all while Info.plist named `neomacs.icns`.  Every step is fatal.
-echo "rendering neomacs.icns from the canonical window icon..."
-iconset="$app_bundle/Contents/Resources/neomacs.iconset"
-rm -rf "$iconset"
-cargo xtask render-window-icon --out-dir "$iconset"
-iconutil -c icns "$iconset" -o "$app_bundle/Contents/Resources/neomacs.icns"
-rm -rf "$iconset"
+# all while Info.plist named `neomacs.icns`.  Every step is fatal.  `--icon`
+# lets packagers substitute a custom `.icns` before signing.
+if [[ -n "$custom_icon_stage" ]]; then
+  echo "using custom app icon: $custom_icon"
+  install -m 0644 "$custom_icon_stage" "$app_bundle/Contents/Resources/neomacs.icns"
+else
+  echo "rendering neomacs.icns from the canonical window icon..."
+  iconset="$app_bundle/Contents/Resources/neomacs.iconset"
+  rm -rf "$iconset"
+  cargo xtask render-window-icon --out-dir "$iconset"
+  iconutil -c icns "$iconset" -o "$app_bundle/Contents/Resources/neomacs.icns"
+  rm -rf "$iconset"
+fi
 
 install -m 0644 README.md "$app_bundle/Contents/Resources/README.md"
 install -m 0644 COPYING "$app_bundle/Contents/Resources/COPYING"

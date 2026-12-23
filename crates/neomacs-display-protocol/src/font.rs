@@ -15,7 +15,8 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 pub use neovm_display_identity::font::{
-    BackendFontSelector, FontBackendKind, FontVariationCoord, FontVariationSet,
+    BackendFontSelector, FontBackendKind, FontFileKey, FontFilePath, FontOtfCapability,
+    FontSynthesis, FontVariationCoord, FontVariationSet, OtfSideCapability, PathComparison,
     ResolvedFontIdentity,
 };
 
@@ -145,34 +146,24 @@ pub enum FixedFontSpacing {
 
 /// Durable instructions for reopening one exact resolved font on the render
 /// thread. Process-local font handles never cross the display protocol.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+///
+/// Two assets are equal when they name the same collection face of the same
+/// file under the host's [`PathComparison`], enforced by [`FontFilePath`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FontFileAsset {
-    path: String,
+    path: FontFilePath,
     face_index: u32,
-}
-
-impl<'de> serde::Deserialize<'de> for FontFileAsset {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(serde::Deserialize)]
-        struct WireAsset {
-            path: String,
-            face_index: u32,
-        }
-
-        let wire = WireAsset::deserialize(deserializer)?;
-        Self::new(wire.path, wire.face_index)
-            .ok_or_else(|| serde::de::Error::custom("font file asset path must not be empty"))
-    }
 }
 
 impl FontFileAsset {
     /// Describe one exact collection face in a non-empty local font file.
     pub fn new(path: impl Into<String>, face_index: u32) -> Option<Self> {
-        let path = path.into();
-        (!path.is_empty()).then_some(Self { path, face_index })
+        FontFilePath::new(path).map(|path| Self { path, face_index })
+    }
+
+    /// Construct from an already-validated [`FontFilePath`].
+    pub const fn from_path(path: FontFilePath, face_index: u32) -> Self {
+        Self { path, face_index }
     }
 
     /// Build the parser-facing asset for a file-backed platform identity.
@@ -181,10 +172,17 @@ impl FontFileAsset {
     /// Fontconfig's selector may also contain FreeType named-instance bits,
     /// which are not part of a font-file collection index.
     pub fn from_identity(identity: &ResolvedFontIdentity) -> Option<Self> {
-        Self::new(identity.file_path.clone()?, identity.file_face_index())
+        Some(Self::from_path(
+            identity.file_path.clone()?,
+            identity.file_face_index(),
+        ))
     }
 
     pub fn path(&self) -> &str {
+        self.path.as_str()
+    }
+
+    pub fn file_path(&self) -> &FontFilePath {
         &self.path
     }
 
@@ -922,6 +920,22 @@ impl<'de> serde::Deserialize<'de> for FontAdvancePx {
 ///
 /// Proportional fonts retain each glyph's own advance. Fixed-cell bitmap
 /// fonts reserve exactly one cell; monospace outline fonts may contain wide
+/// GNU `lround`-style integer pixel rounding (`src/macfont.m:1290, 1300, 3229`),
+/// normalizing `-0.0` to `+0.0`.
+#[inline]
+#[must_use]
+pub fn round_integer_advance_px(advance: f32) -> f32 {
+    if advance.is_finite() {
+        let rounded = advance.round();
+        if rounded == 0.0 { 0.0 } else { rounded }
+    } else {
+        advance
+    }
+}
+
+/// Horizontal advance contract for a resolved font.
+///
+/// Monospace fonts align glyphs onto cell multiples while preserving wide
 /// CJK characters, ligatures, and zero-width marks. Their glyph advances must
 /// retain those distinctions. Layout publishes the policy once for rendering.
 #[derive(
@@ -930,6 +944,12 @@ impl<'de> serde::Deserialize<'de> for FontAdvancePx {
 pub enum ResolvedFontAdvance {
     #[default]
     PerGlyph,
+    /// GNU macfont (`src/macfont.m:1290, 1300, 3229`): round every glyph
+    /// advance to an integer pixel via `lround`, used on macOS/CoreText for
+    /// non-fixed-pitch fonts (proportional fonts, variable monospace fonts, and
+    /// Nerd Fonts with `post.isFixedPitch = 0`) so layout and renderer advances
+    /// agree with integer `frame-char-width`.
+    IntegerPerGlyph,
     FixedCell(FontAdvancePx),
     /// GNU macfont: preserve glyph widths and align integral multi-cell glyphs.
     MonospaceCells(FontAdvancePx),
@@ -954,6 +974,7 @@ impl ResolvedFontAdvance {
     pub fn resolve(self, measured_advance_px: f32) -> f32 {
         match self {
             Self::PerGlyph => measured_advance_px,
+            Self::IntegerPerGlyph => round_integer_advance_px(measured_advance_px),
             Self::FixedCell(advance_px) => advance_px.get(),
             Self::MonospaceCells(cell) => {
                 let multiplier = (measured_advance_px / cell.get()).round();
@@ -981,7 +1002,7 @@ impl ResolvedFontAdvance {
     #[must_use]
     pub fn cell_advance_px(self) -> Option<f32> {
         match self {
-            Self::PerGlyph => None,
+            Self::PerGlyph | Self::IntegerPerGlyph => None,
             Self::FixedCell(advance_px) | Self::MonospaceCells(advance_px) => {
                 Some(advance_px.get())
             }

@@ -4,13 +4,10 @@
 //! matching. Edges around nested catches, tag identity, and error interaction
 //! are historically bug-prone.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_catch_returns_body_when_no_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 42""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect("(catch 'tag 42)", expect);
     assert_ok_eq("42", &oracle, &neovm);
@@ -18,7 +15,6 @@ fn oracle_catch_returns_body_when_no_throw() {
 
 #[test]
 fn oracle_catch_catches_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK thrown-value""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(catch 'my-tag
@@ -30,7 +26,6 @@ fn oracle_catch_catches_throw() {
 
 #[test]
 fn oracle_catch_nested_inner_caught_first() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (before inner-caught after)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(catch 'outer
@@ -45,7 +40,6 @@ fn oracle_catch_nested_inner_caught_first() {
 
 #[test]
 fn oracle_catch_throw_passes_through_to_outer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK from-inner""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(catch 'outer
@@ -59,7 +53,6 @@ fn oracle_catch_throw_passes_through_to_outer() {
 
 #[test]
 fn oracle_catch_throw_value_is_evaluated() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 6""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(catch 'tag
@@ -71,7 +64,6 @@ fn oracle_catch_throw_value_is_evaluated() {
 
 #[test]
 fn oracle_catch_unwind_protect_runs_before_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (cleanup body)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -90,7 +82,6 @@ fn oracle_catch_unwind_protect_runs_before_throw() {
 
 #[test]
 fn oracle_catch_tag_must_match_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 42)""#]];
     // GNU: catch tags are compared with eq.
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
@@ -104,7 +95,6 @@ fn oracle_catch_tag_must_match_symbol() {
 
 #[test]
 fn oracle_throw_without_catch_is_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK uncaught-throw-signaled""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(condition-case err

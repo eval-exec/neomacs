@@ -4,12 +4,10 @@
 //! `funcall-interactively` and by honoring dynamic `noninteractive` and
 //! `executing-kbd-macro` bindings for KIND `interactive`.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_called_interactively_batch_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defun neovm--oracle-ci-target ()
@@ -35,8 +33,6 @@ fn oracle_prop_gnu_called_interactively_batch_contracts() {
 
 #[test]
 fn oracle_prop_gnu_called_interactively_dynamic_gates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defun neovm--oracle-ci-dynamic-target ()
@@ -62,8 +58,6 @@ fn oracle_prop_gnu_called_interactively_dynamic_gates() {
 
 #[test]
 fn oracle_call_interactively_evaluates_form_spec_in_closure_environment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU callint.c evaluates a non-string interactive form with the
     // interpreted command closure's CLOSURE_CONSTANTS environment.  The
     // ambient evaluator environment is intentionally unrelated here.
@@ -84,8 +78,6 @@ fn oracle_call_interactively_evaluates_form_spec_in_closure_environment() {
 
 #[test]
 fn oracle_call_interactively_evaluates_quoted_lambda_form_spec_dynamically() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A quoted lambda is a raw cons callable, not an interpreted closure.
     // GNU callint.c therefore supplies nil, rather than the caller's lexical
     // environment, as Feval's LEXICAL argument.

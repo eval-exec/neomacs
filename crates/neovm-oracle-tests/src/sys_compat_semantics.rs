@@ -6,13 +6,9 @@
 //! 3. `make-network-process` resolving `:service` via `getaddrinfo` and
 //!    formatting `"HOST/SERVICE GAI_STRERROR"` (`src/process.c:4133-4215`, `:4700-4736`).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[cfg(unix)]
 #[test]
 fn oracle_permission_denied_is_file_error_and_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((permission-denied file-error error) \"Cannot access file or directory\" (caught-signal permission-denied) (caught-file-error permission-denied \"Opening input file\" \"Permission denied\"))""#
     ]];
@@ -48,8 +44,6 @@ fn oracle_permission_denied_is_file_error_and_matches_gnu() {
 #[cfg(unix)]
 #[test]
 fn oracle_group_name_missing_gid_and_cons_to_integer_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t t t t nil nil (error \"Not an in-range integer, integral float, or cons of integers\") (error \"Not an in-range integer, integral float, or cons of integers\") (error \"Not an in-range integer, integral float, or cons of integers\") (error \"Not an in-range integer, integral float, or cons of integers\") (error \"Invalid GID specification\") (error \"Invalid GID specification\"))""#
     ]];
@@ -87,8 +81,6 @@ fn oracle_group_name_missing_gid_and_cons_to_integer_matches_gnu() {
 #[cfg(target_os = "linux")]
 #[test]
 fn oracle_make_network_process_unknown_service_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((error \"127.0.0.1/neomacs-nonexistent-svc Servname not supported for ai_socktype\") (error \"127.0.0.1/neomacs-nonexistent-svc Servname not supported for ai_socktype\") (error \"127.0.0.1/neomacs-nonexistent-svc Servname not supported for ai_socktype\") (error \"127.0.0.1/neomacs-nonexistent-svc Servname not supported for ai_socktype\") (error \"::1/neomacs-nonexistent-svc Servname not supported for ai_socktype\") (error \"127.0.0.1/-1 Servname not supported for ai_socktype\") (wrong-type-argument stringp nil))""#
     ]];

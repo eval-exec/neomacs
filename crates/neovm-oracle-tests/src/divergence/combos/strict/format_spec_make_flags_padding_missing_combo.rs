@@ -3,11 +3,8 @@
 //! "key=value" string, and padding/flag forms (%-10s width).
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_format_spec_expand_alist_percent_missing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((spec '((?u . "alice") (?h . "host") (?p . "/tmp/file"))))
   (list (format-spec "user=%u host=%h path=%p" spec)
@@ -23,7 +20,6 @@ fn div_v8_format_spec_expand_alist_percent_missing() {
 
 #[test]
 fn div_v8_format_spec_make_and_padding_flags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (format-spec-make "user=alice")
       (format-spec-make "user=alice host=box")
@@ -40,7 +36,6 @@ fn div_v8_format_spec_make_and_padding_flags() {
 
 #[test]
 fn div_v8_format_spec_multibyte_special_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((spec '((?n . "日本語") (?e . "café"))))
   (list (format-spec "name=%n drink=%e" spec)

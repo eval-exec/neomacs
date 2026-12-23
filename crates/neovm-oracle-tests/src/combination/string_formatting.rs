@@ -3,8 +3,6 @@
 //! progress bar rendering, diff output formatting, and log formatting
 //! with timestamps and severity levels.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_strfmt_table_aligned_columns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute column widths from data, then format a table with proper
     // padding, header separator, and right-aligned numeric columns.
     let form = r#"(let ((headers '("Name" "Age" "Score" "City"))
@@ -77,8 +73,6 @@ fn oracle_prop_strfmt_table_aligned_columns() {
 
 #[test]
 fn oracle_prop_strfmt_box_drawing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Draw a box around multi-line text using ASCII box characters.
     // Handles variable-width lines by padding to the longest.
     let form = r#"(let ((lines '("Hello, World!"
@@ -129,8 +123,6 @@ fn oracle_prop_strfmt_box_drawing() {
 
 #[test]
 fn oracle_prop_strfmt_tree_visualization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Render a tree structure as indented lines with branch characters,
     // similar to the `tree` command output.
     let form = r#"(progn
@@ -193,8 +185,6 @@ fn oracle_prop_strfmt_tree_visualization() {
 
 #[test]
 fn oracle_prop_strfmt_progress_bar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Render progress bars at various completion percentages with
     // configurable width and fill/empty characters.
     let form = r#"(let ((render-progress
@@ -242,8 +232,6 @@ fn oracle_prop_strfmt_progress_bar() {
 
 #[test]
 fn oracle_prop_strfmt_unified_diff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate a simplified unified diff between two lists of lines,
     // using longest common subsequence to find matching lines.
     let form = r#"(progn
@@ -332,8 +320,6 @@ fn oracle_prop_strfmt_unified_diff() {
 
 #[test]
 fn oracle_prop_strfmt_log_formatter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Format log entries with timestamps, severity levels, component names,
     // and messages. Supports filtering by level and colorized output markers.
     let form = r#"(let ((levels '((debug . 0) (info . 1) (warn . 2) (error . 3) (fatal . 4)))
@@ -413,8 +399,6 @@ fn oracle_prop_strfmt_log_formatter() {
 
 #[test]
 fn oracle_prop_strfmt_markdown_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate a Markdown-formatted table with column alignment specifiers
     // (left, center, right) from structured data.
     let form = r#"(let ((headers '("Language" "Year" "Typing" "Score"))

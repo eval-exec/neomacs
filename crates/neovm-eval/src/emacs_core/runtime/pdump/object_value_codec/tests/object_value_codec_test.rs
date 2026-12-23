@@ -48,6 +48,7 @@ fn heap_object_codec_round_trips_representative_objects() {
             ops_sealed: false,
             code_object: Some(DumpValue::Str(DumpHeapRef { index: 0 })),
             constants_object: Some(DumpValue::Vector(DumpHeapRef { index: 4 })),
+            doc_string_object: Some(DumpValue::Str(DumpHeapRef { index: 0 })),
         }),
         DumpHeapObject::ByteCode(DumpByteCodeFunction {
             instructions: DumpByteCodeInstructions::Decoded(vec![
@@ -81,6 +82,7 @@ fn heap_object_codec_round_trips_representative_objects() {
             ops_sealed: false,
             code_object: None,
             constants_object: None,
+            doc_string_object: None,
         }),
         DumpHeapObject::HashTable(DumpLispHashTable {
             test: DumpHashTableTest::Equal,
@@ -90,37 +92,10 @@ fn heap_object_codec_round_trips_representative_objects() {
             rehash_size: 1.5,
             rehash_threshold: 0.8,
             ordered_entries: vec![
-                (
-                    DumpHashKey::EqualCons(
-                        Box::new(DumpHashKey::Text("a".into())),
-                        Box::new(DumpHashKey::Cycle(1)),
-                    ),
-                    DumpValue::Cons(DumpHeapRef { index: 1 }),
-                    Some(DumpValue::Int(8)),
-                ),
-                (
-                    DumpHashKey::Bignum(vec![0, 0xFFFF_FFFF_FFFF_FFFF, 1]),
-                    DumpValue::Int(9),
-                    None,
-                ),
-                (
-                    DumpHashKey::ByteCode(vec![
-                        DumpByteCodeKeyPart::ObservableSlotCount(5),
-                        DumpByteCodeKeyPart::Value(DumpHashKey::Int(257)),
-                        DumpByteCodeKeyPart::Bytes(vec![0xC0, 0x87]),
-                        DumpByteCodeKeyPart::Ops(vec![0, 20]),
-                        DumpByteCodeKeyPart::Values(vec![DumpHashKey::Int(42)]),
-                        DumpByteCodeKeyPart::Text {
-                            char_count: 3,
-                            bytes: b"doc".to_vec(),
-                        },
-                        DumpByteCodeKeyPart::Absent,
-                    ]),
-                    DumpValue::Int(10),
-                    None,
-                ),
-                (DumpHashKey::Char('x'), DumpValue::Int(8), None),
-                (DumpHashKey::HeapRef(1), DumpValue::True, None),
+                (DumpValue::Int(8), DumpValue::Cons(DumpHeapRef { index: 1 })),
+                (DumpValue::Symbol(DumpSymId(11)), DumpValue::Int(9)),
+                (DumpValue::Str(DumpHeapRef { index: 2 }), DumpValue::Int(10)),
+                (DumpValue::Cons(DumpHeapRef { index: 1 }), DumpValue::True),
             ],
         }),
         DumpHeapObject::Marker(DumpMarker {
@@ -159,52 +134,6 @@ fn heap_object_codec_round_trips_representative_objects() {
     assert!(cursor.is_empty());
 
     assert_eq!(format!("{decoded:?}"), format!("{objects:?}"));
-}
-
-/// `write_hash_key` and `read_hash_key` walk a cdr spine in a loop, and
-/// `DumpHashKey`'s Drop does too. The chain is built here, so it is not
-/// capped by the equal-table insert budget. One million conses overflows the
-/// recursive codec; a hundred thousand still fits the 8MB test stack.
-/// The loop pushes the last index onto the outside of the spine, so the
-/// head car is 0 and the last car is 999_999.
-#[test]
-fn codec_round_trips_a_one_million_element_list_key() {
-    let mut key = DumpHashKey::Nil;
-    for i in (0..1_000_000).rev() {
-        key = DumpHashKey::EqualCons(Box::new(DumpHashKey::Int(i)), Box::new(key));
-    }
-    let mut bytes = Vec::new();
-    write_hash_key(&mut bytes, &key).expect("write hash key");
-    assert_eq!(bytes.len(), 1_000_000 * 10 + 1);
-    let mut cursor = Cursor::new(&bytes);
-    let read = cursor.read_hash_key().expect("read hash key");
-    assert!(cursor.is_empty());
-    let mut node = &read;
-    let mut count = 0_u32;
-    let mut first = None;
-    let mut last = 0_i64;
-    loop {
-        match node {
-            DumpHashKey::EqualCons(car, cdr) => {
-                let DumpHashKey::Int(n) = car.as_ref() else {
-                    panic!("car should be a fixnum");
-                };
-                if first.is_none() {
-                    first = Some(*n);
-                }
-                last = *n;
-                count += 1;
-                node = cdr.as_ref();
-            }
-            DumpHashKey::Nil => break,
-            _ => panic!("tail should be nil"),
-        }
-    }
-    assert_eq!(count, 1_000_000);
-    assert_eq!(first, Some(0));
-    assert_eq!(last, 999_999);
-    drop(key);
-    drop(read);
 }
 
 #[test]

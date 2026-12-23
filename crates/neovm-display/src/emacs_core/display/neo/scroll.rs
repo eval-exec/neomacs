@@ -6,8 +6,9 @@
 use crate::window::DisplayFrameManagerExt;
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::keymap_lookup::{
-    command_remapping_lookup_in_keymaps, current_active_maps_for_position_read_only,
-    list_keymap_lookup_one_unresolved, lookup_key_in_obarray,
+    OverridingMapPolicy, command_remapping_lookup_in_keymaps,
+    current_active_maps_for_position_read_only, list_keymap_lookup_one_unresolved,
+    lookup_key_in_obarray,
 };
 use neovm_value::intern::{SymId, WellKnown};
 use neovm_value::value::Value;
@@ -56,11 +57,8 @@ const NEOMACS_SCROLL_DEFINITION: ScrollSymbol =
     ScrollSymbol::new(WellKnown::NeomacsScrollDefinition);
 const WINDOW_SCROLL_FUNCTIONS: ScrollSymbol = ScrollSymbol::new(WellKnown::WindowScrollFunctions);
 const ISEARCH_MODE: ScrollSymbol = ScrollSymbol::new(WellKnown::IsearchMode);
-const PREFIX_ARG: ScrollSymbol = ScrollSymbol::new(WellKnown::PrefixArg);
 const CURRENT_PREFIX_ARG: ScrollSymbol = ScrollSymbol::new(WellKnown::CurrentPrefixArg);
 const OVERRIDING_LOCAL_MAP: ScrollSymbol = ScrollSymbol::new(WellKnown::OverridingLocalMap);
-const OVERRIDING_TERMINAL_LOCAL_MAP: ScrollSymbol =
-    ScrollSymbol::new(WellKnown::OverridingTerminalLocalMap);
 const PIXEL_SCROLL_PRECISION_LARGE_SCROLL_HEIGHT: ScrollSymbol =
     ScrollSymbol::new(WellKnown::PixelScrollPrecisionLargeScrollHeight);
 const PIXEL_SCROLL_PRECISION_USE_MOMENTUM: ScrollSymbol =
@@ -262,15 +260,26 @@ impl ScrollContextExt for Context {
         for symbol in [
             &WINDOW_SCROLL_FUNCTIONS,
             &ISEARCH_MODE,
-            &PREFIX_ARG,
             &CURRENT_PREFIX_ARG,
             &OVERRIDING_LOCAL_MAP,
-            &OVERRIDING_TERMINAL_LOCAL_MAP,
             &PIXEL_SCROLL_PRECISION_LARGE_SCROLL_HEIGHT,
             &PIXEL_SCROLL_PRECISION_USE_MOMENTUM,
         ] {
             if variable(symbol).is_none_or(|value| !value.is_nil()) {
                 tracing::debug!(target: "neovm_core::scroll_prediction", variable = symbol.name, value = ?variable(symbol), "prediction requires evaluator dispatch");
+                return false;
+            }
+        }
+        // Dispatch reads these from the keyboard input comes from
+        // (`KVAR (current_kboard, ...)`), so the prediction does too.
+        let kb = self.current_kboard();
+        for keyboard_variable in [
+            neovm_value::forward::KeyboardVariable::PrefixArg,
+            neovm_value::forward::KeyboardVariable::OverridingTerminalLocalMap,
+        ] {
+            let value = self.kvar(kb, keyboard_variable);
+            if value.is_none_or(|value| !value.is_nil()) {
+                tracing::debug!(target: "neovm_core::scroll_prediction", variable = keyboard_variable.name(), value = ?value, "prediction requires evaluator dispatch");
                 return false;
             }
         }
@@ -316,7 +325,7 @@ impl ScrollContextExt for Context {
         }
         let Ok(maps) = current_active_maps_for_position_read_only(
             self,
-            true,
+            OverridingMapPolicy::Obey,
             Some(&Value::make_window(window.0)),
         ) else {
             return false;

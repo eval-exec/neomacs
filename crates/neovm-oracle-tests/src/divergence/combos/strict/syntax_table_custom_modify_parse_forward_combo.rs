@@ -5,11 +5,8 @@
 //! syntax table (e.g. underscore-as-word, apostrophe-as-string-quote).
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_syntax_table_custom_modify_char_syntax_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((st (make-syntax-table)))
   (modify-syntax-entry ?_ "w" st)
@@ -33,7 +30,6 @@ fn div_v8_syntax_table_custom_modify_char_syntax_lookup() {
 
 #[test]
 fn div_v8_syntax_table_custom_traversal_forward_sexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((st (make-syntax-table)))
   (modify-syntax-entry ?_ "w" st)
@@ -57,7 +53,6 @@ fn div_v8_syntax_table_custom_traversal_forward_sexp() {
 
 #[test]
 fn div_v8_syntax_table_delim_pairs_comment_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((st (make-syntax-table)))
   (modify-syntax-entry ?{ "(}" st)

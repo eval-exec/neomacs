@@ -17,6 +17,8 @@ use std::rc::Rc;
 
 struct PlatformState {
     gui_queries: RefCell<Vec<GuiResourceQuery>>,
+    pointer_pos: RefCell<Option<(i64, i64)>>,
+    pointer_warps: RefCell<Vec<(neovm_value::display_vocab::FrameId, i64, i64)>>,
     #[cfg(target_os = "macos")]
     ns_resources: RefCell<BTreeMap<String, String>>,
     #[cfg(target_os = "macos")]
@@ -35,6 +37,8 @@ impl PlatformState {
     fn new() -> Self {
         Self {
             gui_queries: RefCell::new(Vec::new()),
+            pointer_pos: RefCell::new(Some((753, 524))),
+            pointer_warps: RefCell::new(Vec::new()),
             #[cfg(target_os = "macos")]
             ns_resources: RefCell::new(BTreeMap::new()),
             #[cfg(target_os = "macos")]
@@ -72,6 +76,22 @@ impl DisplayHost for PlatformRecordingHost {
             ("emacs.empty", "Emacs.Empty") => Some(String::new()),
             _ => None,
         }
+    }
+    fn mouse_absolute_pixel_position(
+        &mut self,
+        _frame_id: neovm_value::display_vocab::FrameId,
+    ) -> Option<(i64, i64)> {
+        *self.state.pointer_pos.borrow()
+    }
+    fn set_mouse_absolute_pixel_position(
+        &mut self,
+        frame_id: neovm_value::display_vocab::FrameId,
+        x: i64,
+        y: i64,
+    ) -> bool {
+        self.state.pointer_warps.borrow_mut().push((frame_id, x, y));
+        *self.state.pointer_pos.borrow_mut() = Some((x, y));
+        true
     }
     #[cfg(target_os = "macos")]
     fn ns_resource(&self, name: &str) -> Option<String> {
@@ -346,4 +366,110 @@ fn a_quit_during_a_workers_ns_read_file_name_hop_is_delivered() {
         eval_printed(&mut ev, form),
         r#"(answered "/tmp/picked.txt")"#
     );
+}
+
+/// Issue #1142: `neomacs-mouse-absolute-pixel-position` must query the live
+/// display host even before any pointer-motion event reaches the frame, and
+/// `neomacs-set-mouse-absolute-pixel-position` must forward the warp to the
+/// host (both on main and from a Green worker thread). When the host returns
+/// `None`, the builtin falls back to the frame-local snapshot + native origin.
+#[test]
+fn mouse_absolute_pixel_position_queries_and_warps_live_host_on_main_and_worker() {
+    let form = r#"(let ((before (neomacs-mouse-absolute-pixel-position)))
+                    (neomacs-set-mouse-absolute-pixel-position 910 420)
+                    (list before (neomacs-mouse-absolute-pixel-position)))"#;
+
+    let (mut main_ev, main_state) = hosted();
+    let on_main = eval_printed(&mut main_ev, form);
+    assert_eq!(on_main, "((753 . 524) (910 . 420))");
+    assert_eq!(main_state.pointer_warps.borrow().len(), 1);
+    assert_eq!(main_state.pointer_warps.borrow()[0].1, 910);
+    assert_eq!(main_state.pointer_warps.borrow()[0].2, 420);
+
+    // When the host stops reporting a live position, the builtin falls back to
+    // the frame-local snapshot updated by `neomacs-set-mouse-absolute-pixel-position`.
+    *main_state.pointer_pos.borrow_mut() = None;
+    assert_eq!(
+        eval_printed(&mut main_ev, "(neomacs-mouse-absolute-pixel-position)"),
+        "(910 . 420)"
+    );
+    drop(main_ev);
+
+    let (mut worker_ev, worker_state) = hosted();
+    let on_worker_result = eval_printed(&mut worker_ev, &on_worker(form));
+    assert_eq!(on_worker_result, on_main);
+    assert_eq!(worker_state.pointer_warps.borrow().len(), 1);
+    assert_eq!(worker_state.pointer_warps.borrow()[0].1, 910);
+    assert_eq!(worker_state.pointer_warps.borrow()[0].2, 420);
+}
+
+#[test]
+fn x_mouse_absolute_pixel_position_queries_warps_and_validates_like_gnu_xfns() {
+    use crate::emacs_core::display::{
+        builtin_x_mouse_absolute_pixel_position, builtin_x_set_mouse_absolute_pixel_position,
+    };
+    use neovm_value::error::{FlowKind, FlowResultExt};
+
+    let (mut ev, state) = hosted();
+    // On a non-X (`neo`) frame, GNU `src/xfns.c:7217-7218, 7239-7240` returns
+    // `nil` immediately (even before type-checking `x-set-mouse-absolute-pixel-position` args).
+    assert!(
+        builtin_x_mouse_absolute_pixel_position(&mut ev, &[])
+            .unwrap()
+            .is_nil()
+    );
+    assert!(
+        builtin_x_set_mouse_absolute_pixel_position(&mut ev, &[Value::NIL, Value::NIL])
+            .unwrap()
+            .is_nil()
+    );
+    assert!(state.pointer_warps.borrow().is_empty());
+
+    // Switch the selected live frame to window-system `x`, matching Linux X11 sessions.
+    let fid = ev.frame_manager().selected_frame().unwrap().id;
+    let frame = ev.frame_manager_mut().get_mut(fid).unwrap();
+    frame.initial = false;
+    frame.set_window_system(Some(Value::symbol("x")));
+
+    let pos = builtin_x_mouse_absolute_pixel_position(&mut ev, &[]).unwrap();
+    assert_eq!(
+        pos,
+        Value::cons(Value::fixnum(753), Value::fixnum(524)),
+        "live X11 frame must query DisplayHost::mouse_absolute_pixel_position"
+    );
+
+    assert!(
+        builtin_x_set_mouse_absolute_pixel_position(
+            &mut ev,
+            &[Value::fixnum(42), Value::fixnum(77)],
+        )
+        .unwrap()
+        .is_nil()
+    );
+    assert_eq!(state.pointer_warps.borrow().as_slice(), &[(fid, 42, 77)]);
+    assert_eq!(
+        builtin_x_mouse_absolute_pixel_position(&mut ev, &[]).unwrap(),
+        Value::cons(Value::fixnum(42), Value::fixnum(77))
+    );
+
+    // GNU `src/xfns.c:7242-7243` validates `check_integer_range (x, INT_MIN, INT_MAX)`.
+    match builtin_x_set_mouse_absolute_pixel_position(&mut ev, &[Value::NIL, Value::fixnum(10)])
+        .kinded()
+    {
+        Err(FlowKind::Signal(sig)) => {
+            assert_eq!(sig.symbol_name(), "wrong-type-argument");
+        }
+        other => panic!("expected wrong-type-argument, got {other:?}"),
+    }
+    match builtin_x_set_mouse_absolute_pixel_position(
+        &mut ev,
+        &[Value::fixnum(i64::from(i32::MAX) + 1), Value::fixnum(10)],
+    )
+    .kinded()
+    {
+        Err(FlowKind::Signal(sig)) => {
+            assert_eq!(sig.symbol_name(), "args-out-of-range");
+        }
+        other => panic!("expected args-out-of-range, got {other:?}"),
+    }
 }

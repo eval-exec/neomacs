@@ -133,6 +133,24 @@ fn font_assets_reject_missing_identity_or_bytes() {
 
 #[test]
 fn font_asset_deserialization_preserves_constructor_invariants() {
+    assert!(serde_json::from_str::<FontFilePath>(r#""""#).is_err());
+    let roundtrip = FontFilePath::new("/fonts/a.ttc").expect("non-empty path");
+    let json = serde_json::to_string(&roundtrip).expect("serialize FontFilePath");
+    assert_eq!(json, r#""/fonts/a.ttc""#);
+    assert_eq!(
+        serde_json::from_str::<FontFilePath>(&json).expect("deserialize FontFilePath"),
+        roundtrip
+    );
+
+    let identity = ResolvedFontIdentity::from_file("/fonts/a.ttc", 0, None);
+    let mut value = serde_json::to_value(&identity).expect("serialize ResolvedFontIdentity");
+    value["file_path"] = serde_json::Value::String(String::new());
+    assert!(serde_json::from_value::<ResolvedFontIdentity>(value.clone()).is_err());
+    value["file_path"] = serde_json::Value::Null;
+    let without_path: ResolvedFontIdentity =
+        serde_json::from_value(value).expect("null file_path stays valid");
+    assert!(without_path.file_path.is_none());
+
     assert!(serde_json::from_str::<FontFileAsset>(r#"{"path":"","face_index":0}"#).is_err());
     assert!(
         serde_json::from_str::<FontMemoryAsset>(r#"{"key":"","bytes":[1],"face_index":0}"#)
@@ -149,10 +167,44 @@ fn font_asset_deserialization_preserves_constructor_invariants() {
 #[test]
 fn identity_from_file_builds_stable_key() {
     let identity = ResolvedFontIdentity::from_file("/fonts/a.ttc", 3, None);
-    assert_eq!(identity.stable_key, "/fonts/a.ttc#3");
+    assert_eq!(
+        identity.stable_key,
+        format!("{}#3", FontFileKey::of("/fonts/a.ttc"))
+    );
     assert_eq!(identity.file_path.as_deref(), Some("/fonts/a.ttc"));
     assert_eq!(identity.backend_selector(), 3);
     assert_eq!(identity.backend, FontBackendKind::Fontconfig);
+}
+
+/// An asset names a file the way the host file system does: on Windows the
+/// DirectWrite and directory-walk spellings of Courier New are one asset,
+/// and they hash alike so caches keyed by assets share one entry.
+#[cfg(windows)]
+#[test]
+fn file_assets_compare_under_the_host_path_rules() {
+    use std::collections::HashSet;
+
+    let directwrite = FontFileAsset::new(r"C:\WINDOWS\FONTS\COUR.TTF", 0).expect("asset");
+    let walked = FontFileAsset::new(r"C:\WINDOWS\Fonts\cour.ttf", 0).expect("asset");
+    assert_eq!(directwrite, walked);
+    assert_eq!(HashSet::from([directwrite.clone(), walked]).len(), 1);
+    assert_ne!(
+        directwrite,
+        FontFileAsset::new(r"C:\WINDOWS\Fonts\cour.ttf", 1).expect("asset")
+    );
+    // The asset still opens the spelling its catalog reported.
+    assert_eq!(directwrite.path(), r"C:\WINDOWS\FONTS\COUR.TTF");
+}
+
+#[test]
+fn file_assets_with_different_spellings_differ_on_exact_hosts() {
+    let lower = FontFileAsset::new("/fonts/a.ttf", 0).expect("asset");
+    let upper = FontFileAsset::new("/fonts/A.ttf", 0).expect("asset");
+    assert_eq!(
+        lower == upper,
+        PathComparison::HOST == PathComparison::OrdinalIgnoreCase
+    );
+    assert_eq!(lower, FontFileAsset::new("/fonts/a.ttf", 0).expect("asset"));
 }
 
 #[test]
@@ -299,13 +351,21 @@ fn native_file_identity_preserves_platform_and_exact_instance() {
     assert_eq!(core_text.backend_selector(), 2);
     assert_eq!(core_text.freetype_selector(), None);
     assert_eq!(core_text.named_instance_index(), None);
-    assert!(core_text.stable_key.starts_with("/System/Library/Fonts/"));
+    assert!(
+        core_text
+            .stable_key
+            .starts_with(FontFileKey::of("/System/Library/Fonts/").as_str())
+    );
     assert!(core_text.stable_key.contains("wght=44228000"));
     assert!(core_text.stable_key.contains("wdth=42b40000"));
 
     assert_eq!(direct_write.backend, FontBackendKind::DirectWrite);
     assert_eq!(direct_write.file_face_index(), 3);
-    assert!(direct_write.stable_key.starts_with("C:\\Windows\\Fonts\\"));
+    assert!(
+        direct_write
+            .stable_key
+            .starts_with(FontFileKey::of("C:\\Windows\\Fonts\\").as_str())
+    );
     assert_ne!(core_text, direct_write);
 }
 
@@ -359,7 +419,10 @@ fn exact_file_identity_is_independent_of_discovery_backend() {
     assert_eq!(hash(&fontconfig), hash(&core_text));
     assert_eq!(
         fontconfig.stable_key,
-        "/fonts/shared-variable.ttf#2@wght=44228000"
+        format!(
+            "{}#2@wght=44228000",
+            FontFileKey::of("/fonts/shared-variable.ttf")
+        )
     );
     assert_eq!(fontconfig.stable_key, core_text.stable_key);
     assert_ne!(fontconfig.backend, core_text.backend);
@@ -438,6 +501,30 @@ fn monospace_glyphs_preserve_wide_ligature_and_zero_width_advances() {
         7.0,
         "fixed-cell bitmap semantics remain distinct"
     );
+    let encoded = serde_json::to_string(&policy).unwrap();
+    assert_eq!(
+        serde_json::from_str::<ResolvedFontAdvance>(&encoded).unwrap(),
+        policy
+    );
+}
+
+#[test]
+fn integer_per_glyph_rounds_fractional_advances_and_roundtrips_serde() {
+    let policy = ResolvedFontAdvance::IntegerPerGlyph;
+    // Issue #1140: FiraCode Nerd Font fractional advances (11pt=6.765, 12pt=7.38, 13pt=7.995)
+    for (measured, expected) in [
+        (7.38, 7.0),
+        (6.765, 7.0),
+        (7.995, 8.0),
+        (0.0, 0.0),
+        (-0.0, 0.0),
+        (14.76, 15.0),
+    ] {
+        let resolved = policy.resolve(measured);
+        assert_eq!(resolved, expected);
+        assert!(resolved.is_sign_positive() || resolved != 0.0);
+    }
+    assert_eq!(policy.cell_advance_px(), None);
     let encoded = serde_json::to_string(&policy).unwrap();
     assert_eq!(
         serde_json::from_str::<ResolvedFontAdvance>(&encoded).unwrap(),

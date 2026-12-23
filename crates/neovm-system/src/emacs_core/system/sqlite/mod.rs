@@ -569,7 +569,7 @@ pub mod enabled {
                         let encoded =
                             neovm_text::encoding::builtin_encode_coding_string_in_context(
                                 eval,
-                                vec![value, coding, Value::NIL, Value::NIL],
+                                &[value, coding, Value::NIL, Value::NIL],
                             )?;
                         let encoded = eval.lisp_string(encoded).ok_or_else(|| {
                             signal(
@@ -884,31 +884,31 @@ pub mod enabled {
     // ---------------------------------------------------------------------------
 
     /// Report the compiled-in SQLite backend.
-    #[doc(hidden)]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn available_p(args: Vec<Value>) -> EvalResult {
+    #[doc(hidden)]
+    pub(crate) fn available_p(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-available-p", &args, 0)?;
         Ok(Value::T)
     }
 
     /// (sqlite-version) → version string
     #[doc(hidden)]
-    pub fn version(args: Vec<Value>) -> EvalResult {
+    pub fn version(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-version", &args, 0)?;
         Ok(Value::string(rusqlite::version()))
     }
 
     /// (sqlitep OBJECT) → t or nil
-    #[doc(hidden)]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn is_sqlite_object(args: Vec<Value>) -> EvalResult {
+    #[doc(hidden)]
+    pub(crate) fn is_sqlite_object(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlitep", &args, 1)?;
         Ok(Value::bool_val(args[0].is_sqlite()))
     }
 
     /// (sqlite-open &optional FILE READONLY DISABLE-URI) → db-handle or nil
     #[doc(hidden)]
-    pub fn open(eval: &mut neovm_eval::emacs_core::eval::Context, args: Vec<Value>) -> EvalResult {
+    pub fn open(eval: &mut neovm_eval::emacs_core::eval::Context, args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args_range("sqlite-open", &args, 0, 3)?;
         let file = args
             .first()
@@ -929,10 +929,8 @@ pub mod enabled {
         let connection = match file {
             None => Connection::open_in_memory_with_flags(flags | OpenFlags::SQLITE_OPEN_MEMORY),
             Some(file) => {
-                let expanded = crate::emacs_core::fileio::builtin_expand_file_name(
-                    eval,
-                    vec![file, Value::NIL],
-                )?;
+                let expanded =
+                    crate::emacs_core::fileio::builtin_expand_file_name(eval, &[file, Value::NIL])?;
                 let expanded_string = eval.lisp_string(expanded).ok_or_else(|| {
                     signal(
                         LispCondition::WrongTypeArgument,
@@ -961,7 +959,7 @@ pub mod enabled {
 
     /// (sqlite-close DB) → t
     #[doc(hidden)]
-    pub fn close(args: Vec<Value>) -> EvalResult {
+    pub fn close(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-close", &args, 1)?;
         let id = expect_db_object(&args[0])?;
         // Drop the removed `Arc<Mutex<Connection>>` outside `SQLITE_REGISTRY`.
@@ -973,10 +971,7 @@ pub mod enabled {
 
     /// (sqlite-execute DB QUERY &optional VALUES) → affected-rows or result rows
     #[doc(hidden)]
-    pub fn execute(
-        eval: &mut neovm_eval::emacs_core::eval::Context,
-        args: Vec<Value>,
-    ) -> EvalResult {
+    pub fn execute(eval: &mut neovm_eval::emacs_core::eval::Context, args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args_range("sqlite-execute", &args, 2, 3)?;
         let world = world_id_for_context(eval);
         let id = expect_db(world, &args[0])?;
@@ -1008,10 +1003,7 @@ pub mod enabled {
 
     /// (sqlite-select DB QUERY &optional VALUES RETURN-TYPE) → results
     #[doc(hidden)]
-    pub fn select(
-        eval: &mut neovm_eval::emacs_core::eval::Context,
-        args: Vec<Value>,
-    ) -> EvalResult {
+    pub fn select(eval: &mut neovm_eval::emacs_core::eval::Context, args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args_range("sqlite-select", &args, 2, 4)?;
         let world = world_id_for_context(eval);
         let id = expect_db(world, &args[0])?;
@@ -1061,7 +1053,7 @@ pub mod enabled {
 
     /// (sqlite-next SET) → row or nil
     #[doc(hidden)]
-    pub fn next(args: Vec<Value>) -> EvalResult {
+    pub fn next(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-next", &args, 1)?;
         let world = current_stmt_world_id()?;
         let id = expect_stmt(world, &args[0])?;
@@ -1090,7 +1082,7 @@ pub mod enabled {
 
     /// (sqlite-more-p SET) → t or nil
     #[doc(hidden)]
-    pub(crate) fn more_p(args: Vec<Value>) -> EvalResult {
+    pub(crate) fn more_p(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-more-p", &args, 1)?;
         let world = current_stmt_world_id()?;
         let id = expect_stmt(world, &args[0])?;
@@ -1104,7 +1096,7 @@ pub mod enabled {
 
     /// (sqlite-columns SET) → list of column name strings
     #[doc(hidden)]
-    pub fn columns(args: Vec<Value>) -> EvalResult {
+    pub fn columns(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-columns", &args, 1)?;
         let world = current_stmt_world_id()?;
         let id = expect_stmt(world, &args[0])?;
@@ -1121,7 +1113,7 @@ pub mod enabled {
 
     /// (sqlite-finalize SET) → t
     #[doc(hidden)]
-    pub fn finalize(args: Vec<Value>) -> EvalResult {
+    pub fn finalize(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-finalize", &args, 1)?;
         let world = current_stmt_world_id()?;
         let id = expect_stmt(world, &args[0])?;
@@ -1134,7 +1126,7 @@ pub mod enabled {
     #[doc(hidden)]
     pub(crate) fn execute_batch(
         eval: &mut neovm_eval::emacs_core::eval::Context,
-        args: Vec<Value>,
+        args: &[Value],
     ) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-execute-batch", &args, 2)?;
         let world = world_id_for_context(eval);
@@ -1149,7 +1141,7 @@ pub mod enabled {
 
     /// (sqlite-transaction DB) → t or nil
     #[doc(hidden)]
-    pub(crate) fn transaction(args: Vec<Value>) -> EvalResult {
+    pub(crate) fn transaction(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-transaction", &args, 1)?;
         let world = current_db_world_id()?;
         let connection_arc = connection_for_db(world, expect_db(world, &args[0])?)?;
@@ -1161,7 +1153,7 @@ pub mod enabled {
 
     /// (sqlite-commit DB) → t or nil
     #[doc(hidden)]
-    pub fn commit(args: Vec<Value>) -> EvalResult {
+    pub fn commit(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-commit", &args, 1)?;
         let world = current_db_world_id()?;
         let connection_arc = connection_for_db(world, expect_db(world, &args[0])?)?;
@@ -1173,7 +1165,7 @@ pub mod enabled {
 
     /// (sqlite-rollback DB) → t or nil
     #[doc(hidden)]
-    pub fn rollback(args: Vec<Value>) -> EvalResult {
+    pub fn rollback(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-rollback", &args, 1)?;
         let world = current_db_world_id()?;
         let connection_arc = connection_for_db(world, expect_db(world, &args[0])?)?;
@@ -1185,7 +1177,7 @@ pub mod enabled {
 
     /// (sqlite-pragma DB PRAGMA) → t or nil
     #[doc(hidden)]
-    pub(crate) fn pragma(args: Vec<Value>) -> EvalResult {
+    pub(crate) fn pragma(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-pragma", &args, 2)?;
         let world = current_db_world_id()?;
         let connection_arc = connection_for_db(world, expect_db(world, &args[0])?)?;
@@ -1205,7 +1197,7 @@ pub mod enabled {
     #[doc(hidden)]
     pub(crate) fn load_extension(
         eval: &mut neovm_eval::emacs_core::eval::Context,
-        args: Vec<Value>,
+        args: &[Value],
     ) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-load-extension", &args, 2)?;
         let world = world_id_for_context(eval);
@@ -1258,7 +1250,7 @@ pub mod enabled {
         }
 
         let expanded =
-            crate::emacs_core::fileio::builtin_expand_file_name(eval, vec![args[1], Value::NIL])?;
+            crate::emacs_core::fileio::builtin_expand_file_name(eval, &[args[1], Value::NIL])?;
         let Some(expanded_ls) = eval.lisp_string(expanded) else {
             return Err(signal(
                 LispCondition::WrongTypeArgument,
@@ -1428,18 +1420,32 @@ pub fn swap_world_state(_slot: &mut dyn std::any::Any) {}
 #[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn is_sqlite_object(
-    args: Vec<neovm_value::value::Value>,
+    args: &[neovm_value::value::Value],
 ) -> neovm_value::error::EvalResult {
-    neovm_eval::emacs_core::builtins::expect_args("sqlitep", &args, 1)?;
+    neovm_eval::emacs_core::builtins::expect_args("sqlitep", args, 1)?;
     Ok(neovm_value::value::Value::NIL)
 }
 
 #[cfg(not(feature = "sqlite"))]
 #[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn available_p(args: Vec<neovm_value::value::Value>) -> neovm_value::error::EvalResult {
-    neovm_eval::emacs_core::builtins::expect_args("sqlite-available-p", &args, 0)?;
+pub(crate) fn available_p(args: &[neovm_value::value::Value]) -> neovm_value::error::EvalResult {
+    neovm_eval::emacs_core::builtins::expect_args("sqlite-available-p", args, 0)?;
     Ok(neovm_value::value::Value::NIL)
+}
+
+#[cfg(all(test, not(feature = "sqlite")))]
+mod disabled_tests {
+    use super::{available_p, is_sqlite_object};
+    use neovm_value::value::Value;
+
+    #[test]
+    fn disabled_sqlite_probes_accept_slice_args_and_return_nil() {
+        assert_eq!(available_p(&[]).unwrap(), Value::NIL);
+        assert!(available_p(&[Value::NIL]).is_err());
+        assert_eq!(is_sqlite_object(&[Value::NIL]).unwrap(), Value::NIL);
+        assert!(is_sqlite_object(&[]).is_err());
+    }
 }
 
 #[doc(hidden)]

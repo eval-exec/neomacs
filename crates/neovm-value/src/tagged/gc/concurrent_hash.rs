@@ -9,7 +9,7 @@
 
 use super::mark_word::MarkWord;
 use super::{CollectionScope, HashTableObj, TaggedValue, VecLikeType};
-use crate::value::{HashTableEntry, HashTableStorage};
+use crate::value::{HashTableSlot, HashTableStorage};
 use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -49,7 +49,7 @@ static_assertions::assert_eq_size!(Option<MarkWord>, Option<TaggedValue>);
 static_assertions::assert_eq_align!(Option<MarkWord>, Option<TaggedValue>);
 
 pub(crate) struct HashTableScanEntry {
-    slots: *const Option<HashTableEntry>,
+    slots: *const HashTableSlot,
     slots_len: usize,
     callbacks: HashTableScanCallbacks,
     reader: AtomicU8,
@@ -163,7 +163,7 @@ impl HashTableScanSnapshot {
                 slots_len,
                 // SAFETY: callbacks were read from this live hash table on the
                 // heap at the start handshake and stay live until join.
-                callbacks: [table.user_cmp_function, table.user_hash_function]
+                callbacks: [table.user_cmp_function(), table.user_hash_function()]
                     .map(|callback| callback.map(|value| unsafe { MarkWord::of(value) })),
                 reader: AtomicU8::new(AVAILABLE),
                 cow: AtomicU8::new(UNTOUCHED),
@@ -356,11 +356,10 @@ impl HashTableReadGuard<'_> {
         // SAFETY: capture recorded a complete typed Vec allocation. Reader
         // admission and the held mutex keep it alive/immutable for this slice.
         let slots = unsafe { std::slice::from_raw_parts(self.entry.slots, self.entry.slots_len) };
-        for entry in slots.iter().flatten() {
-            // No raw Option representation, None payload or padding is read.
-            // Both words belong to the initialized typed Some variant.
-            // The lease keeps this original allocation immutable, so these
-            // are plain reads, not atomic views of ordinary Value fields.
+        for entry in slots.iter().filter_map(HashTableSlot::as_entry) {
+            // Every slot holds two initialized `Value` words (`Value::HASH_UNUSED`
+            // key marks vacant slots). The lease keeps this original allocation
+            // immutable, so these are plain reads of occupied entries.
             push(entry.key);
             push(entry.value);
         }
@@ -425,7 +424,7 @@ impl HashTableMutationGuard<'_> {
     pub(crate) fn clone_on_first_write(
         &mut self,
         storage: &mut HashTableStorage,
-        retired: &mut Vec<Vec<Option<HashTableEntry>>>,
+        retired: &mut Vec<Vec<HashTableSlot>>,
     ) -> bool {
         match self.policy {
             HashTableScanPolicy::AlwaysClone => {}

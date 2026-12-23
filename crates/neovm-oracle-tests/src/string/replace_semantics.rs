@@ -5,12 +5,9 @@
 //! successful replacement rebuilds the string from substring pieces.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_string_replace_empty_from_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((cases
        (list
@@ -33,8 +30,6 @@ fn oracle_string_replace_empty_from_errors() {
 
 #[test]
 fn oracle_string_replace_no_match_returns_same_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s (copy-sequence "alpha beta")))
   (put-text-property 0 5 'face 'bold s)
@@ -54,8 +49,6 @@ fn oracle_string_replace_no_match_returns_same_object() {
 
 #[test]
 fn oracle_string_replace_success_property_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s (copy-sequence "alpha beta alpha")))
   (put-text-property 0 5 'face 'bold s)
@@ -78,8 +71,6 @@ fn oracle_string_replace_success_property_shape() {
 
 #[test]
 fn oracle_string_replace_non_overlapping_matches() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (string-replace "aa" "b" "aaaa")
@@ -95,8 +86,6 @@ fn oracle_string_replace_non_overlapping_matches() {
 
 #[test]
 fn oracle_string_replace_type_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((cases
        (list

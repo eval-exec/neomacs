@@ -5,8 +5,6 @@
 //! matches with nested groups, non-greedy matching, regex alternation,
 //! looking-at at various positions, and regex-based validators.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_regexp_ops_adv_regexp_quote_all_specials_in_context() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build strings containing every regex special character, quote them,
     // and verify they match literally in a larger text context.
     let form = r#"(let ((test-cases
@@ -48,8 +44,6 @@ fn oracle_prop_regexp_ops_adv_regexp_quote_all_specials_in_context() {
 
 #[test]
 fn oracle_prop_regexp_ops_adv_replace_regexp_all_params_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test replace-regexp-in-string with FIXEDCASE, LITERAL, SUBEXP, START
     // all specified in various combinations.
     let form = r#"(list
@@ -81,8 +75,6 @@ fn oracle_prop_regexp_ops_adv_replace_regexp_all_params_combined() {
 
 #[test]
 fn oracle_prop_regexp_ops_adv_nested_groups_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract structured data from a string using nested capture groups
     // via repeated string-match calls with START offset advancement.
     let form = r#"(let ((s "func(arg1, arg2) + func(x, y, z) - func()")
@@ -114,8 +106,6 @@ fn oracle_prop_regexp_ops_adv_nested_groups_extraction() {
 
 #[test]
 fn oracle_prop_regexp_ops_adv_non_greedy_matching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare greedy vs non-greedy quantifiers in Emacs regex.
     // Emacs uses \{-\} for non-greedy (not *? like PCRE).
     let form = r#"(let ((s "<tag>content1</tag> <tag>content2</tag>"))
@@ -154,8 +144,6 @@ fn oracle_prop_regexp_ops_adv_non_greedy_matching() {
 
 #[test]
 fn oracle_prop_regexp_ops_adv_alternation_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test regex alternation \| with multiple branches, groups, and
     // combined with other regex features.
     let form = r#"(let ((results nil))
@@ -200,8 +188,6 @@ fn oracle_prop_regexp_ops_adv_alternation_complex() {
 
 #[test]
 fn oracle_prop_regexp_ops_adv_looking_at_position_scanning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Move point through a buffer and use looking-at at each position
     // to classify what kind of token starts there (like a lexer).
     let form = r#"(with-temp-buffer
@@ -254,8 +240,6 @@ fn oracle_prop_regexp_ops_adv_looking_at_position_scanning() {
 
 #[test]
 fn oracle_prop_regexp_ops_adv_structured_data_extractor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract structured records from a log-like format using regex.
     // Format: [LEVEL] TIMESTAMP - MESSAGE (key1=val1, key2=val2)
     // Uses unwind-protect with fmakunbound for cleanup.
@@ -304,8 +288,6 @@ fn oracle_prop_regexp_ops_adv_structured_data_extractor() {
 
 #[test]
 fn oracle_prop_regexp_ops_adv_url_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse URLs into components using regex: scheme, host, port, path, query
     let form = r#"(unwind-protect
       (progn

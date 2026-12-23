@@ -42,9 +42,9 @@ pub(crate) fn rewrite_file_url_document(document: &str) -> &str {
 /// Returns `t` on success and signals `(error "ShellExecute failed: ...")`
 /// on failure, matching the C implementation (GNU's docstring claims a nil
 /// return for success, but the code returns `Qt`; observable behavior wins).
-#[cfg(windows)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn w32_shell_execute(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+#[cfg(windows)]
+pub(crate) fn w32_shell_execute(ctx: &mut Context, args: &[Value]) -> EvalResult {
     use windows_sys::Win32::UI::Shell::{
         SEE_MASK_FLAG_DDEWAIT, SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW,
         ShellExecuteExW,
@@ -78,7 +78,7 @@ pub(crate) fn w32_shell_execute(ctx: &mut Context, args: Vec<Value>) -> EvalResu
     // exist is passed to ShellExecute exactly as given.
     let expanded = crate::emacs_core::fileio::builtin_expand_file_name(
         ctx,
-        vec![Value::string(document_text), Value::NIL],
+        &[Value::string(document_text), Value::NIL],
     )?;
     let handler = crate::emacs_core::fileio::find_file_name_handler_lisp_for_eval(
         ctx,

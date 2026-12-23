@@ -305,8 +305,25 @@ impl TerminalRecord {
     }
 }
 
+/// Whether the process has registered a window-system terminal.
+///
+/// GNU opens a GUI-started process's display before Lisp runs, so its
+/// connection exists before Neomacs registers the terminal that drives it.
+/// Until then `initial-window-system` stands for that connection; once a
+/// window-system terminal has been registered, the registry alone says which
+/// connections are open, and deleting the last one closes them all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum WindowSystemTerminals {
+    /// No window-system terminal yet.
+    #[default]
+    NeverRegistered,
+    /// At least one was registered, whether or not it is still live.
+    Registered,
+}
+
 struct TerminalManager {
     terminals: Vec<TerminalRecord>,
+    window_system_terminals: WindowSystemTerminals,
     /// Strictly monotonic next terminal ID (GNU `next_terminal_id` in
     /// `src/terminal.c:create_terminal`, S3b.3 R1 / N-a). Never decreases
     /// across deletions or rollbacks.
@@ -317,10 +334,20 @@ impl TerminalManager {
     fn new() -> Self {
         let mut this = Self {
             terminals: Vec::new(),
+            window_system_terminals: WindowSystemTerminals::NeverRegistered,
             next_terminal_id: TERMINAL_ID.checked_add(1).expect("terminal id exhausted"),
         };
         this.ensure_initial_terminal();
         this
+    }
+
+    fn note_output_method(&mut self, output_method: TerminalOutputMethod) {
+        match output_method {
+            TerminalOutputMethod::WindowSystem => {
+                self.window_system_terminals = WindowSystemTerminals::Registered;
+            }
+            TerminalOutputMethod::Initial | TerminalOutputMethod::Termcap => {}
+        }
     }
 
     fn note_observed_id(&mut self, id: u64) {
@@ -420,6 +447,7 @@ impl TerminalManager {
         window_system: Option<neovm_value::display_vocab::WindowSystemKind>,
     ) -> &mut TerminalRecord {
         self.note_observed_id(id);
+        self.note_output_method(output_method);
         if let Some(idx) = self.terminals.iter().position(|terminal| terminal.id == id) {
             let terminal = &mut self.terminals[idx];
             terminal.name = name;
@@ -451,6 +479,7 @@ pub fn configure_terminal_runtime(config: impl Into<TerminalRuntimeConfig>) {
     let (name, output_method, runtime, window_system) = terminal_configuration_parts(config.into());
     with_terminal_manager(|slot| {
         let mut manager = slot.borrow_mut();
+        manager.note_output_method(output_method);
         let terminal = manager.ensure_initial_terminal();
         terminal.name = name;
         terminal.output_method = output_method;
@@ -548,14 +577,10 @@ fn terminal_host_winsize_cells(terminal_id: u64) -> Option<(u32, u32)> {
 fn window_system_kind_for_backend(
     backend: GraphicalBackend,
 ) -> neovm_value::display_vocab::WindowSystemKind {
-    use neovm_value::display_vocab::WindowSystemKind;
-    match backend {
-        GraphicalBackend::X11 => WindowSystemKind::X,
-        GraphicalBackend::Cocoa => WindowSystemKind::Ns,
-        GraphicalBackend::Windows => WindowSystemKind::W32,
-        GraphicalBackend::Android => WindowSystemKind::Android,
-        GraphicalBackend::Wayland | GraphicalBackend::Web => WindowSystemKind::Neo,
-    }
+    neovm_value::display_vocab::WindowSystemKind::from_symbol_name(
+        crate::emacs_core::display::window_system_symbol_for_backend(backend),
+    )
+    .expect("backend window-system symbol is a known WindowSystemKind")
 }
 
 fn terminal_configuration_parts(
@@ -879,7 +904,7 @@ fn live_terminal_id_by_handle(value: &Value) -> Option<u64> {
 fn selected_terminal_id(eval: &neovm_eval::emacs_core::eval::Context) -> Option<u64> {
     eval.frame_manager()
         .selected_frame()
-        .map(|frame| frame.terminal_id)
+        .map(|frame| frame.terminal_id())
         .or_else(|| {
             with_terminal_manager(|slot| {
                 slot.borrow()
@@ -907,7 +932,7 @@ pub(crate) fn decode_terminal_id_eval(
             .and_then(|frame| {
                 with_terminal_manager(|slot| {
                     slot.borrow()
-                        .get(frame.terminal_id)
+                        .get(frame.terminal_id())
                         .filter(|terminal| terminal.is_live())
                         .map(|terminal| terminal.id)
                 })
@@ -1074,6 +1099,20 @@ fn terminal_name_for_id(id: u64) -> Option<String> {
 /// startup, and TTY terminals are all excluded. The chain — not frames and
 /// not the DISPLAY variable — is the source, because a display connection
 /// outlives its last frame.
+/// Whether any live terminal is a window-system display connection: GNU's
+/// `x_display_list != NULL`.
+pub(crate) fn has_graphical_display() -> bool {
+    with_terminal_manager(|slot| {
+        slot.borrow()
+            .live_terminals()
+            .any(|terminal| matches!(terminal.output_method, TerminalOutputMethod::WindowSystem))
+    })
+}
+
+pub(crate) fn window_system_terminals() -> WindowSystemTerminals {
+    with_terminal_manager(|slot| slot.borrow().window_system_terminals)
+}
+
 pub(crate) fn graphical_display_names() -> Vec<String> {
     with_terminal_manager(|slot| {
         slot.borrow()
@@ -1418,7 +1457,7 @@ pub fn retire_unattached_initial_terminal(
     if eval.frame_manager().frame_list().into_iter().any(|id| {
         eval.frame_manager()
             .get(id)
-            .is_some_and(|frame| frame.terminal_id == TERMINAL_ID)
+            .is_some_and(|frame| frame.terminal_id() == TERMINAL_ID)
     }) {
         return Err("reserved graphical terminal still owns a frame".to_owned());
     }
@@ -1426,10 +1465,7 @@ pub fn retire_unattached_initial_terminal(
         return Err("reserved graphical terminal is not an unused initial terminal".to_owned());
     }
     delete_terminal_record(TERMINAL_ID);
-    eval.forget_terminal_keyboards(TERMINAL_ID);
-    eval.command_loop_mut()
-        .keyboard
-        .delete_terminal_kboard(TERMINAL_ID);
+    eval.delete_kboard(eval.terminal_kboard(TERMINAL_ID));
     eval.sync_keyboard_terminal_owner();
     Ok(())
 }
@@ -1462,7 +1498,7 @@ pub(crate) fn make_alist(pairs: Vec<(Value, Value)>) -> Value {
 #[doc(hidden)]
 pub fn builtin_terminal_name(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("terminal-name", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -1497,7 +1533,7 @@ pub fn builtin_terminal_name(
 #[doc(hidden)]
 pub fn builtin_frame_initial_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-initial-p", &args, 1)?;
     let initial = match decode_frame_or_terminal(eval, args.first()) {
@@ -1518,7 +1554,7 @@ pub fn builtin_frame_initial_p(
 
 /// (terminal-list) -> list of live terminal handles.
 #[doc(hidden)]
-pub fn builtin_terminal_list(args: Vec<Value>) -> EvalResult {
+pub fn builtin_terminal_list(args: &[Value]) -> EvalResult {
     expect_max_args("terminal-list", &args, 0)?;
     let terminals = with_terminal_manager(|slot| {
         slot.borrow()
@@ -1531,7 +1567,7 @@ pub fn builtin_terminal_list(args: Vec<Value>) -> EvalResult {
 
 /// (selected-terminal) -> currently selected terminal handle.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn builtin_selected_terminal(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_selected_terminal(args: &[Value]) -> EvalResult {
     expect_args("selected-terminal", &args, 0)?;
     Ok(terminal_handle_value())
 }
@@ -1542,7 +1578,7 @@ pub(crate) fn builtin_selected_terminal(args: Vec<Value>) -> EvalResult {
 #[doc(hidden)]
 pub fn builtin_frame_terminal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-terminal", &args, 1)?;
     let terminal_id = if let Some(frame) = args.first() {
@@ -1553,7 +1589,7 @@ pub fn builtin_frame_terminal(
                 ValueKind::Veclike(VecLikeType::Frame) => eval
                     .frame_manager()
                     .get(crate::window::FrameId(frame.as_frame_id().unwrap()))
-                    .map(|frame| frame.terminal_id),
+                    .map(|frame| frame.terminal_id()),
                 _ => None,
             }
         }
@@ -1593,7 +1629,7 @@ pub fn builtin_terminal_live_p(
         .frame_list()
         .into_iter()
         .filter_map(|frame_id| eval.frame_manager().get(frame_id))
-        .filter(|frame| frame.terminal_id == terminal_id)
+        .filter(|frame| frame.terminal_id() == terminal_id)
         .find_map(|frame| {
             terminal_has_frame = true;
             frame.effective_window_system()
@@ -1608,7 +1644,12 @@ pub fn builtin_terminal_live_p(
         Ok(Value::symbol(kind.name()))
     } else if terminal_has_frame || usable_tty {
         Ok(Value::T)
-    } else if crate::emacs_core::display::x_window_system_active(eval) {
+    } else if crate::emacs_core::display::startup_display_awaits_its_terminal(eval) {
+        // GNU answers from `t->type` alone (`src/terminal.c:458-480`).  A
+        // frameless terminal with no registered kind reaches this arm only
+        // as the startup terminal of a GUI-started process before Neomacs
+        // registers the window-system terminal; a daemon starts without a
+        // window system and answers `t`.
         Ok(Value::symbol(
             crate::emacs_core::display::gui_window_system_symbol(),
         ))
@@ -1623,7 +1664,7 @@ pub fn builtin_terminal_live_p(
 #[doc(hidden)]
 pub fn builtin_terminal_parameter(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("terminal-parameter", &args, 2)?;
     let Some(terminal_id) = decode_terminal_id_eval(eval, &args[0]) else {
@@ -1645,7 +1686,7 @@ pub fn builtin_terminal_parameter(
 #[doc(hidden)]
 pub fn builtin_terminal_parameters(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("terminal-parameters", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -1665,7 +1706,7 @@ pub fn builtin_terminal_parameters(
 #[doc(hidden)]
 pub fn builtin_set_terminal_parameter(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-terminal-parameter", &args, 3)?;
     let Some(terminal_id) = decode_terminal_id_eval(eval, &args[0]) else {
@@ -1689,7 +1730,7 @@ pub fn builtin_set_terminal_parameter(
 #[doc(hidden)]
 pub fn builtin_tty_type(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("tty-type", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -1710,7 +1751,7 @@ pub fn builtin_tty_type(
 #[doc(hidden)]
 pub fn builtin_tty_top_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("tty-top-frame", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -1736,7 +1777,7 @@ pub fn builtin_tty_top_frame(
 #[doc(hidden)]
 pub fn builtin_tty_display_color_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("tty-display-color-p", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -1756,7 +1797,7 @@ pub fn builtin_tty_display_color_p(
 #[doc(hidden)]
 pub fn builtin_tty_display_color_cells(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("tty-display-color-cells", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -1776,7 +1817,7 @@ pub fn builtin_tty_display_color_cells(
 #[doc(hidden)]
 pub fn builtin_tty_no_underline(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("tty-no-underline", &args, 1)?;
     if let Some(terminal) = args.first()
@@ -1794,7 +1835,7 @@ pub fn builtin_tty_no_underline(
 #[doc(hidden)]
 pub fn builtin_controlling_tty_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("controlling-tty-p", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -1814,7 +1855,7 @@ pub fn builtin_controlling_tty_p(
 #[doc(hidden)]
 pub fn builtin_suspend_tty(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("suspend-tty", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -1858,7 +1899,7 @@ pub fn builtin_suspend_tty(
 #[doc(hidden)]
 pub fn builtin_resume_tty(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("resume-tty", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -1919,7 +1960,7 @@ pub fn builtin_resume_tty(
 #[doc(hidden)]
 pub fn builtin_suspend_emacs(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("suspend-emacs", &args, 0, 1)?;
     // GNU `keyboard.c:12446`: `if (tty_list && tty_list->next)` counts every
@@ -2076,7 +2117,7 @@ pub(crate) fn delete_terminal_owned(
         .filter(|frame_id| {
             eval.frame_manager()
                 .get(*frame_id)
-                .is_some_and(|frame| frame.terminal_id == terminal_id)
+                .is_some_and(|frame| frame.terminal_id() == terminal_id)
         })
         .collect::<Vec<_>>();
     for frame_id in frames_to_delete {
@@ -2087,15 +2128,14 @@ pub(crate) fn delete_terminal_owned(
         )?;
     }
     delete_terminal_record(terminal_id);
-    eval.forget_terminal_keyboards(terminal_id);
-    eval.command_loop_mut()
-        .keyboard
-        .delete_terminal_kboard(terminal_id);
     if eval.frame_manager().selected_frame().is_none()
         && let Some(next_selected) = eval.frame_manager().frame_list().into_iter().next()
     {
         let _ = eval.frame_manager_mut().select_frame(next_selected);
     }
+    // After the reselection: a deleted current keyboard hands over to the
+    // selected frame's (`delete_kboard`, `src/keyboard.c:13174-13182`).
+    eval.delete_kboard(eval.terminal_kboard(terminal_id));
     eval.sync_keyboard_terminal_owner();
     Ok(Value::NIL)
 }
@@ -2152,10 +2192,7 @@ pub(crate) fn rollback_opened_tty_for_frame(
         );
     }
     delete_terminal_record(terminal_id);
-    eval.forget_terminal_keyboards(terminal_id);
-    eval.command_loop_mut()
-        .keyboard
-        .delete_terminal_kboard(terminal_id);
+    eval.delete_kboard(eval.terminal_kboard(terminal_id));
     eval.sync_keyboard_terminal_owner();
 }
 
@@ -2163,7 +2200,7 @@ pub(crate) fn rollback_opened_tty_for_frame(
 #[doc(hidden)]
 pub fn builtin_delete_terminal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("delete-terminal", &args, 0, 2)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -2203,6 +2240,7 @@ pub fn swap_world_state(slot: &mut dyn std::any::Any) {
         Some(manager) => {
             let incoming = slot.take().unwrap_or(TerminalManager {
                 terminals: Vec::new(),
+                window_system_terminals: WindowSystemTerminals::NeverRegistered,
                 next_terminal_id: TERMINAL_ID.checked_add(1).expect("terminal id exhausted"),
             });
             *slot = Some(std::mem::replace(&mut *manager.borrow_mut(), incoming));

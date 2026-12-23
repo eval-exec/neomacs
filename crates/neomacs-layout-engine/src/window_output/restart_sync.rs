@@ -3,8 +3,8 @@
 use super::{TextWindowOutputTarget, WindowOutputEmitter};
 use crate::buffer_source::row_lifecycle::SourceLineRestart;
 use crate::incremental_layout::edit_sync::{
-    EditSyncReached, PreparedEditSuffix, RestartFrontierRefusal, RestartInterest, RestartSelection,
-    SelectedEditSync,
+    BackwardScrollSyncCheck, EditSyncReached, PreparedEditSuffix, RestartFrontierRefusal,
+    RestartInterest, RestartSelection, SelectedEditSync,
 };
 use crate::types::LayoutCharPos0;
 
@@ -112,12 +112,31 @@ impl WindowOutputEmitter {
         }
     }
 
+    pub(crate) fn advance_backward_scroll_stop(
+        &mut self,
+        start: LayoutCharPos0,
+        window_y: f32,
+        display_row_index: usize,
+    ) -> BackwardScrollSyncCheck {
+        match &mut self.sync_attempt {
+            SyncAttempt::Armed(preparation) => {
+                preparation.advance_backward_scroll_stop(start, window_y, display_row_index)
+            }
+            SyncAttempt::Inactive | SyncAttempt::Selected(_) | SyncAttempt::Invalid(_) => {
+                BackwardScrollSyncCheck::KeepCurrent
+            }
+        }
+    }
+
     pub(crate) fn take_edit_sync_for_retry(
         &mut self,
     ) -> Result<Option<PreparedEditSuffix>, SyncStateError> {
         match std::mem::replace(&mut self.sync_attempt, SyncAttempt::Inactive) {
             SyncAttempt::Inactive => Ok(None),
-            SyncAttempt::Armed(preparation) => Ok(Some(preparation)),
+            SyncAttempt::Armed(mut preparation) => {
+                preparation.reset_for_retry();
+                Ok(Some(preparation))
+            }
             SyncAttempt::Selected(_) => Err(SyncStateError::SelectedBeforeRetry),
             SyncAttempt::Invalid(error) => Err(error),
         }

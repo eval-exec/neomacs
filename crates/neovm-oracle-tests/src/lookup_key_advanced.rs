@@ -3,8 +3,6 @@
 //! return for too-long sequences, parent keymap inheritance, sparse vs full
 //! keymaps, multi-level prefix lookup, and remapped commands.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_lookup_key_string_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test lookup-key with various string-based (kbd) key sequences
     let form = r#"(let ((m (make-sparse-keymap)))
   ;; Set up a variety of bindings
@@ -64,8 +60,6 @@ fn oracle_prop_lookup_key_string_sequences() {
 
 #[test]
 fn oracle_prop_lookup_key_vector_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test lookup-key with vector-based key specifications
     let form = r#"(let ((m (make-sparse-keymap)))
   ;; Set up bindings with vectors
@@ -117,8 +111,6 @@ fn oracle_prop_lookup_key_vector_sequences() {
 
 #[test]
 fn oracle_prop_lookup_key_nil_unbound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Exhaustive test of nil returns for various unbound scenarios
     let form = r#"(let ((m (make-sparse-keymap)))
   ;; Only a few bindings
@@ -163,8 +155,6 @@ fn oracle_prop_lookup_key_nil_unbound() {
 
 #[test]
 fn oracle_prop_lookup_key_integer_too_long() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When a non-prefix binding is found before all keys are consumed,
     // lookup-key returns the number of keys consumed
     let form = r#"(let ((m (make-sparse-keymap)))
@@ -209,8 +199,6 @@ fn oracle_prop_lookup_key_integer_too_long() {
 
 #[test]
 fn oracle_prop_lookup_key_parent_keymaps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that lookup-key traverses parent keymap chains
     let form = r#"(let ((grandparent (make-sparse-keymap))
                         (parent (make-sparse-keymap))
@@ -270,8 +258,6 @@ fn oracle_prop_lookup_key_parent_keymaps() {
 
 #[test]
 fn oracle_prop_lookup_key_sparse_vs_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare behavior between sparse keymaps and full keymaps (with char-table)
     let form = r#"(let ((sparse (make-sparse-keymap))
                         (full (make-keymap)))
@@ -322,8 +308,6 @@ fn oracle_prop_lookup_key_sparse_vs_full() {
 
 #[test]
 fn oracle_prop_lookup_key_multi_level_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test intricate multi-level prefix key structures with overlapping prefixes
     let form = r#"(let ((m (make-sparse-keymap)))
   ;; Build a complex prefix tree:
@@ -403,8 +387,6 @@ fn oracle_prop_lookup_key_multi_level_prefix() {
 
 #[test]
 fn oracle_prop_lookup_key_composed_keymap_symbols_947() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((out nil))
   ;; 1. Reporter reproducer (#947)
   (let ((repro-map (make-sparse-keymap)))
@@ -614,8 +596,6 @@ fn oracle_prop_lookup_key_composed_keymap_symbols_947() {
 
 #[test]
 fn oracle_prop_lookup_key_composed_keymap_autoload_symbol_947() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((dir (getenv "NEOVM_ORACLE_TEST_TMPDIR"))
        (f-lk (expand-file-name "auto-lk-947.el" dir))
        (f-wi (expand-file-name "auto-wi-947.el" dir))
@@ -713,8 +693,6 @@ fn oracle_prop_lookup_key_composed_keymap_autoload_symbol_947() {
 
 #[test]
 fn oracle_prop_lookup_key_composed_keymap_r3_parity_947() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((dir (getenv "NEOVM_ORACLE_TEST_TMPDIR"))
        (f-n1 (expand-file-name "auto-n1-947.el" dir))
        (f-n3 (expand-file-name "auto-n3-947.el" dir))
@@ -878,8 +856,6 @@ fn oracle_prop_lookup_key_composed_keymap_r3_parity_947() {
 
 #[test]
 fn oracle_prop_lookup_key_composed_keymap_r4_parity_947() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar r4-l2-gc-count 0)
   (defvar r4-l3-foo-mode nil)
@@ -967,8 +943,6 @@ fn oracle_prop_lookup_key_composed_keymap_r4_parity_947() {
 
 #[test]
 fn oracle_prop_lookup_key_composed_keymap_r5_parity_947() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar r5-loaded-1 0)
   (defvar r5-loaded-2 0)
@@ -1045,8 +1019,6 @@ fn oracle_prop_lookup_key_composed_keymap_r5_parity_947() {
 
 #[test]
 fn oracle_prop_lookup_key_composed_keymap_r6_parity_947() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar r6-loaded-r1a 0)
   (defvar r6-loaded-r1ap 0)
@@ -1151,8 +1123,6 @@ fn oracle_prop_lookup_key_composed_keymap_r6_parity_947() {
 
 #[test]
 fn oracle_prop_lookup_key_composed_keymap_r7_parity_947() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Covers r6 review follow-ups (GH947-r6-REVIEW-42669ae322.md):
     // - F1: `fset` installing a *loaded* keymap containing an unloaded autoload
     //   member (direct and via an alias chain) invalidates the cached where-is
@@ -1245,8 +1215,6 @@ fn oracle_prop_lookup_key_composed_keymap_r7_parity_947() {
 
 #[test]
 fn oracle_prop_lookup_key_inherited_t_default_precedence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar km-t-auto-loads 0)
   (let* ((dir (getenv "NEOVM_ORACLE_TEST_TMPDIR"))
@@ -1384,4 +1352,141 @@ fn oracle_prop_lookup_key_inherited_t_default_precedence() {
         r#""OK ((parent-a child-default) (parent-a nil) (nil child-default) (auto-parent-a 1 child-default) (child-default 1) (parent-a 0 default-cmd 1) (parent-a child-default) (parent-meta-x nil child-meta-default) (child-esc-default child-esc-default child-esc-default) (gp-a mid-default c3-c) (p-ct-a ct-default) (sub-a outer-default) (nil ck-c pk-b ck-c) (parent-a parent-a self-insert-command child-default parent-cc-a parent-cc-a nil \"C-c a\" \"z\"))""#
     ]];
     crate::common::assert_oracle_parity_with_shared_tempdir_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_buffer_local_overriding_local_map_and_meta_prefix_1161() {
+    let form = r#"(progn
+  (defvar repro-1161-shadow-mode t)
+  (defvar repro-1161-fired nil)
+  (fset 'repro-1161-shadow (lambda () (interactive) (setq repro-1161-fired 'shadow)))
+  (fset 'repro-1161-jump (lambda () (interactive) (setq repro-1161-fired 'jump)))
+  (fset 'repro-1161-let (lambda () (interactive) (setq repro-1161-fired 'let)))
+  (fset 'repro-1161-term (lambda () (interactive) (setq repro-1161-fired 'term)))
+  (unwind-protect
+      (let* ((minor-map (make-sparse-keymap))
+             (local-map (make-sparse-keymap))
+             (override (make-sparse-keymap))
+             (let-map (make-sparse-keymap))
+             (term-map (make-sparse-keymap))
+             (global-override (make-sparse-keymap))
+             (sym-map (make-sparse-keymap))
+             (minor-mode-map-alist (list (cons 'repro-1161-shadow-mode minor-map)))
+             (buf1 (generate-new-buffer " *repro-1161-1*"))
+             (buf2 (generate-new-buffer " *repro-1161-2*"))
+             (buf3 (generate-new-buffer " *repro-1161-3*")))
+        (define-key minor-map (kbd "M-1") 'repro-1161-shadow)
+        (define-key local-map (kbd "M-1") 'repro-1161-shadow)
+        (define-key override (kbd "M-1") 'repro-1161-jump)
+        (set-keymap-parent override local-map)
+        (define-key let-map (kbd "M-1") 'repro-1161-let)
+        (define-key term-map (kbd "M-1") 'repro-1161-term)
+        (define-key global-override (kbd "M-1") 'repro-1161-let)
+        (define-key sym-map "a" 'repro-1161-jump)
+        (fset 'repro-1161-sym-map sym-map)
+        (unwind-protect
+            (save-window-excursion
+              (set-window-buffer (selected-window) buf1)
+              (with-current-buffer buf1
+                (insert "hello")
+                (use-local-map local-map)
+                (setq-local overriding-local-map override)
+                (let* ((kb-local (key-binding (kbd "M-1")))
+                       (_ (progn (setq repro-1161-fired nil) (execute-kbd-macro (kbd "M-1"))))
+                       (exec-local repro-1161-fired)
+                       (active-t (mapcar (lambda (m) (lookup-key m (kbd "M-1")))
+                                         (current-active-maps t)))
+                       (active-nil (mapcar (lambda (m) (lookup-key m (kbd "M-1")))
+                                           (current-active-maps nil)))
+                       (kb-let (let ((overriding-local-map let-map))
+                                 (key-binding (kbd "M-1"))))
+                       (kb-let-nil (let ((overriding-local-map nil))
+                                     (key-binding (kbd "M-1"))))
+                       (kb-after-let (key-binding (kbd "M-1")))
+                       (kb-term (let ((overriding-terminal-local-map term-map))
+                                  (key-binding (kbd "M-1"))))
+                       (pos-out-of-range-len (length (current-active-maps t 9999)))
+                       (from-buf2
+                        (with-current-buffer buf2
+                          (use-local-map local-map)
+                          (let ((posn (list (selected-window) 1 '(0 . 0) 0)))
+                            (list (key-binding (kbd "M-1"))
+                                  (key-binding (kbd "M-1") nil nil (selected-window))
+                                  (key-binding (kbd "M-1") nil nil posn)
+                                  (mapcar (lambda (m) (lookup-key m (kbd "M-1")))
+                                          (current-active-maps t (selected-window)))))))
+                       (from-buf1-to-buf2
+                        (progn
+                          (set-window-buffer (selected-window) buf2)
+                          (key-binding (kbd "M-1") nil nil (selected-window))))
+                       (local-nil-suppresses-global
+                        (with-current-buffer buf2
+                          (let ((overriding-local-map global-override))
+                            (list (key-binding (kbd "M-1"))
+                                  (with-current-buffer buf3
+                                    (use-local-map local-map)
+                                    (setq-local overriding-local-map nil)
+                                    (key-binding (kbd "M-1")))))))
+                       (raw-values
+                        (list (let ((overriding-local-map 'not-a-keymap))
+                                (list (car (current-active-maps t))
+                                      (length (current-active-maps t))
+                                      (key-binding "a")))
+                              (let ((overriding-local-map 'repro-1161-sym-map))
+                                (list (car (current-active-maps t))
+                                      (key-binding "a")))
+                              (let ((overriding-terminal-local-map 'not-a-keymap))
+                                (list (car (current-active-maps t))
+                                      (key-binding "a")))))
+                       (local-meta
+                        (with-temp-buffer
+                          (let ((m (make-sparse-keymap))
+                                (sub (make-sparse-keymap)))
+                            (define-key sub "z" 'repro-1161-jump)
+                            (define-key m [?\C-x ?a] 'repro-1161-jump)
+                            (define-key m [?\C-x ?b] sub)
+                            (use-local-map m)
+                            (setq-local meta-prefix-char ?\C-x)
+                            (let ((m2 (make-sparse-keymap)))
+                              (define-key m2 [?\M-q] 'repro-1161-let)
+                              (list (key-binding [?\M-a])
+                                    (lookup-key m2 [?\C-x ?q])
+                                    (mapcar #'car (accessible-keymaps m)))))))
+                       (short-posn-slot5
+                        (let ((prop-map (make-sparse-keymap))
+                              (b-posn (generate-new-buffer " *repro-1161-posn*")))
+                          (define-key prop-map "a" 'repro-1161-jump)
+                          (define-key local-map "a" 'repro-1161-shadow)
+                          (unwind-protect
+                              (save-window-excursion
+                                (set-window-buffer (selected-window) b-posn)
+                                (with-current-buffer b-posn
+                                  (insert "xy")
+                                  (put-text-property 1 2 'local-map prop-map)
+                                  (use-local-map local-map)
+                                  (goto-char 2)
+                                  (list (key-binding "a" nil nil (list (selected-window) 1 '(0 . 0) 0))
+                                        (key-binding "a" nil nil (list (selected-window) 1 '(0 . 0) 0 nil nil))
+                                        (key-binding "a" nil nil (list (selected-window) 1 '(0 . 0) 0 nil 1)))))
+                            (kill-buffer b-posn)))))
+                  (list kb-local exec-local active-t active-nil
+                        kb-let kb-let-nil kb-after-let kb-term
+                        pos-out-of-range-len
+                        from-buf2 from-buf1-to-buf2
+                        local-nil-suppresses-global
+                        raw-values
+                        local-meta
+                        short-posn-slot5))))
+          (kill-buffer buf1)
+          (kill-buffer buf2)
+          (kill-buffer buf3)
+          (fmakunbound 'repro-1161-sym-map)))
+    (fmakunbound 'repro-1161-shadow)
+    (fmakunbound 'repro-1161-jump)
+    (fmakunbound 'repro-1161-let)
+    (fmakunbound 'repro-1161-term)))"#;
+    let expect = expect_test::expect![[
+        r#""OK (repro-1161-jump jump (repro-1161-jump digit-argument) (repro-1161-shadow repro-1161-shadow digit-argument) repro-1161-let repro-1161-shadow repro-1161-jump repro-1161-term 2 (repro-1161-shadow repro-1161-jump repro-1161-jump (repro-1161-jump digit-argument)) repro-1161-shadow (repro-1161-let repro-1161-shadow) ((not-a-keymap 2 self-insert-command) (repro-1161-sym-map repro-1161-jump) (not-a-keymap self-insert-command)) (repro-1161-jump repro-1161-let ([] [24] [134217826])) (repro-1161-shadow repro-1161-shadow repro-1161-jump))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
 }

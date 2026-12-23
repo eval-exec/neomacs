@@ -2,11 +2,9 @@
 //! / `font-xlfd-name` queries and face-font resolution.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx210_font_spec_create_and_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx210_font_spec_create_and_query() {
 
 #[test]
 fn div_cx210_font_entity_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -42,7 +39,6 @@ fn div_cx210_font_entity_availability() {
 
 #[test]
 fn div_cx210_font_list_families() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -59,7 +55,6 @@ fn div_cx210_font_list_families() {
 
 #[test]
 fn div_cx210_face_font_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"default\" \"default\" normal normal normal)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -76,7 +71,6 @@ fn div_cx210_face_font_query() {
 
 #[test]
 fn div_cx210_font_get_attributes_from_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -99,7 +93,6 @@ fn div_cx210_font_get_attributes_from_spec() {
 
 #[test]
 fn div_cx210_internal_char_font_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -116,7 +109,6 @@ fn div_cx210_internal_char_font_query() {
 
 #[test]
 fn div_cx210_font_open_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -134,7 +126,6 @@ fn div_cx210_font_open_availability() {
 
 #[test]
 fn div_cx210_face_height_attribute_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -149,7 +140,6 @@ fn div_cx210_face_height_attribute_query() {
 
 #[test]
 fn div_cx210_font_rescale_factor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -165,7 +155,6 @@ fn div_cx210_font_rescale_factor() {
 
 #[test]
 fn div_cx210_font_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

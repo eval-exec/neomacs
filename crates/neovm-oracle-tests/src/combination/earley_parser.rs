@@ -3,8 +3,6 @@
 //! (rule, dot-position, origin-position), prediction, scanning,
 //! completion steps, arithmetic expression parsing, and ambiguity detection.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_earley_parser_core() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement core Earley parsing infrastructure and parse a simple grammar:
     //   S -> A B
     //   A -> "a"
@@ -196,8 +192,6 @@ fn oracle_prop_earley_parser_core() {
 
 #[test]
 fn oracle_prop_earley_parser_recursive_grammar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Grammar for balanced parentheses:
     //   S -> "(" S ")" | ""  (epsilon via S -> )
     // We encode epsilon as an empty-RHS rule.
@@ -330,8 +324,6 @@ fn oracle_prop_earley_parser_recursive_grammar() {
 
 #[test]
 fn oracle_prop_earley_parser_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Grammar for arithmetic expressions with proper precedence:
     //   E -> E "+" T | T
     //   T -> T "*" F | F
@@ -468,8 +460,6 @@ fn oracle_prop_earley_parser_arithmetic() {
 
 #[test]
 fn oracle_prop_earley_parser_ambiguity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An ambiguous grammar: S -> S S | "a"
     // "aaa" has two parse trees: (S (S a) (S (S a) (S a))) and (S (S (S a) (S a)) (S a))
     // Detect ambiguity by counting complete S items at the final chart position.
@@ -593,8 +583,6 @@ fn oracle_prop_earley_parser_ambiguity() {
 
 #[test]
 fn oracle_prop_earley_parser_multi_rule() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Grammar for simple statements:
     //   PROG -> STMT
     //   PROG -> PROG ";" STMT
@@ -740,8 +728,6 @@ fn oracle_prop_earley_parser_multi_rule() {
 
 #[test]
 fn oracle_prop_earley_parser_chart_stats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify deterministic chart sizes for known grammars and inputs
     let form = r#"(progn
   (fset 'neovm--ep6-next

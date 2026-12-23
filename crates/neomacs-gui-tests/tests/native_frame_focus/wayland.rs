@@ -28,9 +28,7 @@ fn native_wayland_focus_routes_typing_to_new_and_reactivated_frames() {
         artifacts: artifacts.clone(),
         ipc,
     };
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxWayland,
         &root,

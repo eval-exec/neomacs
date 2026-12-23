@@ -13,9 +13,18 @@
 //! is not proof of display. Input deliberately uses the latest submitted
 //! projection without waiting for optional compositor confirmation.
 
+use super::surface::FrameRenderFailure;
 use super::{RenderApp, RenderedFrameSurface};
 use crate::render_thread::frame_sched::SubmissionResult;
 use crate::render_thread::{frame_stats, surface_readback};
+
+/// A hidden X11 window's swapchain can report `Outdated` after a configure:
+/// the window manager has sized it but not mapped it yet. Treat that like
+/// occlusion so exposure, not a tight redraw loop, drives the recovery.
+#[cfg(target_os = "linux")]
+fn surface_lost_while_hidden(failure: &FrameRenderFailure, window_visible: Option<bool>) -> bool {
+    matches!(failure, FrameRenderFailure::SurfaceLost) && window_visible == Some(false)
+}
 
 impl RenderApp {
     /// Render and present one top-level frame window, preserving the precise
@@ -54,6 +63,9 @@ impl RenderApp {
         };
 
         let is_primary_frame = self.frame_windows.is_primary_frame_id(emacs_frame_id);
+        let Some(gpu) = self.gpu.as_ref() else {
+            return SubmissionResult::Timeout;
+        };
         let Some(renderer) = self.renderer.as_mut() else {
             return SubmissionResult::Timeout;
         };
@@ -72,6 +84,15 @@ impl RenderApp {
             // applies it at the next redisplay (dispnew.c:6694-6742), so it
             // never draws the old layout on the resized surface.
             return SubmissionResult::AwaitingContent;
+        }
+        if let crate::render_thread::frame_windows::FrameLifecycle::Active { native, .. } =
+            &mut window_state.lifecycle
+        {
+            native.ensure_surface_configured(&gpu.device, &gpu.instance);
+            if is_primary_frame {
+                renderer.set_scale_factor(native.scale_factor as f32);
+                renderer.resize(native.surface_config.width, native.surface_config.height);
+            }
         }
         window_state.synchronize_window_chrome_and_publish(&self.comms, emacs_frame_id);
         #[cfg(feature = "video")]
@@ -113,6 +134,33 @@ impl RenderApp {
             Err(failure) => {
                 #[cfg(feature = "video")]
                 renderer.cancel_video_surface_render();
+                if matches!(failure, FrameRenderFailure::SurfaceLost)
+                    && let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id)
+                    && let crate::render_thread::frame_windows::FrameLifecycle::Active {
+                        native,
+                        ..
+                    } = &mut window_state.lifecycle
+                {
+                    native.mark_surface_needs_configure();
+                }
+                // X11 (and only X11 among the platforms whose `is_visible`
+                // reports `Some`) can deliver a configure while a window
+                // manager has not mapped the window yet: EXWM resizes a
+                // managed client before MapWindow. Its Vulkan swapchain then
+                // reports `Outdated` on every acquire until the window is
+                // exposed again. Sleep as occluded so the exposure event can
+                // reconfigure the surface instead of spinning on it.
+                #[cfg(target_os = "linux")]
+                {
+                    let visible = self
+                        .frame_windows
+                        .get(emacs_frame_id)
+                        .and_then(|ws| ws.window())
+                        .and_then(|window| window.is_visible());
+                    if surface_lost_while_hidden(&failure, visible) {
+                        return SubmissionResult::Occluded;
+                    }
+                }
                 return failure.submission_result();
             }
         };
@@ -168,37 +216,35 @@ impl RenderApp {
         }
         // Let winit arm platform pacing (the Wayland surface frame
         // callback) for the upcoming present; a no-op elsewhere.
-        if let Some(window_state) = self.frame_windows.get(emacs_frame_id)
-            && let Some(window) = window_state.window()
-        {
+        if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
             let (width, height) = window_state.content_size();
+            let scale_factor = window_state.scale_factor();
             let logical_size = crate::render_thread::state::emacs_pixels_from_window_size(
                 width,
                 height,
-                window_state.scale_factor(),
+                scale_factor,
             );
-            self.presentation_observer.before_present(
-                window.as_ref(),
-                renderer.device(),
-                &window_state
-                    .lifecycle
-                    .native()
-                    .expect("live window")
-                    .surface,
-                window_state
-                    .lifecycle
-                    .native()
-                    .expect("live window")
-                    .surface_generation,
-                emacs_frame_id,
-                frame.presentation_id,
-                logical_size,
-                window_state.scale_factor(),
-                window_state.render.compositor.input_scroll.staged_tokens(),
-            );
-            window.pre_present_notify();
+            let staged_tokens = window_state.render.compositor.input_scroll.staged_tokens();
+            if let Some(native) = window_state.lifecycle.native_mut() {
+                native.sync_swapchain_background(frame.background);
+                self.presentation_observer.before_present(
+                    native.window.as_ref(),
+                    renderer.device(),
+                    &native.surface,
+                    native.surface_generation,
+                    emacs_frame_id,
+                    frame.presentation_id,
+                    logical_size,
+                    scale_factor,
+                    staged_tokens,
+                );
+                native.window.pre_present_notify();
+            }
         }
         renderer.queue().present(output);
+        neomacs_display_protocol::startup_timeline::record(
+            neomacs_display_protocol::startup_timeline::StartupMilestone::FirstFramePresented,
+        );
         // This projection describes the frame just handed to the compositor.
         // Keep input publication at submission; native confirmation is separate.
         if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
@@ -219,5 +265,35 @@ impl RenderApp {
             );
         }
         SubmissionResult::Submitted
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::render_thread::render_pass::surface::FrameRenderFailure;
+
+    #[test]
+    fn hidden_surface_lost_is_treated_as_occlusion_only_on_x11_hidden_windows() {
+        assert!(surface_lost_while_hidden(
+            &FrameRenderFailure::SurfaceLost,
+            Some(false)
+        ));
+        assert!(!surface_lost_while_hidden(
+            &FrameRenderFailure::SurfaceLost,
+            Some(true)
+        ));
+        assert!(!surface_lost_while_hidden(
+            &FrameRenderFailure::SurfaceLost,
+            None
+        ));
+        assert!(!surface_lost_while_hidden(
+            &FrameRenderFailure::SurfaceTimeout,
+            Some(false)
+        ));
+        assert!(!surface_lost_while_hidden(
+            &FrameRenderFailure::SurfaceOccluded,
+            Some(false)
+        ));
     }
 }

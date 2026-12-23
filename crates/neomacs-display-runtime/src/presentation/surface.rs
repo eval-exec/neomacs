@@ -14,8 +14,10 @@ pub(super) struct PopupSurface {
 impl PopupSurface {
     pub(super) fn geometry(&self) -> neomacs_display_protocol::DrawableSurface {
         use neomacs_display_protocol::{DeviceScale, SurfaceState};
-        let scale =
-            DeviceScale::new(self.window.scale_factor() as f32).expect("native popup scale");
+        let live_scale =
+            crate::render_thread::surface_resize::observe_live_window_scale(self.window.as_ref())
+                .raw_scale as f32;
+        let scale = DeviceScale::new(live_scale).expect("native popup scale");
         let SurfaceState::Drawable(surface) =
             SurfaceState::from_device_size(self.config.width, self.config.height, scale)
                 .expect("native popup geometry")
@@ -28,6 +30,10 @@ impl PopupSurface {
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         self.config.width = width.max(1);
         self.config.height = height.max(1);
+        // SAFETY: this popup surface and device share the renderer instance; configure follows immediately.
+        unsafe {
+            neomacs_renderer_wgpu::native_presentation::prepare_surface(device, &self.surface);
+        }
         self.surface.configure(device, &self.config);
         self.window.request_redraw();
     }

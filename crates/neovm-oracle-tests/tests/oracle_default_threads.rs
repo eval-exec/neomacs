@@ -39,8 +39,6 @@
 
 use crate::common;
 
-use common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// The two dispatch modes under test (S3): an explicit simulated control
 /// (`NEOVM_THREADS=sim`, the compatibility escape) and the default, which is
 /// the Green runtime once S3 lands. The control stays pinned so both engines
@@ -65,7 +63,6 @@ fn assert_default_only_threads_oracle(form: &str, expected: expect_test::Expect)
 
 #[test]
 fn e8s_make_thread_arity_and_main_thread_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (list (func-arity 'make-thread)
@@ -86,7 +83,6 @@ fn e8s_make_thread_arity_and_main_thread_identity() {
 /// with the hint nil — are Neomacs-unit rows in `opt_in_creator_test.rs`.
 #[test]
 fn e6p1_make_thread_matches_gnu_in_the_default_arm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // The GNU-comparable arm, stated rather than detected: this row creates
     // through `make-thread` on BOTH editors, so the compared list contains no
     // Neomacs-only function and no `fboundp` fork. The opt-in creator's
@@ -115,7 +111,6 @@ fn e6p1_make_thread_matches_gnu_in_the_default_arm() {
 
 #[test]
 fn e8s_make_thread_join_value_name_and_liveness() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (let* ((name (copy-sequence "e8s-receipt"))
@@ -135,7 +130,6 @@ fn e8s_make_thread_join_value_name_and_liveness() {
 
 #[test]
 fn e8s_thread_name_returns_the_stored_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (let* ((name (copy-sequence "e8s-stored"))
@@ -148,7 +142,6 @@ fn e8s_thread_name_returns_the_stored_string() {
 
 #[test]
 fn e8s_thread_join_self_and_internal_error_last_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (progn
@@ -169,7 +162,6 @@ fn e8s_thread_join_self_and_internal_error_last_error() {
 
 #[test]
 fn e8s_thread_signal_to_main_is_a_thread_event() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (progn
@@ -206,7 +198,6 @@ fn e8s_thread_signal_to_main_is_a_thread_event() {
 
 #[test]
 fn e8s_thread_signal_to_worker_pending_at_join_entry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (let* ((m (make-mutex)) (ready nil)
@@ -241,7 +232,6 @@ fn e8s_thread_signal_to_worker_pending_at_join_entry() {
 /// for a later join's snapshot (:1134-1141).
 #[test]
 fn e8s_a_signal_before_a_thread_runs_is_raised_at_its_next_delivery_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (let* ((held (make-mutex "e8s-held"))
@@ -342,7 +332,6 @@ fn e8s_a_signal_before_a_thread_runs_is_raised_at_its_next_delivery_point() {
 /// `thread-join` re-raises it from its snapshot (:1134-1141).
 #[test]
 fn e8s_a_threads_own_error_leaves_a_pending_signal_for_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (let* ((settle (lambda (th)
@@ -380,7 +369,6 @@ fn e8s_a_threads_own_error_leaves_a_pending_signal_for_join() {
 
 #[test]
 fn e8s_thread_yield_in_main_and_worker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (list (thread-yield)
@@ -399,7 +387,6 @@ fn e8s_thread_yield_in_main_and_worker() {
 /// while it lends Main the World; the yield must end that interval.
 #[test]
 fn e8s_main_thread_yield_lets_a_worker_set_its_flag_within_a_bound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (progn
@@ -418,7 +405,6 @@ fn e8s_main_thread_yield_lets_a_worker_set_its_flag_within_a_bound() {
 
 #[test]
 fn e8s_mutex_recursion_and_contention_handoff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (let ((m (make-mutex "e8s-m")))
@@ -445,7 +431,6 @@ fn e8s_mutex_recursion_and_contention_handoff() {
 
 #[test]
 fn e8s_condition_notify_all_wakes_every_waiter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (let* ((m (make-mutex)) (c (make-condition-variable m)) (ready 0) (go nil)
@@ -472,7 +457,6 @@ fn e8s_condition_notify_all_wakes_every_waiter() {
 
 #[test]
 fn e8s_condition_notify_one_wakes_exactly_one_waiter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (let* ((m (make-mutex))
@@ -514,7 +498,6 @@ fn e8s_condition_notify_one_wakes_exactly_one_waiter() {
 
 #[test]
 fn e8s_binding_child_does_not_see_parent_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (progn
@@ -538,7 +521,6 @@ fn e8s_binding_child_does_not_see_parent_let() {
 /// bounded so a mode that cannot park still returns; GNU hits the notify.
 #[test]
 fn e8s_binding_worker_let_and_set_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (progn
@@ -584,7 +566,6 @@ fn e8s_binding_worker_let_and_set_default() {
 /// `make-thread` copies `m_current_buffer`, so the child starts in this buffer.
 #[test]
 fn e8s_binding_buffer_local_across_threads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (progn
@@ -637,7 +618,6 @@ fn e8s_binding_buffer_local_across_threads() {
 /// match data is unchanged after the child matches.
 #[test]
 fn p15_condition_wait_signal_reacquires_before_inner_handler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_only_threads_oracle(
         r##"
 (let* ((m (make-mutex))
@@ -690,7 +670,6 @@ fn p15_condition_wait_signal_reacquires_before_inner_handler() {
 /// Each allocating helper returns before the fixed full/full checkpoints.
 #[test]
 fn p15_unreferenced_held_mutex_has_no_implicit_root() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (let ((held (make-hash-table :test 'eq :weakness 'key))
@@ -726,7 +705,6 @@ fn p15_unreferenced_held_mutex_has_no_implicit_root() {
 
 #[test]
 fn e8s_condition_wait_interrupted_by_thread_signal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_only_threads_oracle(
         r##"
 (let* ((m (make-mutex)) (c (make-condition-variable m)) (ready nil)
@@ -775,7 +753,6 @@ fn e8s_condition_wait_interrupted_by_thread_signal() {
 /// reattach in `e6p4_row12_opt_in_owner_current_thread_and_mutex_unlock_after_park_reattach`.
 #[test]
 fn e6p1_make_thread_takes_signals_mutexes_and_last_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_only_threads_oracle(
         r##"
 (let* ((creator #'make-thread)
@@ -816,7 +793,6 @@ fn e6p1_make_thread_takes_signals_mutexes_and_last_error() {
 
 #[test]
 fn e8s_thread_signal_to_a_join_waiter_ends_the_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_only_threads_oracle(
         r##"
 (let* ((m (make-mutex)) (ready nil) (target nil)
@@ -845,7 +821,6 @@ fn e8s_thread_signal_to_a_join_waiter_ends_the_join() {
 
 #[test]
 fn e8s_blocking_io_writer_thread_releases_main_sleep_for() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_only_threads_oracle(
         r##"
 (let ((ran nil))
@@ -869,7 +844,6 @@ fn e8s_blocking_io_writer_thread_releases_main_sleep_for() {
 /// earlier select deadline instead of sleeping for main's full deadline.
 #[test]
 fn e8s_blocking_io_writer_thread_releases_main_sleep_for_after_prior_thread_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_only_threads_oracle(
         r##"
 (let ((prior (make-thread (lambda () 42) "e8s-prior")))
@@ -887,7 +861,6 @@ fn e8s_blocking_io_writer_thread_releases_main_sleep_for_after_prior_thread_join
 
 #[test]
 fn e8s_blocking_io_writer_thread_releases_accept_process_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_only_threads_oracle(
         r##"
 (let* ((filter-out nil)
@@ -916,7 +889,6 @@ fn e8s_blocking_io_writer_thread_releases_accept_process_output() {
 
 #[test]
 fn e8s_blocking_io_writer_thread_releases_any_process_wait() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_only_threads_oracle(
         r##"
 (let* ((filter-out nil)
@@ -942,7 +914,6 @@ fn e8s_blocking_io_writer_thread_releases_any_process_wait() {
 
 #[test]
 fn e8s_killed_current_buffer_signals_and_moves_the_thread() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_only_threads_oracle(
         r##"
 (let* ((buffer (get-buffer-create "e8s-killed"))
@@ -984,7 +955,6 @@ fn e8s_killed_current_buffer_signals_and_moves_the_thread() {
 
 #[test]
 fn e8s_buffer_disposition_t_keeps_the_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_only_threads_oracle(
         r##"
 (let* ((kept (get-buffer-create "e8s-kept"))
@@ -1009,7 +979,6 @@ fn e8s_buffer_disposition_t_keeps_the_buffer() {
 
 #[test]
 fn e8s_buffer_disposition_silently_switches_without_signal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_only_threads_oracle(
         r##"
 (let* ((quiet (get-buffer-create "e8s-quiet"))
@@ -1035,7 +1004,6 @@ fn e8s_buffer_disposition_silently_switches_without_signal() {
 
 #[test]
 fn e8s_buffer_disposition_custom_signal_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_only_threads_oracle(
         r##"
 (let* ((buffer (get-buffer-create "e8s-custom"))
@@ -1075,7 +1043,6 @@ fn e8s_buffer_disposition_custom_signal_name() {
 /// `Fthread_join` :1134-1141). Verify on the attested oracle is the check.
 #[test]
 fn e4p2_k2_join_after_worker_void_returns_and_last_error_holds_the_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (progn
@@ -1100,7 +1067,6 @@ fn e4p2_k2_join_after_worker_void_returns_and_last_error_holds_the_form() {
 /// worker reads the void variable. `error_symbol` stays nil, so join returns.
 #[test]
 fn e4p2_k2_join_while_worker_live_then_void_returns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (progn
@@ -1136,7 +1102,6 @@ fn e4p2_k2_join_while_worker_live_then_void_returns() {
 /// `(thread-last-error t)` returns the stored form and clears it.
 #[test]
 fn e4p2_k2_thread_last_error_cleanup_returns_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_default_threads_oracle(
         r##"
 (progn

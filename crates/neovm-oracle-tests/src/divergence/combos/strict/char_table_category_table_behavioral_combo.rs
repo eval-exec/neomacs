@@ -3,11 +3,8 @@
 //! modify-category-entry + char-category-set, and category-doc-string.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_char_table_range_query_uniform_spans() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((ct (make-char-table 'syntax-table nil)))
   (aset ct ?a 'word)
@@ -26,7 +23,6 @@ fn div_v8_char_table_range_query_uniform_spans() {
 
 #[test]
 fn div_v8_category_table_modify_doc_string_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((cat (make-category-table)))
   (define-category ?x "probe category X" cat)
@@ -43,7 +39,6 @@ fn div_v8_category_table_modify_doc_string_set() {
 
 #[test]
 fn div_v8_char_table_extra_slot_parent_inherit_behavioral() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((ct (make-char-table 'foo nil))
        (child (make-char-table 'foo 'child-default)))

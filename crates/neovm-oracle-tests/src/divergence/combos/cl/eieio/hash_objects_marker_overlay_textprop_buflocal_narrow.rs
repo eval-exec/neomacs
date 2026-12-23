@@ -2,12 +2,9 @@
 //! Tests using EIEIO objects as hash table keys/values with sxhash/equal, and buffer operations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_objects_as_hash_values_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function hash-table-keys)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -76,8 +73,6 @@ fn combo_eieio_objects_as_hash_values_buffer() {
 
 #[test]
 fn combo_eieio_object_registry_hash_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 19 21)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -142,8 +137,6 @@ fn combo_eieio_object_registry_hash_overlays() {
 
 #[test]
 fn combo_eieio_hash_maphash_with_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -204,8 +197,6 @@ fn combo_eieio_hash_maphash_with_objects() {
 
 #[test]
 fn combo_eieio_hash_removal_with_object_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 12 28)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -270,8 +261,6 @@ fn combo_eieio_hash_removal_with_object_state() {
 
 #[test]
 fn combo_eieio_hash_cl_loop_with_objects_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 30 35)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

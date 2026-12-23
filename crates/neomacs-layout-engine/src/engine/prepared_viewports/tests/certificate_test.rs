@@ -147,7 +147,7 @@ fn shorter_destination_completes_a_prefix_that_fills_the_viewport() {
     prepared_key.window_start = 40;
     prepared_key.point = 41;
     let mut current = key.clone();
-    current.vscroll = -4;
+    current.vscroll = crate::incremental_layout::VscrollMode::ShiftContentUp { pixels: 4 };
     current.viewport_rows = 3;
 
     let prefix_rows = (0..4)
@@ -190,6 +190,8 @@ fn shorter_destination_completes_a_prefix_that_fills_the_viewport() {
         }),
         presented_cursor: None,
         face_generation: FrameFaceGeneration::default(),
+        text_props_mutation_tick: None,
+        unchanged_modified_tick: None,
         chrome_uses_column: false,
         chrome_modified_flag: false,
         chrome_fingerprints: None,
@@ -235,6 +237,7 @@ fn shorter_destination_completes_a_prefix_that_fills_the_viewport() {
         sync: None,
         edit: false,
         face_generation: arena.generation(),
+        reused_line_number_pixel_width: 0,
     };
     let joined = prepared.complete_forward_scroll(
         frame,
@@ -281,7 +284,7 @@ fn capacity_key(window_start: i64, point: i64) -> RetainedWindowKey {
             },
         ),
         hscroll: 0,
-        vscroll: 0,
+        vscroll: crate::incremental_layout::VscrollMode::ZERO_GUI,
         wrap_mode: LineWrapMode::Truncate,
         word_wrap: false,
         word_wrap_policy: Default::default(),
@@ -321,6 +324,7 @@ fn capacity_key(window_start: i64, point: i64) -> RetainedWindowKey {
         face_change_count: 5,
         display_vars: neovm_core::window::DisplayVarFingerprint::Cached(5),
         window_display_table: neovm_core::window::DisplayVarFingerprint::Cached(0),
+        face_remapping_alist: neovm_core::window::DisplayVarFingerprint::Cached(0),
     }
 }
 

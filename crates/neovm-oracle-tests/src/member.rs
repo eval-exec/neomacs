@@ -1,7 +1,5 @@
 //! Oracle parity tests for `member`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{
@@ -10,8 +8,6 @@ use crate::common::{
 
 #[test]
 fn oracle_prop_member_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 3)""#]];
     let (oracle_found, neovm_found) =
         crate::common::eval_oracle_and_neovm_expect("(member 2 '(1 2 3))", expect);
@@ -25,8 +21,6 @@ fn oracle_prop_member_basics() {
 
 #[test]
 fn oracle_prop_member_wrong_type_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp 2)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect("(member 1 2)", expect);
     assert_err_kind(&oracle, &neovm, "wrong-type-argument");
@@ -34,8 +28,6 @@ fn oracle_prop_member_wrong_type_error() {
 
 #[test]
 fn oracle_member_ignore_case_ignores_non_strings_and_returns_tail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU lisp/subr.el:member-ignore-case is a Lisp loop over LIST.  It skips
     // non-string elements, returns the original list tail at the first
     // string-equal-ignore-case match, and only signals if cdr traversal reaches
@@ -59,8 +51,6 @@ fn oracle_member_ignore_case_ignores_non_strings_and_returns_tail() {
 
 #[test]
 fn oracle_member_ignore_case_strict_edge_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU lisp/subr.el:member-ignore-case tests (stringp (car list)) before
     // calling string-equal-ignore-case.  Bad ELT values are therefore delayed
     // until a string element is encountered, and text properties do not affect
@@ -97,7 +87,6 @@ proptest! {
         b in -100_000i64..100_000i64,
         c in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
         prop_assume!(a != b);
 
         let form = format!("(member {} (list {} {} {}))", a, b, a, c);

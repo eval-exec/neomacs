@@ -4,11 +4,8 @@
 //! setf on accessors, copier, and BOA constructor with defaulted args.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_defstruct_accessors_predicate_include() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (cl-defstruct (probe-pt (:constructor probe-make-pt) (:conc-name probe-pt-))
@@ -35,7 +32,6 @@ fn div_v8_cl_defstruct_accessors_predicate_include() {
 
 #[test]
 fn div_v8_cl_defstruct_boa_copier_defaulted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (cl-defstruct (probe-box
@@ -62,7 +58,6 @@ fn div_v8_cl_defstruct_boa_copier_defaulted() {
 
 #[test]
 fn div_v8_cl_defstruct_vector_type_named() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (cl-defstruct (probe-vec (:type vector) :named) a b c)

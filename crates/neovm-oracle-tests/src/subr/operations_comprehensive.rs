@@ -3,8 +3,6 @@
 //! `functionp`, `byte-code-function-p`, `compiled-function-p`,
 //! `special-form-p`, `closurep`, combined predicates on various callable types.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_subr_ops_subrp_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Built-in functions are subrs
   (subrp (symbol-function '+))
@@ -53,8 +49,6 @@ fn oracle_prop_subr_ops_subrp_comprehensive() {
 
 #[test]
 fn oracle_prop_subr_ops_subr_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Names of various built-in functions
   (subr-name (symbol-function '+))
@@ -89,8 +83,6 @@ fn oracle_prop_subr_ops_subr_name() {
 
 #[test]
 fn oracle_prop_subr_ops_subr_arity_all_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; (1 . 1): exactly 1 arg
   (subr-arity (symbol-function 'car))
@@ -128,8 +120,6 @@ fn oracle_prop_subr_ops_subr_arity_all_patterns() {
 
 #[test]
 fn oracle_prop_subr_ops_commandp_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Lambda without interactive: NOT a command
   (commandp (lambda (x) x))
@@ -167,8 +157,6 @@ fn oracle_prop_subr_ops_commandp_comprehensive() {
 
 #[test]
 fn oracle_prop_subr_ops_functionp_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Lambda is a function
   (functionp (lambda (x) x))
@@ -210,8 +198,6 @@ fn oracle_prop_subr_ops_functionp_types() {
 
 #[test]
 fn oracle_prop_subr_ops_special_form_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Known special forms
   (special-form-p (symbol-function 'if))
@@ -246,8 +232,6 @@ fn oracle_prop_subr_ops_special_form_p() {
 
 #[test]
 fn oracle_prop_subr_ops_function_classification_matches_gnu_subr_el() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el:special-form-p resolves symbol function aliases via
     // indirect-function.  macrop returns the macro cons or matching autoload
     // tail, not necessarily canonical t.  compiled-function-p accepts ordinary
@@ -283,8 +267,6 @@ fn oracle_prop_subr_ops_function_classification_matches_gnu_subr_el() {
 
 #[test]
 fn oracle_prop_subr_ops_closurep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Note: in lexical binding context, lambda creates closures
     let form = r#"(list
   ;; Lambda in default lexical binding creates a closure
@@ -320,8 +302,6 @@ fn oracle_prop_subr_ops_closurep() {
 
 #[test]
 fn oracle_prop_subr_ops_predicate_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--classify-callable
     (lambda (obj)
@@ -362,8 +342,6 @@ fn oracle_prop_subr_ops_predicate_matrix() {
 
 #[test]
 fn oracle_prop_subr_ops_introspection_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--subr-info
     (lambda (sym)
@@ -408,8 +386,6 @@ fn oracle_prop_subr_ops_introspection_pipeline() {
 
 #[test]
 fn oracle_prop_subr_ops_arity_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--check-arity
     (lambda (fn nargs)

@@ -1,7 +1,6 @@
 //! Mega-strict combo tests for org-mode extreme edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Mega: org-element with all inline markup combinations
@@ -9,7 +8,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn mega_all_inline_markup_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 4 2 3 3 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -43,7 +41,6 @@ _underline with *bold* inside*
 
 #[test]
 fn mega_all_link_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (17 (\"https\" \"http\" \"ftp\" \"mailto\" \"https\" \"https\" \"https\" \"file\" \"file\" \"file\" \"id\" \"custom-id\" \"fuzzy\" \"coderef\" \"fuzzy\" \"elisp\" \"shell\"))""#
     ]];
@@ -85,7 +82,6 @@ mailto:user@example.org
 
 #[test]
 fn mega_all_timestamp_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (14 (active active active-range active-range active-range active active active inactive inactive inactive-range inactive-range diary diary) (nil nil timerange daterange daterange nil nil nil nil nil timerange daterange nil nil))""#
     ]];
@@ -125,7 +121,6 @@ fn mega_all_timestamp_type_combinations() {
 
 #[test]
 fn mega_all_block_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 1 2 1 1 2 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -192,7 +187,6 @@ Special
 
 #[test]
 fn mega_all_list_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (4 19 (unordered unordered ordered unordered) (nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil off on trans nil))""#
     ]];
@@ -243,7 +237,6 @@ fn mega_all_list_type_combinations() {
 
 #[test]
 fn mega_all_headline_feature_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (13 (nil \"TODO\" \"DONE\" nil \"TODO\" nil nil \"TODO\" nil \"TODO\" nil nil \"TODO\") (nil nil nil 65 66 nil nil 67 nil 65 nil nil 66) (nil nil nil nil nil (\"tag\") (\"tag1\" \"tag2\") (\"tag1\" \"tag2\") nil (\"tag\") nil nil nil))""#
     ]];
@@ -283,7 +276,6 @@ fn mega_all_headline_feature_combinations() {
 
 #[test]
 fn mega_all_planning_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (9 ((nil (timestamp (:standard-properties [20 nil nil nil 36 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-15 Mon>\" :year-start 2024 :month-start 1 :day-start 15 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 15 :hour-end nil :minute-end nil)) nil) ((timestamp (:standard-properties [58 nil nil nil 74 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-15 Mon>\" :year-start 2024 :month-start 1 :day-start 15 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 15 :hour-end nil :minute-end nil)) nil nil) (nil nil (timestamp (:standard-properties [93 nil nil nil 109 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type inactive :range-type nil :raw-value \"[2024-01-14 Sun]\" :year-start 2024 :month-start 1 :day-start 14 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 14 :hour-end nil :minute-end nil))) ((timestamp (:standard-properties [158 nil nil nil 174 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-14 Sun>\" :year-start 2024 :month-start 1 :day-start 14 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 14 :hour-end nil :minute-end nil)) (timestamp (:standard-properties [130 nil nil nil 147 1 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-15 Mon>\" :year-start 2024 :month-start 1 :day-start 15 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 15 :hour-end nil :minute-end nil)) nil) ((timestamp (:standard-properties [196 nil nil nil 213 1 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-14 Sun>\" :year-start 2024 :month-start 1 :day-start 14 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 14 :hour-end nil :minute-end nil)) (timestamp (:standard-properties [223 nil nil nil 240 1 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-15 Mon>\" :year-start 2024 :month-start 1 :day-start 15 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 15 :hour-end nil :minute-end nil)) (timestamp (:standard-properties [248 nil nil nil 264 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type inactive :range-type nil :raw-value \"[2024-01-13 Sat]\" :year-start 2024 :month-start 1 :day-start 13 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 13 :hour-end nil :minute-end nil))) (nil (timestamp (:standard-properties [285 nil nil nil 309 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-15 Mon +1w -3d>\" :year-start 2024 :month-start 1 :day-start 15 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 15 :hour-end nil :minute-end nil :repeater-type cumulate :repeater-value 1 :repeater-unit week :warning-type all :warning-value 3 :warning-unit day)) nil) ((timestamp (:standard-properties [331 nil nil nil 351 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-14 Sun +1w>\" :year-start 2024 :month-start 1 :day-start 14 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 14 :hour-end nil :minute-end nil :repeater-type cumulate :repeater-value 1 :repeater-unit week)) nil nil) (nil (timestamp (:standard-properties [372 nil nil nil 394 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-15 Mon 14:30>\" :year-start 2024 :month-start 1 :day-start 15 :hour-start 14 :minute-start 30 :year-end 2024 :month-end 1 :day-end 15 :hour-end 14 :minute-end 30)) nil) ((timestamp (:standard-properties [416 nil nil nil 444 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active-range :range-type timerange :raw-value \"<2024-01-14 Sun 09:00-10:00>\" :year-start 2024 :month-start 1 :day-start 14 :hour-start 9 :minute-start 0 :year-end 2024 :month-end 1 :day-end 14 :hour-end 10 :minute-end 0)) nil nil)))""#
     ]];
@@ -337,7 +329,6 @@ SCHEDULED: <2024-01-14 Sun 09:00-10:00>")
 
 #[test]
 fn mega_all_property_drawer_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (2 9 (\"EMPTY\" \"KEY\" \"KEY_NUM\" \"KEY_BOOL\" \"CUSTOM_ID\" \"EFFORT\" \"CATEGORY\" \"KEY\" \"KEY+\"))""#
     ]];
@@ -382,7 +373,6 @@ fn mega_all_property_drawer_combinations() {
 
 #[test]
 fn mega_all_drawer_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 (\"LOGBOOK\" \"CUSTOM_DRAWER\") 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -420,7 +410,6 @@ Body text.")
 
 #[test]
 fn mega_all_dynamic_block_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (3 (\"clocktable\" \"myblock\" \"another-block\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -454,7 +443,6 @@ More content
 
 #[test]
 fn mega_all_footnote_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 2 (standard inline inline standard standard))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -484,7 +472,6 @@ Section[fn:3].
 
 #[test]
 fn mega_all_entity_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (62 (\"alpha\" \"beta\" \"gamma\" \"delta\" \"epsilon\" \"Alpha\" \"Beta\" \"Gamma\" \"Delta\" \"Epsilon\"))""#
     ]];
@@ -522,7 +509,6 @@ fn mega_all_entity_type_combinations() {
 
 #[test]
 fn mega_all_latex_fragment_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (9 (\"$x^2$\" \"$E=mc^2$\" \"$\\\\alpha + \\\\beta$\" \"$$\\\\int_0^1 f(x)dx$$\" \"$$\\\\sum_{i=1}^n i$$\" \"\\\\(x^2\\\\)\" \"\\\\[E=mc^2\\\\]\" \"\\\\command{}\" \"\\\\emph{text}\"))""#
     ]];
@@ -552,7 +538,6 @@ Command: \\command{} and \\emph{text}.")
 
 #[test]
 fn mega_all_latex_environment_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (4 (\"\\\\begin{equation}\\nx^2 + y^2 = z^2\\n\\\\end{equation}\\n\" \"\\\\begin{align}\\nx &= 1 \\\\\\\\\\ny &= 2\\n\\\\end{align}\\n\" \"\\\\begin{eqnarray}\\na &=& b \\\\\\\\\\nc &=& d\\n\\\\end{eqnarray}\\n\" \"\\\\begin{theorem}\\nImportant theorem.\\n\\\\end{theorem}\"))""#
     ]];
@@ -596,7 +581,6 @@ Important theorem.
 
 #[test]
 fn mega_all_macro_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (6 (\"{{{name}}}\" \"{{{greet}}}\" \"{{{greeting}}}\" \"{{{greet(Beautiful)}}}\" \"{{{greet}}}\" \"{{{name}}}\"))""#
     ]];
@@ -630,7 +614,6 @@ fn mega_all_macro_type_combinations() {
 
 #[test]
 fn mega_all_export_snippet_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (9 (\"html\" \"html\" \"html\" \"latex\" \"latex\" \"latex\" \"ascii\" \"texinfo\" \"mybackend\") (\"<b>bold</b>\" \"<i>italic</i>\" \"<p>paragraph</p>\" \"\\\\textbf{bold}\" \"\\\\textit{italic}\" \"\\\\emph{emphasis}\" \"plain text\" \"@code{code}\" \"custom content\"))""#
     ]];
@@ -666,7 +649,6 @@ fn mega_all_export_snippet_type_combinations() {
 
 #[test]
 fn mega_all_radio_target_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (7 (radio-target radio-target radio-target radio-target radio-target radio-target radio-target))""#
     ]];
@@ -698,7 +680,6 @@ fn mega_all_radio_target_type_combinations() {
 
 #[test]
 fn mega_all_target_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 (target target target target target target))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -727,7 +708,6 @@ fn mega_all_target_type_combinations() {
 
 #[test]
 fn mega_all_statistics_cookie_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (8 (\"[0/0]\" \"[1/2]\" \"[5/10]\" \"[0%]\" \"[50%]\" \"[100%]\" \"[/]\" \"[%]\"))""#
     ]];
@@ -760,7 +740,6 @@ fn mega_all_statistics_cookie_type_combinations() {
 
 #[test]
 fn mega_all_inlinetask_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (5 ((nil nil nil) (\"TODO\" nil nil) (\"DONE\" nil nil) (nil 65 nil) (\"TODO\" 66 (\"tag\"))))""#
     ]];
@@ -809,7 +788,6 @@ Body
 
 #[test]
 fn mega_all_clock_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (5 (closed closed closed closed running) (\"1:00\" \"1:30\" \"2:00\" \"1:00\" nil))""#
     ]];
@@ -845,7 +823,6 @@ CLOCK: [2024-01-15 Mon 13:00]")
 
 #[test]
 fn mega_all_diary_sexp_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (6 (diary-sexp diary-sexp diary-sexp diary-sexp diary-sexp diary-sexp))""#
     ]];
@@ -876,7 +853,6 @@ fn mega_all_diary_sexp_type_combinations() {
 
 #[test]
 fn mega_all_horizontal_rule_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (3 (horizontal-rule horizontal-rule horizontal-rule))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -913,7 +889,6 @@ Final")
 
 #[test]
 fn mega_all_line_break_type_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (5 (line-break line-break line-break line-break line-break))""#
     ]];

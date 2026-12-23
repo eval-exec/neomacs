@@ -4,11 +4,10 @@
 //! for all gross types, org-export-as with backends in sequence,
 //! subtree boundary precision, and indirect buffer creation.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn combo55_capture_template_expand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:template-count 2) (:keys (\"t\" \"n\")) (:descs (\"Todo\" \"Note\")) (:types (entry item)))""#
     ]];
@@ -35,7 +34,6 @@ fn combo55_capture_template_expand() {
 
 #[test]
 fn combo55_refile_targets_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (0 . 1) 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -58,7 +56,6 @@ fn combo55_refile_targets_complex() {
 
 #[test]
 fn combo55_pcomplete_completions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:completions-A 0) (:org-pcomplete-loaded t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -83,7 +80,6 @@ fn combo55_pcomplete_completions() {
 
 #[test]
 fn combo55_timer_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:started t) (:paused t) (:stopped-seconds nil))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -113,7 +109,6 @@ fn combo55_timer_operations() {
 
 #[test]
 fn combo55_element_create_all_gross_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument char-or-string-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -155,7 +150,6 @@ fn combo55_element_create_all_gross_types() {
 
 #[test]
 fn combo55_export_dispatcher_backends() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:registered-backends (odt latex icalendar html ascii)) (:has-ascii nil) (:has-html nil) (:has-latex nil) (:has-md nil) (:has-texinfo nil) (:has-man nil) (:has-icalendar nil) (:has-beamer nil) (:total-backends 5))""#
     ]];
@@ -186,7 +180,6 @@ fn combo55_export_dispatcher_backends() {
 
 #[test]
 fn combo55_subtree_boundary_precision() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-beginning-of-subtree)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -225,7 +218,6 @@ fn combo55_subtree_boundary_precision() {
 
 #[test]
 fn combo55_babel_noweb_cross_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (double 42 (:result-count 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -254,7 +246,6 @@ fn combo55_babel_noweb_cross_block() {
 
 #[test]
 fn combo55_insert_todo_subheading_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:after-todo-sub ((1 \"Projects\" nil) (2 \"Subproject A\" \"TODO\"))) (:after-sub ((1 \"Projects\" nil) (2 \"Subproject A\" \"TODO\") (3 \"Subproject B\" nil))) (:total-headlines 3))""#
     ]];
@@ -292,7 +283,6 @@ fn combo55_insert_todo_subheading_cycle() {
 
 #[test]
 fn combo55_tree_to_indirect_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:indirect-created nil) (:indirect-name nil) (:orig-headlines 0))""#
     ]];

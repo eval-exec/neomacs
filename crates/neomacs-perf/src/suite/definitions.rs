@@ -320,6 +320,33 @@ pub(super) const ORG_EDITING_GUARD_SCENARIOS: &[SuiteScenario] = &[
 pub(super) const SCROLLING_LONG_LINES_GUARD_SCENARIOS: &[SuiteScenario] =
     &[instruction_gated(ScenarioId::ScrollingLongLines, 2.0)];
 
+/// Issue #702 long-line truncated scroll + lazy `jit-lock` regression guard.
+///
+/// Complements `SCROLLING_LONG_LINES_GUARD_SCENARIOS` by gating the live
+/// `jit-lock` `put-text-property` + 10,000-overlay B+ tree + `IntervalTree`
+/// fontification path on retired user-space instructions
+/// (`MetricName::Instructions`, `CounterScope::EditLoop`, +2.0% budget).
+pub(super) const SCROLLING_LONG_LINES_JITLOCK_GUARD_SCENARIOS: &[SuiteScenario] =
+    &[instruction_gated(
+        ScenarioId::ScrollingLongLinesJitlock,
+        2.0,
+    )];
+
+/// Whole-buffer regexp regression guard.
+///
+/// The standard board's `regex-search` row runs one pattern whose literal
+/// prefix keeps the matcher idle. These rows cover candidate scanning, the
+/// matcher's loops, backward and folded searches, and `looking-at`. They use
+/// the fixed budget of the other standalone guards until they have an A/A
+/// calibration on the controlled Linux host.
+pub(super) const REGEX_BUFFER_GUARD_SCENARIOS: &[SuiteScenario] = &[
+    instruction_gated(ScenarioId::RegexBufferForward, 2.0),
+    instruction_gated(ScenarioId::RegexBufferForwardCasefold, 2.0),
+    instruction_gated(ScenarioId::RegexBufferNumbers, 2.0),
+    instruction_gated(ScenarioId::RegexBufferBackward, 2.0),
+    instruction_gated(ScenarioId::RegexBufferLookingAt, 2.0),
+];
+
 /// A standalone guard row gated directly on retired user-space instructions
 /// with an explicit fixed regression budget.
 const fn instruction_gated(scenario: ScenarioId, maximum_regression_percent: f64) -> SuiteScenario {

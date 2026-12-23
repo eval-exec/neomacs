@@ -20,11 +20,13 @@ use self::keymap_lookup::{list_keymap_define, list_keymap_set_parent, make_spars
 use self::protocol::tty_host::TtyFrameHostFactory;
 pub use self::protocol::{
     CharFontQuery, DisplayHost, FrameFontQuery, FrameFontRequest, FrameFontSelection,
-    OpeningGuiFrameClaim, OpeningGuiFrameToken, SymbolFontPolicyInputs,
+    GraphicalConnectionEstablisher, GraphicalConnectionEstablisherSlot, GuiFrameFocusActivation,
+    GuiFrameFocusTarget, OpenedGraphicalConnection, OpeningGuiFrameClaim, OpeningGuiFrameToken,
+    SymbolFontPolicyInputs,
 };
 pub use self::protocol::{
-    FontOpeningSize, FrameFontSize, TerminalCreateRequest, TerminalDisplayTarget,
-    TerminalFloatPlacement, TerminalGridSize, TerminalId,
+    DriverPixelSize, FontOpeningSize, FrameFontSize, NonPositivePixelSize, TerminalCreateRequest,
+    TerminalDisplayTarget, TerminalFloatPlacement, TerminalGridSize, TerminalId,
 };
 use super::advice::VariableWatcherList;
 use super::autoload::AutoloadManager;
@@ -37,14 +39,16 @@ use super::threads::ThreadManager;
 use crate::emacs_core::eval::data::face::FaceTable;
 use crate::emacs_core::eval::data::process_state::ProcessManager;
 use crate::emacs_core::eval::data::window_layout_query::{
-    LayoutQueryInstallError, LayoutQueryTake, WindowLayoutQueryAdapter, WindowLayoutQueryOutcome,
-    WindowLayoutQueryScope, install_layout_query_adapter, restore_layout_query_adapter,
-    take_layout_query_adapter,
+    LayoutQueryEntry, LayoutQueryExit, LayoutQueryInstallError, LayoutQueryTake,
+    WindowLayoutQueryAdapter, WindowLayoutQueryOutcome, WindowLayoutQueryScope,
+    enter_layout_query_adapter, finish_layout_query_adapter, install_layout_query_adapter,
+    restore_layout_query_adapter, take_layout_query_adapter,
 };
 use crate::emacs_core::eval::data::window_state::{
     BodyRedisplayRevision, BufferRedisplayRevisions, ForcedBodyRedisplay, FrameManager,
     RedisplayOptimizationsRevision,
 };
+pub use crate::host_effect::contracts::InitialWindowReadyOutcome;
 pub use neomacs_display_protocol::GraphicalFaceAttribute;
 use neovm_edit::buffer::{BufferId, BufferManager, CharPos0, EmacsBytePos, LispCharPos1};
 use neovm_edit::emacs_core::bookmark::BookmarkManager;
@@ -169,6 +173,8 @@ use subr_abi::{SubrFn, SubrObj};
 
 mod callback;
 mod command_error;
+#[doc(hidden)]
+pub use command_error::{CommandErrorQuitPolicy, InhibitQuitBoundToken};
 mod context_api;
 pub(crate) mod derived_counters;
 mod edit_host;
@@ -1282,7 +1288,8 @@ pub(crate) fn compiler_function_override_in_obarray(
     mode: neovm_value::tagged::SymbolMode,
 ) -> Option<Value> {
     let overrides_sym = internal_compiler_function_overrides_sym();
-    let mut cursor = vars.value_or_nil(overrides_sym);
+    let mut cursor =
+        vars.value_or_nil_without_buffer(BufferlessAccess::ProcessOrFrameGlobal, overrides_sym);
     while cursor.is_cons() {
         let entry = cursor.cons_car();
         cursor = cursor.cons_cdr();
@@ -1720,6 +1727,12 @@ pub enum NativeUnwindAction {
     /// bytes restored, `pos` left alone), on normal finish and on every
     /// non-local exit alike (design rev 2 A2).
     PrintBufferUnwind,
+    /// GNU `record_unwind_protect_int (restore_kboard_configuration,
+    /// was_locked)` (`src/keyboard.c:942-958`): end one single-keyboard
+    /// scope, returning to WAS and to the keyboard current when it began.
+    RestoreKboardConfiguration {
+        was: crate::emacs_core::eval::data::command_loop::KboardInputLock,
+    },
 }
 
 impl NativeUnwindAction {
@@ -1735,6 +1748,7 @@ impl NativeUnwindAction {
             Self::BacktraceEvalRewind { .. } => {}
             Self::OwnerBinding(_) => {}
             Self::PrintBufferUnwind => {}
+            Self::RestoreKboardConfiguration { .. } => {}
             Self::KeyboardBinding(binding) => visit(binding.old_value),
         }
     }
@@ -1774,6 +1788,10 @@ impl NativeUnwindAction {
                 // are already inserted by print_finish; this is the partial
                 // restore of the accumulator only.
                 context.world_print().unwind_recorded();
+                Ok(Value::NIL)
+            }
+            Self::RestoreKboardConfiguration { was } => {
+                context.restore_kboard_configuration(was);
                 Ok(Value::NIL)
             }
         };
@@ -2258,8 +2276,7 @@ mod timer_timestamp;
 #[doc(hidden)]
 pub use timer_timestamp::GnuTimerTimestamp;
 
-#[derive(Clone, Debug)]
-#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+#[derive(Clone, Copy, Debug)]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) enum NamedCallTarget {
     Obarray(Value),
@@ -2281,10 +2298,152 @@ enum NamedAutoloadCallStep {
     Void,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct NamedCallCacheEntry {
-    pub(crate) function_epoch: u64,
-    pub(crate) target: NamedCallTarget,
+/// Epoch tag stored inside direct-mapped, non-rooting per-`Context` symbol
+/// dispatch caches ([`NamedCallCache`], [`FormHeadCache`], and
+/// [`crate::emacs_core::bytecode::vm::SymbolByteCodeCallCache`]).
+///
+/// Reserves `u64::MAX` as [`Self::EMPTY`]; live `Obarray::function_epoch`
+/// values start at `0` and never reach `u64::MAX`, so an empty slot never
+/// matches a live epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(crate) struct CachedFunctionEpoch(u64);
+
+impl CachedFunctionEpoch {
+    pub(crate) const EMPTY: Self = Self(u64::MAX);
+
+    #[inline(always)]
+    pub(crate) fn from_live(epoch: u64) -> Self {
+        debug_assert_ne!(
+            epoch,
+            Self::EMPTY.0,
+            "live function_epoch must never equal CachedFunctionEpoch::EMPTY"
+        );
+        Self(epoch)
+    }
+
+    #[inline(always)]
+    pub(crate) const fn matches_live(self, epoch: u64) -> bool {
+        self.0 == epoch
+    }
+
+    #[inline(always)]
+    pub(crate) const fn is_occupied(self) -> bool {
+        self.0 != Self::EMPTY.0
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline(always)]
+    pub(crate) const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
+const _: () = assert!(NAMED_CALL_CACHE_CAPACITY.is_power_of_two());
+
+#[derive(Clone, Copy, Debug)]
+struct NamedCallSlot {
+    function_epoch: CachedFunctionEpoch,
+    symbol: SymId,
+    target: NamedCallTarget,
+}
+
+impl NamedCallSlot {
+    const EMPTY: Self = Self {
+        function_epoch: CachedFunctionEpoch::EMPTY,
+        symbol: neovm_value::intern::NIL_SYM_ID,
+        target: NamedCallTarget::Void,
+    };
+}
+
+/// Direct-mapped, epoch-validated per-`Context` cache mapping `SymId` to its
+/// resolved [`NamedCallTarget`].
+///
+/// # Soundness Invariants (Non-Rooted Cache)
+/// - **Epoch invariant:** A slot is valid ONLY while
+///   `slot.function_epoch.matches_live(current_function_epoch) && slot.symbol == sym_id`.
+///   Every `fset`, `defalias`, `fmakunbound`, `advice-add`, and toggle of
+///   `internal--compiler-function-overrides` advances `function_epoch`,
+///   invalidating all slots immediately. Entries are never written while
+///   `internal--compiler-function-overrides` is active.
+/// - **Non-moving GC & non-rooting invariant:** Entries are NEVER traced as
+///   strong GC roots (matching [`FormHeadCache`] and
+///   [`crate::emacs_core::bytecode::vm::SymbolByteCodeCallCache`]). While
+///   `function_epoch` is unchanged and the symbol is reachable, its live
+///   function cell in `Obarray` already roots any `NamedCallTarget::Obarray(val)`
+///   in Neomacs's non-moving heap. Unreachable uninterned symbols are evicted by
+///   `release_unreached_uninterned_symbols` before their `SymId` is reused.
+/// - **No capacity freeze:** Direct-mapped slots always overwrite in O(1)
+///   regardless of how many distinct symbols have been called in the session.
+pub(crate) struct NamedCallCache {
+    slots: Box<[NamedCallSlot; NAMED_CALL_CACHE_CAPACITY]>,
+}
+
+impl NamedCallCache {
+    pub(crate) fn new() -> Self {
+        // Heap-allocate via `Vec` to avoid placing a 128 KiB temporary array on
+        // the stack in debug builds.
+        let slots = vec![NamedCallSlot::EMPTY; NAMED_CALL_CACHE_CAPACITY]
+            .into_boxed_slice()
+            .try_into()
+            .unwrap_or_else(|_| unreachable!("vec length matches NAMED_CALL_CACHE_CAPACITY"));
+        Self { slots }
+    }
+
+    #[inline(always)]
+    const fn index(sym_id: SymId) -> usize {
+        sym_id.to_raw() as usize & (NAMED_CALL_CACHE_CAPACITY - 1)
+    }
+
+    #[inline(always)]
+    pub(crate) fn get(&self, sym_id: SymId, function_epoch: u64) -> Option<NamedCallTarget> {
+        let slot = &self.slots[Self::index(sym_id)];
+        if slot.function_epoch.matches_live(function_epoch) && slot.symbol == sym_id {
+            Some(slot.target)
+        } else {
+            None
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn insert(&mut self, sym_id: SymId, function_epoch: u64, target: NamedCallTarget) {
+        self.slots[Self::index(sym_id)] = NamedCallSlot {
+            function_epoch: CachedFunctionEpoch::from_live(function_epoch),
+            symbol: sym_id,
+            target,
+        };
+    }
+
+    #[inline]
+    pub(crate) fn evict(&mut self, sym_id: SymId) {
+        let slot = &mut self.slots[Self::index(sym_id)];
+        if slot.symbol == sym_id {
+            *slot = NamedCallSlot::EMPTY;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        self.slots.fill(NamedCallSlot::EMPTY);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub(crate) fn contains_key(&self, sym_id: SymId) -> bool {
+        let slot = &self.slots[Self::index(sym_id)];
+        slot.function_epoch.is_occupied() && slot.symbol == sym_id
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub(crate) fn get_slot_for_test(&self, sym_id: SymId) -> Option<(u64, NamedCallTarget)> {
+        let slot = &self.slots[Self::index(sym_id)];
+        if slot.function_epoch.is_occupied() && slot.symbol == sym_id {
+            Some((slot.function_epoch.raw(), slot.target))
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2641,7 +2800,9 @@ pub(crate) fn refresh_features_from_variable_in_state(
     features: &mut Vec<SymId>,
     mode: neovm_value::tagged::SymbolMode,
 ) {
-    let current = vars.value_by_name("features").unwrap_or(Value::NIL);
+    let current = vars
+        .value_by_name_without_buffer(BufferlessAccess::ProcessOrFrameGlobal, "features")
+        .unwrap_or(Value::NIL);
     let mut parsed = Vec::new();
     if let Some(items) = list_to_vec(&current) {
         for item in items {
@@ -2686,7 +2847,10 @@ pub(crate) fn add_feature_id_in_state(
     if features.contains(&id) {
         return;
     }
-    let current = vars.view().value_by_name("features").unwrap_or(Value::NIL);
+    let current = vars
+        .view()
+        .value_by_name_without_buffer(BufferlessAccess::ProcessOrFrameGlobal, "features")
+        .unwrap_or(Value::NIL);
     // Emacs pushes newly-provided features at the front.
     features.insert(0, id);
     vars.store_by_name("features", Value::cons(Value::from_sym_id(id), current));
@@ -2747,7 +2911,10 @@ fn add_feature_value_in_state(
     refresh_features_from_variable_in_state(vars.view(), features, mode);
     if !features.contains(&id) {
         features.insert(0, id);
-        let current = vars.view().value_by_name("features").unwrap_or(Value::NIL);
+        let current = vars
+            .view()
+            .value_by_name_without_buffer(BufferlessAccess::ProcessOrFrameGlobal, "features")
+            .unwrap_or(Value::NIL);
         vars.store_by_name("features", Value::cons(original, current));
     }
 }
@@ -2840,19 +3007,27 @@ pub struct GuiFrameHostRequest {
     pub visibility: neovm_value::display_vocab::FrameVisibility,
     pub decorated: bool,
     pub fullscreen: Option<FrameFullscreen>,
+    /// GNU's `x-no-window-manager`: create a new top-level window
+    /// override-redirect so a window manager never adopts Emacs's own frames
+    /// (notably EXWM, which otherwise tiles its floating frames as clients).
+    /// Ignored by resize requests.
+    pub override_redirect: bool,
 }
 
 impl GuiFrameHostRequest {
     /// Snapshot final frame parameters without transferring evaluator-owned
     /// values to the native thread. Callers retain their creation guards.
-    pub fn for_frame(frame: &crate::emacs_core::eval::data::window_state::Frame) -> Self {
+    pub fn for_frame(
+        frame: &crate::emacs_core::eval::data::window_state::Frame,
+        grid: crate::emacs_core::eval::data::window_state::ResizeGrid,
+    ) -> Self {
         Self {
             frame_id: frame.id,
             resize_request_id: None,
             width: frame.width,
             height: frame.height,
             title: frame.host_title_lisp_string(),
-            geometry_hints: frame.gui_geometry_hints(),
+            geometry_hints: frame.gui_geometry_hints(grid),
             visibility: frame.visibility,
             decorated: frame
                 .known_parameter(neovm_value::display_vocab::FrameParam::Undecorated)
@@ -2860,6 +3035,10 @@ impl GuiFrameHostRequest {
             fullscreen: frame
                 .known_parameter(neovm_value::display_vocab::FrameParam::Fullscreen)
                 .and_then(|value| FrameFullscreen::from_symbol_value(&value)),
+            // Override-redirect is a creation-time X property already applied
+            // when the window was created; finalizing a live frame does not
+            // recreate the native window.
+            override_redirect: false,
         }
     }
 }
@@ -2906,7 +3085,6 @@ pub struct FontSpecListQuery {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedFontEntity {
     pub font: ResolvedFontSpecMatch,
-    pub pixel_size: Option<u32>,
     pub average_width: Option<i32>,
 }
 
@@ -2949,8 +3127,10 @@ pub struct ResolvedOpenedFont {
     /// Metrics captured from the exact opened font at realization time.
     pub metrics: FontPxProbeResult,
     /// Capability captured with the opened object; `query-font` must not
-    /// reopen a file or depend on the currently selected frame.
-    pub capability: Option<FontOtfCapability>,
+    /// reopen a file or depend on the currently selected frame. Shared via
+    /// `Arc` because parsed OpenType tables are immutable per file identity
+    /// and hot font lookups clone or discard `ResolvedOpenedFont` frequently.
+    pub capability: Option<std::sync::Arc<FontOtfCapability>>,
 }
 
 impl ResolvedOpenedFont {
@@ -3066,7 +3246,7 @@ pub(crate) fn test_resolved_opened_font(
         foundry: foundry.map(neovm_value::heap_types::LispString::from_utf8),
         slant,
         metrics,
-        capability,
+        capability: capability.map(Arc::new),
     }
 }
 
@@ -3108,6 +3288,25 @@ impl ResolvedFrameFont {
     }
 }
 
+/// GNU `FONT_SIZE_INDEX` of a font entity a driver lists: 0 for a scalable
+/// face, the strike's pixel size for a fixed one (`src/ftfont.c:269-274`,
+/// `src/w32font.c:1268-1272`, `src/macfont.m:933-937`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntityPixelSize {
+    Scalable,
+    Fixed(std::num::NonZeroU32),
+}
+
+impl EntityPixelSize {
+    /// The entity's Lisp-visible `:size`.
+    pub fn lisp_value(self) -> i64 {
+        match self {
+            Self::Scalable => 0,
+            Self::Fixed(pixels) => i64::from(pixels.get()),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedFontSpecMatch {
     /// Exact host selection, retained independently of public font properties.
@@ -3123,6 +3322,9 @@ pub struct ResolvedFontSpecMatch {
     pub width: Option<FontWidth>,
     pub spacing: Option<i32>,
     pub postscript_name: Option<neovm_value::heap_types::LispString>,
+    /// `None` while discovery has not classified the face as scalable or
+    /// fixed; the entity then carries no `:size`.
+    pub size: Option<EntityPixelSize>,
 }
 
 /// Metrics of a font file probed at an exact pixel size, following GNU
@@ -3163,9 +3365,12 @@ pub struct FontEntityMetricsRequest {
 /// Complete native answer for `font-info` on a font entity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedFontEntityMetrics {
+    /// The strike the host opened and measured.
     pub metrics: FontPxProbeResult,
+    /// GNU `font->pixel_size`, which `font-info` reports and names.
+    pub driver_pixel_size: DriverPixelSize,
     pub file: Option<neovm_value::heap_types::LispString>,
-    pub capability: Option<FontOtfCapability>,
+    pub capability: Option<std::sync::Arc<FontOtfCapability>>,
 }
 
 /// Request to open one exact font entity for `open-font`.
@@ -3190,21 +3395,14 @@ pub struct FontOpenEntityRequest {
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpenedFontEntity {
     pub font: ResolvedOpenedFont,
+    /// GNU `font->pixel_size`, which `query-font` and the object's name
+    /// report; `font` holds the strike the host actually opened.
+    pub driver_pixel_size: DriverPixelSize,
     pub reported_size: i64,
     pub spacing: Option<i32>,
 }
 
-/// One GSUB/GPOS side of an OpenType capability report: per script
-/// (table order), langsyses (`None` = default langsys, first) with their
-/// feature tags. Tags keep trailing spaces ("MKD ").
-pub type OtfSideCapability = Vec<(String, Vec<(Option<String>, Vec<String>)>)>;
-
-/// GSUB/GPOS capability of a font file (GNU `hbfont_otf_capability`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FontOtfCapability {
-    pub gsub: OtfSideCapability,
-    pub gpos: OtfSideCapability,
-}
+pub use neomacs_display_protocol::font::{FontOtfCapability, OtfSideCapability};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum VideoResolveSource {
@@ -3521,16 +3719,30 @@ pub(crate) enum LoadReadShorthands {
     CurrentBinding,
 }
 
-/// One active load-read cursor: the heap `LispString` being read plus a byte
-/// offset into it that BOTH the readevalloop and `(read)` advance.  See
+/// Backing stream source for an active [`LoadReadCursor`].
+pub(crate) enum LoadReadCursorSource {
+    /// Decoded Lisp source string (`.el` load) stored in an `Rc` so repeated
+    /// `(read)` or `load-read-function` invocations clone only the handle in
+    /// O(1) without copying the file payload.
+    LispString(std::rc::Rc<neovm_value::heap_types::LispString>),
+    /// Raw encoded `.elc` file bytes with absolute file offset and GNU's `#@`
+    /// saved-doc-block ring buffer (`streaming_readevalloop`).
+    EncodedFileBytes {
+        bytes: std::rc::Rc<[u8]>,
+        content_start: crate::emacs_core::doc::DocBytePosition,
+        saved_doc_blocks: super::value_reader::SavedDocBlocks,
+    },
+}
+
+/// One active load-read cursor: the stream source being read plus a byte offset
+/// into it that BOTH the readevalloop and `(read)` advance. See
 /// [`LoadReadStreamToken`] and [`Context::load_read_cursors`].
 pub(crate) struct LoadReadCursor {
-    /// Heap `LispString` Value being read.  Rooted for the cursor's lifetime
-    /// via `push_specpdl_root` when the cursor is pushed.
-    pub(crate) source: Value,
-    /// Lisp-visible source object used as `end-of-file' signal data.  Neomacs
-    /// parses a string snapshot, while GNU retains the original buffer or file
-    /// identity for reader diagnostics.
+    /// Backing source bytes / heap `LispString` for this load stream.
+    pub(crate) source: LoadReadCursorSource,
+    /// Lisp-visible source object used as `end-of-file' signal data. Neomacs
+    /// parses a string/byte snapshot, while GNU retains the original buffer or
+    /// file identity for reader diagnostics.
     pub(crate) eof_source: Option<Value>,
     /// Shared byte offset into `source`, advanced by both the readevalloop and
     /// `(read STREAM=standard-input)`.
@@ -3910,10 +4122,10 @@ pub struct Context {
     /// to for a bytecode stack call, epoch-tagged.
     pub(crate) symbol_bytecode_call_cache: crate::emacs_core::bytecode::vm::SymbolByteCodeCallCache,
     /// Hot cache for named callable resolution in `funcall`/`apply`.
-    /// Keyed by symbol id; entries are validated against the obarray's
-    /// `function_epoch` so that any `defalias` / `fset` / autoload
-    /// installation immediately invalidates stale lookups.
-    pub(crate) named_call_cache: FxHashMap<SymId, NamedCallCacheEntry>,
+    /// Direct-mapped by symbol id and validated against the obarray's
+    /// `function_epoch` (non-rooting, matching `SymbolByteCodeCallCache` and
+    /// `FormHeadCache`).
+    pub(crate) named_call_cache: NamedCallCache,
     macro_perf_stats: WorldView<MacroPerfStats>,
     /// User-defined fringe bitmaps registered via `define-fringe-bitmap`.
     /// GC-safe: holds no raw `Value`s (bits are `Vec<u16>`, faces are names).
@@ -4002,7 +4214,7 @@ pub struct Context {
     /// only for a painted frame (C4b-redisplay R4).
     #[allow(clippy::type_complexity)]
     // frontend callback seam avoids a core/layout dependency cycle
-    pub redisplay_fn: Option<Box<dyn FnMut(&mut Self) -> RedisplayOutcome>>,
+    pub redisplay_fn: Option<frontend_seams::RedisplayCallback>,
     /// First non-local mode-line exit deferred across the frontend's void
     /// redisplay callback. Each Context belongs to one mutator at a time;
     /// independent mutators own independent slots. Flow owns its payload's
@@ -4324,11 +4536,11 @@ pub struct Context {
     pub frame_and_buffer_state: Option<Value>,
     /// Frame objects named by bare ids the keyboard still holds: queued
     /// input, the last event frame, the mouse position, and a presented
-    /// pointer observation. Refreshed before an explicit collection arms
-    /// deleted frames. Appended after the pinned layout so the fields the
-    /// JIT and the bytecode loop load do not move. GNU keeps the same frames
-    /// alive because `recent_keys` stores the frame object
-    /// (`frame.c:2898-2901`).
+    /// pointer observation. Refreshed before an explicit or automatic major
+    /// collection arms deleted frames (and before concurrent mark termination).
+    /// Appended after the pinned layout so the fields the JIT and the bytecode
+    /// loop load do not move. GNU keeps the same frames alive because
+    /// `recent_keys` stores the frame object (`frame.c:2898-2901`).
     retained_frame_pins: Vec<Value>,
     /// Serial admission of published condition snapshots. `Dormant` until
     /// [`Self::admit_condition_snapshots`]. One niche-optimized pointer,
@@ -4336,13 +4548,13 @@ pub struct Context {
     /// Startup does not admit. The hot signal pair and `run_loop` do not
     /// load this field.
     condition_snapshots: ConditionSnapshotAdmission,
-    /// #776: retired-process records taken from the manager for the in-flight
-    /// AUTOMATIC collection. A concurrent cycle spans several safe-point
-    /// driver calls, so the batch must outlive one call; the explicit
-    /// `garbage-collect` path uses its own stack guard instead. `Some` means
-    /// those records are still out of the manager and armed as ephemerons.
-    /// Appended after the pinned layout; only the Context size grows.
-    automatic_retired_processes: Option<Vec<neovm_value::heap_types::ProcessId>>,
+    /// Armed dead-object ephemeron batch (retired processes, killed buffers,
+    /// and deleted frames/windows) owned by the in-flight AUTOMATIC major
+    /// collection. A concurrent cycle spans several safe-point driver calls,
+    /// so the batch outlives one call; explicit `garbage-collect` uses its
+    /// stack guard instead. Boxed (8 bytes, niche-optimized) and placed after
+    /// the pinned layout so every earlier offset stays put.
+    automatic_ephemerons: Option<Box<command_loop::AutomaticEphemeronBatch>>,
     /// One frame whose bounded redisplay exhausted without a publishable
     /// candidate. The transaction consumes the owned request after the
     /// callback. This does not advance `accepted_serial` and does not publish
@@ -4396,6 +4608,15 @@ pub struct Context {
     ///   the tail so every pinned offset in `context_layout_test` stays
     ///   unchanged).
     pub(crate) reclaim_participant: Option<Box<neovm_value::tagged::gc::ReclaimParticipant>>,
+    /// Per-owner stack of active key-reader invocations. Appended after the
+    /// pinned layout so every earlier `Context` offset stays put; only the
+    /// total size grows. Nested reads from timers, filters, menus, or input
+    /// methods suspend and restore the enclosing reader state here instead of
+    /// sharing `KBoard::current_key_sequence`.
+    pub(crate) key_reader_scopes: crate::emacs_core::eval::data::command_loop::KeyReaderScopeStack,
+    /// Optional late graphical-connection establisher for unhosted daemons.
+    /// Appended after the pinned layout so every earlier `Context` offset stays put.
+    pub(crate) graphical_connection_establisher: protocol::GraphicalConnectionEstablisherSlot,
 }
 
 /// Token identifying one active suspension entry in [`QuitSuspensionStack`].
@@ -5267,8 +5488,8 @@ pub(crate) fn parse_eval_lexical_arg(arg: Option<Value>) -> Result<(bool, Option
     Ok((true, Some(arg)))
 }
 
-fn lexical_binding_in_obarray(vars: VariableView<'_>) -> bool {
-    vars.value(lexical_binding_symbol())
+fn lexical_binding_default(vars: VariableView<'_>) -> bool {
+    vars.value_without_buffer(BufferlessAccess::ExplicitDefault, lexical_binding_symbol())
         .is_some_and(|v| v.is_truthy())
 }
 
@@ -6207,7 +6428,7 @@ impl Context {
         match self.host_mirror_of(sym_id) {
             Some(HostMirror::InputDecodeMap) => {
                 let terminal_id = self
-                    .input_decode_map_keyboard_forwarder()
+                    .keyboard_forwarder(neovm_value::forward::KeyboardVariable::InputDecodeMap)
                     .and_then(|forwarder| forwarder.binding_owner())
                     .map(|owner| owner.terminal())
                     .unwrap_or_else(|| self.command_loop.keyboard.active_terminal_id());
@@ -6217,7 +6438,7 @@ impl Context {
             }
             Some(HostMirror::LocalFunctionKeyMap) => {
                 let terminal_id = self
-                    .local_function_key_map_keyboard_forwarder()
+                    .keyboard_forwarder(neovm_value::forward::KeyboardVariable::LocalFunctionKeyMap)
                     .and_then(|forwarder| forwarder.binding_owner())
                     .map(|owner| owner.terminal())
                     .unwrap_or_else(|| self.command_loop.keyboard.active_terminal_id());
@@ -6422,7 +6643,7 @@ impl Context {
     #[doc(hidden)]
     pub fn clear_top_level_eval_state(&mut self) {
         self.unbind_to(0);
-        self.lexenv = if lexical_binding_in_obarray(self.variables()) {
+        self.lexenv = if lexical_binding_default(self.variables()) {
             top_level_lexenv_sentinel()
         } else {
             Value::NIL
@@ -6719,49 +6940,49 @@ impl Context {
     fn eval_str_inner(&mut self, source: &str) -> Result<Value, EvalError> {
         self.debug_assert_outer_door_heap();
         self.setup_thread_locals();
-        let forms = super::value_reader::read_all(source, self.variables()).map_err(|e| {
-            EvalError::signal(
-                neovm_value::intern::intern("error"),
-                vec![Value::string(format!("Read error: {}", e.message))],
-                None,
-            )
-        })?;
-        if forms.is_empty() {
-            return Ok(Value::NIL);
-        }
-        // Root every parsed form: each `eval_sub` call may trigger GC, and
-        // the un-iterated forms still sitting in the heap-allocated Vec are
-        // otherwise invisible to the exact root walk.
-        let specpdl_root_scope = self.save_specpdl_roots();
-        for form in &forms {
-            self.push_specpdl_root(*form);
-        }
-        // The reader interns as it reads (GNU `Fintern`); materialize that
-        // membership after the forms are rooted, because interning can
-        // allocate and collect.
-        self.intern_read_form_symbols(&forms);
+        let mut pos = 0usize;
         let mut result = Value::NIL;
-        let mut error = None;
-        for form in &forms {
+        loop {
+            let parsed = match super::value_reader::read_one_from_str_live(self, source, pos) {
+                Ok(Some((form, next_pos))) => {
+                    pos = next_pos;
+                    form
+                }
+                Ok(None) => break,
+                Err(super::value_reader::LiveReadError::Read(e)) => {
+                    super::reader::reset_obarray_after_reader_error(self, &e);
+                    return Err(EvalError::signal(
+                        neovm_value::intern::intern("error"),
+                        vec![Value::string(format!("Read error: {}", e.message))],
+                        None,
+                    ));
+                }
+                Err(super::value_reader::LiveReadError::CallbackFlow { flow, .. }) => {
+                    return Err(self
+                        .finalize_public_eval_result(Err(flow))
+                        .expect_err("Err(flow) finalizes to Err"));
+                }
+            };
+            let specpdl_root_scope = self.save_specpdl_roots();
+            self.push_specpdl_root(parsed);
+            // The reader interns as it reads (GNU `Fintern`); materialize that
+            // membership after the form is rooted, because interning can
+            // allocate and collect.
+            self.intern_read_form_symbols(&[parsed]);
             // Each form is one top-level evaluation: its root group ends
             // when the form returns (GNU's Feval frame).
             let eval_result = {
                 let mut boundary = special_forms::EvalBoundaryRoots::enter(self);
-                boundary.context().eval_sub(*form)
+                boundary.context().eval_sub(parsed)
             };
-            match self.finalize_public_eval_result(eval_result) {
+            let finalized = self.finalize_public_eval_result(eval_result);
+            self.restore_specpdl_roots(specpdl_root_scope);
+            match finalized {
                 Ok(v) => result = v,
-                Err(e) => {
-                    error = Some(e);
-                    break;
-                }
+                Err(e) => return Err(e),
             }
         }
-        self.restore_specpdl_roots(specpdl_root_scope);
-        match error {
-            Some(e) => Err(e),
-            None => Ok(result),
-        }
+        Ok(result)
     }
 
     /// Evaluate a single Value form and return a public EvalError on failure.
@@ -6813,34 +7034,50 @@ impl Context {
     fn eval_str_each_inner(&mut self, source: &str) -> Vec<Result<Value, EvalError>> {
         self.debug_assert_outer_door_heap();
         self.setup_thread_locals();
-        let forms = match super::value_reader::read_all(source, self.variables()) {
-            Ok(f) => f,
-            Err(e) => {
-                return vec![Err(EvalError::signal(
-                    intern("error"),
-                    vec![Value::string(format!("Read error: {}", e.message))],
-                    None,
-                ))];
-            }
-        };
-        // Root every parsed form upfront. The previous version only rooted
-        // successful results; un-iterated parsed forms still sitting in the
-        // heap-allocated Vec were otherwise invisible to exact GC.
         let specpdl_root_scope = self.save_specpdl_roots();
-        for form in &forms {
-            self.push_specpdl_root(*form);
-        }
-        // Reader interning happens after rooting: it can allocate and collect.
-        self.intern_read_form_symbols(&forms);
-        let mut results = Vec::with_capacity(forms.len());
-        for form in &forms {
+        let mut results = Vec::new();
+        let mut pos = 0usize;
+        loop {
+            let form = match super::value_reader::read_one_from_str_live(self, source, pos) {
+                Ok(Some((form, next_pos))) => {
+                    pos = next_pos;
+                    form
+                }
+                Ok(None) => break,
+                Err(super::value_reader::LiveReadError::Read(e)) => {
+                    super::reader::reset_obarray_after_reader_error(self, &e);
+                    results.push(Err(EvalError::signal(
+                        intern("error"),
+                        vec![Value::string(format!("Read error: {}", e.message))],
+                        None,
+                    )));
+                    break;
+                }
+                Err(super::value_reader::LiveReadError::CallbackFlow {
+                    flow,
+                    resumable_pos,
+                }) => {
+                    results.push(Err(map_flow(flow)));
+                    match resumable_pos {
+                        Some(next_pos) => {
+                            pos = next_pos;
+                            continue;
+                        }
+                        None => break,
+                    }
+                }
+            };
+            let form_roots = self.save_specpdl_roots();
+            self.push_specpdl_root(form);
+            // Reader interning happens after rooting: it can allocate and collect.
+            self.intern_read_form_symbols(&[form]);
             // Each form is one top-level evaluation: its root group ends when
-            // the form returns (GNU's Feval frame), even though the parsed
-            // forms keep living in `forms`.
+            // the form returns (GNU's Feval frame).
             let result = {
                 let mut boundary = special_forms::EvalBoundaryRoots::enter(self);
-                boundary.context().eval_sub(*form).map_err(map_flow)
+                boundary.context().eval_sub(form).map_err(map_flow)
             };
+            self.restore_specpdl_roots(form_roots);
             if let Ok(ref val) = result {
                 self.push_specpdl_root(*val);
             }
@@ -7678,7 +7915,7 @@ pub(crate) fn default_toplevel_value_in_state(
 
 /// `(default-toplevel-value SYMBOL)`.
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
-pub(crate) fn default_toplevel_value(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn default_toplevel_value(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("default-toplevel-value", &args, 1)?;
     let symbol = SymId::from_value(ctx, args[0])?;
     if let Some(binding) = default_toplevel_binding(ctx.specpdl.as_slice(), symbol) {
@@ -7703,7 +7940,7 @@ pub(crate) fn default_toplevel_value(ctx: &mut Context, args: Vec<Value>) -> Eva
     // resolves aliases. A let through an alias records the resolved target,
     // so querying the alias itself intentionally falls back to its currently
     // visible default instead of exposing the target's saved outer value.
-    super::data::default_value(ctx, args)
+    super::data::default_value_1(ctx, args[0])
 }
 
 /// `(set-default-toplevel-value SYMBOL VALUE)`.
@@ -7712,7 +7949,7 @@ pub(crate) fn default_toplevel_value(ctx: &mut Context, args: Vec<Value>) -> Eva
 /// value of an outer dynamic binding is eval-owned. With no such binding, the
 /// complete write delegates to data.c's `set_default_internal` path.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn set_default_toplevel_value(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn set_default_toplevel_value(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("set-default-toplevel-value", &args, 2)?;
     let symbol = SymId::from_value(ctx, args[0])?;
     let value = args[1];
@@ -8532,6 +8769,21 @@ impl Context {
     }
 
     #[doc(hidden)]
+    /// GNU `frame_resize_pixelwise` as it stands now (a `DEFVAR_BOOL`).
+    pub fn resize_grid(&self) -> crate::emacs_core::eval::data::window_state::ResizeGrid {
+        use crate::emacs_core::eval::data::window_state::ResizeGrid;
+        let pixelwise = self
+            .visible_runtime_variable_value_by_id(intern("frame-resize-pixelwise"))
+            .ok()
+            .flatten()
+            .is_some_and(|value| value.is_truthy());
+        if pixelwise {
+            ResizeGrid::Pixels
+        } else {
+            ResizeGrid::Characters
+        }
+    }
+
     pub fn visible_variable_value_or_nil(&self, name: &str) -> Value {
         self.visible_variable_value_or_nil_by_id(intern(name))
     }
@@ -8833,12 +9085,51 @@ impl Context {
             _ => Value::NIL,
         }
     }
+    /// Snapshot the active GNU platform scroll-input policy for the viewport.
+    ///
+    /// Reads only the variables that belong to the evaluator's reference
+    /// [`crate::platform_surface::PlatformSurface`] so NS-only variables
+    /// (`ns-scroll-event-delta-factor`, `ns-use-mwheel-momentum`) never leak
+    /// onto X11/Wayland/Windows and X11's `x-scroll-event-delta-factor` never
+    /// leaks onto NS/Windows.
+    pub fn scroll_input_policy(&self) -> neomacs_display_protocol::ScrollInputPolicy {
+        use crate::platform_surface::{PlatformSurface, platform_surface};
+        use neomacs_display_protocol::ScrollInputPolicy;
+        use neovm_value::intern::WellKnown;
+
+        match platform_surface() {
+            PlatformSurface::X11 => {
+                // xterm.c reads Vx_scroll_event_delta_factor from the C global
+                // in the event path (xterm.c:22802); a live `let` is visible.
+                let factor = self
+                    .builtin_var_value(WellKnown::XScrollEventDeltaFactor.id())
+                    .and_then(|value| value.as_number_f64())
+                    .filter(|factor| factor.is_finite())
+                    .unwrap_or(1.0);
+                ScrollInputPolicy::x11(factor)
+            }
+            PlatformSurface::Ns => {
+                // nsterm.m reads Vns_scroll_event_delta_factor (nsterm.m:7911-7915)
+                // and ns_use_mwheel_momentum (nsterm.m:7803-7821) in the event path.
+                let factor = self
+                    .builtin_var_value_by_name("ns-scroll-event-delta-factor")
+                    .and_then(|value| value.as_number_f64())
+                    .filter(|factor| factor.is_finite())
+                    .unwrap_or(1.0);
+                let use_mwheel_momentum = self
+                    .builtin_var_value_by_name("ns-use-mwheel-momentum")
+                    .is_none_or(|value| value.is_truthy());
+                ScrollInputPolicy::ns(factor, use_mwheel_momentum)
+            }
+            PlatformSurface::W32 => ScrollInputPolicy::generic(),
+        }
+    }
 }
 
 #[doc(hidden)]
 pub fn format_startup_value(value: Option<&Value>) -> String {
     value
-        .map(super::print::print_value)
+        .map(super::print::format_value_for_diagnostic)
         .unwrap_or_else(|| "<unbound>".to_string())
 }
 
@@ -8879,7 +9170,9 @@ pub(crate) mod frontend_seams;
 pub mod image_host;
 #[doc(hidden)]
 pub mod popup_host;
-pub use frontend_seams::{RedisplayOutcome, redisplay_painting};
+pub use frontend_seams::{
+    RedisplayCallback, RedisplayOutcome, RedisplayPassReentry, redisplay_painting,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use frontend_seams::{
     redisplay_signature_writes_for_test, reset_redisplay_signature_writes_for_test,
@@ -8917,9 +9210,11 @@ pub(crate) mod profiler;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use attention::AttentionBit;
 pub(crate) use attention::AttentionMask;
+pub use neovm_value::display_vocab::DisplayTerminalId;
 pub use neovm_value::quit::QuitRequest;
 #[doc(hidden)]
 pub use neovm_value::quit::{ASYNC_ATTENTION, AsyncSource, quit_pending as tls_quit_pending};
+pub use neovm_value::quit::{QuitDisposition, QuitInputSource};
 #[doc(hidden)]
 pub use neovm_value::value::flow_vocab::ResumeTarget;
 pub use neovm_value::value::flow_vocab::ShutdownRequest;
@@ -8967,6 +9262,7 @@ pub use green::{
     host_service_turn_active_here,
 };
 mod keyboard_forwarding;
+pub use keyboard_forwarding::{Kboard, SingleKboardScope};
 mod owner_bindings;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use owner_bindings::{Channel, UndoTarget};
@@ -8978,6 +9274,7 @@ pub(crate) use owner_mirrors::ParkedOwner;
 mod variable_access;
 #[doc(hidden)]
 pub use command_error::builtin_command_error_default_function;
+pub use neovm_value::symbol::BufferlessAccess;
 pub use variable_access::{VariableStore, VariableView};
 #[doc(hidden)]
 pub use variable_access::{
@@ -9281,13 +9578,17 @@ pub enum CommandErrorSeverity {
 
 /// An owned snapshot of one uncaught command signal, captured before Lisp
 /// presentation code can alter the state used to classify or render it.
+///
+/// All text fields are sealed [`crate::emacs_core::print::DiagnosticText`]
+/// values so unbounded `print_value` output cannot enter command-loop
+/// diagnostics.
 #[doc(hidden)]
 pub struct CommandLoopDiagnostic {
     severity: CommandErrorSeverity,
-    condition: String,
-    message: String,
-    signal: String,
-    backtrace: String,
+    condition: crate::emacs_core::print::DiagnosticText,
+    message: crate::emacs_core::print::DiagnosticText,
+    signal: crate::emacs_core::print::DiagnosticText,
+    backtrace: crate::emacs_core::print::DiagnosticText,
 }
 
 impl CommandLoopDiagnostic {
@@ -9295,10 +9596,10 @@ impl CommandLoopDiagnostic {
     #[doc(hidden)]
     pub fn new(
         severity: CommandErrorSeverity,
-        condition: String,
-        message: String,
-        signal: String,
-        backtrace: String,
+        condition: crate::emacs_core::print::DiagnosticText,
+        message: crate::emacs_core::print::DiagnosticText,
+        signal: crate::emacs_core::print::DiagnosticText,
+        backtrace: crate::emacs_core::print::DiagnosticText,
     ) -> Self {
         Self {
             severity,

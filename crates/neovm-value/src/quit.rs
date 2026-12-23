@@ -32,7 +32,11 @@ mod sync {
     pub(super) use std::sync::atomic::{AtomicU64, Ordering};
 }
 
+mod keyboard_gate;
 mod main_poll_protocol;
+
+use keyboard_gate::KeyboardQuitGate;
+pub use keyboard_gate::{FrameTerminals, KeyboardQuitOwner, QuitDisposition, QuitInputSource};
 
 use main_poll_protocol::{
     AsyncAttentionWord, LEAF_QUIT_ATTENTION_MASK, QuitPendingProtocol, count_of, drain_epoch_of,
@@ -323,6 +327,9 @@ struct QuitRequestCell {
     /// and wakes parked parallel owners (`Wait::ParallelSelect` / cancellable
     /// `Wait::HostRequest`) without waiting for timeout.
     wake_hook: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// Whose typed quit character interrupts, published by the evaluator
+    /// for the input producers (GNU `single_kboard`, `src/keyboard.c:3790-3812`).
+    keyboard_gate: KeyboardQuitGate,
 }
 
 impl std::fmt::Debug for QuitRequestCell {
@@ -337,6 +344,7 @@ impl std::fmt::Debug for QuitRequestCell {
                 &self.main_callback_peer_quit_baseline,
             )
             .field("has_wake_hook", &self.wake_hook.get().is_some())
+            .field("keyboard_gate", &self.keyboard_gate)
             .finish()
     }
 }
@@ -386,6 +394,7 @@ impl QuitRequest {
             global_quit_flags: AtomicU8::new(0),
             main_callback_peer_quit_baseline: AtomicU64::new(0),
             wake_hook: OnceLock::new(),
+            keyboard_gate: KeyboardQuitGate::default(),
         })) as *mut u8;
         debug_assert_eq!(raw.addr() & QUIT_REQUEST_TAG_MASK, 0);
         // SAFETY: `Arc::into_raw` always returns a non-null aligned pointer.
@@ -555,6 +564,25 @@ impl QuitRequest {
     #[inline(always)]
     pub fn set_quit_char(&self, quit: i64) {
         self.cell().quit_char.store(quit & 0o377, Ordering::Relaxed);
+    }
+
+    /// What a producer does with a quit character typed at SOURCE: GNU's
+    /// store-time check (`src/keyboard.c:3790-3812`) against the owner the
+    /// evaluator last published.
+    #[inline]
+    pub fn quit_disposition(&self, source: QuitInputSource) -> QuitDisposition {
+        self.cell().keyboard_gate.disposition(source)
+    }
+
+    /// Publish whose quit character interrupts (the evaluator, when its
+    /// keyboard input lock changes), read against FRAMES, the evaluator's
+    /// frame manager's frame-to-terminal table.
+    pub fn publish_keyboard_quit_owner(&self, owner: KeyboardQuitOwner, frames: &FrameTerminals) {
+        let gate = &self.cell().keyboard_gate;
+        if let KeyboardQuitOwner::Keyboard(_) = owner {
+            gate.share_frame_terminals(frames);
+        }
+        gate.publish(owner);
     }
 
     /// Raise the request `count` times (the input-bridge threads, on one or

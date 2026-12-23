@@ -3,8 +3,6 @@
 //! `point`, `goto-char`, `bobp`, `eobp`, `bolp`, `eolp`,
 //! `char-before`, `following-char`, `preceding-char`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_bobp_eobp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (list (bobp) (eobp)))"#;
     let expect = expect_test::expect![r#""OK (t t)""#];
@@ -23,8 +19,6 @@ fn oracle_prop_bobp_eobp() {
 
 #[test]
 fn oracle_prop_bobp_eobp_with_content() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello")
                     (let ((at-end (list (bobp) (eobp))))
@@ -37,8 +31,6 @@ fn oracle_prop_bobp_eobp_with_content() {
 
 #[test]
 fn oracle_prop_bolp_eolp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "line1\nline2\nline3")
                     (goto-char (point-min))
@@ -66,8 +58,6 @@ fn oracle_prop_bolp_eolp() {
 
 #[test]
 fn oracle_prop_char_before() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "abcdef")
                     (goto-char 4)
@@ -81,8 +71,6 @@ fn oracle_prop_char_before() {
 
 #[test]
 fn oracle_prop_following_preceding_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello")
                     (goto-char 3)
@@ -94,8 +82,6 @@ fn oracle_prop_following_preceding_char() {
 
 #[test]
 fn oracle_prop_following_char_at_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "ab")
                     (goto-char (point-min))
@@ -113,8 +99,6 @@ fn oracle_prop_following_char_at_boundaries() {
 
 #[test]
 fn oracle_prop_buffer_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (let ((empty-size (buffer-size)))
                       (insert "hello world")
@@ -130,8 +114,6 @@ fn oracle_prop_buffer_size() {
 
 #[test]
 fn oracle_prop_buffer_substring_no_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert (propertize "hello" 'face 'bold))
                     (insert " world")
@@ -150,8 +132,6 @@ fn oracle_prop_buffer_substring_no_properties() {
 
 #[test]
 fn oracle_prop_erase_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "content here")
                     (let ((before (buffer-size)))
@@ -168,8 +148,6 @@ fn oracle_prop_erase_buffer() {
 
 #[test]
 fn oracle_prop_buffer_word_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract words between markers
     let form = r#"(with-temp-buffer
                     (insert "BEGIN alpha beta gamma END other stuff")
@@ -188,8 +166,6 @@ fn oracle_prop_buffer_word_extraction() {
 
 #[test]
 fn oracle_prop_buffer_line_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Complex line-by-line buffer manipulation
     let form = r#"(with-temp-buffer
                     (insert "  line 1  \n\n  line 3  \n  line 4  \n")
@@ -217,8 +193,6 @@ fn oracle_prop_buffer_line_operations() {
 
 #[test]
 fn oracle_prop_buffer_insert_and_navigate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build structured content then navigate it
     let form = r#"(with-temp-buffer
                     ;; Insert a simple key-value block
@@ -246,8 +220,6 @@ fn oracle_prop_buffer_insert_and_navigate() {
 
 #[test]
 fn oracle_prop_buffer_search_replace_multipass() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multi-pass search and replace with state tracking
     let form = r#"(with-temp-buffer
                     (insert "TODO: fix bug\nDONE: write tests\n")

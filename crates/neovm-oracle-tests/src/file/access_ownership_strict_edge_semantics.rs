@@ -5,12 +5,9 @@
 //! `lisp/files.el` layered on `file-attributes`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_file_accessible_access_file_and_ownership_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((dir (make-temp-file "neomacs-oracle-file-access-" t)))
   (unwind-protect
@@ -55,8 +52,6 @@ fn oracle_file_accessible_access_file_and_ownership_edges() {
 
 #[test]
 fn oracle_access_file_handler_and_argument_order_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (setq neomacs--oracle-access-file-calls nil)

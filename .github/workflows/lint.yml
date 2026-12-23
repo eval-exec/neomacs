@@ -31,7 +31,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
 
@@ -86,6 +86,7 @@ jobs:
             scripts/lib/macos-macho.sh \
             scripts/vendor-macos-runtime.sh \
             scripts/test-macos-dependency-closure.sh \
+            scripts/test-macos-info-plist.sh \
             scripts/package-release.sh \
             scripts/package-appimage.sh \
             scripts/package-deb.sh \
@@ -113,7 +114,8 @@ jobs:
             scripts/test-main-cache.sh \
             scripts/lib/macos-macho.sh \
             scripts/vendor-macos-runtime.sh \
-            scripts/test-macos-dependency-closure.sh
+            scripts/test-macos-dependency-closure.sh \
+            scripts/test-macos-info-plist.sh
 
       - name: Test Docker runtime context contract
         run: ./scripts/test-docker-runtime-context.sh
@@ -149,6 +151,9 @@ jobs:
       # forty minutes in.
       - name: Test macOS dependency closure contract
         run: ./scripts/test-macos-dependency-closure.sh
+
+      - name: Test macOS Info.plist TCC contract
+        run: ./scripts/test-macos-info-plist.sh
 
   fmt:
     name: cargo fmt (${{ matrix.label }})
@@ -193,7 +198,7 @@ jobs:
       - *checkout
 
       - name: Check advisories, licenses, bans, and sources
-        uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
         with:
           command: check
           arguments: --all-features

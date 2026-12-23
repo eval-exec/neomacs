@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use neovm_core::emacs_core::eval::QuitRequest;
+use neovm_core::emacs_core::eval::{
+    DisplayTerminalId, QuitDisposition, QuitInputSource, QuitRequest,
+};
 use neovm_core::emacs_core::terminal::pure::{
     OpenedTtyFrameHost, TerminalHost, TtyFrameHostFactory, TtyFrameOpenRequest, TtyFrameSize,
 };
@@ -68,11 +70,12 @@ impl SecondaryTtyRegistry {
     fn render_selected_unix(&self, eval: &mut neovm_core::emacs_core::Context) -> bool {
         use std::os::fd::AsRawFd;
 
-        let Some((terminal_id, is_tty)) = eval
-            .frame_manager()
-            .selected_frame()
-            .map(|frame| (frame.terminal_id, frame.effective_window_system().is_none()))
-        else {
+        let Some((terminal_id, is_tty)) = eval.frame_manager().selected_frame().map(|frame| {
+            (
+                frame.terminal_id(),
+                frame.effective_window_system().is_none(),
+            )
+        }) else {
             return false;
         };
         if !is_tty
@@ -784,7 +787,21 @@ fn read_secondary_tty(
             bytes[..read as usize].to_vec(),
             target.terminal.0,
         );
-        let (quit_count, remainder) = event.intercept_quit_char(quit_requested.quit_char());
+        // GNU's store-time check (`src/keyboard.c:3790-3812`): while input is
+        // locked to another keyboard, this terminal's quit character is
+        // ordinary input, which the evaluator queues on its keyboard.
+        let quit_char = quit_requested.quit_char();
+        let disposition = if event.is_quit_input(quit_char) {
+            quit_requested.quit_disposition(QuitInputSource::Terminal(DisplayTerminalId::new(
+                target.terminal.0,
+            )))
+        } else {
+            QuitDisposition::Interrupt
+        };
+        let (quit_count, remainder) = match disposition {
+            QuitDisposition::Interrupt => event.intercept_quit_char(quit_char),
+            QuitDisposition::QueueForKeyboard => (0, Some(event)),
+        };
         if quit_count != 0 {
             quit_requested.request_n(quit_count);
         }

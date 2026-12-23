@@ -126,7 +126,7 @@ fn extract_char_code(value: &Value, _fn_name: &str) -> Result<i64, Flow> {
 }
 
 fn make_empty_category_set() -> EvalResult {
-    super::chartable::builtin_make_bool_vector(vec![Value::fixnum(128), Value::NIL])
+    super::chartable::builtin_make_bool_vector(Value::fixnum(128), Value::NIL)
 }
 
 /// GNU `copy_category_set`: `Fcopy_sequence` of the bool-vector.
@@ -140,13 +140,13 @@ fn copy_category_set(value: &Value) -> EvalResult {
 }
 
 fn category_set_hash(table: Value) -> Result<Value, Flow> {
-    let hash_slot = super::chartable::builtin_char_table_extra_slot(vec![
+    let hash_slot = super::chartable::builtin_char_table_extra_slot(&[
         table,
         Value::fixnum(CATEGORY_SET_HASH_SLOT),
     ])?;
     if hash_slot.is_nil() {
         let hash = Value::hash_table(HashTableTest::Equal);
-        super::chartable::builtin_set_char_table_extra_slot(vec![
+        super::chartable::builtin_set_char_table_extra_slot(&[
             table,
             Value::fixnum(CATEGORY_SET_HASH_SLOT),
             hash,
@@ -171,10 +171,8 @@ fn intern_category_set(table: Value, category_set: Value) -> EvalResult {
     {
         return Ok(*existing);
     }
-    let key = category_set.to_hash_key(&hash_ref.test);
-
     let _ = hash.with_hash_table_mut(|hash_table| {
-        hash_table.insert(key, category_set, Value::NIL);
+        hash_table.insert_value_unchecked(category_set, Value::NIL);
     });
     Ok(category_set)
 }
@@ -212,14 +210,14 @@ fn intern_category_set_bits(table: Value, bits: u128) -> EvalResult {
             vec![Value::symbol("hash-table-p"), hash],
         ));
     };
-    let key = boolvec::bool_vector_equal_key_u128(128, bits);
-    if let Some(existing) = hash_ref.key_snapshot(&key) {
+    let words = [bits as u64, (bits >> 64) as u64];
+    if let Some(existing) = hash_ref.key_by_bool_vector_words(128, &words) {
         return Ok(*existing);
     }
 
     let category_set = make_category_set_from_bits(bits);
     let _ = hash.with_hash_table_mut(|hash_table| {
-        hash_table.insert(key, category_set, Value::NIL);
+        hash_table.insert_value_unchecked(category_set, Value::NIL);
     });
     Ok(category_set)
 }
@@ -242,11 +240,11 @@ fn category_set_with_member(
 }
 
 fn is_category_table_value_with_symbols(value: &Value, mode: SymbolMode) -> Result<bool, Flow> {
-    let is_char_table = super::chartable::builtin_char_table_p(vec![*value])?;
+    let is_char_table = super::chartable::builtin_char_table_p(*value)?;
     if !is_char_table.is_truthy() {
         return Ok(false);
     }
-    let subtype = super::chartable::builtin_char_table_subtype(vec![*value])?;
+    let subtype = super::chartable::builtin_char_table_subtype(*value)?;
     Ok(subtype.is_symbol_named("category-table", mode))
 }
 
@@ -257,12 +255,12 @@ fn make_category_table_object() -> EvalResult {
         default,
         2,
     );
-    super::chartable::builtin_set_char_table_extra_slot(vec![
+    super::chartable::builtin_set_char_table_extra_slot(&[
         table,
         Value::fixnum(CATEGORY_DOCSTRING_SLOT),
         Value::vector(vec![Value::NIL; CATEGORY_DOCSTRING_COUNT]),
     ])?;
-    super::chartable::builtin_set_char_table_extra_slot(vec![
+    super::chartable::builtin_set_char_table_extra_slot(&[
         table,
         Value::fixnum(CATEGORY_SET_HASH_SLOT),
         Value::NIL,
@@ -374,7 +372,7 @@ fn deep_copy_category_table_with_symbols(source: &Value, mode: SymbolMode) -> Ev
         .unwrap_or(Value::NIL);
     let copy_defalt = if !orig_defalt.is_nil() {
         let copied = neovm_value::sequence_copy::copy_sequence_with_symbols(orig_defalt, mode)?;
-        super::chartable::builtin_set_char_table_range(vec![copy, Value::NIL, copied], None)?;
+        super::chartable::builtin_set_char_table_range(&[copy, Value::NIL, copied], None)?;
         copied
     } else {
         Value::NIL
@@ -458,7 +456,7 @@ fn category_doc_index(category: char) -> usize {
 }
 
 fn category_docstrings(table: Value) -> Result<Value, Flow> {
-    super::chartable::builtin_char_table_extra_slot(vec![
+    super::chartable::builtin_char_table_extra_slot(&[
         table,
         Value::fixnum(CATEGORY_DOCSTRING_SLOT),
     ])
@@ -607,12 +605,12 @@ fn set_category_set_member(
 }
 
 #[cfg(test)]
-pub(crate) fn builtin_category_table_p(args: Vec<Value>) -> EvalResult {
-    builtin_category_table_p_with_symbols(args, SymbolMode::Bare)
+pub(crate) fn builtin_category_table_p(args: &[Value]) -> EvalResult {
+    builtin_category_table_p_with_symbols(&args, SymbolMode::Bare)
 }
 
 pub(crate) fn builtin_category_table_p_with_symbols(
-    args: Vec<Value>,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("category-table-p", &args, 1)?;
@@ -622,19 +620,19 @@ pub(crate) fn builtin_category_table_p_with_symbols(
 }
 
 #[doc(hidden)]
-pub fn builtin_make_category_table(args: Vec<Value>) -> EvalResult {
+pub fn builtin_make_category_table(args: &[Value]) -> EvalResult {
     expect_max_args("make-category-table", &args, 0)?;
     make_category_table_object()
 }
 
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_copy_category_table(args: Vec<Value>) -> EvalResult {
-    builtin_copy_category_table_with_symbols(args, SymbolMode::Bare)
+pub(crate) fn builtin_copy_category_table(args: &[Value]) -> EvalResult {
+    builtin_copy_category_table_with_symbols(&args, SymbolMode::Bare)
 }
 
 pub(crate) fn builtin_copy_category_table_with_symbols(
-    args: Vec<Value>,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_max_args("copy-category-table", &args, 1)?;
@@ -657,7 +655,7 @@ pub(crate) fn builtin_copy_category_table_with_symbols(
 }
 
 #[doc(hidden)]
-pub fn builtin_make_category_set(args: Vec<Value>) -> EvalResult {
+pub fn builtin_make_category_set(args: &[Value]) -> EvalResult {
     expect_args("make-category-set", &args, 1)?;
 
     let Some(string) = args[0].as_lisp_string() else {
@@ -685,7 +683,7 @@ pub fn builtin_make_category_set(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_category_set_mnemonics(args: Vec<Value>) -> EvalResult {
+pub fn builtin_category_set_mnemonics(args: &[Value]) -> EvalResult {
     expect_args("category-set-mnemonics", &args, 1)?;
 
     // GNU `CHECK_CATEGORY_SET`: a bool-vector of exactly 128 bits.
@@ -707,7 +705,7 @@ pub fn builtin_category_set_mnemonics(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_modify_category_entry<H: TextHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_modify_category_entry<H: TextHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("modify-category-entry", &args, 2)?;
     expect_max_args("modify-category-entry", &args, 4)?;
 
@@ -756,7 +754,7 @@ pub fn builtin_modify_category_entry<H: TextHost>(host: &mut H, args: Vec<Value>
         if has_category == reset {
             let updated = category_set_with_member(table, existing, category, !reset)?;
             super::chartable::builtin_set_char_table_range(
-                vec![table, Value::fixnum(start), updated],
+                &[table, Value::fixnum(start), updated],
                 None,
             )?;
         }
@@ -775,7 +773,7 @@ pub fn builtin_modify_category_entry<H: TextHost>(host: &mut H, args: Vec<Value>
             } else {
                 Value::cons(Value::fixnum(cursor), Value::fixnum(chunk_end))
             };
-            super::chartable::builtin_set_char_table_range(vec![table, key, updated], None)?;
+            super::chartable::builtin_set_char_table_range(&[table, key, updated], None)?;
         }
     }
 
@@ -783,7 +781,7 @@ pub fn builtin_modify_category_entry<H: TextHost>(host: &mut H, args: Vec<Value>
 }
 
 #[doc(hidden)]
-pub fn builtin_define_category<H: TextHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_define_category<H: TextHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("define-category", &args, 2)?;
     expect_max_args("define-category", &args, 3)?;
 
@@ -814,7 +812,7 @@ pub fn builtin_define_category<H: TextHost>(host: &mut H, args: Vec<Value>) -> E
 }
 
 #[doc(hidden)]
-pub fn builtin_category_docstring<H: TextHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_category_docstring<H: TextHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("category-docstring", &args, 1)?;
     expect_max_args("category-docstring", &args, 2)?;
 
@@ -824,7 +822,7 @@ pub fn builtin_category_docstring<H: TextHost>(host: &mut H, args: Vec<Value>) -
 }
 
 #[doc(hidden)]
-pub fn builtin_get_unused_category<H: TextHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_get_unused_category<H: TextHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_max_args("get-unused-category", &args, 1)?;
 
     let table = check_category_table(host, args.first().copied())?;
@@ -838,45 +836,45 @@ pub fn builtin_get_unused_category<H: TextHost>(host: &mut H, args: Vec<Value>) 
 }
 
 #[doc(hidden)]
-pub fn builtin_char_category_set<H: TextHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_char_category_set<H: TextHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("char-category-set", &args, 1)?;
     let _ = extract_char_code(&args[0], "char-category-set")?;
     let table = current_buffer_category_table_in_buffers(host.buffers_view_mut())?;
     super::chartable::builtin_char_table_range_with_style(
-        vec![table, args[0]],
+        &[table, args[0]],
         None,
         host.symbol_mode(),
     )
 }
 
 #[doc(hidden)]
-pub fn builtin_category_table<H: TextHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_category_table<H: TextHost>(host: &mut H, args: &[Value]) -> EvalResult {
     builtin_category_table_in_buffers(host.buffers_view_mut(), args)
 }
 
 pub(crate) fn builtin_category_table_in_buffers(
     buffers: neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("category-table", &args, 0)?;
     current_buffer_category_table_in_buffers(buffers)
 }
 
 #[doc(hidden)]
-pub fn builtin_standard_category_table<H: TextHost>(_host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_standard_category_table<H: TextHost>(_host: &mut H, args: &[Value]) -> EvalResult {
     expect_max_args("standard-category-table", &args, 0)?;
     ensure_standard_category_table_object()
 }
 
 #[doc(hidden)]
-pub fn builtin_set_category_table<H: TextHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_set_category_table<H: TextHost>(host: &mut H, args: &[Value]) -> EvalResult {
     let mode = host.symbol_mode();
     builtin_set_category_table_in_buffers_with_symbols(host.buffers_view_mut(), args, mode)
 }
 
 pub(crate) fn builtin_set_category_table_in_buffers_with_symbols(
     mut buffers: neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("set-category-table", &args, 1)?;
@@ -891,17 +889,14 @@ pub(crate) fn builtin_set_category_table_in_buffers_with_symbols(
 }
 
 #[doc(hidden)]
-pub fn builtin_category_table_p_in_state<H: TextHost>(
-    host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_category_table_p_in_state<H: TextHost>(host: &mut H, args: &[Value]) -> EvalResult {
     builtin_category_table_p_with_symbols(args, host.symbol_mode())
 }
 
 #[doc(hidden)]
 pub fn builtin_copy_category_table_in_state<H: TextHost>(
     host: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_copy_category_table_with_symbols(args, host.symbol_mode())
 }

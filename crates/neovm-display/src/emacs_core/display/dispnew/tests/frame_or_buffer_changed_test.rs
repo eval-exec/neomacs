@@ -26,7 +26,7 @@ fn internal_state_is_changed_once_then_stable() {
     let _frame = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
 
     assert_eq!(
-        builtin_frame_or_buffer_changed_p(&mut eval, vec![]).unwrap(),
+        builtin_frame_or_buffer_changed_p(&mut eval, &[]).unwrap(),
         Value::T
     );
     assert!(
@@ -34,11 +34,11 @@ fn internal_state_is_changed_once_then_stable() {
         "nil VARIABLE must populate the per-Context internal state"
     );
     assert_eq!(
-        builtin_frame_or_buffer_changed_p(&mut eval, vec![]).unwrap(),
+        builtin_frame_or_buffer_changed_p(&mut eval, &[]).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_frame_or_buffer_changed_p(&mut eval, vec![Value::NIL]).unwrap(),
+        builtin_frame_or_buffer_changed_p(&mut eval, &[Value::NIL]).unwrap(),
         Value::NIL
     );
 }
@@ -53,7 +53,7 @@ fn user_variable_tracks_buffer_lifecycle() {
 
     let mut results = Vec::new();
     let check = |eval: &mut Context, results: &mut Vec<Value>| {
-        results.push(builtin_frame_or_buffer_changed_p(eval, vec![var]).unwrap());
+        results.push(builtin_frame_or_buffer_changed_p(eval, &[var]).unwrap());
     };
 
     check(&mut eval, &mut results);
@@ -117,7 +117,7 @@ fn state_vector_records_frames_then_visible_buffers_then_lambda() {
     let var = Value::symbol("neb-unit-layout");
     builtin_set_2(&mut eval, var, Value::NIL).unwrap();
     assert_eq!(
-        builtin_frame_or_buffer_changed_p(&mut eval, vec![var]).unwrap(),
+        builtin_frame_or_buffer_changed_p(&mut eval, &[var]).unwrap(),
         Value::T
     );
 
@@ -174,7 +174,7 @@ fn unchanged_state_keeps_the_same_vector_object() {
     builtin_set_2(&mut eval, var, Value::NIL).unwrap();
     let buffer = eval.edit.buffers.create_buffer("neb-unit-reuse-buffer");
     assert_eq!(
-        builtin_frame_or_buffer_changed_p(&mut eval, vec![var]).unwrap(),
+        builtin_frame_or_buffer_changed_p(&mut eval, &[var]).unwrap(),
         Value::T
     );
     let before = builtin_symbol_value_1(&mut eval, var).unwrap();
@@ -186,7 +186,7 @@ fn unchanged_state_keeps_the_same_vector_object() {
         .expect("reuse buffer")
         .insert("x");
     assert_eq!(
-        builtin_frame_or_buffer_changed_p(&mut eval, vec![var]).unwrap(),
+        builtin_frame_or_buffer_changed_p(&mut eval, &[var]).unwrap(),
         Value::T
     );
     let after = builtin_symbol_value_1(&mut eval, var).unwrap();
@@ -215,7 +215,7 @@ fn state_vector_reuse_follows_gnu_reallocation_boundaries() {
     let exact = Value::vector(vec![lambda(); n]);
     builtin_set_2(&mut eval, var, exact).unwrap();
     assert_eq!(
-        builtin_frame_or_buffer_changed_p(&mut eval, vec![var]).unwrap(),
+        builtin_frame_or_buffer_changed_p(&mut eval, &[var]).unwrap(),
         Value::T
     );
     let after_exact = builtin_symbol_value_1(&mut eval, var).unwrap();
@@ -230,7 +230,7 @@ fn state_vector_reuse_follows_gnu_reallocation_boundaries() {
     let mild = Value::vector(vec![lambda(); n + 10]);
     builtin_set_2(&mut eval, var, mild).unwrap();
     assert_eq!(
-        builtin_frame_or_buffer_changed_p(&mut eval, vec![var]).unwrap(),
+        builtin_frame_or_buffer_changed_p(&mut eval, &[var]).unwrap(),
         Value::T
     );
     assert_eq!(
@@ -244,7 +244,7 @@ fn state_vector_reuse_follows_gnu_reallocation_boundaries() {
     let oversized = Value::vector(vec![lambda(); oversized_len]);
     builtin_set_2(&mut eval, var, oversized).unwrap();
     assert_eq!(
-        builtin_frame_or_buffer_changed_p(&mut eval, vec![var]).unwrap(),
+        builtin_frame_or_buffer_changed_p(&mut eval, &[var]).unwrap(),
         Value::T
     );
     let replaced = builtin_symbol_value_1(&mut eval, var).unwrap();
@@ -272,8 +272,8 @@ fn variable_watchers_run_only_when_the_vector_is_reallocated() {
     let watcher = eval
         .eval_str("(lambda (&rest _) (setq neb-unit-watch-count (+ neb-unit-watch-count 1)))")
         .expect("watcher lambda");
-    builtin_fset(&mut eval, vec![Value::symbol("neb-unit-watch"), watcher]).unwrap();
-    builtin_add_variable_watcher(&mut eval, vec![var, Value::symbol("neb-unit-watch")]).unwrap();
+    builtin_fset(&mut eval, &[Value::symbol("neb-unit-watch"), watcher]).unwrap();
+    builtin_add_variable_watcher(&mut eval, &[var, Value::symbol("neb-unit-watch")]).unwrap();
     let watcher_count = |eval: &mut Context| {
         builtin_symbol_value_1(eval, counter)
             .expect("watcher counter")
@@ -283,7 +283,7 @@ fn variable_watchers_run_only_when_the_vector_is_reallocated() {
 
     // A fresh vector is allocated: GNU calls Fset, so the watcher runs.
     assert_eq!(
-        builtin_frame_or_buffer_changed_p(&mut eval, vec![var]).unwrap(),
+        builtin_frame_or_buffer_changed_p(&mut eval, &[var]).unwrap(),
         Value::T
     );
     assert_eq!(
@@ -297,7 +297,7 @@ fn variable_watchers_run_only_when_the_vector_is_reallocated() {
     builtin_set_2(&mut eval, counter, Value::fixnum(0)).unwrap();
     let visible = eval.edit.buffers.create_buffer("neb-unit-watched-buffer");
     assert_eq!(
-        builtin_frame_or_buffer_changed_p(&mut eval, vec![var]).unwrap(),
+        builtin_frame_or_buffer_changed_p(&mut eval, &[var]).unwrap(),
         Value::T
     );
     assert_eq!(
@@ -312,7 +312,7 @@ fn variable_watchers_run_only_when_the_vector_is_reallocated() {
     builtin_set_2(&mut eval, var, oversized).unwrap();
     builtin_set_2(&mut eval, counter, Value::fixnum(0)).unwrap();
     assert_eq!(
-        builtin_frame_or_buffer_changed_p(&mut eval, vec![var]).unwrap(),
+        builtin_frame_or_buffer_changed_p(&mut eval, &[var]).unwrap(),
         Value::T
     );
     assert_eq!(
@@ -330,13 +330,13 @@ fn unbound_and_non_symbol_variables_signal_gnu_errors() {
     let _frame = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
 
     let unbound =
-        builtin_frame_or_buffer_changed_p(&mut eval, vec![Value::symbol("neb-unit-never-bound")]);
+        builtin_frame_or_buffer_changed_p(&mut eval, &[Value::symbol("neb-unit-never-bound")]);
     match unbound.kinded() {
         Err(FlowKind::Signal(signal)) => assert_eq!(signal.symbol_name(), "void-variable"),
         other => panic!("expected void-variable, got {other:?}"),
     }
 
-    let non_symbol = builtin_frame_or_buffer_changed_p(&mut eval, vec![Value::fixnum(1)]);
+    let non_symbol = builtin_frame_or_buffer_changed_p(&mut eval, &[Value::fixnum(1)]);
     match non_symbol.kinded() {
         Err(FlowKind::Signal(signal)) => {
             assert_eq!(signal.symbol_name(), "wrong-type-argument");

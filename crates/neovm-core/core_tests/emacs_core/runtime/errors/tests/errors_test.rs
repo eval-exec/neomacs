@@ -240,7 +240,7 @@ fn builtin_signal_basic() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let args = vec![Value::symbol("void-variable"), Value::NIL];
-    let result = builtin_signal(&mut eval, args);
+    let result = builtin_signal(&mut eval, &args);
     assert!(result.is_err());
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
@@ -257,7 +257,7 @@ fn builtin_signal_with_data() {
     let mut eval = crate::test_utils::new_context();
     let data_list = Value::list(vec![Value::symbol("x")]);
     let args = vec![Value::symbol("void-variable"), data_list];
-    let result = builtin_signal(&mut eval, args);
+    let result = builtin_signal(&mut eval, &args);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "void-variable");
@@ -271,7 +271,7 @@ fn builtin_signal_with_data() {
 fn builtin_signal_atom_preserves_raw_payload() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_signal(&mut eval, vec![Value::symbol("error"), Value::fixnum(1)]);
+    let result = builtin_signal(&mut eval, &[Value::symbol("error"), Value::fixnum(1)]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -311,7 +311,7 @@ fn condition_case_preserves_proper_signal_data_identity_like_gnu_fsignal() {
 fn builtin_signal_wrong_arity() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_signal(&mut eval, vec![Value::symbol("error")]);
+    let result = builtin_signal(&mut eval, &[Value::symbol("error")]);
     assert!(result.is_err());
 }
 
@@ -319,7 +319,7 @@ fn builtin_signal_wrong_arity() {
 fn builtin_signal_non_symbol() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_signal(&mut eval, vec![Value::fixnum(42), Value::NIL]);
+    let result = builtin_signal(&mut eval, &[Value::fixnum(42), Value::NIL]);
     assert!(result.is_err());
 }
 
@@ -331,7 +331,7 @@ fn builtin_error_message_string_basic() {
 
     // (error-message-string '(void-variable x))
     let err_data = Value::list(vec![Value::symbol("void-variable"), Value::symbol("x")]);
-    let result = builtin_error_message_string(&mut evaluator, vec![err_data]);
+    let result = builtin_error_message_string(&mut evaluator, &[err_data]);
     assert!(result.is_ok());
     let msg = result.unwrap();
     assert_eq!(
@@ -348,7 +348,7 @@ fn builtin_error_message_string_no_data() {
 
     // (error-message-string '(arith-error))
     let err_data = Value::list(vec![Value::symbol("arith-error")]);
-    let result = builtin_error_message_string(&mut evaluator, vec![err_data]);
+    let result = builtin_error_message_string(&mut evaluator, &[err_data]);
     assert!(result.is_ok());
     let msg = result.unwrap();
     assert_eq!(msg.as_utf8_str(), Some("Arithmetic error"));
@@ -361,7 +361,7 @@ fn builtin_error_message_string_void_function_typography() {
     init_runtime_errors(&mut evaluator);
 
     let err_data = Value::list(vec![Value::symbol("void-function"), Value::symbol("x")]);
-    let result = builtin_error_message_string(&mut evaluator, vec![err_data]);
+    let result = builtin_error_message_string(&mut evaluator, &[err_data]);
     assert!(result.is_ok());
     let msg = result.unwrap();
     assert_eq!(
@@ -377,7 +377,7 @@ fn builtin_error_message_string_unknown() {
 
     // Unknown condition symbols are treated as peculiar errors.
     let err_data = Value::list(vec![Value::symbol("mystery-error")]);
-    let result = builtin_error_message_string(&mut evaluator, vec![err_data]);
+    let result = builtin_error_message_string(&mut evaluator, &[err_data]);
     assert!(result.is_ok());
     let msg = result.unwrap();
     assert_eq!(msg.as_utf8_str(), Some("peculiar error"));
@@ -388,7 +388,7 @@ fn builtin_error_message_string_unknown() {
         Value::fixnum(2),
         Value::fixnum(3),
     ]);
-    let payload_result = builtin_error_message_string(&mut evaluator, vec![err_data_payload]);
+    let payload_result = builtin_error_message_string(&mut evaluator, &[err_data_payload]);
     assert!(payload_result.is_ok());
     assert_eq!(
         payload_result.unwrap().as_utf8_str(),
@@ -403,12 +403,12 @@ fn builtin_error_message_string_no_payload_specials() {
     init_runtime_errors(&mut evaluator);
 
     let error_no_payload = Value::list(vec![Value::symbol("error")]);
-    let error_result = builtin_error_message_string(&mut evaluator, vec![error_no_payload]);
+    let error_result = builtin_error_message_string(&mut evaluator, &[error_no_payload]);
     assert!(error_result.is_ok());
     assert_eq!(error_result.unwrap().as_utf8_str(), Some("peculiar error"));
 
     let user_error_no_payload = Value::list(vec![Value::symbol("user-error")]);
-    let user_result = builtin_error_message_string(&mut evaluator, vec![user_error_no_payload]);
+    let user_result = builtin_error_message_string(&mut evaluator, &[user_error_no_payload]);
     assert!(user_result.is_ok());
     assert_eq!(user_result.unwrap().as_utf8_str(), Some(""));
 }
@@ -420,18 +420,18 @@ fn builtin_error_message_string_quit_conditions_are_printable_like_gnu() {
     init_runtime_errors(&mut evaluator);
 
     let quit_no_payload = Value::list(vec![Value::symbol("quit")]);
-    let quit_result = builtin_error_message_string(&mut evaluator, vec![quit_no_payload]);
+    let quit_result = builtin_error_message_string(&mut evaluator, &[quit_no_payload]);
     assert!(quit_result.is_ok());
     assert_eq!(quit_result.unwrap().as_utf8_str(), Some("Quit"));
 
     let minibuffer_quit_no_payload = Value::list(vec![Value::symbol("minibuffer-quit")]);
     let minibuffer_quit_result =
-        builtin_error_message_string(&mut evaluator, vec![minibuffer_quit_no_payload]);
+        builtin_error_message_string(&mut evaluator, &[minibuffer_quit_no_payload]);
     assert!(minibuffer_quit_result.is_ok());
     assert_eq!(minibuffer_quit_result.unwrap().as_utf8_str(), Some("Quit"));
 
     let quit_with_payload = Value::list(vec![Value::symbol("quit"), Value::fixnum(1)]);
-    let quit_payload_result = builtin_error_message_string(&mut evaluator, vec![quit_with_payload]);
+    let quit_payload_result = builtin_error_message_string(&mut evaluator, &[quit_with_payload]);
     assert!(quit_payload_result.is_ok());
     assert_eq!(quit_payload_result.unwrap().as_utf8_str(), Some("Quit: 1"));
 }
@@ -453,7 +453,7 @@ fn builtin_error_message_string_message_only_symbol_is_printable_like_gnu() {
         Value::symbol("neomacs-message-only"),
         Value::fixnum(1),
     ]);
-    let result = builtin_error_message_string(&mut evaluator, vec![err_data]);
+    let result = builtin_error_message_string(&mut evaluator, &[err_data]);
     assert!(result.is_ok());
     assert_eq!(result.unwrap().as_utf8_str(), Some("Message only: 1"));
 }
@@ -465,7 +465,7 @@ fn builtin_error_message_string_error_with_string_payload() {
     init_runtime_errors(&mut evaluator);
 
     let err_data = Value::list(vec![Value::symbol("error"), Value::string("abc")]);
-    let result = builtin_error_message_string(&mut evaluator, vec![err_data]);
+    let result = builtin_error_message_string(&mut evaluator, &[err_data]);
     assert!(result.is_ok());
     let msg = result.unwrap();
     assert_eq!(msg.as_utf8_str(), Some("abc"));
@@ -482,7 +482,7 @@ fn builtin_error_message_string_error_with_string_and_extra() {
         Value::string("abc"),
         Value::fixnum(1),
     ]);
-    let result = builtin_error_message_string(&mut evaluator, vec![err_data]);
+    let result = builtin_error_message_string(&mut evaluator, &[err_data]);
     assert!(result.is_ok());
     let msg = result.unwrap();
     assert_eq!(msg.as_utf8_str(), Some("abc: 1"));
@@ -509,7 +509,7 @@ fn builtin_error_message_string_ignores_dotted_error_data_tails() {
     }
 
     let generator_eof = Value::cons(Value::symbol("iter-end-of-sequence"), Value::symbol(":eof"));
-    let generator_result = builtin_error_message_string(&mut evaluator, vec![generator_eof]);
+    let generator_result = builtin_error_message_string(&mut evaluator, &[generator_eof]);
     assert!(generator_result.is_ok());
     assert_eq!(
         generator_result.unwrap().as_utf8_str(),
@@ -520,8 +520,7 @@ fn builtin_error_message_string_ignores_dotted_error_data_tails() {
         Value::symbol("error"),
         Value::cons(Value::string("a"), Value::symbol(":b")),
     );
-    let error_string_result =
-        builtin_error_message_string(&mut evaluator, vec![error_string_dotted]);
+    let error_string_result = builtin_error_message_string(&mut evaluator, &[error_string_dotted]);
     assert!(error_string_result.is_ok());
     assert_eq!(error_string_result.unwrap().as_utf8_str(), Some("a"));
 
@@ -532,7 +531,7 @@ fn builtin_error_message_string_ignores_dotted_error_data_tails() {
             Value::cons(Value::symbol(":b"), Value::symbol(":c")),
         ),
     );
-    let error_extra_result = builtin_error_message_string(&mut evaluator, vec![error_extra_dotted]);
+    let error_extra_result = builtin_error_message_string(&mut evaluator, &[error_extra_dotted]);
     assert!(error_extra_result.is_ok());
     assert_eq!(error_extra_result.unwrap().as_utf8_str(), Some("a: :b"));
 
@@ -540,7 +539,7 @@ fn builtin_error_message_string_ignores_dotted_error_data_tails() {
         Value::symbol("foo"),
         Value::cons(Value::symbol(":a"), Value::symbol(":b")),
     );
-    let unknown_result = builtin_error_message_string(&mut evaluator, vec![unknown_dotted]);
+    let unknown_result = builtin_error_message_string(&mut evaluator, &[unknown_dotted]);
     assert!(unknown_result.is_ok());
     assert_eq!(
         unknown_result.unwrap().as_utf8_str(),
@@ -559,7 +558,7 @@ fn builtin_error_message_string_user_error_variants() {
         Value::string("u"),
         Value::fixnum(1),
     ]);
-    let with_string_result = builtin_error_message_string(&mut evaluator, vec![with_string]);
+    let with_string_result = builtin_error_message_string(&mut evaluator, &[with_string]);
     assert!(with_string_result.is_ok());
     assert_eq!(with_string_result.unwrap().as_utf8_str(), Some("u, 1"));
 
@@ -568,7 +567,7 @@ fn builtin_error_message_string_user_error_variants() {
         Value::symbol("integerp"),
         Value::string("x"),
     ]);
-    let non_string_result = builtin_error_message_string(&mut evaluator, vec![non_string]);
+    let non_string_result = builtin_error_message_string(&mut evaluator, &[non_string]);
     assert!(non_string_result.is_ok());
     assert_eq!(
         non_string_result.unwrap().as_utf8_str(),
@@ -587,7 +586,7 @@ fn builtin_error_message_string_file_error_string_payload() {
         Value::string("No such file"),
         Value::string("foo"),
     ]);
-    let result = builtin_error_message_string(&mut evaluator, vec![err_data]);
+    let result = builtin_error_message_string(&mut evaluator, &[err_data]);
     assert!(result.is_ok());
     let msg = result.unwrap();
     assert_eq!(msg.as_utf8_str(), Some("No such file: foo"));
@@ -605,7 +604,7 @@ fn builtin_error_message_string_file_missing_string_payload() {
         Value::string("No such file or directory"),
         Value::string("/tmp/probe"),
     ]);
-    let result = builtin_error_message_string(&mut evaluator, vec![err_data]);
+    let result = builtin_error_message_string(&mut evaluator, &[err_data]);
     assert!(result.is_ok());
     let msg = result.unwrap();
     assert_eq!(
@@ -622,7 +621,7 @@ fn builtin_error_message_string_escapes_raw_unibyte_payload_in_multibyte_buffer_
 
     let raw = Value::heap_string(crate::heap_types::LispString::from_unibyte(vec![0xFF]));
     let err_data = Value::list(vec![Value::symbol("file-error"), raw, Value::string("foo")]);
-    let result = builtin_error_message_string(&mut evaluator, vec![err_data])
+    let result = builtin_error_message_string(&mut evaluator, &[err_data])
         .expect("error-message-string should succeed");
     let text = result
         .as_lisp_string()
@@ -638,7 +637,7 @@ fn builtin_error_message_string_peculiar_error_paths() {
     init_runtime_errors(&mut evaluator);
 
     let error_single = Value::list(vec![Value::symbol("error"), Value::fixnum(1)]);
-    let error_single_result = builtin_error_message_string(&mut evaluator, vec![error_single]);
+    let error_single_result = builtin_error_message_string(&mut evaluator, &[error_single]);
     assert!(error_single_result.is_ok());
     assert_eq!(
         error_single_result.unwrap().as_utf8_str(),
@@ -650,7 +649,7 @@ fn builtin_error_message_string_peculiar_error_paths() {
         Value::fixnum(1),
         Value::fixnum(2),
     ]);
-    let error_double_result = builtin_error_message_string(&mut evaluator, vec![error_double]);
+    let error_double_result = builtin_error_message_string(&mut evaluator, &[error_double]);
     assert!(error_double_result.is_ok());
     assert_eq!(
         error_double_result.unwrap().as_utf8_str(),
@@ -663,7 +662,7 @@ fn builtin_error_message_string_peculiar_error_paths() {
         Value::fixnum(2),
         Value::fixnum(3),
     ]);
-    let error_triple_result = builtin_error_message_string(&mut evaluator, vec![error_triple]);
+    let error_triple_result = builtin_error_message_string(&mut evaluator, &[error_triple]);
     assert!(error_triple_result.is_ok());
     assert_eq!(
         error_triple_result.unwrap().as_utf8_str(),
@@ -671,7 +670,7 @@ fn builtin_error_message_string_peculiar_error_paths() {
     );
 
     let file_single = Value::list(vec![Value::symbol("file-error"), Value::fixnum(1)]);
-    let file_single_result = builtin_error_message_string(&mut evaluator, vec![file_single]);
+    let file_single_result = builtin_error_message_string(&mut evaluator, &[file_single]);
     assert!(file_single_result.is_ok());
     assert_eq!(
         file_single_result.unwrap().as_utf8_str(),
@@ -683,7 +682,7 @@ fn builtin_error_message_string_peculiar_error_paths() {
         Value::fixnum(1),
         Value::fixnum(2),
     ]);
-    let file_double_result = builtin_error_message_string(&mut evaluator, vec![file_double]);
+    let file_double_result = builtin_error_message_string(&mut evaluator, &[file_double]);
     assert!(file_double_result.is_ok());
     assert_eq!(
         file_double_result.unwrap().as_utf8_str(),
@@ -696,7 +695,7 @@ fn builtin_error_message_string_peculiar_error_paths() {
         Value::fixnum(2),
         Value::fixnum(3),
     ]);
-    let file_triple_result = builtin_error_message_string(&mut evaluator, vec![file_triple]);
+    let file_triple_result = builtin_error_message_string(&mut evaluator, &[file_triple]);
     assert!(file_triple_result.is_ok());
     assert_eq!(
         file_triple_result.unwrap().as_utf8_str(),
@@ -710,7 +709,7 @@ fn builtin_error_message_string_peculiar_error_paths() {
         Value::fixnum(3),
     ]);
     let file_missing_triple_result =
-        builtin_error_message_string(&mut evaluator, vec![file_missing_triple]);
+        builtin_error_message_string(&mut evaluator, &[file_missing_triple]);
     assert!(file_missing_triple_result.is_ok());
     assert_eq!(
         file_missing_triple_result.unwrap().as_utf8_str(),
@@ -724,7 +723,7 @@ fn builtin_error_message_string_peculiar_error_paths() {
         Value::string("/tmp/probe"),
     ]);
     let file_locked_strings_result =
-        builtin_error_message_string(&mut evaluator, vec![file_locked_strings]);
+        builtin_error_message_string(&mut evaluator, &[file_locked_strings]);
     assert!(file_locked_strings_result.is_ok());
     assert_eq!(
         file_locked_strings_result.unwrap().as_utf8_str(),
@@ -742,7 +741,7 @@ fn builtin_error_message_string_end_of_file_does_not_quote_string_payload() {
         Value::symbol("end-of-file"),
         Value::string("EOF while reading"),
     ]);
-    let result = builtin_error_message_string(&mut evaluator, vec![err_data]);
+    let result = builtin_error_message_string(&mut evaluator, &[err_data]);
     assert!(result.is_ok());
     assert_eq!(
         result.unwrap().as_utf8_str(),
@@ -777,7 +776,7 @@ fn builtin_error_message_string_args_out_of_range_uses_base_message() {
         Value::string("abc"),
         Value::fixnum(9),
     ]);
-    let result = builtin_error_message_string(&mut evaluator, vec![err_data]);
+    let result = builtin_error_message_string(&mut evaluator, &[err_data]);
     assert!(result.is_ok());
     assert_eq!(
         result.unwrap().as_utf8_str(),
@@ -800,7 +799,7 @@ fn builtin_error_message_string_formats_buffer_handles_with_names() {
         Value::make_buffer(live_id),
         Value::fixnum(0),
     ]);
-    let live_result = builtin_error_message_string(&mut evaluator, vec![live_err]);
+    let live_result = builtin_error_message_string(&mut evaluator, &[live_err]);
     assert!(live_result.is_ok());
     assert_eq!(
         live_result.unwrap().as_utf8_str(),
@@ -817,7 +816,7 @@ fn builtin_error_message_string_formats_buffer_handles_with_names() {
         Value::make_buffer(dead_id),
         Value::fixnum(0),
     ]);
-    let dead_result = builtin_error_message_string(&mut evaluator, vec![dead_err]);
+    let dead_result = builtin_error_message_string(&mut evaluator, &[dead_err]);
     assert!(dead_result.is_ok());
     assert_eq!(
         dead_result.unwrap().as_utf8_str(),
@@ -832,7 +831,7 @@ fn builtin_error_message_string_formats_mutex_and_condvar_handles() {
     init_runtime_errors(&mut evaluator);
 
     let mutex =
-        super::super::threads::builtin_make_mutex(&mut evaluator, vec![Value::string("ems-mutex")])
+        super::super::threads::builtin_make_mutex(&mut evaluator, &[Value::string("ems-mutex")])
             .expect("make-mutex should succeed");
 
     let mutex_err = Value::list(vec![
@@ -840,7 +839,7 @@ fn builtin_error_message_string_formats_mutex_and_condvar_handles() {
         mutex,
         Value::fixnum(0),
     ]);
-    let mutex_result = builtin_error_message_string(&mut evaluator, vec![mutex_err]);
+    let mutex_result = builtin_error_message_string(&mut evaluator, &[mutex_err]);
     assert!(mutex_result.is_ok());
     let mutex_text = mutex_result
         .unwrap()
@@ -852,7 +851,7 @@ fn builtin_error_message_string_formats_mutex_and_condvar_handles() {
 
     let condvar = super::super::threads::builtin_make_condition_variable(
         &mut evaluator,
-        vec![mutex, Value::string("ems-condvar")],
+        &[mutex, Value::string("ems-condvar")],
     )
     .expect("make-condition-variable should succeed");
 
@@ -861,7 +860,7 @@ fn builtin_error_message_string_formats_mutex_and_condvar_handles() {
         condvar,
         Value::fixnum(0),
     ]);
-    let condvar_result = builtin_error_message_string(&mut evaluator, vec![condvar_err]);
+    let condvar_result = builtin_error_message_string(&mut evaluator, &[condvar_err]);
     assert!(condvar_result.is_ok());
     let condvar_text = condvar_result
         .unwrap()
@@ -878,14 +877,14 @@ fn builtin_error_message_string_formats_thread_handles() {
     let mut evaluator = crate::test_utils::new_context();
     init_runtime_errors(&mut evaluator);
 
-    let thread = super::super::threads::builtin_current_thread(&mut evaluator, vec![])
+    let thread = super::super::threads::builtin_current_thread(&mut evaluator, &[])
         .expect("current-thread should succeed");
     let thread_err = Value::list(vec![
         Value::symbol("args-out-of-range"),
         thread,
         Value::fixnum(0),
     ]);
-    let thread_result = builtin_error_message_string(&mut evaluator, vec![thread_err]);
+    let thread_result = builtin_error_message_string(&mut evaluator, &[thread_err]);
     assert!(thread_result.is_ok());
     let thread_text = thread_result
         .unwrap()
@@ -902,7 +901,7 @@ fn builtin_error_message_string_formats_terminal_handles() {
     let mut evaluator = crate::test_utils::new_context();
     init_runtime_errors(&mut evaluator);
 
-    let terminals = super::super::terminal::pure::builtin_terminal_list(vec![])
+    let terminals = super::super::terminal::pure::builtin_terminal_list(&[])
         .expect("terminal-list should succeed");
     let terminal = crate::value::list_to_vec(&terminals)
         .and_then(|values| values.into_iter().next())
@@ -913,7 +912,7 @@ fn builtin_error_message_string_formats_terminal_handles() {
         terminal,
         Value::fixnum(0),
     ]);
-    let terminal_result = builtin_error_message_string(&mut evaluator, vec![terminal_err]);
+    let terminal_result = builtin_error_message_string(&mut evaluator, &[terminal_err]);
     assert!(terminal_result.is_ok());
     let terminal_text = terminal_result
         .unwrap()
@@ -930,14 +929,14 @@ fn builtin_error_message_string_formats_frame_and_window_handles() {
     let mut evaluator = crate::test_utils::new_context();
     init_runtime_errors(&mut evaluator);
 
-    let frame = super::super::frame::builtin_selected_frame(&mut evaluator, vec![])
+    let frame = super::super::frame::builtin_selected_frame(&mut evaluator, &[])
         .expect("selected-frame should succeed");
     let frame_err = Value::list(vec![
         Value::symbol("args-out-of-range"),
         frame,
         Value::fixnum(0),
     ]);
-    let frame_result = builtin_error_message_string(&mut evaluator, vec![frame_err]);
+    let frame_result = builtin_error_message_string(&mut evaluator, &[frame_err]);
     assert!(frame_result.is_ok());
     let frame_text = frame_result
         .unwrap()
@@ -954,7 +953,7 @@ fn builtin_error_message_string_formats_frame_and_window_handles() {
         window,
         Value::fixnum(0),
     ]);
-    let window_result = builtin_error_message_string(&mut evaluator, vec![window_err]);
+    let window_result = builtin_error_message_string(&mut evaluator, &[window_err]);
     assert!(window_result.is_ok());
     let window_text = window_result
         .unwrap()
@@ -971,7 +970,7 @@ fn builtin_error_message_string_not_cons() {
     let mut evaluator = crate::test_utils::new_context();
 
     // Non-list input signals wrong-type-argument (listp VALUE).
-    let result = builtin_error_message_string(&mut evaluator, vec![Value::fixnum(42)]);
+    let result = builtin_error_message_string(&mut evaluator, &[Value::fixnum(42)]);
     assert!(result.is_err());
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
@@ -987,7 +986,7 @@ fn builtin_error_message_string_symbol_input_is_wrong_type() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = crate::test_utils::new_context();
 
-    let result = builtin_error_message_string(&mut evaluator, vec![Value::symbol("foo")]);
+    let result = builtin_error_message_string(&mut evaluator, &[Value::symbol("foo")]);
     assert!(result.is_err());
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
@@ -997,7 +996,7 @@ fn builtin_error_message_string_symbol_input_is_wrong_type() {
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
 
-    let result_true = builtin_error_message_string(&mut evaluator, vec![Value::T]);
+    let result_true = builtin_error_message_string(&mut evaluator, &[Value::T]);
     assert!(result_true.is_err());
     match result_true.kinded() {
         Err(FlowKind::Signal(sig)) => {
@@ -1012,7 +1011,7 @@ fn builtin_error_message_string_symbol_input_is_wrong_type() {
 fn builtin_error_message_string_wrong_arity() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = crate::test_utils::new_context();
-    let result = builtin_error_message_string(&mut evaluator, vec![]);
+    let result = builtin_error_message_string(&mut evaluator, &[]);
     assert!(result.is_err());
 }
 
@@ -1147,5 +1146,44 @@ fn error_message_string_keeps_properties_only_for_a_lone_error_string() {
     assert_eq!(
         result,
         r#"OK ((#("SYM" 0 3 (p 1)) (p 1)) ("SYM" nil) ("SYM: \"extra\"" nil) ("SYM: more" nil))"#
+    );
+}
+
+/// Issue #1012: GNU `unwind_to_catch` interleaves popping each handler with
+/// `unbind_to (handler->pdlcount)`, so a cleanup's nonlocal exit during the
+/// same bytecode frame still sees every enclosing catch/condition-case
+/// handler. Before the fix the compiled function signaled
+/// `(no-catch rescue cleanup-rescued)` while interpreted evaluation worked.
+#[test]
+fn byte_compiled_unwind_protect_cleanup_nonlocal_exit_sees_enclosing_handlers() {
+    crate::test_utils::init_test_tracing();
+    let results = bootstrap_eval_all(
+        r#"(progn
+              (defun neovm--issue1012-repro ()
+                (list
+                 (catch 'outer
+                   (catch 'inner
+                     (unwind-protect
+                         (throw 'inner 'from-body)
+                       (throw 'outer 'from-cleanup))))
+                 (condition-case e
+                     (catch 'tag
+                       (unwind-protect
+                           (throw 'tag 'ignored)
+                         (signal 'arith-error '("cleanup-wins"))))
+                   (error e))
+                 (catch 'rescue
+                   (unwind-protect
+                       (signal 'error '("orig-err"))
+                     (throw 'rescue 'cleanup-rescued)))))
+              (let ((interpreted (neovm--issue1012-repro)))
+                (byte-compile 'neovm--issue1012-repro)
+                (list interpreted (neovm--issue1012-repro))))"#,
+    );
+    assert_eq!(
+        results,
+        vec![
+            r#"OK ((from-cleanup (arith-error "cleanup-wins") cleanup-rescued) (from-cleanup (arith-error "cleanup-wins") cleanup-rescued))"#
+        ]
     );
 }

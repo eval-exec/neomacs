@@ -2,11 +2,8 @@
 //! sweep. Any nil-in-Neomacs/t-in-GNU is a missing-function bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_text_property_fboundp_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (fboundp 'add-face-text-property)
       (fboundp 'add-text-properties)
@@ -37,7 +34,6 @@ fn div_v8_text_property_fboundp_sweep() {
 
 #[test]
 fn div_v8_char_table_extra_slot_fboundp_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (fboundp 'make-char-table)
       (fboundp 'char-table-p)
@@ -66,7 +62,6 @@ fn div_v8_char_table_extra_slot_fboundp_sweep() {
 
 #[test]
 fn div_v8_syntax_table_fboundp_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (fboundp 'syntax-table)
       (fboundp 'set-syntax-table)

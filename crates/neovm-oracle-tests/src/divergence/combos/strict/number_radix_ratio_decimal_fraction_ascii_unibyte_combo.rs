@@ -3,11 +3,8 @@
 //! setf accessors, and pcase-lambda destructuring.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_u9_number_radix_and_fraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (format "%#o" 0)
       (format "%#x" 0)
@@ -32,7 +29,6 @@ fn div_u9_number_radix_and_fraction() {
 
 #[test]
 fn div_u9_ascii_and_unibyte_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((u (string 65 66 67))
       (m (string 233 260 277))
@@ -55,7 +51,6 @@ fn div_u9_ascii_and_unibyte_edge() {
 
 #[test]
 fn div_u9_cl_struct_inheritance_setf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (cl-defstruct (probe-inh-base (:constructor probe-inh-base-create (x))
@@ -86,7 +81,6 @@ fn div_u9_cl_struct_inheritance_setf() {
 
 #[test]
 fn div_u9_pcase_lambda_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((fn (pcase-lambda (_ a (&optional b) (&rest c))
            (list a b c))))
@@ -102,7 +96,6 @@ fn div_u9_pcase_lambda_destructuring() {
 
 #[test]
 fn div_u9_format_mode_line_with_state_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (rename-buffer "probe-fmt-ml")

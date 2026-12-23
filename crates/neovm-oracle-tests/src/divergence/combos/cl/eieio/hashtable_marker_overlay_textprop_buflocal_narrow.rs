@@ -4,12 +4,9 @@
 //! including sxhash, object-equal, and hash table mutation during editing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_hashtable_objects_as_values_with_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function ht-entry-val)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -79,8 +76,6 @@ fn combo_eieio_hashtable_objects_as_values_with_edit() {
 
 #[test]
 fn combo_eieio_hashtable_sxhash_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -150,8 +145,6 @@ fn combo_eieio_hashtable_sxhash_objects() {
 
 #[test]
 fn combo_eieio_hashtable_with_marker_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -222,8 +215,6 @@ fn combo_eieio_hashtable_with_marker_tracking() {
 
 #[test]
 fn combo_eieio_hashtable_clrhash_with_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -284,8 +275,6 @@ fn combo_eieio_hashtable_clrhash_with_undo() {
 
 #[test]
 fn combo_eieio_hashtable_copy_table_with_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

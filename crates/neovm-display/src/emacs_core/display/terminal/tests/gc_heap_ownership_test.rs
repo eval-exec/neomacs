@@ -28,7 +28,7 @@ fn terminal_gc_roots_exclude_another_live_heap() {
         &mut active_roots,
         other.tagged_heap().tagged_heap_identity(),
     );
-    let active_handle = builtin_selected_terminal(vec![]).expect("selected terminal");
+    let active_handle = builtin_selected_terminal(&[]).expect("selected terminal");
     assert!(active_roots.contains(&active_handle));
 }
 
@@ -52,13 +52,13 @@ fn terminal_gc_handle_refreshes_when_the_active_heap_changes() {
     let _parked_other = other.park_for_test();
     let mut first = parked_first.resume_for_test().expect("resume first");
 
-    let handle = builtin_selected_terminal(vec![]).expect("selected terminal");
+    let handle = builtin_selected_terminal(&[]).expect("selected terminal");
     assert!(
         first.tagged_heap().owns_heap_value_for_test(handle),
         "selected-terminal returned a handle allocated by another evaluator"
     );
     assert_eq!(terminal_runtime_color_cells(), 256);
-    builtin_suspend_tty(&mut first, vec![]).expect("suspend preserved terminal host");
+    builtin_suspend_tty(&mut first, &[]).expect("suspend preserved terminal host");
     assert_eq!(*lifecycle.borrow(), ["suspend"]);
 }
 
@@ -70,14 +70,14 @@ fn terminal_gc_parameters_are_cleared_after_their_heap_is_dropped() {
         let mut first = Context::new(crate::test_utils::unit_runtime());
         let key = Value::symbol("terminal-gc-owned-parameter");
         let payload = Value::vector(vec![Value::fixnum(42)]);
-        builtin_set_terminal_parameter(&mut first, vec![Value::NIL, key, payload])
+        builtin_set_terminal_parameter(&mut first, &[Value::NIL, key, payload])
             .expect("set terminal parameter");
     }
 
     let mut next = Context::new(crate::test_utils::unit_runtime());
     let key = Value::symbol("terminal-gc-owned-parameter");
     assert!(
-        builtin_terminal_parameter(&mut next, vec![Value::NIL, key])
+        builtin_terminal_parameter(&mut next, &[Value::NIL, key])
             .expect("terminal parameter")
             .is_nil(),
         "terminal-parameter returned an object from a dropped heap"

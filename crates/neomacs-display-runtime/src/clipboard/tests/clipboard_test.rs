@@ -1,10 +1,40 @@
 use super::*;
-use neomacs_display_protocol::SelectionOwner;
+use neomacs_display_protocol::{
+    KnownTarget, SelectionAbsence, SelectionError, SelectionExistence, SelectionOfferData,
+    SelectionReply, SelectionRequest, SelectionTarget, SelectionValue, TargetList,
+};
 use std::collections::HashMap;
+use std::time::Instant;
+
+fn text_offer(text: &str) -> std::sync::Arc<SelectionOfferData> {
+    std::sync::Arc::new(SelectionOfferData::text(text).expect("text offer"))
+}
+
+fn get_text_request() -> SelectionRequest {
+    SelectionRequest::Target(SelectionTarget::from_known(KnownTarget::Utf8String))
+}
+
+fn entry_reply(offer: &SelectionOfferData, request: &SelectionRequest) -> SelectionReply {
+    match request {
+        SelectionRequest::Targets => SelectionReply::Targets(TargetList::new(
+            offer
+                .entries()
+                .iter()
+                .map(|entry| entry.advertised().clone()),
+        )),
+        SelectionRequest::Timestamp => SelectionReply::Absent(SelectionAbsence::TargetUnavailable),
+        SelectionRequest::Target(target) => match offer.entry_for(target) {
+            Some(entry) => {
+                SelectionReply::Data(local_value_from_entry(entry, offer.decoded_text()))
+            }
+            None => SelectionReply::Absent(SelectionAbsence::TargetUnavailable),
+        },
+    }
+}
 
 #[derive(Default)]
 struct MemoryClipboard {
-    selections: HashMap<ClipboardSelection, String>,
+    selections: HashMap<ClipboardSelection, std::sync::Arc<SelectionOfferData>>,
 }
 
 struct BlockingClipboard {
@@ -24,28 +54,45 @@ struct ExpiringClipboard {
 }
 
 impl ClipboardBackend for MemoryClipboard {
-    fn set_text(
+    fn set(
         &mut self,
-        selection: ClipboardSelection,
-        text: Option<&str>,
-    ) -> Result<(), String> {
-        if let Some(text) = text {
-            self.selections.insert(selection, text.to_owned());
-        } else {
-            self.selections.remove(&selection);
-        }
+        selection: &ClipboardSelection,
+        offer: &SelectionOfferData,
+    ) -> Result<(), SelectionError> {
+        self.selections
+            .insert(selection.clone(), std::sync::Arc::new(offer.clone()));
         Ok(())
     }
 
-    fn text(&mut self, selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
-        Ok(match self.selections.get(&selection) {
-            Some(text) => text_policy::TextRead::Text(SelectionValue::Decoded(text.clone())),
-            None => text_policy::TextRead::NoSelection,
+    fn clear(&mut self, selection: &ClipboardSelection) -> Result<(), SelectionError> {
+        self.selections.remove(selection);
+        Ok(())
+    }
+
+    fn get(
+        &mut self,
+        selection: &ClipboardSelection,
+        request: &SelectionRequest,
+    ) -> Result<SelectionReply, SelectionError> {
+        Ok(match self.selections.get(selection) {
+            Some(offer) => entry_reply(offer, request),
+            None => SelectionReply::Absent(SelectionAbsence::NoSelection),
         })
     }
 
-    fn owner(&mut self, selection: ClipboardSelection) -> Result<SelectionOwner, String> {
-        Ok(if self.selections.contains_key(&selection) {
+    fn existence(
+        &mut self,
+        selection: &ClipboardSelection,
+    ) -> Result<SelectionExistence, SelectionError> {
+        Ok(if self.selections.contains_key(selection) {
+            SelectionExistence::Present
+        } else {
+            SelectionExistence::Absent
+        })
+    }
+
+    fn owner(&mut self, selection: &ClipboardSelection) -> Result<SelectionOwner, SelectionError> {
+        Ok(if self.selections.contains_key(selection) {
             SelectionOwner::ThisProcess
         } else {
             SelectionOwner::None
@@ -53,42 +100,115 @@ impl ClipboardBackend for MemoryClipboard {
     }
 }
 
-impl ClipboardBackend for BlockingClipboard {
-    fn set_text(
+struct PollingClipboard {
+    polls: Sender<()>,
+}
+
+impl ClipboardBackend for PollingClipboard {
+    fn set(
         &mut self,
-        _selection: ClipboardSelection,
-        _text: Option<&str>,
-    ) -> Result<(), String> {
+        _selection: &ClipboardSelection,
+        _offer: &SelectionOfferData,
+    ) -> Result<(), SelectionError> {
         Ok(())
     }
 
-    fn text(&mut self, _selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
-        self.started.send(()).unwrap();
-        self.release.recv().unwrap();
-        Ok(text_policy::TextRead::Text(SelectionValue::decoded(
-            "released",
-        )))
+    fn clear(&mut self, _selection: &ClipboardSelection) -> Result<(), SelectionError> {
+        Ok(())
     }
 
-    fn owner(&mut self, _selection: ClipboardSelection) -> Result<SelectionOwner, String> {
+    fn get(
+        &mut self,
+        _selection: &ClipboardSelection,
+        _request: &SelectionRequest,
+    ) -> Result<SelectionReply, SelectionError> {
+        Ok(SelectionReply::Absent(SelectionAbsence::NoSelection))
+    }
+
+    fn existence(
+        &mut self,
+        _selection: &ClipboardSelection,
+    ) -> Result<SelectionExistence, SelectionError> {
+        Ok(SelectionExistence::Absent)
+    }
+
+    fn owner(&mut self, _selection: &ClipboardSelection) -> Result<SelectionOwner, SelectionError> {
+        Ok(SelectionOwner::None)
+    }
+
+    fn poll_interval(&self) -> Option<Duration> {
+        Some(Duration::from_millis(1))
+    }
+
+    fn poll(&mut self) {
+        let _ = self.polls.try_send(());
+    }
+}
+
+impl ClipboardBackend for BlockingClipboard {
+    fn set(
+        &mut self,
+        _selection: &ClipboardSelection,
+        _offer: &SelectionOfferData,
+    ) -> Result<(), SelectionError> {
+        Ok(())
+    }
+
+    fn clear(&mut self, _selection: &ClipboardSelection) -> Result<(), SelectionError> {
+        Ok(())
+    }
+
+    fn get(
+        &mut self,
+        _selection: &ClipboardSelection,
+        _request: &SelectionRequest,
+    ) -> Result<SelectionReply, SelectionError> {
+        self.started.send(()).unwrap();
+        self.release.recv().unwrap();
+        Ok(SelectionReply::Data(SelectionValue::decoded("released")))
+    }
+
+    fn existence(
+        &mut self,
+        _selection: &ClipboardSelection,
+    ) -> Result<SelectionExistence, SelectionError> {
+        Ok(SelectionExistence::Unknown)
+    }
+
+    fn owner(&mut self, _selection: &ClipboardSelection) -> Result<SelectionOwner, SelectionError> {
         Ok(SelectionOwner::Unknown)
     }
 }
 
 impl ClipboardBackend for BlockingDropClipboard {
-    fn set_text(
+    fn set(
         &mut self,
-        _selection: ClipboardSelection,
-        _text: Option<&str>,
-    ) -> Result<(), String> {
+        _selection: &ClipboardSelection,
+        _offer: &SelectionOfferData,
+    ) -> Result<(), SelectionError> {
         Ok(())
     }
 
-    fn text(&mut self, _selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
-        Ok(text_policy::TextRead::NoSelection)
+    fn clear(&mut self, _selection: &ClipboardSelection) -> Result<(), SelectionError> {
+        Ok(())
     }
 
-    fn owner(&mut self, _selection: ClipboardSelection) -> Result<SelectionOwner, String> {
+    fn get(
+        &mut self,
+        _selection: &ClipboardSelection,
+        _request: &SelectionRequest,
+    ) -> Result<SelectionReply, SelectionError> {
+        Ok(SelectionReply::Absent(SelectionAbsence::NoSelection))
+    }
+
+    fn existence(
+        &mut self,
+        _selection: &ClipboardSelection,
+    ) -> Result<SelectionExistence, SelectionError> {
+        Ok(SelectionExistence::Unknown)
+    }
+
+    fn owner(&mut self, _selection: &ClipboardSelection) -> Result<SelectionOwner, SelectionError> {
         Ok(SelectionOwner::Unknown)
     }
 }
@@ -101,22 +221,38 @@ impl Drop for BlockingDropClipboard {
 }
 
 impl ClipboardBackend for ExpiringClipboard {
-    fn set_text(
+    fn set(
         &mut self,
-        _selection: ClipboardSelection,
-        text: Option<&str>,
-    ) -> Result<(), String> {
-        self.writes.send(text.map(str::to_owned)).unwrap();
+        _selection: &ClipboardSelection,
+        offer: &SelectionOfferData,
+    ) -> Result<(), SelectionError> {
+        self.writes.send(offer.text_payload()).unwrap();
         Ok(())
     }
 
-    fn text(&mut self, _selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
-        self.read_started.send(()).unwrap();
-        self.release_read.recv().unwrap();
-        Ok(text_policy::TextRead::NoSelection)
+    fn clear(&mut self, _selection: &ClipboardSelection) -> Result<(), SelectionError> {
+        self.writes.send(None).unwrap();
+        Ok(())
     }
 
-    fn owner(&mut self, _selection: ClipboardSelection) -> Result<SelectionOwner, String> {
+    fn get(
+        &mut self,
+        _selection: &ClipboardSelection,
+        _request: &SelectionRequest,
+    ) -> Result<SelectionReply, SelectionError> {
+        self.read_started.send(()).unwrap();
+        self.release_read.recv().unwrap();
+        Ok(SelectionReply::Absent(SelectionAbsence::NoSelection))
+    }
+
+    fn existence(
+        &mut self,
+        _selection: &ClipboardSelection,
+    ) -> Result<SelectionExistence, SelectionError> {
+        Ok(SelectionExistence::Unknown)
+    }
+
+    fn owner(&mut self, _selection: &ClipboardSelection) -> Result<SelectionOwner, SelectionError> {
         Ok(SelectionOwner::Unknown)
     }
 }
@@ -125,11 +261,34 @@ fn set_text(
     service: &ClipboardService,
     selection: ClipboardSelection,
     text: Option<&str>,
-) -> Result<(), String> {
+) -> Result<(), SelectionError> {
     let (reply, result) = crossbeam_channel::bounded(1);
-    service.submit(ClipboardCommand::SetText {
+    let command = match text {
+        Some(text) => ClipboardCommand::SetSelection {
+            selection,
+            offer: text_offer(text),
+            expires_at: std::time::Instant::now() + Duration::from_secs(5),
+            reply,
+        },
+        None => ClipboardCommand::ClearSelection {
+            selection,
+            expires_at: std::time::Instant::now() + Duration::from_secs(5),
+            reply,
+        },
+    };
+    service.submit(command);
+    result.recv().unwrap()
+}
+
+fn get_reply(
+    service: &ClipboardService,
+    selection: ClipboardSelection,
+    request: SelectionRequest,
+) -> Result<SelectionReply, SelectionError> {
+    let (reply, result) = crossbeam_channel::bounded(1);
+    service.submit(ClipboardCommand::GetSelection {
         selection,
-        text: text.map(str::to_owned),
+        request,
         expires_at: std::time::Instant::now() + Duration::from_secs(5),
         reply,
     });
@@ -139,20 +298,17 @@ fn set_text(
 fn text(
     service: &ClipboardService,
     selection: ClipboardSelection,
-) -> Result<Option<SelectionValue>, String> {
-    let (reply, result) = crossbeam_channel::bounded(1);
-    service.submit(ClipboardCommand::GetText {
-        selection,
-        expires_at: std::time::Instant::now() + Duration::from_secs(5),
-        reply,
-    });
-    result.recv().unwrap()
+) -> Result<Option<SelectionValue>, SelectionError> {
+    get_reply(service, selection, get_text_request()).map(|reply| match reply {
+        SelectionReply::Data(value) => Some(value),
+        SelectionReply::Absent(_) | SelectionReply::Targets(_) => None,
+    })
 }
 
 fn owner(
     service: &ClipboardService,
     selection: ClipboardSelection,
-) -> Result<SelectionOwner, String> {
+) -> Result<SelectionOwner, SelectionError> {
     let (reply, result) = crossbeam_channel::bounded(1);
     service.submit(ClipboardCommand::GetOwnership {
         selection,
@@ -221,8 +377,9 @@ fn submitting_a_slow_native_read_never_blocks_the_caller() {
     });
     let (reply, result) = crossbeam_channel::bounded(1);
 
-    service.submit(ClipboardCommand::GetText {
+    service.submit(ClipboardCommand::GetSelection {
         selection: ClipboardSelection::Clipboard,
+        request: get_text_request(),
         expires_at: std::time::Instant::now() + Duration::from_secs(5),
         reply,
     });
@@ -235,8 +392,19 @@ fn submitting_a_slow_native_read_never_blocks_the_caller() {
     release.send(()).unwrap();
     assert_eq!(
         result.recv().unwrap(),
-        Ok(Some(SelectionValue::decoded("released")))
+        Ok(SelectionReply::Data(SelectionValue::decoded("released")))
     );
+}
+
+#[test]
+fn idle_worker_polls_backend_for_native_observation() {
+    let (polls, poll_events) = crossbeam_channel::bounded(4);
+    let service = ClipboardService::with_backend(PollingClipboard { polls });
+
+    poll_events
+        .recv_timeout(Duration::from_secs(2))
+        .expect("an idle worker must poll backends that request polling");
+    drop(service);
 }
 
 #[test]
@@ -248,7 +416,7 @@ fn service_shutdown_is_bounded_even_when_native_backend_drop_stalls() {
         release_drop: may_finish,
     });
 
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     drop(service);
 
     assert!(
@@ -270,26 +438,30 @@ fn mutation_that_expires_behind_a_slow_read_is_never_executed() {
         writes,
     });
     let (read_reply, read_result) = crossbeam_channel::bounded(1);
-    service.submit(ClipboardCommand::GetText {
+    service.submit(ClipboardCommand::GetSelection {
         selection: ClipboardSelection::Clipboard,
+        request: get_text_request(),
         expires_at: std::time::Instant::now() + Duration::from_secs(5),
         reply: read_reply,
     });
     has_started.recv().unwrap();
 
     let (set_reply, set_result) = crossbeam_channel::bounded(1);
-    service.submit(ClipboardCommand::SetText {
+    service.submit(ClipboardCommand::SetSelection {
         selection: ClipboardSelection::Clipboard,
-        text: Some("must not be published".to_owned()),
+        offer: text_offer("must not be published"),
         expires_at: std::time::Instant::now(),
         reply: set_reply,
     });
     release_read.send(()).unwrap();
 
-    assert_eq!(read_result.recv().unwrap(), Ok(None));
+    assert_eq!(
+        read_result.recv().unwrap(),
+        Ok(SelectionReply::Absent(SelectionAbsence::NoSelection))
+    );
     assert_eq!(
         set_result.recv().unwrap(),
-        Err("clipboard request expired before execution".to_owned())
+        Err(SelectionError::TimedOut { timeout_ms: 0 })
     );
     assert_eq!(
         recorded_writes.try_recv(),
@@ -297,42 +469,43 @@ fn mutation_that_expires_behind_a_slow_read_is_never_executed() {
     );
 }
 
+fn private_text(selection: &PrivateSelection) -> Option<SelectionValue> {
+    match selection.reply(&get_text_request()) {
+        SelectionReply::Data(value) => Some(value),
+        _ => None,
+    }
+}
+
 #[test]
 fn private_selection_round_trips_owned_and_vacant_states() {
     let mut selection = PrivateSelection::default();
-    assert_eq!(selection.load(), text_policy::TextRead::NoSelection);
+    assert_eq!(private_text(&selection), None);
+    assert_eq!(selection.existence(), SelectionExistence::Absent);
     assert_eq!(selection.owner(), SelectionOwner::None);
 
-    selection.store(Some("selected"));
+    selection.store(Some(text_offer("selected")));
     assert_eq!(
-        selection.load(),
-        text_policy::TextRead::Text(SelectionValue::decoded("selected"))
+        private_text(&selection),
+        Some(SelectionValue::decoded("selected"))
     );
     assert_eq!(selection.owner(), SelectionOwner::ThisProcess);
 
-    selection.store(Some(""));
-    assert_eq!(
-        selection.load(),
-        text_policy::TextRead::Text(SelectionValue::decoded(""))
-    );
+    selection.store(Some(text_offer("")));
+    assert_eq!(private_text(&selection), Some(SelectionValue::decoded("")));
     assert_eq!(selection.owner(), SelectionOwner::ThisProcess);
 
-    selection.store(Some("reselected"));
+    selection.store(Some(text_offer("reselected")));
     assert_eq!(
-        selection.load(),
-        text_policy::TextRead::Text(SelectionValue::decoded("reselected"))
+        private_text(&selection),
+        Some(SelectionValue::decoded("reselected"))
     );
     assert_eq!(selection.owner(), SelectionOwner::ThisProcess);
 
     selection.store(None);
-    assert_eq!(selection.load(), text_policy::TextRead::NoSelection);
+    assert_eq!(private_text(&selection), None);
     assert_eq!(selection.owner(), SelectionOwner::None);
 }
 
-/// The render thread routes PRIMARY to [`PrivateSelection`] exactly when the
-/// compositor advertises no primary-selection protocol, as Weston does. The
-/// live Weston row exercises that routing; this row pins the registry
-/// predicate and the process-local contract.
 #[cfg(target_os = "linux")]
 #[test]
 fn process_local_primary_contract_when_the_protocol_is_absent() {
@@ -358,48 +531,40 @@ fn process_local_primary_contract_when_the_protocol_is_absent() {
 
     let mut selection = PrivateSelection::default();
     assert_eq!(selection.owner(), SelectionOwner::None);
-    assert_eq!(selection.load(), text_policy::TextRead::NoSelection);
-    selection.store(Some("old"));
+    assert_eq!(private_text(&selection), None);
+    selection.store(Some(text_offer("old")));
     assert_eq!(
-        selection.load(),
-        text_policy::TextRead::Text(SelectionValue::decoded("old"))
+        private_text(&selection),
+        Some(SelectionValue::decoded("old"))
     );
     assert_eq!(selection.owner(), SelectionOwner::ThisProcess);
     selection.store(None);
-    assert_eq!(selection.load(), text_policy::TextRead::NoSelection);
+    assert_eq!(private_text(&selection), None);
     assert_eq!(selection.owner(), SelectionOwner::None);
 }
 
-/// GNU's NS port keeps PRIMARY in a private pasteboard instead of
-/// rejecting it (emacs-31.0.90 src/nsselect.m:56, :547), so every
-/// region deactivation under `select-active-regions` must succeed here.
-/// Only PRIMARY is touched: the system CLIPBOARD is left alone.
 #[cfg(not(target_os = "linux"))]
 #[test]
 fn arboard_backend_keeps_primary_in_process_local_state() {
     let mut backend = ArboardClipboard::new().expect("system clipboard should open");
 
     backend
-        .set_text(ClipboardSelection::Primary, Some("selected"))
+        .set(&ClipboardSelection::Primary, &text_offer("selected"))
         .expect("PRIMARY store must not fail on this platform");
     assert_eq!(
-        backend.text(ClipboardSelection::Primary),
-        Ok(text_policy::TextRead::Text(SelectionValue::decoded(
-            "selected"
-        )))
+        backend.get(&ClipboardSelection::Primary, &get_text_request()),
+        Ok(SelectionReply::Data(SelectionValue::decoded("selected")))
     );
 
     backend
-        .set_text(ClipboardSelection::Primary, None)
+        .clear(&ClipboardSelection::Primary)
         .expect("PRIMARY disown must not fail on this platform");
     assert_eq!(
-        backend.text(ClipboardSelection::Primary),
-        Ok(text_policy::TextRead::NoSelection)
+        backend.get(&ClipboardSelection::Primary, &get_text_request()),
+        Ok(SelectionReply::Absent(SelectionAbsence::NoSelection))
     );
 }
 
-/// The Windows `cfg_select` arm must not call arboard. A second owner
-/// breaks `w32select`'s sequence-number tracking.
 #[test]
 fn windows_clipboard_arm_does_not_call_arboard() {
     let source = include_str!("../../clipboard.rs");
@@ -447,11 +612,8 @@ fn sequence_write_cache_skips_only_identical_unmodified_writes() {
 
     cache.record(Some(10), "hello".to_owned());
     assert!(cache.is_unchanged(Some(10), "hello"));
-    // Different text must write even with matching sequence.
     assert!(!cache.is_unchanged(Some(10), "world"));
-    // Foreign pasteboard update (incremented changeCount) invalidates dedup.
     assert!(!cache.is_unchanged(Some(11), "hello"));
-    // Unavailable sequence (e.g. daemon/launchd NULL pasteboard) never dedups.
     assert!(!cache.is_unchanged(None, "hello"));
 
     cache.record(None, "hello".to_owned());
@@ -461,4 +623,26 @@ fn sequence_write_cache_skips_only_identical_unmodified_writes() {
     assert!(cache.is_unchanged(Some(12), "hello"));
     cache.clear();
     assert!(!cache.is_unchanged(Some(12), "hello"));
+}
+
+#[test]
+fn local_value_from_entry_keeps_non_byte_values_when_decoded_text_is_present() {
+    let entry = neomacs_display_protocol::SelectionOfferEntry::new(
+        SelectionTarget::from_known(KnownTarget::Utf8String),
+        None,
+        SelectionData::Int16(42),
+    );
+    assert_eq!(
+        local_value_from_entry(&entry, Some("producer text")),
+        SelectionValue::Data(SelectionData::Int16(42))
+    );
+    let bytes = neomacs_display_protocol::SelectionOfferEntry::new(
+        SelectionTarget::from_known(KnownTarget::Utf8String),
+        None,
+        SelectionData::Bytes(neomacs_display_protocol::SelectionBytes::new(&b"wire"[..])),
+    );
+    assert_eq!(
+        local_value_from_entry(&bytes, Some("producer text")),
+        SelectionValue::Decoded("producer text".to_owned())
+    );
 }

@@ -3,8 +3,6 @@
 //! expressions, `pcase-let`/`pcase-let*`, closure variable capture,
 //! tail-position let, `let-alist`, and very deep nesting.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_let_parallel_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // In `let`, all init forms are evaluated before any binding takes effect
     let form = r#"(let ((x 10))
                      (let ((x 20)
@@ -55,8 +51,6 @@ fn oracle_prop_let_parallel_binding() {
 
 #[test]
 fn oracle_prop_let_star_sequential_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // In `let*`, each binding can see previously-bound variables
     let form = r#"(let* ((x 10)
                           (y (* x 2))
@@ -90,8 +84,6 @@ fn oracle_prop_let_star_sequential_binding() {
 
 #[test]
 fn oracle_prop_let_nested_mixing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((x 1))
                      (let* ((y (+ x 10))
                             (z (* y 2)))
@@ -129,8 +121,6 @@ fn oracle_prop_let_nested_mixing() {
 
 #[test]
 fn oracle_prop_let_shadowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Shadow and verify outer value is restored
     let form = r#"(let ((x 'outer))
                      (let ((result-inner
@@ -168,8 +158,6 @@ fn oracle_prop_let_shadowing() {
 
 #[test]
 fn oracle_prop_let_complex_expressions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Binding to progn, condition-case, if, mapcar results
     let form = r#"(let ((a (progn 1 2 3))
                          (b (if t 'yes 'no))
@@ -212,8 +200,6 @@ fn oracle_prop_let_complex_expressions() {
 
 #[test]
 fn oracle_prop_pcase_let_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // pcase-let with backquote patterns
     let form = r#"(progn
                      (require 'pcase)
@@ -254,8 +240,6 @@ fn oracle_prop_pcase_let_destructuring() {
 
 #[test]
 fn oracle_prop_let_closure_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Closure captures let-bound variable
     let form = r#"(let ((x 10))
                      (let ((f (lambda () x)))
@@ -299,8 +283,6 @@ fn oracle_prop_let_closure_capture() {
 
 #[test]
 fn oracle_prop_let_tail_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // let as last expression in various forms
     let form = r#"(progn
                      (fset 'neovm--let-tail-test
@@ -334,8 +316,6 @@ fn oracle_prop_let_tail_position() {
 
 #[test]
 fn oracle_prop_let_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // let-alist binds dotted-pair values from an alist
     let form = r#"(progn
                      (require 'subr-x)
@@ -368,8 +348,6 @@ fn oracle_prop_let_alist() {
 
 #[test]
 fn oracle_prop_let_very_deep_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // 20 levels of nested let, each adding 1
     let form = r#"(let ((v 0))
   (let ((v (1+ v)))

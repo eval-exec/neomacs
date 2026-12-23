@@ -2,12 +2,9 @@
 //! Tests multiple value bindings with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_cl_multiple_value_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-multiple-value-bind)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -43,8 +40,6 @@ fn combo_cl_multiple_value_marker_overlay_undo() {
 
 #[test]
 fn combo_cl_multiple_value_narrow_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-multiple-value-bind)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -82,8 +77,6 @@ fn combo_cl_multiple_value_narrow_marker() {
 
 #[test]
 fn combo_cl_multiple_value_clone_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-multiple-value-bind)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -121,8 +114,6 @@ fn combo_cl_multiple_value_clone_overlay() {
 
 #[test]
 fn combo_cl_multiple_value_multi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-multiple-value-bind)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -166,8 +157,6 @@ fn combo_cl_multiple_value_multi() {
 
 #[test]
 fn combo_cl_multiple_value_overlay_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-multiple-value-bind)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

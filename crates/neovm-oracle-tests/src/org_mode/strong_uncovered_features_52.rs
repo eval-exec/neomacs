@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-macro-replace-all with args
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn uf52_macro_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Undefined Org macro: greeting; aborting\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -30,7 +29,6 @@ fn uf52_macro_args() {
 
 #[test]
 fn uf52_macro_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-macro-accumulate-arguments)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-macro-accumulate-arguments "{{{macro(a, b(c), d)}}}" 0)"##,
@@ -44,7 +42,6 @@ fn uf52_macro_nested() {
 
 #[test]
 fn uf52_entity_multi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-entity-get)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-entity-get "alpha")
@@ -63,7 +60,6 @@ fn uf52_entity_multi() {
 
 #[test]
 fn uf52_entity_utf_multi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-entity-get-utf-8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-entity-get-utf-8 "alpha")
@@ -81,7 +77,6 @@ fn uf52_entity_utf_multi() {
 
 #[test]
 fn uf52_footnote_new() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"Text[fn:1]\\n\\n* Footnotes\\n\\n[fn:1] \\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -102,7 +97,6 @@ fn uf52_footnote_new() {
 
 #[test]
 fn uf52_footnote_action_ref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 19""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -124,7 +118,6 @@ fn uf52_footnote_action_ref() {
 
 #[test]
 fn uf52_footnote_action_def() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 5""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -146,7 +139,6 @@ fn uf52_footnote_action_def() {
 
 #[test]
 fn uf52_footnote_goto() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"[fn:1] Def\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -167,7 +159,6 @@ fn uf52_footnote_goto() {
 
 #[test]
 fn uf52_footnote_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"Text\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -188,7 +179,6 @@ fn uf52_footnote_delete() {
 
 #[test]
 fn uf52_footnote_normalize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"Text[fn:1]\\n\\n* Footnotes\\n\\n[fn:1] Def\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -209,7 +199,6 @@ fn uf52_footnote_normalize() {
 
 #[test]
 fn uf52_footnote_at_ref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ref nil) (:def nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -232,7 +221,6 @@ fn uf52_footnote_at_ref() {
 
 #[test]
 fn uf52_footnote_at_def() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ref nil) (:def (\"1\" 13 23 \"Def\")))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -255,7 +243,6 @@ fn uf52_footnote_at_def() {
 
 #[test]
 fn uf52_footnote_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-footnote-all-notes)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -272,7 +259,6 @@ fn uf52_footnote_all() {
 
 #[test]
 fn uf52_footnote_unique() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"2\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -289,7 +275,6 @@ fn uf52_footnote_unique() {
 
 #[test]
 fn uf52_map_footnote_ref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"1\" \"2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -307,7 +292,6 @@ fn uf52_map_footnote_ref() {
 
 #[test]
 fn uf52_map_footnote_def() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"1\" \"Def1\") (\"2\" \"Def2\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -328,7 +312,6 @@ fn uf52_map_footnote_def() {
 
 #[test]
 fn uf52_map_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"name\" \"{{{name}}}\" nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -348,7 +331,6 @@ fn uf52_map_macro() {
 
 #[test]
 fn uf52_map_entity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((\"alpha\" \"α\") (\"beta\" \"β\") (\"gamma\" \"γ\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -368,7 +350,6 @@ fn uf52_map_entity() {
 
 #[test]
 fn uf52_map_latex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"$x^2$\" \"$$y=mx+b$$\" \"\\\\(z\\\\)\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -386,7 +367,6 @@ fn uf52_map_latex() {
 
 #[test]
 fn uf52_map_stats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"[1/2]\" 5))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

@@ -3,7 +3,7 @@
 //! These fixtures use legacy carriers so the pre-padding21e seam is observable.
 use super::*;
 use crate::emacs_core::eval::{Context, InlineSubrKind, inline_subr};
-use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::subr::{FixedMin1, FixedMin3, SubrSpec};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const PROBE_NAME: &str = "fixed-width-inline-generic-route";
@@ -45,30 +45,20 @@ fn slice_probe(ctx: &mut Context, args: &[Value]) -> EvalResult {
     Ok(signature(args))
 }
 
-fn vec_probe(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    assert_inline_has_no_subr_frame(ctx);
-    Ok(signature(&args))
-}
-
-fn register_probe(
-    ctx: &mut Context,
-    function: NativeFn,
-    maximum: Option<u16>,
-    shadow: bool,
-) -> SymId {
-    ctx.register_subr(SubrSpec::new(
-        PROBE_NAME,
-        function,
-        SubrArity::new(1, maximum),
-    ));
+fn register_probe(ctx: &mut Context, probe: SubrSpec, shadow: bool) -> SymId {
+    ctx.register_subr(probe);
     let symbol = intern(PROBE_NAME);
-    assert!(matches!(inline_subr(symbol).kind, InlineSubrKind::Generic));
+    let expected_kind = match probe.arity().max() {
+        Some(0..=3) => InlineSubrKind::Direct,
+        _ => InlineSubrKind::Generic,
+    };
+    assert_eq!(inline_subr(symbol).kind, expected_kind);
     if shadow {
         let original = ctx.obarray.symbol_function_id(symbol).unwrap();
-        ctx.register_subr(SubrSpec::new(
+        ctx.register_subr(SubrSpec::fixed1(
             "fixed-width-inline-replacement-route",
-            NativeFn::ContextSlice(slice_probe),
-            SubrArity::new(1, Some(1)),
+            |ctx, a0| slice_probe(ctx, &[a0]),
+            FixedMin1::One,
         ));
         let replacement = ctx
             .obarray
@@ -97,14 +87,9 @@ fn inline_code(symbol: SymId, supplied: &[Value]) -> ByteCodeFunction {
     code
 }
 
-fn interpreted_inline(
-    function: NativeFn,
-    maximum: Option<u16>,
-    supplied: &[Value],
-    shadow: bool,
-) -> Value {
+fn interpreted_inline(probe: SubrSpec, supplied: &[Value], shadow: bool) -> Value {
     let mut ctx = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
-    let symbol = register_probe(&mut ctx, function, maximum, shadow);
+    let symbol = register_probe(&mut ctx, probe, shadow);
     let code = inline_code(symbol, supplied);
     let stack_before = ctx.bc_buf.len();
     let bindings_before = ctx.specpdl.len();
@@ -128,49 +113,45 @@ fn interpreted_inline(
 }
 
 #[test]
-fn fixed_width_inline_generic_interpreter_pads_slice_and_vec() {
+fn fixed_width_inline_generic_interpreter_pads_fixed_slots() {
     crate::test_utils::init_test_tracing();
-    for function in [
-        NativeFn::ContextSlice(slice_probe),
-        NativeFn::ContextVec(vec_probe),
-    ] {
-        for supplied in [vec![Value::fixnum(7)], vec![Value::fixnum(7), Value::NIL]] {
-            assert_eq!(
-                interpreted_inline(function, Some(3), &supplied, false),
-                Value::fixnum(14_080)
-            );
-        }
+    let probe = SubrSpec::fixed3(
+        PROBE_NAME,
+        |ctx, a0, a1, a2| slice_probe(ctx, &[a0, a1, a2]),
+        FixedMin3::One,
+    );
+    for supplied in [vec![Value::fixnum(7)], vec![Value::fixnum(7), Value::NIL]] {
+        assert_eq!(
+            interpreted_inline(probe, &supplied, false),
+            Value::fixnum(14_080)
+        );
     }
 }
 
 #[test]
 fn fixed_width_inline_generic_interpreter_preserves_many_prefix() {
     crate::test_utils::init_test_tracing();
-    for function in [
-        NativeFn::ContextSlice(slice_probe),
-        NativeFn::ContextVec(vec_probe),
-    ] {
-        assert_eq!(
-            interpreted_inline(function, None, &[Value::fixnum(7)], false),
-            Value::fixnum(23)
-        );
-        assert_eq!(
-            interpreted_inline(function, None, &[Value::fixnum(7), Value::NIL], false),
-            Value::fixnum(624)
-        );
-    }
+    let probe = SubrSpec::variadic(PROBE_NAME, slice_probe, 1);
+    assert_eq!(
+        interpreted_inline(probe, &[Value::fixnum(7)], false),
+        Value::fixnum(23)
+    );
+    assert_eq!(
+        interpreted_inline(probe, &[Value::fixnum(7), Value::NIL], false),
+        Value::fixnum(624)
+    );
 }
 
 #[test]
 fn fixed_width_inline_generic_interpreter_keeps_static_width_after_fset() {
     crate::test_utils::init_test_tracing();
+    let probe = SubrSpec::fixed3(
+        PROBE_NAME,
+        |ctx, a0, a1, a2| slice_probe(ctx, &[a0, a1, a2]),
+        FixedMin3::One,
+    );
     assert_eq!(
-        interpreted_inline(
-            NativeFn::ContextSlice(slice_probe),
-            Some(3),
-            &[Value::fixnum(7)],
-            true
-        ),
+        interpreted_inline(probe, &[Value::fixnum(7)], true),
         Value::fixnum(14_080),
     );
 }
@@ -187,18 +168,13 @@ fn compile_probe(code: &ByteCodeFunction) -> crate::emacs_core::jit::compile::Co
 }
 
 #[cfg(feature = "jit")]
-fn native_inline(
-    function: NativeFn,
-    maximum: Option<u16>,
-    supplied: &[Value],
-    shadow: bool,
-) -> Value {
+fn native_inline(probe: SubrSpec, supplied: &[Value], shadow: bool) -> Value {
     use crate::emacs_core::jit::compile::{
         NativeRun, cbsym_spec_count_for_test, cbsym_spec_fast_count_for_test,
         cbsym_spec_generic_count_for_test,
     };
     let mut ctx = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
-    let symbol = register_probe(&mut ctx, function, maximum, false);
+    let symbol = register_probe(&mut ctx, probe, false);
     let code = inline_code(symbol, supplied);
     let leaf = compile_probe(&code);
     assert!(
@@ -208,10 +184,10 @@ fn native_inline(
     if shadow {
         // Change the symbol cell after compilation. The inline opcode keeps
         // its registered primitive and physical width on both native paths.
-        ctx.register_subr(SubrSpec::new(
+        ctx.register_subr(SubrSpec::fixed1(
             "fixed-width-inline-replacement-route",
-            NativeFn::ContextSlice(slice_probe),
-            SubrArity::new(1, Some(1)),
+            |ctx, a0| slice_probe(ctx, &[a0]),
+            FixedMin1::One,
         ));
         let replacement = ctx
             .obarray
@@ -256,17 +232,17 @@ fn native_inline(
 
 #[cfg(feature = "jit")]
 #[test]
-fn fixed_width_inline_generic_jit_tier_b_pads_slice_and_vec() {
+fn fixed_width_inline_generic_jit_tier_b_pads_fixed_slots() {
     crate::test_utils::init_test_tracing();
-    for function in [
-        NativeFn::ContextSlice(slice_probe),
-        NativeFn::ContextVec(vec_probe),
-    ] {
-        assert_eq!(
-            native_inline(function, Some(3), &[Value::fixnum(7)], false),
-            Value::fixnum(14_080)
-        );
-    }
+    let probe = SubrSpec::fixed3(
+        PROBE_NAME,
+        |ctx, a0, a1, a2| slice_probe(ctx, &[a0, a1, a2]),
+        FixedMin3::One,
+    );
+    assert_eq!(
+        native_inline(probe, &[Value::fixnum(7)], false),
+        Value::fixnum(14_080)
+    );
 }
 
 #[cfg(feature = "jit")]
@@ -275,8 +251,7 @@ fn fixed_width_inline_generic_jit_tier_b_preserves_many_and_static_target() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
         native_inline(
-            NativeFn::ContextSlice(slice_probe),
-            None,
+            SubrSpec::variadic(PROBE_NAME, slice_probe, 1),
             &[Value::fixnum(7), Value::NIL],
             false
         ),
@@ -284,8 +259,11 @@ fn fixed_width_inline_generic_jit_tier_b_preserves_many_and_static_target() {
     );
     assert_eq!(
         native_inline(
-            NativeFn::ContextSlice(slice_probe),
-            Some(3),
+            SubrSpec::fixed3(
+                PROBE_NAME,
+                |ctx, a0, a1, a2| slice_probe(ctx, &[a0, a1, a2]),
+                FixedMin3::One,
+            ),
             &[Value::fixnum(7)],
             true
         ),
@@ -308,17 +286,12 @@ fn bcall_probe(ctx: &mut Context, args: &[Value]) -> EvalResult {
 }
 
 #[cfg(feature = "jit")]
-fn native_generic_call(maximum: Option<u16>) -> Value {
+fn native_generic_call(probe: SubrSpec) -> Value {
     use crate::emacs_core::jit::compile::{
         NativeRun, cbsym_spec_count_for_test, spec_call_count_for_test, subr_spec_count_for_test,
     };
     let mut ctx = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
-    let symbol = register_probe(
-        &mut ctx,
-        NativeFn::ContextSlice(bcall_probe),
-        maximum,
-        false,
-    );
+    let symbol = register_probe(&mut ctx, probe, false);
     let mut code = ByteCodeFunction::new(LambdaParams::simple(vec![
         intern("route-callee"),
         intern("route-argument"),
@@ -367,12 +340,18 @@ fn native_generic_call(maximum: Option<u16>) -> Value {
 #[test]
 fn fixed_width_generic_jit_bcall_pads_and_keeps_original_frame_count() {
     crate::test_utils::init_test_tracing();
-    assert_eq!(native_generic_call(Some(3)), Value::fixnum(14_080));
+    let probe = SubrSpec::fixed3(
+        PROBE_NAME,
+        |ctx, a0, a1, a2| bcall_probe(ctx, &[a0, a1, a2]),
+        FixedMin3::One,
+    );
+    assert_eq!(native_generic_call(probe), Value::fixnum(14_080));
 }
 
 #[cfg(feature = "jit")]
 #[test]
 fn fixed_width_generic_jit_bcall_preserves_many_prefix() {
     crate::test_utils::init_test_tracing();
-    assert_eq!(native_generic_call(None), Value::fixnum(23));
+    let probe = SubrSpec::variadic(PROBE_NAME, bcall_probe, 1);
+    assert_eq!(native_generic_call(probe), Value::fixnum(23));
 }

@@ -226,44 +226,10 @@ if [[ $(uname -s) != "Linux" ]] || ! command -v apt-get >/dev/null 2>&1; then
 fi
 
 # Hosted Ubuntu images carry a packages.microsoft.com source that can return
-# 403 Forbidden and abort apt-get update. This repository installs no
-# Microsoft packages, so remove only the Microsoft entries/stanzas, preserving
-# other repositories that share the file, before refreshing indexes.
-drop_microsoft_source() {
-    local file=$1
-    case $file in
-        *.sources)
-            local tmp
-            tmp=$(mktemp)
-            awk '
-              BEGIN { stanza = ""; drop = 0 }
-              {
-                stanza = stanza $0 "\n"
-                if (index($0, "packages.microsoft.com") > 0) drop = 1
-                if ($0 ~ /^[[:space:]]*$/) {
-                  if (!drop) printf "%s", stanza
-                  stanza = ""
-                  drop = 0
-                }
-              }
-              END {
-                if (stanza != "" && !drop) printf "%s", stanza
-              }
-            ' "$file" > "$tmp"
-            sudo cp "$tmp" "$file"
-            rm -f "$tmp"
-            ;;
-        *)
-            sudo sed -i '/packages\.microsoft\.com/d' "$file"
-            ;;
-    esac
-}
-for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
-    [ -f "$file" ] || continue
-    if grep -q 'packages\.microsoft\.com' "$file"; then
-        drop_microsoft_source "$file"
-    fi
-done
+# 403 Forbidden and abort apt-get update. Strip only Microsoft entries/stanzas
+# before refreshing indexes via the single shared CI helper.
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+bash "$script_dir/drop-unreachable-apt-sources.sh"
 
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends "${packages[@]}"

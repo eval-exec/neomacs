@@ -434,7 +434,7 @@ fn format_mode_string(mode: u32, meta: &fs::Metadata) -> String {
 /// Expands DIRECTORY through Lisp state before handler dispatch or local I/O.
 pub(crate) fn builtin_directory_files_and_attributes(
     eval: &mut Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("directory-files-and-attributes", &args, 1, 6)?;
     expect_lisp_string("directory-files-and-attributes", &args[0])?;
@@ -592,7 +592,7 @@ fn directory_files_and_attributes_from_reader(
 /// Context-backed variant of `file-name-completion`.
 /// This supports arbitrary callable predicates and matches Emacs behavior of
 /// binding `default-directory` to DIRECTORY while predicate is invoked.
-pub(crate) fn builtin_file_name_completion(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_file_name_completion(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("file-name-completion", &args, 2, 3)?;
     let file = expect_lisp_string("file-name-completion", &args[0])?;
     let directory_arg = expect_lisp_string("file-name-completion", &args[1])?;
@@ -637,10 +637,7 @@ pub(crate) fn builtin_file_name_completion(eval: &mut Context, args: Vec<Value>)
 
 /// Context-backed variant of `file-name-all-completions`.
 /// Resolves relative DIRECTORY against dynamic/default `default-directory`.
-pub(crate) fn builtin_file_name_all_completions(
-    eval: &mut Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_file_name_all_completions(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("file-name-all-completions", &args, 2, 2)?;
 
     let file = expect_lisp_string("file-name-all-completions", &args[0])?;
@@ -697,7 +694,7 @@ fn expand_file_completion_directory(
 ) -> Result<LispString, Flow> {
     let expanded = super::fileio::builtin_expand_file_name(
         eval,
-        vec![Value::heap_string(directory), Value::NIL],
+        &[Value::heap_string(directory), Value::NIL],
     )?;
     expect_lisp_string("expand-file-name", &expanded)
 }
@@ -884,7 +881,7 @@ fn prepare_file_name_completion_with_case_table(
         Vec::new()
     } else {
         let raw = collect_file_name_completions_with_parity(ctx, &file, &directory, false, true)?;
-        let extensions = get_ignored_extensions(ctx.variables());
+        let extensions = get_ignored_extensions(ctx.variables(), ctx.edit.buffers.current_buffer());
         let raw = filter_ignored_extensions_with_case_table(ctx, &file, raw, &extensions)?;
         let regexps =
             super::minibuffer::completion_regexp_lisp_list(ctx.variables(), &ctx.edit.buffers);
@@ -982,8 +979,11 @@ fn filter_by_completion_regexps(
 }
 
 /// Extract the list of ignored extensions from the `completion-ignored-extensions` variable.
-fn get_ignored_extensions(vars: crate::emacs_core::eval::VariableView<'_>) -> Vec<LispString> {
-    let Some(val) = vars.value_by_name("completion-ignored-extensions") else {
+fn get_ignored_extensions(
+    vars: crate::emacs_core::eval::VariableView<'_>,
+    buf: Option<&crate::buffer::Buffer>,
+) -> Vec<LispString> {
+    let Some(val) = vars.value_in_buffer(buf, intern("completion-ignored-extensions")) else {
         return Vec::new();
     };
     let Some(items) = list_to_vec(&val) else {
@@ -1123,7 +1123,8 @@ pub(crate) fn prepare_file_name_completion_in_state(
         &directory_arg,
     );
     let ignore_case = super::minibuffer::completion_ignore_case(ctx.variables(), &ctx.edit.buffers);
-    let ignored_extensions = get_ignored_extensions(ctx.variables());
+    let ignored_extensions =
+        get_ignored_extensions(ctx.variables(), ctx.edit.buffers.current_buffer());
     let regexps =
         super::minibuffer::completion_regexp_lisp_list(ctx.variables(), &ctx.edit.buffers);
     let completions = if file.as_bytes().contains(&b'/') {
@@ -1435,12 +1436,12 @@ fn predicate_callable_name(predicate: &Value) -> Option<&str> {
 
 /// Context-backed variant of `file-attributes`.
 /// Expands FILENAME and dispatches file-name handlers like GNU `file-attributes`.
-pub(crate) fn builtin_file_attributes(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_file_attributes(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("file-attributes", &args, 1, 2)?;
 
     // GNU dired.c:Ffile_attributes wraps expand-file-name in an all-error
     // condition handler and returns nil if expansion fails or returns non-string.
-    let expanded = match super::fileio::builtin_expand_file_name(eval, vec![args[0], Value::NIL]) {
+    let expanded = match super::fileio::builtin_expand_file_name(eval, &[args[0], Value::NIL]) {
         Ok(value) => value,
         Err(_) => return Ok(Value::NIL),
     };
@@ -1476,7 +1477,7 @@ pub(crate) fn builtin_file_attributes(eval: &mut Context, args: Vec<Value>) -> E
 /// `directory-files-and-attributes`.
 pub(crate) fn builtin_file_attributes_lessp(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("file-attributes-lessp", &args, 2, 2)?;
 
@@ -1522,7 +1523,7 @@ fn file_attributes_lessp_car(val: &Value) -> Result<Value, Flow> {
 ///
 /// Return a list of user names on the system.
 /// Reads `/etc/passwd` and returns account names in oracle-compatible order.
-pub(crate) fn builtin_system_users(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_system_users(args: &[Value]) -> EvalResult {
     expect_args_range("system-users", &args, 0, 0)?;
 
     let mut users = read_colon_file_names(&system_users_passwd_path());
@@ -1542,7 +1543,7 @@ pub(crate) fn builtin_system_users(args: Vec<Value>) -> EvalResult {
 ///
 /// Return a list of group names on the system.
 /// Reads `/etc/group` and returns group names in oracle-compatible order.
-pub(crate) fn builtin_system_groups(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_system_groups(args: &[Value]) -> EvalResult {
     expect_args_range("system-groups", &args, 0, 0)?;
     let groups = read_colon_file_names(&system_groups_path());
     if groups.is_empty() {

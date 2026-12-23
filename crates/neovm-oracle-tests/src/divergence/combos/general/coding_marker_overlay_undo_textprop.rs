@@ -8,12 +8,9 @@
 //! conversion and multibyte text handling.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_coding_encode_decode_marker_overlay_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // Encode buffer to string, decode back; markers/overlays must survive.
     crate::common::assert_oracle_parity_expect(
@@ -56,8 +53,6 @@ fn combo_coding_encode_decode_marker_overlay_textprop() {
 
 #[test]
 fn combo_coding_multibyte_insert_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // Insert multibyte text at marker position; undo must restore.
     crate::common::assert_oracle_parity_expect(
@@ -96,8 +91,6 @@ fn combo_coding_multibyte_insert_marker_overlay_undo() {
 
 #[test]
 fn combo_coding_narrow_encode_decode_marker_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // Narrow, encode/decode, undo; markers must track.
     crate::common::assert_oracle_parity_expect(
@@ -145,8 +138,6 @@ fn combo_coding_narrow_encode_decode_marker_undo() {
 
 #[test]
 fn combo_coding_replace_multibyte_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // Replace multibyte with different-length multibyte; markers track.
     crate::common::assert_oracle_parity_expect(
@@ -185,8 +176,6 @@ fn combo_coding_replace_multibyte_marker_overlay_undo() {
 
 #[test]
 fn combo_coding_buffer_local_coding_system_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // Buffer-local coding system affects encode/decode.
     crate::common::assert_oracle_parity_expect(

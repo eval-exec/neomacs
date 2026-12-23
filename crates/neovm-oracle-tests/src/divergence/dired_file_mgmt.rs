@@ -1,12 +1,9 @@
 //! Divergence tests: dired, file management, directory operations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_dired_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -22,8 +19,6 @@ fn divergence_dired_functions() {
 
 #[test]
 fn divergence_dired_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -37,8 +32,6 @@ fn divergence_dired_navigation() {
 
 #[test]
 fn divergence_dired_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -53,8 +46,6 @@ fn divergence_dired_operations() {
 
 #[test]
 fn divergence_dired_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -69,8 +60,6 @@ fn divergence_dired_sort() {
 
 #[test]
 fn divergence_dired_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -83,8 +72,6 @@ fn divergence_dired_insert() {
 
 #[test]
 fn divergence_dired_revert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -98,8 +85,6 @@ fn divergence_dired_revert() {
 
 #[test]
 fn divergence_find_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -115,8 +100,6 @@ fn divergence_find_file() {
 
 #[test]
 fn divergence_auto_save() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -132,8 +115,6 @@ fn divergence_auto_save() {
 
 #[test]
 fn divergence_backup_files() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -148,8 +129,6 @@ fn divergence_backup_files() {
 
 #[test]
 fn divergence_file_locks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -163,8 +142,6 @@ fn divergence_file_locks() {
 
 #[test]
 fn divergence_recentf_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable recentf-max-saved-items)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

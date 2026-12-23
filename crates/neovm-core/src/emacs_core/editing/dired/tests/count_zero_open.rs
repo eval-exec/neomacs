@@ -29,9 +29,9 @@ fn zero_count_opens_the_directory_and_checks_matching_entries() {
             }
             args.push(Value::fixnum(0));
             let result = if attributes {
-                builtin_directory_files_and_attributes(&mut ctx, args)
+                builtin_directory_files_and_attributes(&mut ctx, &args)
             } else {
-                builtin_directory_files(&mut ctx, args)
+                builtin_directory_files(&mut ctx, &args)
             };
             match result.unwrap_err().into_kind() {
                 FlowKind::Signal(signal) => assert_eq!(signal.symbol_name(), symbol),
@@ -43,7 +43,7 @@ fn zero_count_opens_the_directory_and_checks_matching_entries() {
     assert!(
         builtin_directory_files(
             &mut ctx,
-            vec![path, Value::NIL, Value::NIL, Value::NIL, Value::fixnum(0)]
+            &[path, Value::NIL, Value::NIL, Value::NIL, Value::fixnum(0)]
         )
         .unwrap()
         .is_nil()
@@ -51,7 +51,7 @@ fn zero_count_opens_the_directory_and_checks_matching_entries() {
     assert!(
         builtin_directory_files(
             &mut ctx,
-            vec![
+            &[
                 path,
                 Value::NIL,
                 Value::string("["),

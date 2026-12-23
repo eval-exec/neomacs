@@ -2,12 +2,9 @@
 //! Tests object printing, cloning, class introspection with buffer manipulation.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_print_object_custom_buffer_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -64,8 +61,6 @@ fn combo_eieio_print_object_custom_buffer_ops() {
 
 #[test]
 fn combo_eieio_clone_independent_mutations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -130,8 +125,6 @@ fn combo_eieio_clone_independent_mutations() {
 
 #[test]
 fn combo_eieio_class_precedence_introspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function eieio-class-precedence-list)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -186,8 +179,6 @@ fn combo_eieio_class_precedence_introspection() {
 
 #[test]
 fn combo_eieio_object_types_and_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function class-ancestor-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -249,8 +240,6 @@ fn combo_eieio_object_types_and_predicates() {
 
 #[test]
 fn combo_eieio_print_read_roundtrip_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

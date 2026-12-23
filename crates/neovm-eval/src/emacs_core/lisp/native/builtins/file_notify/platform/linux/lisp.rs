@@ -98,7 +98,7 @@ fn extract_watch_id(value: Value) -> Option<WatchId> {
     (slot >= 0 && generation >= 0).then(|| WatchId::new(slot, generation))
 }
 
-pub(crate) fn inotify_valid_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn inotify_valid_p(args: &[Value]) -> EvalResult {
     expect_args("inotify-valid-p", &args, 1)?;
     let Some(watch_id) = extract_watch_id(args[0]) else {
         return Ok(Value::NIL);
@@ -111,7 +111,7 @@ pub(crate) fn inotify_valid_p(args: Vec<Value>) -> EvalResult {
 
 pub(crate) fn inotify_add_watch(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("inotify-add-watch", &args, 3)?;
     let registered_file_name = args[0];
@@ -134,7 +134,7 @@ pub(crate) fn inotify_add_watch(
     })
 }
 
-pub(crate) fn inotify_rm_watch(args: Vec<Value>) -> EvalResult {
+pub(crate) fn inotify_rm_watch(args: &[Value]) -> EvalResult {
     expect_args("inotify-rm-watch", &args, 1)?;
     let detail = if args[0].is_cons() {
         Errno::new(libc::EINVAL)

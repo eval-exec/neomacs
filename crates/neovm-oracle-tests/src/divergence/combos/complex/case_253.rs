@@ -3,11 +3,9 @@
 //! state with nested comments, `comment-start` / `comment-end` per-mode.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx253_syntax_ppss_comment_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<killed buffer> 1 50)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx253_syntax_ppss_comment_state() {
 
 #[test]
 fn div_cx253_comment_start_end_per_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((nil \"\" nil) (\"/* \" \" */\" \"/\\\\*+[ \t]*\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -46,7 +43,6 @@ fn div_cx253_comment_start_end_per_mode() {
 
 #[test]
 fn div_cx253_forward_comment_line_and_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (9 9 9 108)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -66,7 +62,6 @@ fn div_cx253_forward_comment_line_and_block() {
 
 #[test]
 fn div_cx253_comment_syntax_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (60 62 46 46)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -87,7 +82,6 @@ fn div_cx253_comment_syntax_classes() {
 
 #[test]
 fn div_cx253_parse_partial_sexp_in_block_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<killed buffer> 1 40)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -104,7 +98,6 @@ fn div_cx253_parse_partial_sexp_in_block_comment() {
 
 #[test]
 fn div_cx253_comment_functions_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -122,7 +115,6 @@ fn div_cx253_comment_functions_availability() {
 
 #[test]
 fn div_cx253_syntax_table_with_string_escapes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 34 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -139,7 +131,6 @@ fn div_cx253_syntax_table_with_string_escapes() {
 
 #[test]
 fn div_cx253_comment_search_forward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<killed buffer> 30 60)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +146,6 @@ fn div_cx253_comment_search_forward() {
 
 #[test]
 fn div_cx253_indent_for_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -171,7 +161,6 @@ fn div_cx253_indent_for_comment() {
 
 #[test]
 fn div_cx253_comment_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

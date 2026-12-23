@@ -1,6 +1,7 @@
 //! Export certified contiguous rows without publishing speculative query data.
 
 use super::*;
+use crate::font::frame_fonts::FrameFonts;
 use neomacs_display_protocol::glyph_matrix::{GlyphMatrix, MatrixRow};
 use neomacs_display_protocol::scroll_coverage::{
     CoveragePublicationId, ScrollCoverage, ScrollCoverageRenewal,
@@ -185,7 +186,7 @@ impl PreparedViewports {
         retained: &rustc_hash::FxHashMap<DisplayWindowId, RetainedWindowMatrix>,
         template: &FrameDisplayState,
         arena: &FrameFaceArena,
-        metrics: &mut Option<crate::font::metrics::FontMetricsService>,
+        mut metrics: FrameFonts<'_>,
         window_policy: impl Fn(DisplayWindowId) -> (bool, bool),
     ) -> Result<
         (
@@ -287,9 +288,15 @@ impl PreparedViewports {
                     continue;
                 }
             }
-            let Some(mut coverage) =
-                self.export_window(frame, window, current, template, arena, metrics, epoch)
-            else {
+            let Some(mut coverage) = self.export_window(
+                frame,
+                window,
+                current,
+                template,
+                arena,
+                metrics.reborrow(),
+                epoch,
+            ) else {
                 staged.push(StagedAuxiliaryExport {
                     window,
                     backward_start: None,
@@ -377,7 +384,7 @@ impl PreparedViewports {
         active_presentation: Option<neomacs_display_protocol::PresentationId>,
         state: &mut FrameDisplayState,
         arena: &FrameFaceArena,
-        metrics: &mut Option<crate::font::metrics::FontMetricsService>,
+        mut metrics: FrameFonts<'_>,
         window_policy: impl Fn(DisplayWindowId) -> (bool, bool),
     ) {
         let reuse_enabled = coverage_export_reuse_enabled();
@@ -454,7 +461,7 @@ impl PreparedViewports {
                 current,
                 state,
                 arena,
-                metrics,
+                metrics.reborrow(),
                 self.exports[index].epoch,
             );
             self.exports[index].backward_start = coverage
@@ -836,12 +843,12 @@ impl PreparedViewports {
         current: &RetainedWindowMatrix,
         state: &FrameDisplayState,
         arena: &FrameFaceArena,
-        metrics: &mut Option<crate::font::metrics::FontMetricsService>,
+        mut metrics: FrameFonts<'_>,
         epoch: u64,
     ) -> Option<ScrollCoverage> {
         tracing::trace!(target: "neomacs_layout_engine::coverage_cost",
             window = window.get(), start = current.key.window_start,
-            hscroll = current.key.hscroll, vscroll = current.key.vscroll,
+            hscroll = current.key.hscroll, vscroll = ?current.key.vscroll,
             epoch, "building scroll coverage");
         let original = state
             .window_matrices

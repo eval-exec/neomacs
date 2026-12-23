@@ -7,13 +7,11 @@
 //! divergences that single-feature focused tests miss.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- overlay vs text-property face precedence --------------------------------
 
 #[test]
 fn div_combo_overlay_vs_textprop_face_precedence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold italic italic nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -33,7 +31,6 @@ fn div_combo_overlay_vs_textprop_face_precedence() {
 
 #[test]
 fn div_combo_overlapping_overlays_priority_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (italic italic italic underline)""#]];
     // get-char-property resolves the highest-priority overlay.
     crate::common::assert_oracle_parity_expect(
@@ -58,7 +55,6 @@ fn div_combo_overlapping_overlays_priority_face() {
 
 #[test]
 fn div_combo_face_and_font_lock_face_both() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold italic bold italic)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -79,7 +75,6 @@ fn div_combo_face_and_font_lock_face_both() {
 
 #[test]
 fn div_combo_before_string_with_face_insert_near() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 8 \"caXfé世界\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -100,7 +95,6 @@ fn div_combo_before_string_with_face_insert_near() {
 
 #[test]
 fn div_combo_before_string_does_not_change_point_max() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 \"café\" 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -116,7 +110,6 @@ fn div_combo_before_string_does_not_change_point_max() {
 
 #[test]
 fn div_combo_after_string_with_embedded_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"Z\" 0 1 (face bold mouse-face highlight)) (face bold mouse-face highlight))""#
     ]];
@@ -138,7 +131,6 @@ fn div_combo_after_string_with_embedded_props() {
 
 #[test]
 fn div_combo_concat_preserves_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((face bold) nil 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -153,7 +145,6 @@ fn div_combo_concat_preserves_text_properties() {
 
 #[test]
 fn div_combo_substring_preserves_offset_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((face bold) (face bold) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -168,7 +159,6 @@ fn div_combo_substring_preserves_offset_properties() {
 
 #[test]
 fn div_combo_propertized_string_prin1_read_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t (face bold mouse-face highlight) 46)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -183,7 +173,6 @@ fn div_combo_propertized_string_prin1_read_roundtrip() {
 
 #[test]
 fn div_combo_buffer_substring_with_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((mouse-face highlight face bold) nil #(\"hell\" 0 1 (face bold) 1 3 (mouse-face highlight face bold) 3 4 (mouse-face highlight)) \"hell\")""#
     ]];
@@ -207,7 +196,6 @@ fn div_combo_buffer_substring_with_properties() {
 
 #[test]
 fn div_combo_overlay_moves_with_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -225,7 +213,6 @@ fn div_combo_overlay_moves_with_insert() {
 
 #[test]
 fn div_combo_overlay_clipping_under_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 4 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -243,7 +230,6 @@ fn div_combo_overlay_clipping_under_narrowing() {
 
 #[test]
 fn div_combo_overlay_evaporate_under_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil t 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -260,7 +246,6 @@ fn div_combo_overlay_evaporate_under_delete() {
 
 #[test]
 fn div_combo_overlay_survives_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -282,7 +267,6 @@ fn div_combo_overlay_survives_undo() {
 
 #[test]
 fn div_combo_intangible_point_motion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 3 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -301,7 +285,6 @@ fn div_combo_intangible_point_motion() {
 
 #[test]
 fn div_combo_invisible_count_lines_and_forward_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -317,7 +300,6 @@ fn div_combo_invisible_count_lines_and_forward_line() {
 
 #[test]
 fn div_combo_field_property_line_beginning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument integerp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -336,7 +318,6 @@ fn div_combo_field_property_line_beginning() {
 
 #[test]
 fn div_combo_read_only_property_insert_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK text-read-only""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -355,7 +336,6 @@ fn div_combo_read_only_property_insert_error() {
 
 #[test]
 fn div_combo_display_property_buffer_substring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"b\" 0 1 (display #(\"XYZ\" 0 3 (face bold)))) #(\"XYZ\" 0 3 (face bold)) \"b\")""#
     ]];
@@ -374,7 +354,6 @@ fn div_combo_display_property_buffer_substring() {
 
 #[test]
 fn div_combo_modification_hooks_on_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 ((3 4) (2 4)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -396,7 +375,6 @@ fn div_combo_modification_hooks_on_insert() {
 
 #[test]
 fn div_combo_mixed_props_change_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 4 3 4 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -419,7 +397,6 @@ fn div_combo_mixed_props_change_search() {
 
 #[test]
 fn div_combo_category_text_property_with_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"bc\" 0 2 (face bold mouse-face highlight)) (face bold mouse-face highlight) (face bold mouse-face highlight))""#
     ]];
@@ -437,7 +414,6 @@ fn div_combo_category_text_property_with_face() {
 
 #[test]
 fn div_combo_overlay_priority_negative_and_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 0 -10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -457,7 +433,6 @@ fn div_combo_overlay_priority_negative_and_window() {
 
 #[test]
 fn div_combo_propertize_each_char_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 (face bold) (face bold))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -474,7 +449,6 @@ fn div_combo_propertize_each_char_multibyte() {
 
 #[test]
 fn div_combo_narrow_overlay_substring_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"DEFG\" nil nil 4 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -496,7 +470,6 @@ fn div_combo_narrow_overlay_substring_boundary() {
 
 #[test]
 fn div_combo_overlay_before_string_position_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (9 4 7 \"caféY世界x\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -520,7 +493,6 @@ fn div_combo_overlay_before_string_position_tracking() {
 
 #[test]
 fn div_combo_face_inherit_and_property_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (unspecified unspecified neo-combo-child)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

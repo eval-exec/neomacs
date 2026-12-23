@@ -2,7 +2,7 @@ use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan,
     ProcessGuiCommandRunner,
 };
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 #[test]
 // Prerequisites: requires a built binary/pdump and a native GUI backend.
@@ -15,9 +15,7 @@ fn child_frame_position_apis_preserve_coordinate_intent_in_rendered_placement() 
         _ => panic!("set NEOMACS_GUI_TEST_BACKEND"),
     };
     let root = neomacs_infra::crate_root!().join("../..");
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-child-frame-position")
         .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
@@ -77,6 +75,10 @@ fn child_frame_position_apis_preserve_coordinate_intent_in_rendered_placement() 
         .unwrap();
     let parent_width = parent["frame_pixel_width"].as_f64().unwrap();
     let parent_height = parent["frame_pixel_height"].as_f64().unwrap();
+    let parent_child_origin_y = parent["frame_placement"]["external_bar_insets"]["top"]
+        .as_f64()
+        .unwrap();
+    let parent_native_height = parent_height - parent_child_origin_y;
     for name in [
         "created-absolute",
         "created-far",
@@ -100,7 +102,7 @@ fn child_frame_position_apis_preserve_coordinate_intent_in_rendered_placement() 
             .expect("scenario child in redisplay output");
         let bounds = &child["frame_placement"]["outer_in_parent"];
         let remaining_x = parent_width - bounds["width"].as_f64().unwrap();
-        let remaining_y = parent_height - bounds["height"].as_f64().unwrap();
+        let remaining_y = parent_native_height - bounds["height"].as_f64().unwrap();
         let expected = match name {
             "created-absolute" => (-12.0, 37.0),
             "created-far" => (remaining_x - 10.0, remaining_y - 20.0),

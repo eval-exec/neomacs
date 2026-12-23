@@ -4,12 +4,9 @@
 //! scripts, char-script-table, char-category-set/mnemonics.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn bidi_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (L R EN)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (get-char-code-property ?A 'bidi-class)
@@ -21,8 +18,6 @@ fn bidi_class() {
 
 #[test]
 fn category_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#&128\"\\0\\0\\0\\0\\0@\\0\\0\\0\u{10}\\0\\0\u{2}\u{10}\u{4}\\0\" \".Lalr\")""#
     ]];
@@ -34,8 +29,6 @@ fn category_set() {
 
 #[test]
 fn char_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"LATIN CAPITAL LETTER A\" \"GREEK SMALL LETTER LAMDA\" \"EURO SIGN\")""#
     ]];
@@ -49,8 +42,6 @@ fn char_name() {
 
 #[test]
 fn char_script() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (latin han greek)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (aref char-script-table ?A) (aref char-script-table ?日)
@@ -61,8 +52,6 @@ fn char_script() {
 
 #[test]
 fn char_width_scripts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 1 0 1 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (char-width ?A) (char-width ?日) (char-width ?ｱ)
@@ -73,8 +62,6 @@ fn char_width_scripts() {
 
 #[test]
 fn decomposition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((101 769) (65) (compat 102 105))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (get-char-code-property ?é 'decomposition)
@@ -86,8 +73,6 @@ fn decomposition() {
 
 #[test]
 fn general_category() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (Lu Ll Nd Zs Po)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (get-char-code-property ?A 'general-category)
@@ -101,8 +86,6 @@ fn general_category() {
 
 #[test]
 fn mirroring_canonical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (41 0 230)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (get-char-code-property ?\( 'mirroring)
@@ -114,8 +97,6 @@ fn mirroring_canonical() {
 
 #[test]
 fn numeric_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 12 0.5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (get-char-code-property ?5 'numeric-value)
@@ -127,8 +108,6 @@ fn numeric_value() {
 
 #[test]
 fn uppercase_lowercase_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (65 97 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (get-char-code-property ?a 'uppercase)

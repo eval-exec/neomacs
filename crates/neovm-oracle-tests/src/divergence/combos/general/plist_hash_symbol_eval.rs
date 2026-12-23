@@ -1,12 +1,9 @@
 //! Divergence tests: plist + hash-table + obarray + symbol + eval combo.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_plist_manipulation_and_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"test\" t 5 t (a b c) t t (:active t :extra new) (:name \"test\" :count 5 :tags (a b c) :active t :extra new) new t nil t)""#
     ]];
@@ -32,8 +29,6 @@ fn divergence_plist_manipulation_and_access() {
 
 #[test]
 fn divergence_hash_table_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (1 t 2 t 3 t nil t 3 t removed t 2 t cleared 0 t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -65,8 +60,6 @@ fn divergence_hash_table_operations() {
 
 #[test]
 fn divergence_hash_table_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((x y z) t (10 20 30) t 3 t 20 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -97,8 +90,6 @@ fn divergence_hash_table_iteration() {
 
 #[test]
 fn divergence_symbol_plist_vs_separate_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (val1 t val2 t val3 t nil t (prop1 val1 prop2 val2 prop3 val3) (prop1 val1 prop2 val2 prop3 val3) (prop2 val2 prop3 val3) \"test-spvs-xxx\" t test-spvs-xxx t)""#
     ]];
@@ -129,8 +120,6 @@ fn divergence_symbol_plist_vs_separate_plist() {
 
 #[test]
 fn divergence_obarray_intern_unintern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -156,8 +145,6 @@ fn divergence_obarray_intern_unintern() {
 
 #[test]
 fn divergence_eval_with_dynamic_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 t (20 t 20) 6 t (1 2 3) t \"abc\" t 10 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -182,8 +169,6 @@ fn divergence_eval_with_dynamic_binding() {
 
 #[test]
 fn divergence_hash_table_with_string_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (value1 t value2 t nil t 3 t updated updated t 3 t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -211,8 +196,6 @@ fn divergence_hash_table_with_string_keys() {
 
 #[test]
 fn divergence_plist_lax_vs_strict() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 t 2 t 3 t 1 t 2 t 3 t (a 1 b 2 c 3 d 4) 4 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -239,8 +222,6 @@ fn divergence_plist_lax_vs_strict() {
 
 #[test]
 fn divergence_symbol_function_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function advice--cdar)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -265,8 +246,6 @@ fn divergence_symbol_function_binding() {
 
 #[test]
 fn divergence_eval_with_backquote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable x)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

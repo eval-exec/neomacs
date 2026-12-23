@@ -17,7 +17,7 @@ fn init_cache_test() {
 }
 
 fn compare_token(needle: Value, source: Value, start: usize, len: usize) -> Value {
-    builtin_compare_strings(vec![
+    builtin_compare_strings(&[
         needle,
         Value::fixnum(0),
         Value::fixnum(len as i64),
@@ -58,11 +58,11 @@ fn compare_position_cache_keeps_same_string_operand_identity() {
         Value::fixnum(1000),
         Value::fixnum(1002),
     ];
-    assert_eq!(builtin_compare_strings(args.clone()).unwrap(), Value::T);
+    assert_eq!(builtin_compare_strings(&args.clone()).unwrap(), Value::T);
 
     neovm_value::test_support::authority::reset_position_conversion_scan_steps_for_test();
     for _ in 0..20 {
-        assert_eq!(builtin_compare_strings(args.clone()).unwrap(), Value::T);
+        assert_eq!(builtin_compare_strings(&args.clone()).unwrap(), Value::T);
     }
     assert_eq!(
         emacs_char::position_conversion_scan_steps_for_test(),

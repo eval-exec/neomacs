@@ -840,46 +840,123 @@ pub(crate) unsafe extern "C" fn neovm_jit_call(
         Value::from_bits(func_bits as usize)
     };
     let nargs = nargs as usize;
-    // NATIVE-TO-NATIVE: the callee is already a bytecode object — what
-    // the compiler emits for a `cl-flet` local, a `lambda` literal or any
-    // closure held in a variable, where the object itself sits in the
-    // constants vector.
+    // NATIVE-TO-NATIVE: handle both direct bytecode/closure values AND runtime
+    // bare symbols whose function cell currently holds a bytecode object (e.g.
+    // `(funcall (avl-tree--cmpfun tree) ...)` calling `'org-element--cache-compare`).
     //
-    // Mirror `neovm_jit_call_spec`: a frameless `RawMemory` leaf taking the
-    // call's arguments as laid out runs OUTSIDE `jit_shim_contain!` (every
-    // step is a load, compare, bounded backtrace push, raw native entry, and
-    // balanced pop — none can unwind in release builds, and any panic inside
-    // a nested shim is contained there and returns `STATUS_SIGNAL`, routing
-    // through `dispatch::call_spec_finish`). Framed leaves, non-exact shapes,
-    // cold exits, and non-bytecode callees tail-call contained helpers.
-    if func_val.is_bytecode() {
-        // SAFETY: seam-provided dormant Context (fn-level contract).
-        // SAFETY (owner chain): this typed owner is not used after any cold
-        // fallback; its last access ends first (condition c absent).
-        let ctx_ref = unsafe { &mut *(ctx as *mut Context) };
-        // `run_with_bytecode_stack_probe` and `Vm::execute_from_stack_args`
-        // read `ctx.depth` AFTER incrementing it for the callee frame, so the
-        // cadence guard must test `next_depth` (entry depth 15/31/47 -> callee
-        // depth 16/32/48 delegates to `neovm_jit_call_bytecode_slow`, which
-        // increments `depth` and fires `run_with_bytecode_stack_probe_sampled`).
-        let next_depth = ctx_ref.depth + 1;
-        if ctx_ref.maybe_quit_hot_ok()
-            && !ctx_ref.debug_on_next_call_is_armed()
-            && ctx_ref.depth < ctx_ref.max_depth
-            && (next_depth < crate::emacs_core::bytecode::vm::VM_STACK_GROWTH_PROBE_START_DEPTH
-                || !next_depth.is_multiple_of(
-                    crate::emacs_core::bytecode::vm::VM_STACK_GROWTH_PROBE_INTERVAL,
-                ))
-            && let Some(bc) = func_val.bytecode_data_if_materialized()
-            && let Some(leaf_ptr) =
-                crate::emacs_core::jit::cache::armed_leaf_for_native_call(bc, nargs)
-        {
-            // SAFETY: `armed_leaf_for_native_call` returns a live/retired leaf
-            // armed under the current `leaf_slot_epoch`.
-            let leaf = unsafe { &*leaf_ptr };
+    // Mirror `neovm_jit_call_spec`: frameless `RawMemory` leaves run outside
+    // `jit_shim_contain!`, and `EntryShape::Framed` leaves run through the
+    // contained `dispatch::call_spec_framed_run`, with unrolled optional-arg
+    // padding for short calls (`!has_rest && nargs < arity <= FAST_PATH_MAX_ARITY`).
+    // Backtrace frames always record `bt_fun` (`func_val`, i.e. the symbol when
+    // invoked by symbol, matching GNU `Ffuncall`).
+    let ctx_ref = unsafe { &mut *(ctx as *mut Context) };
+    let (callee_val, bt_fun) = if func_val.is_bytecode() {
+        (func_val, func_val)
+    } else if let Some(sym_id) = func_val.as_bare_symbol_id()
+        && !ctx_ref.compiler_function_overrides_active()
+        && let Some(bound) = ctx_ref.obarray.symbol_function_id(sym_id)
+        && bound.is_bytecode()
+    {
+        (bound, func_val)
+    } else {
+        // SAFETY: `ctx` is live, `args_ptr` addresses `nargs` tagged words, and `out` is writable.
+        return unsafe { neovm_jit_call_general(ctx, func_val, args_ptr, nargs, out) };
+    };
+    let next_depth = ctx_ref.depth + 1;
+    if ctx_ref.maybe_quit_hot_ok()
+        && !ctx_ref.debug_on_next_call_is_armed()
+        && ctx_ref.depth < ctx_ref.max_depth
+        && (next_depth < crate::emacs_core::bytecode::vm::VM_STACK_GROWTH_PROBE_START_DEPTH
+            || !next_depth
+                .is_multiple_of(crate::emacs_core::bytecode::vm::VM_STACK_GROWTH_PROBE_INTERVAL))
+        && !callee_val.bytecode_constants_mutated()
+        && let Some(bc) = callee_val.bytecode_data_if_materialized()
+        && let Some(leaf_ptr) = crate::emacs_core::jit::cache::armed_leaf_for_native_call(bc, nargs)
+    {
+        // SAFETY: `armed_leaf_for_native_call` returns a live/retired leaf
+        // armed under the current `leaf_slot_epoch`.
+        let leaf = unsafe { &*leaf_ptr };
+        let short_opt_ok = !leaf.has_rest
+            && nargs <= leaf.arity
+            && (nargs == leaf.arity || leaf.arity <= FAST_PATH_MAX_ARITY);
+        if leaf.frame_bytes != 0 && short_opt_ok {
+            let mut padded = core::mem::MaybeUninit::<[i64; FAST_PATH_MAX_ARITY]>::uninit();
+            let frame_args: *const i64 = if nargs == leaf.arity {
+                args_ptr
+            } else {
+                let buf = padded.as_mut_ptr() as *mut i64;
+                // SAFETY: `nargs < leaf.arity <= FAST_PATH_MAX_ARITY`.
+                unsafe {
+                    let nil = Value::NIL.bits() as i64;
+                    match (nargs, leaf.arity - nargs) {
+                        (1, 1) => {
+                            *buf = *args_ptr;
+                            *buf.add(1) = nil;
+                        }
+                        (2, 1) => {
+                            *buf = *args_ptr;
+                            *buf.add(1) = *args_ptr.add(1);
+                            *buf.add(2) = nil;
+                        }
+                        (1, 2) => {
+                            *buf = *args_ptr;
+                            *buf.add(1) = nil;
+                            *buf.add(2) = nil;
+                        }
+                        (0, 1) => {
+                            *buf = nil;
+                        }
+                        _ => {
+                            for i in 0..nargs {
+                                *buf.add(i) = *args_ptr.add(i);
+                            }
+                            for i in nargs..leaf.arity {
+                                *buf.add(i) = nil;
+                            }
+                        }
+                    }
+                }
+                buf as *const i64
+            };
             if leaf.entry_shape == EntryShape::RawMemory
-                && leaf.is_pure_passthrough(nargs)
-                && leaf.frame_bytes != 0
+                && leaf.pure_nargs_mask.contains(nargs)
+                && ctx_ref
+                    .bytecode_stack_position
+                    .checked_add(leaf.frame_bytes)
+                    .is_some_and(|pos| {
+                        pos <= crate::emacs_core::bytecode::vm::BC_STACK_POSITION_LIMIT
+                    })
+            {
+                let mut bits: i64 = 0;
+                // SAFETY: pure-for-`nargs` frameless memory-ABI leaf; zero side
+                // effects can precede a non-OK return.
+                let status = unsafe {
+                    leaf.entry_call_raw_memory(
+                        std::ptr::from_mut(ctx_ref).cast::<u8>(),
+                        bc.jit_constant_base(),
+                        frame_args,
+                        &mut bits,
+                    )
+                };
+                if status == STATUS_OK {
+                    #[cfg(any(test, debug_assertions, feature = "test-support"))]
+                    crate::emacs_core::jit::cache::NATIVE_OK_COUNT.fetch_add(1, Ordering::Relaxed);
+                    // SAFETY: `out` is the generated code's result stack slot.
+                    unsafe { *out = bits };
+                    return STATUS_OK;
+                }
+                return if bt_fun.bits() == callee_val.bits() {
+                    unsafe {
+                        neovm_jit_call_bytecode_leaf_contained(
+                            ctx, callee_val, leaf_ptr, args_ptr, nargs, out,
+                        )
+                    }
+                } else {
+                    unsafe { neovm_jit_call_general(ctx, func_val, args_ptr, nargs, out) }
+                };
+            }
+            if matches!(leaf.entry_shape, EntryShape::RawMemory | EntryShape::Framed)
                 && let Some(saved_budget) =
                     crate::emacs_core::bytecode::vm::charge_bytecode_frame_bytes(
                         ctx_ref,
@@ -888,81 +965,114 @@ pub(crate) unsafe extern "C" fn neovm_jit_call(
             {
                 let bt_count = ctx_ref.specpdl.len();
                 // SAFETY: `args_ptr` addresses `nargs` live tagged words for
-                // the call, and the backtrace frame roots `func_val` and args.
+                // the call, and the backtrace frame roots `bt_fun` and args.
                 unsafe {
-                    ctx_ref.push_backtrace_frame_from_native_args(func_val, args_ptr, nargs);
+                    ctx_ref.push_backtrace_frame_from_native_args(bt_fun, args_ptr, nargs);
                 }
                 ctx_ref.depth += 1;
-                let mut bits: i64 = 0;
-                // SAFETY: `args_ptr` addresses `leaf.arity` live words of a
-                // frameless memory-ABI leaf; `ctx_ref` is the dormant Context.
-                let status = unsafe {
-                    leaf.entry_call_raw_memory(
-                        std::ptr::from_mut(ctx_ref).cast::<u8>(),
-                        bc.jit_constant_base(),
-                        args_ptr,
-                        &mut bits,
-                    )
-                };
-                if status == STATUS_OK {
-                    #[cfg(any(test, debug_assertions, feature = "test-support"))]
-                    crate::emacs_core::jit::cache::NATIVE_OK_COUNT.fetch_add(1, Ordering::Relaxed);
-                    if ctx_ref.pop_native_backtrace_frame(bt_count) {
-                        ctx_ref.depth -= 1;
-                        crate::emacs_core::bytecode::vm::release_bytecode_frame(
-                            ctx_ref,
-                            saved_budget,
-                        );
-                        // SAFETY: `out` is the generated code's result stack slot.
-                        unsafe { *out = bits };
-                        return STATUS_OK;
-                    }
-                    let run = dispatch::FastRun::Done(unsafe {
-                        /* SAFETY: JIT constant-pool word */
-                        Value::from_bits(bits as usize)
-                    });
-                    // SAFETY: `ctx`, `func_val`, `leaf`, `args_ptr[..nargs]`, and `out`
-                    // uphold `call_spec_finish`'s live native activation contract.
-                    return unsafe {
-                        dispatch::call_spec_finish(
-                            ctx,
-                            func_val,
-                            leaf,
-                            args_ptr,
-                            nargs,
-                            out,
-                            bt_count,
-                            run,
-                            saved_budget,
+                let run = if leaf.entry_shape == EntryShape::RawMemory {
+                    let mut bits: i64 = 0;
+                    // SAFETY: `frame_args` addresses `leaf.arity` live words of a
+                    // frameless memory-ABI leaf; `ctx_ref` is the dormant Context.
+                    let status = unsafe {
+                        leaf.entry_call_raw_memory(
+                            std::ptr::from_mut(ctx_ref).cast::<u8>(),
+                            bc.jit_constant_base(),
+                            frame_args,
+                            &mut bits,
                         )
                     };
-                }
-                // SAFETY: same live native activation contract as above.
+                    if status == STATUS_OK {
+                        #[cfg(any(test, debug_assertions, feature = "test-support"))]
+                        crate::emacs_core::jit::cache::NATIVE_OK_COUNT
+                            .fetch_add(1, Ordering::Relaxed);
+                        if ctx_ref.pop_native_backtrace_frame(bt_count) {
+                            ctx_ref.depth -= 1;
+                            crate::emacs_core::bytecode::vm::release_bytecode_frame(
+                                ctx_ref,
+                                saved_budget,
+                            );
+                            // SAFETY: `out` is the generated code's result stack slot.
+                            unsafe { *out = bits };
+                            return STATUS_OK;
+                        }
+                        dispatch::FastRun::Done(unsafe {
+                            /* SAFETY: JIT constant-pool word */
+                            Value::from_bits(bits as usize)
+                        })
+                    } else {
+                        dispatch::FastRun::Raw(status)
+                    }
+                } else {
+                    let key = bc.jit_constant_base() as usize as u64 | SpecSlot::KEY_FRAMED;
+                    // SAFETY: `ctx_ref` is dormant, `leaf` is pinned, `frame_args` has `leaf.arity` words.
+                    match unsafe {
+                        dispatch::call_spec_framed_run(
+                            std::ptr::from_mut(ctx_ref).cast::<u8>(),
+                            leaf,
+                            key,
+                            frame_args,
+                        )
+                    } {
+                        NativeRun::Ok(bits) => {
+                            #[cfg(any(test, debug_assertions, feature = "test-support"))]
+                            crate::emacs_core::jit::cache::NATIVE_OK_COUNT
+                                .fetch_add(1, Ordering::Relaxed);
+                            if ctx_ref.pop_native_backtrace_frame(bt_count) {
+                                ctx_ref.depth -= 1;
+                                crate::emacs_core::bytecode::vm::release_bytecode_frame(
+                                    ctx_ref,
+                                    saved_budget,
+                                );
+                                // SAFETY: `out` is the generated code's result stack slot.
+                                unsafe { *out = bits as i64 };
+                                return STATUS_OK;
+                            }
+                            dispatch::FastRun::Done(unsafe {
+                                /* SAFETY: JIT constant-pool word */
+                                Value::from_bits(bits)
+                            })
+                        }
+                        NativeRun::Signal if shim_panic_pending() => {
+                            // SAFETY: `args_ptr` is the caller's live call-args slot.
+                            unsafe { ctx_ref.detach_native_frames_into(args_ptr) };
+                            crate::emacs_core::bytecode::vm::release_bytecode_frame(
+                                ctx_ref,
+                                saved_budget,
+                            );
+                            return STATUS_SIGNAL;
+                        }
+                        other => dispatch::FastRun::Framed(other),
+                    }
+                };
+                // SAFETY: `ctx`, `callee_val`, `leaf`, `args_ptr[..nargs]`, and `out`
+                // uphold `call_spec_finish`'s live native activation contract.
                 return unsafe {
                     dispatch::call_spec_finish(
                         ctx,
-                        func_val,
+                        callee_val,
                         leaf,
                         args_ptr,
                         nargs,
                         out,
                         bt_count,
-                        dispatch::FastRun::Raw(status),
+                        run,
                         saved_budget,
                     )
                 };
             }
-            // Already resolved `leaf_ptr` and bumped heat once (e.g. framed
-            // leaf, register-ABI leaf, short/rest call, unstamped, or over
-            // budget): run it directly under panic containment without
-            // re-probing `armed_leaf_for_native_call`.
-            // SAFETY: `func_val` was materialized and `leaf_ptr` was armed above.
+        }
+        if bt_fun.bits() == callee_val.bits() {
+            // SAFETY: `callee_val` was materialized and `leaf_ptr` was armed above.
             return unsafe {
                 neovm_jit_call_bytecode_leaf_contained(
-                    ctx, func_val, leaf_ptr, args_ptr, nargs, out,
+                    ctx, callee_val, leaf_ptr, args_ptr, nargs, out,
                 )
             };
         }
+        return unsafe { neovm_jit_call_general(ctx, func_val, args_ptr, nargs, out) };
+    }
+    if bt_fun.bits() == callee_val.bits() {
         // SAFETY: `ctx` is live, `args_ptr` addresses `nargs` tagged words, `out` is writable.
         return unsafe { neovm_jit_call_bytecode_slow(ctx, func_val, args_ptr, nargs, out) };
     }
@@ -1446,6 +1556,10 @@ pub(crate) static JIT_SHIM_TABLE: &[(&str, ShimAddr)] = &[
     (
         "neovm_jit_cbsym_read",
         ShimAddr(neovm_jit_cbsym_read as *const ()),
+    ),
+    (
+        "neovm_jit_cbsym_move",
+        ShimAddr(neovm_jit_cbsym_move as *const ()),
     ),
     (
         "neovm_jit_cbsym_spec",

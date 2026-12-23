@@ -5,13 +5,11 @@ use std::{path::PathBuf, process::Command};
 /// means "this job prepared the environment", so a missing binary is a loud
 /// failure, not a skip.
 fn release_binary(root: &std::path::Path) -> PathBuf {
-    let path = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let path = neomacs_test_env::neomacs_binary_path(root);
     assert!(
         path.is_file(),
         "release-pdump-tests needs a release neomacs at {}; build it with \
-         `cargo xtask fresh-build --profile release-fast` or set NEOMACS_GUI_TEST_BINARY",
+         `cargo xtask fresh-build --release` or set NEOMACS_BIN",
         path.display(),
     );
     path
@@ -202,22 +200,32 @@ fn init_file_setopt_cursor_blink_enabled_survives_window_setup() {
     );
 }
 
-/// Lisp master defaults after PR #977, plus the two dormant values the
-/// renderer stores. Window and child-frame animations ship off (`t`).
-/// `neomacs-buffer-transition-effect` is `crossfade` and
-/// `neomacs-cursor-size-transition-duration` is 0.1. Both stay disabled
-/// until the user enables them.
+/// Lisp master defaults. Window animations and buffer transitions ship off.
+/// `neomacs-buffer-transition-effect` is still `page-curl` for when the user
+/// turns buffer transitions on. Child-frame animations stay nil.
+/// `neomacs-cursor-size-transition-duration` is 0.1 and that transition stays
+/// disabled until the user enables it.
 #[test]
 fn batch_animation_masters_ship_off_and_dormant_defaults_match_lisp() {
     let root = neomacs_infra::crate_root!().join("../..");
     let binary = release_binary(&root);
     let eval_form = r#"(progn
+      (require 'cl-lib)
       (load (expand-file-name "lisp/neomacs-effects.el") nil t)
-      (princ (format "%S"
-                     (list neomacs-window-animations-off
-                           neomacs-child-frame-animations-off
-                           neomacs-buffer-transition-effect
-                           neomacs-cursor-size-transition-duration))))"#;
+      (let ((calls nil))
+        (cl-letf (((symbol-function 'neomacs--effect-set)
+                   (lambda (effect property value)
+                     (push (list effect property value) calls))))
+          (setopt neomacs-visual-effects-mode nil)
+          (setopt neomacs-visual-effects-mode t)
+          (princ (format "%S"
+                         (list neomacs-window-animations-enabled
+                               neomacs-child-frame-animations-enabled
+                               neomacs-buffer-transition-enabled
+                               neomacs-buffer-transition-effect
+                               neomacs-cursor-size-transition-duration
+                               neomacs-visual-effects-mode
+                               (nreverse calls)))))))"#;
     let output = Command::new(binary)
         .current_dir(&root)
         .env("RUST_LOG", "off")
@@ -226,5 +234,53 @@ fn batch_animation_masters_ship_off_and_dormant_defaults_match_lisp() {
         .expect("run animation-default batch probe");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(stdout, "(t t crossfade 0.1)");
+    assert_eq!(
+        stdout,
+        "(nil nil nil page-curl 0.1 t ((visual-effects :enabled nil) (visual-effects :enabled t)))"
+    );
+}
+
+#[test]
+fn neomacs_effects_sync_pushes_only_pre_setup_deltas() {
+    let root = neomacs_infra::crate_root!().join("../..");
+    let binary = release_binary(&root);
+    let eval_form = r#"(progn
+      (require 'cl-lib)
+      (load (expand-file-name "lisp/neomacs-effects.el") nil t)
+      (let ((stock-calls nil)
+            (delta-calls nil))
+        (cl-letf (((symbol-function 'neomacs--effect-set)
+                   (lambda (effect &rest props)
+                     (push (cons effect props) stock-calls))))
+          ;; Stock Lisp defaults match the renderer's stock snapshot:
+          ;; zero redundant IPC commands should be emitted.
+          (neomacs-effects-sync))
+        ;; Customize multiple options via pre-setup `setq' (no :set hook)
+        ;; across master, behavioral, and gallery shader namespaces.
+        (setq neomacs-visual-effects-mode nil
+              neomacs-window-animations-slowdown 2.5
+              neomacs-buffer-transition-effect 'slide
+              neomacs-child-frame-animations-enabled t)
+        (when (boundp 'neomacs-effect-vignette)
+          (setq neomacs-effect-vignette
+                (plist-put (copy-sequence neomacs-effect-vignette) :enabled t)))
+        (cl-letf (((symbol-function 'neomacs--effect-set)
+                   (lambda (effect &rest props)
+                     (push (cons effect props) delta-calls))))
+          (neomacs-effects-sync))
+        (princ (format "%S"
+                       (list stock-calls
+                             (nreverse delta-calls))))))"#;
+    let output = Command::new(binary)
+        .current_dir(&root)
+        .env("RUST_LOG", "off")
+        .args(["-Q", "--batch", "--eval", eval_form])
+        .output()
+        .expect("run neomacs-effects-sync batch probe");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        stdout,
+        "(nil ((visual-effects :enabled nil) (window-animations :slowdown 2.5) (buffer-transition :effect slide) (child-frame-animations :enabled t) (vignette :enabled t)))"
+    );
 }

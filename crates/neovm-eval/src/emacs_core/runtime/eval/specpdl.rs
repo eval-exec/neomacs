@@ -501,6 +501,11 @@ impl Context {
                     // `NativeUnwindAction::run`; the PureStorage replay (Rust
                     // panic containment) must not skip the restore.
                     NativeUnwindAction::PrintBufferUnwind => self.world_print().unwind_recorded(),
+                    // A contained panic must not leave input locked to one
+                    // keyboard: the other terminals would stop reading.
+                    NativeUnwindAction::RestoreKboardConfiguration { was } => {
+                        self.restore_kboard_configuration(was)
+                    }
                 },
                 SpecBinding::GcRoot { .. }
                 | SpecBinding::Backtrace1 { .. }
@@ -981,10 +986,7 @@ impl Context {
             None => (SymbolRedirect::Plainval, None),
         };
 
-        if let Some(keyboard) = forwarded
-            .and_then(|fwd| fwd.as_kboard_obj_fwd())
-            .filter(|keyboard| keyboard.is_selected_keyboard())
-        {
+        if let Some(keyboard) = forwarded.and_then(|fwd| fwd.as_kboard_obj_fwd()) {
             self.sync_keyboard_terminal_owner();
             let owner = keyboard.binding_owner().expect("selected frame keyboard");
             let binding = KeyboardBinding {
@@ -2254,7 +2256,7 @@ impl Context {
                             guard.context().sf_progn_value(cleanup)
                         } else {
                             // VM path: callable (bytecode function)
-                            guard.context().apply(cleanup, vec![])
+                            guard.context().apply(cleanup, super::LispArgVec::new())
                         }
                     };
                     self.lexenv = saved_lexenv;

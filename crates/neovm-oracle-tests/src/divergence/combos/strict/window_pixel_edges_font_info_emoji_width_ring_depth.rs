@@ -2,11 +2,8 @@
 //! emoji/ZWJ string-width, ring operations, and depth/stack limits.
 //! Uses assert_oracle_parity_expect with expect_test snapshots.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_t4_window_pixel_geometry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((0 0 80 24) (0 0 80 23) 80 24)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"
@@ -28,7 +25,6 @@ fn div_t4_window_pixel_geometry() {
 
 #[test]
 fn div_t4_font_info_metrics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (err wrong-type-argument)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"
@@ -48,7 +44,6 @@ fn div_t4_font_info_metrics() {
 
 #[test]
 fn div_t4_emoji_zwj_string_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 2 1 0 2 2 4 6 4 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"
@@ -69,7 +64,6 @@ fn div_t4_emoji_zwj_string_width() {
 
 #[test]
 fn div_t4_ring_operations_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function ring-insert+expand)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r####"
@@ -97,7 +91,6 @@ fn div_t4_ring_operations_deep() {
 
 #[test]
 fn div_t4_depth_and_stack_limits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1600 2500 t t excessive-lisp-nesting)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"

@@ -5,8 +5,6 @@
 //! between copy and original, mode-specific keymap hierarchy building,
 //! and copy-keymap on full (non-sparse) keymaps.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_copy_keymap_creates_independent_copy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a keymap, copy it, then mutate both sides independently.
     // Verify that changes do not leak across the copy boundary.
     let form = r#"(progn
@@ -64,8 +60,6 @@ fn oracle_prop_copy_keymap_creates_independent_copy() {
 
 #[test]
 fn oracle_prop_copy_keymap_modify_copy_no_affect_original() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Make a keymap with several bindings, copy it, then ONLY modify the copy.
     // Verify the original is completely unchanged.
     let form = r#"(progn
@@ -118,8 +112,6 @@ fn oracle_prop_copy_keymap_modify_copy_no_affect_original() {
 
 #[test]
 fn oracle_prop_copy_keymap_nested_sub_keymaps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // copy-keymap recursively copies sub-keymaps (prefix key maps).
     // Verify that modifying a sub-keymap in the copy does not affect
     // the original's sub-keymap.
@@ -177,8 +169,6 @@ fn oracle_prop_copy_keymap_nested_sub_keymaps() {
 
 #[test]
 fn oracle_prop_copy_keymap_parent_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // copy-keymap preserves the parent keymap relationship.
     // The copy shares the same parent as the original.
     // Modifying the parent is visible through both original and copy.
@@ -232,8 +222,6 @@ fn oracle_prop_copy_keymap_parent_inheritance() {
 
 #[test]
 fn oracle_prop_copy_keymap_define_key_independence_audit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Exhaustively test that define-key operations on one keymap
     // do not interfere with the other. Uses a function to snapshot
     // all bindings at a given point in time.
@@ -297,8 +285,6 @@ fn oracle_prop_copy_keymap_define_key_independence_audit() {
 
 #[test]
 fn oracle_prop_copy_keymap_mode_hierarchy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a real mode keymap hierarchy:
     //   global-map -> text-mode-map -> markdown-mode-map
     // Then copy markdown-mode-map to create a variant (gfm-mode-map),
@@ -380,8 +366,6 @@ fn oracle_prop_copy_keymap_mode_hierarchy() {
 
 #[test]
 fn oracle_prop_copy_keymap_full_keymap_char_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // make-keymap creates a full keymap with a char-table.
     // copy-keymap should copy that char-table too.
     let form = r#"(progn

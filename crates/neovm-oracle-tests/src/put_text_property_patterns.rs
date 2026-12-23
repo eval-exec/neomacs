@@ -4,8 +4,6 @@
 //! and text-properties-at, building syntax highlighting, and text
 //! annotation systems using text properties.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_put_text_property_patterns_full_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s (copy-sequence "hello world")))
   (put-text-property 0 (length s) 'face 'bold s)
   (list
@@ -40,8 +36,6 @@ fn oracle_prop_put_text_property_patterns_full_string() {
 
 #[test]
 fn oracle_prop_put_text_property_patterns_partial_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s (copy-sequence "abcdefghij")))
   ;; Put property only on positions 2-5
   (put-text-property 2 5 'face 'italic s)
@@ -71,8 +65,6 @@ fn oracle_prop_put_text_property_patterns_partial_range() {
 
 #[test]
 fn oracle_prop_put_text_property_patterns_overlapping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s (copy-sequence "abcdefghij")))
   ;; First property: face on 0-6
   (put-text-property 0 6 'face 'bold s)
@@ -106,8 +98,6 @@ fn oracle_prop_put_text_property_patterns_overlapping() {
 
 #[test]
 fn oracle_prop_put_text_property_patterns_overwrite() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s (copy-sequence "hello world")))
   ;; Set face to bold on entire string
   (put-text-property 0 (length s) 'face 'bold s)
@@ -144,8 +134,6 @@ fn oracle_prop_put_text_property_patterns_overwrite() {
 
 #[test]
 fn oracle_prop_put_text_property_patterns_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s (copy-sequence "test string")))
   ;; Set multiple different properties
   (put-text-property 0 4 'face 'bold s)
@@ -184,8 +172,6 @@ fn oracle_prop_put_text_property_patterns_interaction() {
 
 #[test]
 fn oracle_prop_put_text_property_patterns_syntax_highlight() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a simple syntax highlighter that colorizes keywords,
     // strings, and comments in a code snippet.
     let form = r#"(let ((code (copy-sequence "(defun hello (name) \"greeting\" ;; comment\n  (message name))"))
@@ -250,8 +236,6 @@ fn oracle_prop_put_text_property_patterns_syntax_highlight() {
 
 #[test]
 fn oracle_prop_put_text_property_patterns_annotation_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a text annotation system: annotate regions of text with
     // metadata (author, timestamp, category), then query annotations.
     let form = r#"(let ((doc (copy-sequence "The quick brown fox jumps over the lazy dog")))
@@ -328,8 +312,6 @@ fn oracle_prop_put_text_property_patterns_annotation_system() {
 
 #[test]
 fn oracle_prop_put_text_property_patterns_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Zero-length range: START = END, should have no effect
   (let ((s (copy-sequence "hello")))

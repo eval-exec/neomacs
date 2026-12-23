@@ -7,11 +7,10 @@
 //! clock persistence, macro expansion with all params, and full
 //! document lifecycle: create→edit→export→reedit→reexport.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn combo56_table_all_functions_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p \"a\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -61,7 +60,6 @@ fn combo56_table_all_functions_combined() {
 
 #[test]
 fn combo56_element_adopt_extract_deep_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-adopt-element)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -99,7 +97,6 @@ fn combo56_element_adopt_extract_deep_cycle() {
 
 #[test]
 fn combo56_deep_structural_mutations_verify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (user-error \"Cannot move past superior level or buffer limit\")""#
     ]];
@@ -137,7 +134,6 @@ fn combo56_deep_structural_mutations_verify() {
 
 #[test]
 fn combo56_export_all_backends_no_corruption() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:ok t) (:ok t) (:ok t) (:ok t) (:ok t) (:ok t) (:ok nil) (:buffer-unchanged t))""#
     ]];
@@ -173,7 +169,6 @@ fn combo56_export_all_backends_no_corruption() {
 
 #[test]
 fn combo56_org_lint_specific_checkers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:report-count 3) (:first-type [#(\"3\" 0 1 (org-lint-marker #<marker in no buffer>)) \"nil\" \"Duplicate CUSTOM_ID property \\\"dup\\\"\" #s(org-lint-checker duplicate-custom-id \"Report duplicate CUSTOM_ID properties\" org-lint-duplicate-custom-id nil (link))]) (:lint-fbound t))""#
     ]];
@@ -202,7 +197,6 @@ fn combo56_org_lint_specific_checkers() {
 
 #[test]
 fn combo56_multi_layer_property_global_inherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:l1-var \"y=2\") (:l1-header-args nil) (:l2-var \"z=3\") (:l3-var \"y=2 z=3\") (:l3-header-args nil))""#
     ]];
@@ -234,7 +228,6 @@ fn combo56_multi_layer_property_global_inherit() {
 
 #[test]
 fn combo56_babel_multi_level_noweb() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable wrapper-result)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -262,7 +255,6 @@ fn combo56_babel_multi_level_noweb() {
 
 #[test]
 fn combo56_macro_all_params_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:macro-count 3) (:has-greet 121) (:has-sum nil) (:has-mult nil) (:no-macros nil))""#
     ]];
@@ -295,7 +287,6 @@ fn combo56_macro_all_params_expansion() {
 
 #[test]
 fn combo56_document_lifecycle_create_edit_export_reedit_reexport() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:create-headlines (\"Doc\" \"Section A\" \"Section B\")) (:export1-has-A 44) (:export1-has-B 88) (:edit-headlines (\"Doc\" \"Section A\" \"Section X\" \"Section B\")) (:export2-has-X 61) (:export2-has-A 44) (:export3-no-B t) (:export3-has-A 44))""#
     ]];
@@ -346,7 +337,6 @@ fn combo56_document_lifecycle_create_edit_export_reedit_reexport() {
 
 #[test]
 fn combo56_clock_persistence_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:total-clocks 3) (:a-sum 0) (:b-sum 0) (:c-sum 0) (:logbooks 3) (:buffer \"* A\\n:LOGBOOK:\\nCLOCK: [2026-06-15 Mon 12:00]--[2026-06-15 Mon 12:00] =>  0:00\\n:END:\\n* B\\n:LOGBOOK:\\nCLOCK: [2026-06-15 Mon 12:00]--[2026-06-15 Mon 12:00] =>  0:00\\n:END:\\n* C\\n:LOGBOOK:\\nCLOCK: [2026-06-15 Mon 12:00]--[2026-06-15 Mon 12:00] =>  0:00\\n:END:\\n\"))""#
     ]];

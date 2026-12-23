@@ -2,8 +2,6 @@
 //! overlapping property ranges, selective removal, property traversal,
 //! multi-property propertize, and complex rich-text construction.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_propertize_multi_property_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set multiple properties and verify each is independently accessible
     let form = r#"(let ((s (propertize "hello world" 'face 'bold
                                         'help-echo "tooltip"
@@ -43,8 +39,6 @@ fn oracle_prop_propertize_multi_property_extraction() {
 
 #[test]
 fn oracle_prop_text_property_position_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a string with different face properties in different regions
     let form = r#"(let ((s (concat (propertize "AAA" 'face 'bold)
                                     (propertize "BBB" 'face 'italic)
@@ -73,8 +67,6 @@ fn oracle_prop_text_property_position_boundaries() {
 
 #[test]
 fn oracle_prop_put_text_property_overlapping_ranges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Overlay properties on a string that already has properties
     let form = r#"(let ((s (copy-sequence (propertize "0123456789" 'face 'bold))))
                     ;; Add italic to middle region (overlaps with existing bold)
@@ -106,8 +98,6 @@ fn oracle_prop_put_text_property_overlapping_ranges() {
 
 #[test]
 fn oracle_prop_remove_text_properties_selective() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Remove only specific properties, leaving others intact
     let form = r#"(let ((s (propertize "hello" 'face 'bold 'help-echo "tip"
                                         'mouse-face 'highlight)))
@@ -134,8 +124,6 @@ fn oracle_prop_remove_text_properties_selective() {
 
 #[test]
 fn oracle_prop_text_properties_at_full_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify text-properties-at returns a complete property list
     let form = r#"(let ((s (propertize "test" 'a 1 'b 2 'c 3)))
                     (let ((plist (text-properties-at 0 s)))
@@ -157,8 +145,6 @@ fn oracle_prop_text_properties_at_full_plist() {
 
 #[test]
 fn oracle_prop_next_property_change_with_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test next-property-change with POS, OBJECT, and LIMIT parameters
     let form = r#"(let ((s (concat (propertize "AAA" 'face 'bold)
                                     "BBB"
@@ -192,8 +178,6 @@ fn oracle_prop_next_property_change_with_limit() {
 
 #[test]
 fn oracle_prop_rich_text_overlapping_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a string and layer multiple properties across overlapping ranges
     let form = r#"(let ((s (copy-sequence "The quick brown fox jumps")))
                     ;; Layer 1: face on "quick brown"
@@ -238,8 +222,6 @@ fn oracle_prop_rich_text_overlapping_properties() {
 
 #[test]
 fn oracle_prop_syntax_highlight_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a simple syntax highlighter that assigns face properties
     // based on pattern matching, then verify the property map
     let form = r#"(let ((code (copy-sequence "(defun add (a b) (+ a b))"))

@@ -24,16 +24,12 @@
 //!    `init_baud_rate' could not have produced a 0 anyway, its floor is 1200
 //!    (`src/sysdep.c:435-436').
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// The names `cus-start.el` mentions whose C file this build does not compile.
 /// GNU leaves every one of them unbound on GNU/Linux; the three controls at the
 /// end are platform names GNU DOES bind here, so the pin fails if the answer
 /// swings the other way and everything gets deleted.
 #[test]
 fn oracle_platform_variables_gnu_does_not_declare_here_are_unbound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let (bound)
   (dolist (s '(dos-hyper-key dos-super-key dos-keypad-mode dos-display-scancodes
@@ -56,8 +52,6 @@ fn oracle_platform_variables_gnu_does_not_declare_here_are_unbound() {
 /// answer, because `--batch` creates no terminal to initialize.
 #[test]
 fn oracle_baud_rate_is_zero_in_batch_and_refuses_a_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list baud-rate
       (default-value 'baud-rate)
@@ -77,8 +71,6 @@ fn oracle_baud_rate_is_zero_in_batch_and_refuses_a_string() {
 /// the default alone.
 #[test]
 fn oracle_display_line_numbers_offset_is_a_buffer_local_defvar_int() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list display-line-numbers-offset
       (local-variable-if-set-p 'display-line-numbers-offset)
@@ -116,8 +108,6 @@ fn oracle_display_line_numbers_offset_is_a_buffer_local_defvar_int() {
 /// dumped binary.
 #[test]
 fn oracle_syntax_propertize_done_keeps_its_integer_slot_through_the_dump() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list (default-value 'syntax-propertize--done)
       (local-variable-if-set-p 'syntax-propertize--done)
@@ -137,8 +127,6 @@ fn oracle_syntax_propertize_done_keeps_its_integer_slot_through_the_dump() {
 /// all: each is bound, special, and refuses a string with GNU's own signal.
 #[test]
 fn oracle_every_remaining_gnu_defvar_int_is_bound_special_and_typed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((names '(command-line-max-length large-hscroll-threshold
                long-line-optimizations-bol-search-limit
@@ -167,8 +155,6 @@ fn oracle_every_remaining_gnu_defvar_int_is_bound_special_and_typed() {
 /// into the expectation, which is the mistake entries 127, 129 and 133 record.
 #[test]
 fn oracle_remaining_defvar_int_initial_values_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list large-hscroll-threshold
       long-line-optimizations-bol-search-limit
@@ -205,8 +191,6 @@ fn oracle_remaining_defvar_int_initial_values_match_gnu() {
 /// variable disagree with the machine it describes.
 #[test]
 fn oracle_command_line_max_length_is_derived_from_this_editors_stack_rlimit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((reported (with-temp-buffer
                    (call-process "getconf" nil t nil "ARG_MAX")
@@ -234,8 +218,6 @@ fn oracle_command_line_max_length_is_derived_from_this_editors_stack_rlimit() {
 /// by name rather than by count.
 #[test]
 fn oracle_every_gnu_defvar_int_name_is_bound_exactly_where_gnu_binds_it() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((names '(android-display-planes android-keyboard-bell-duration
                android-quit-keycode auto-save-interval baud-rate
@@ -290,8 +272,6 @@ fn oracle_every_gnu_defvar_int_name_is_bound_exactly_where_gnu_binds_it() {
 /// and `wrong-type-argument` for a float, with the slot unchanged either way.
 #[test]
 fn oracle_remaining_defvar_int_signals_overflow_and_wrong_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list (condition-case e (setq max-redisplay-ticks (expt 2 200)) (error (car e)))
       max-redisplay-ticks

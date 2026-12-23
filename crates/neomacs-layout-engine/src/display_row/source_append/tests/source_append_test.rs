@@ -1,5 +1,6 @@
 use super::*;
 use crate::display_property::DisplayPropertyObject;
+use crate::font::frame_fonts::FrameFonts;
 use crate::string_property_snapshot::StringSourceRootScope;
 use neomacs_display_protocol::VideoId;
 
@@ -165,7 +166,7 @@ fn text_row_source_render_state<'a>(
 ) -> TextRowSourceRenderState<'a> {
     TextRowSourceRenderState::from_output_render(
         text_row_output_render_state(builder, output_emitter, evaluator),
-        font_metrics,
+        FrameFonts::of_optional(font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
         crate::display_row::face_environment::FrameFaces::new(face_resolver)
@@ -182,7 +183,7 @@ fn text_row_source_measure_state<'a>(
     TextRowSourceMeasureState::from_current_row(
         DisplayRowCurrentRowOutput::from_output_builder(builder),
         evaluator,
-        font_metrics,
+        FrameFonts::of_optional(font_metrics),
         face_resolver,
     )
 }
@@ -541,7 +542,7 @@ fn display_row_append_metrics_builds_from_active_face_state() {
                 row_height: 18.0,
                 ascent: 13.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         );
     let active_face = DisplayRowActiveFaceState::new(base, measured);
 
@@ -579,7 +580,7 @@ fn display_row_append_metrics_builds_display_box_from_active_face_state() {
                 row_height: 18.0,
                 ascent: 13.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         );
     let active_face = DisplayRowActiveFaceState::new(base, measured);
 
@@ -623,7 +624,7 @@ fn buffer_current_face_resolution_context_skips_before_checkpoint() {
         None,
         8.0,
         DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
     );
     let mut active_face = DisplayRowActiveFaceState::new(default_face.clone(), measured);
     let mut face_scan = FaceScanCheckpoint::initial();
@@ -702,7 +703,7 @@ fn buffer_current_face_resolution_context_resolves_due_face() {
         None,
         8.0,
         DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
     );
     let mut active_face = DisplayRowActiveFaceState::new(default_face.clone(), measured);
     let mut face_scan = FaceScanCheckpoint::initial();
@@ -1395,6 +1396,7 @@ fn buffer_hscroll_skip_render_request_appends_left_truncation_marker() {
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -2067,6 +2069,7 @@ fn buffer_invisible_text_render_request_appends_ellipsis_and_captures_cursor() {
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -2108,8 +2111,12 @@ fn buffer_invisible_text_render_request_appends_ellipsis_and_captures_cursor() {
 #[test]
 fn buffer_selective_display_context_skips_carriage_return_tail_to_newline() {
     let text = b"a\rb\nc";
-    let context = BufferSourceSelectiveDisplayContext::new(text, 1, 8);
-    let mut position = DisplaySourceTextPosition::new(2, 1);
+    let context = BufferSourceSelectiveDisplayContext::new(
+        crate::unicode::EmacsTextSlice::multibyte(text),
+        1,
+        8,
+    );
+    let mut position = DisplaySourceTextPosition::new(1, 1);
 
     assert!(context.hides_carriage_return_tail('\r'));
     let action = context.skip_rest_of_line_after_carriage_return(&mut position);
@@ -2125,7 +2132,11 @@ fn buffer_selective_display_context_skips_carriage_return_tail_to_newline() {
 
 #[test]
 fn buffer_selective_display_context_reports_carriage_return_tail_marker() {
-    let context = BufferSourceSelectiveDisplayContext::new(b"a\rb", 1, 8);
+    let context = BufferSourceSelectiveDisplayContext::new(
+        crate::unicode::EmacsTextSlice::multibyte(b"a\rb"),
+        1,
+        8,
+    );
 
     assert_eq!(
         context.carriage_return_tail_marker('\r'),
@@ -2151,8 +2162,12 @@ fn buffer_selective_display_line_tail_marker_builds_active_ellipsis_request() {
 #[test]
 fn buffer_selective_display_context_reports_exhausted_carriage_return_tail() {
     let text = b"a\rhidden";
-    let context = BufferSourceSelectiveDisplayContext::new(text, 1, 8);
-    let mut position = DisplaySourceTextPosition::new(2, 1);
+    let context = BufferSourceSelectiveDisplayContext::new(
+        crate::unicode::EmacsTextSlice::multibyte(text),
+        1,
+        8,
+    );
+    let mut position = DisplaySourceTextPosition::new(1, 1);
 
     let action = context.skip_rest_of_line_after_carriage_return(&mut position);
 
@@ -2171,7 +2186,11 @@ fn buffer_selective_display_context_skips_hidden_indented_lines() {
     // `position_indentation >= selective_display`; with `selective_display = 2`,
     // indents 2 and 4 are hidden while indent 1 remains visible.
     let text = b"  hidden\n\talso\n visible\n";
-    let context = BufferSourceSelectiveDisplayContext::new(text, 2, 4);
+    let context = BufferSourceSelectiveDisplayContext::new(
+        crate::unicode::EmacsTextSlice::multibyte(text),
+        2,
+        4,
+    );
     let mut position = DisplaySourceTextPosition::new(0, 0);
     let mut line_numbers = LineNumberRenderState::new(true, 7, 9);
 
@@ -2193,7 +2212,11 @@ fn buffer_selective_display_context_skips_hidden_indented_lines() {
 #[test]
 fn buffer_selective_display_context_applies_hidden_indented_lines_after_line_break() {
     let text = b"  hidden\n\talso\n visible\n";
-    let context = BufferSourceSelectiveDisplayContext::new(text, 2, 4);
+    let context = BufferSourceSelectiveDisplayContext::new(
+        crate::unicode::EmacsTextSlice::multibyte(text),
+        2,
+        4,
+    );
     let mut position = DisplaySourceTextPosition::new(0, 0);
     let mut line_numbers = LineNumberRenderState::new(true, 7, 9);
 
@@ -2214,7 +2237,11 @@ fn buffer_selective_display_context_applies_hidden_indented_lines_after_line_bre
 #[test]
 fn buffer_selective_display_context_apply_hidden_indented_lines_noops_when_disabled() {
     let text = b"  visible\n";
-    let context = BufferSourceSelectiveDisplayContext::new(text, 0, 4);
+    let context = BufferSourceSelectiveDisplayContext::new(
+        crate::unicode::EmacsTextSlice::multibyte(text),
+        0,
+        4,
+    );
     let mut position = DisplaySourceTextPosition::new(0, 0);
     let mut line_numbers = LineNumberRenderState::new(true, 7, 9);
 
@@ -2229,7 +2256,11 @@ fn buffer_selective_display_context_apply_hidden_indented_lines_noops_when_disab
 #[test]
 fn buffer_selective_display_context_keeps_visible_indented_line() {
     let text = b" visible\n";
-    let context = BufferSourceSelectiveDisplayContext::new(text, 2, 4);
+    let context = BufferSourceSelectiveDisplayContext::new(
+        crate::unicode::EmacsTextSlice::multibyte(text),
+        2,
+        4,
+    );
     let mut position = DisplaySourceTextPosition::new(0, 0);
 
     let hidden_lines = context.skip_hidden_indented_lines_after_line_break(&mut position);
@@ -2243,7 +2274,11 @@ fn buffer_selective_display_context_hides_equal_indent_and_trailing_blank_lines(
     // GNU `indented_beyond_p` (src/indent.c:1097-1106): indent == selective_display
     // is hidden, and blank lines inherit the preceding non-empty line's indentation.
     let text = b"hdr\n  eq\n\n one\n";
-    let context = BufferSourceSelectiveDisplayContext::new(text, 2, 4);
+    let context = BufferSourceSelectiveDisplayContext::new(
+        crate::unicode::EmacsTextSlice::multibyte(text),
+        2,
+        4,
+    );
     let mut position = DisplaySourceTextPosition::new(b"hdr\n".len(), b"hdr\n".len() as i64);
 
     let hidden_lines = context.skip_hidden_indented_lines_after_line_break(&mut position);
@@ -2257,7 +2292,11 @@ fn buffer_selective_display_context_hides_equal_indent_and_trailing_blank_lines(
     // A blank line following a visible header inherits the header's indent (0 < 2)
     // and therefore stays visible.
     let visible_blank = b"hdr\n\n  eq\n one\n";
-    let vis_context = BufferSourceSelectiveDisplayContext::new(visible_blank, 2, 4);
+    let vis_context = BufferSourceSelectiveDisplayContext::new(
+        crate::unicode::EmacsTextSlice::multibyte(visible_blank),
+        2,
+        4,
+    );
     let mut vis_pos = DisplaySourceTextPosition::new(b"hdr\n".len(), b"hdr\n".len() as i64);
     let vis_hidden = vis_context.skip_hidden_indented_lines_after_line_break(&mut vis_pos);
     assert_eq!(vis_hidden.hidden_line_count(), 0);
@@ -2543,7 +2582,12 @@ fn buffer_text_source_item_builds_direct_multi_char_runs() {
         .next_item_from_source(&mut cursor, &mut source_context, &position)
         .expect("typed source item");
 
-    assert_eq!(typed_item.direct_source_char(), Some('a'));
+    assert_eq!(
+        typed_item.direct_source_char(),
+        Some(neovm_core::emacs_core::emacs_char::EmacsChar::from_char(
+            'a'
+        ))
+    );
     match &typed_item.item().kind {
         DisplayItemKind::TextRun(run) => assert_eq!(&*run.text, "ab"),
         other => panic!("expected full text run, got {other:?}"),
@@ -2736,7 +2780,7 @@ fn buffer_text_source_step_char_consumes_multibyte_text_cursor() {
     let mut position = DisplaySourceTextPosition::new("a".len(), 4);
 
     let source_char = position
-        .consume_step_char("a界b".as_bytes())
+        .consume_step_char(crate::unicode::EmacsTextSlice::multibyte("a界b".as_bytes()))
         .expect("source char");
 
     assert_eq!(source_char.ch(), '界');
@@ -3151,6 +3195,7 @@ fn buffer_text_line_break_render_request_emits_row_transition_and_syncs_position
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -3248,7 +3293,7 @@ fn buffer_selective_display_tail_render_request_appends_marker_and_transitions_r
         DisplayRowLineWrap::Truncate,
     );
     let text = b"a\rb\nc";
-    let mut byte_idx = 2;
+    let mut byte_idx = 1;
     let source_step_char = DisplaySourceStepChar::new('\r', 1, 1);
     let mut charpos = 1;
     let mut col = 0;
@@ -3327,6 +3372,7 @@ fn buffer_selective_display_tail_render_request_appends_marker_and_transitions_r
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -3362,7 +3408,7 @@ fn buffer_text_truncation_skip_action_consumes_source_step_char_and_reaches_newl
     let mut position = DisplaySourceTextPosition::new(1, 1);
 
     let action = BufferSourceTruncationSkipAction::consume_source_step_char_and_rest_of_line(
-        text,
+        crate::unicode::EmacsTextSlice::multibyte(text),
         &mut position,
     );
 
@@ -3381,7 +3427,7 @@ fn buffer_text_truncation_skip_action_consumes_to_text_end_without_newline() {
     let mut position = DisplaySourceTextPosition::new(1, 1);
 
     let action = BufferSourceTruncationSkipAction::consume_source_step_char_and_rest_of_line(
-        text,
+        crate::unicode::EmacsTextSlice::multibyte(text),
         &mut position,
     );
 
@@ -3400,7 +3446,7 @@ fn buffer_text_truncation_skip_action_counts_multibyte_chars() {
     let mut position = DisplaySourceTextPosition::new("a".len(), 1);
 
     let action = BufferSourceTruncationSkipAction::consume_source_step_char_and_rest_of_line(
-        text,
+        crate::unicode::EmacsTextSlice::multibyte(text),
         &mut position,
     );
 
@@ -3419,7 +3465,7 @@ fn buffer_text_truncation_skip_action_applies_transition_state() {
     let text = b"abc\nnext";
     let mut position = DisplaySourceTextPosition::new(1, 0);
     let action = BufferSourceTruncationSkipAction::consume_source_step_char_and_rest_of_line(
-        text,
+        crate::unicode::EmacsTextSlice::multibyte(text),
         &mut position,
     );
     let mut line_numbers = LineNumberRenderState::new(true, 5, 8);
@@ -3917,6 +3963,7 @@ fn buffer_text_special_overflow_render_request_wraps_then_keeps_prepared_append(
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -4144,7 +4191,7 @@ fn buffer_text_overflow_render_request_handles_character_wrap_transition() {
             None,
             8.0,
             DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         );
     let active_face = DisplayRowActiveFaceState::new(base, measured);
     let append_context = BufferSourceRowAppendContext::new_with_face_attempt(
@@ -4210,6 +4257,7 @@ fn buffer_text_overflow_render_request_handles_character_wrap_transition() {
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -4387,7 +4435,7 @@ fn test_active_face_state_with_extend(
                 row_height: 18.0,
                 ascent: 13.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         );
     DisplayRowActiveFaceState::new(base, measured)
 }
@@ -4444,7 +4492,7 @@ fn fallback_display_source_natural_measurement_uses_frame_tab_policy() {
         DisplaySourceClusterState::for_char('\t', None),
     )
     .resolve_to_text_row(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         &active_face,
         &frame,
         DisplayRowPosition::new(8.0, 1),
@@ -4464,7 +4512,7 @@ fn fallback_display_source_natural_measurement_zeroes_cluster_continuation() {
         DisplaySourceClusterState::for_char('\u{301}', Some(('e', false))),
     )
     .resolve_to_text_row(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         &active_face,
         &frame,
         DisplayRowPosition::new(8.0, 1),
@@ -4484,7 +4532,7 @@ fn fallback_display_source_natural_measurement_uses_face_columns() {
         DisplaySourceClusterState::for_char('中', None),
     )
     .resolve_to_text_row(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         &active_face,
         &frame,
         DisplayRowPosition::new(0.0, 0),
@@ -4709,7 +4757,7 @@ fn buffer_text_source_append_context_resolves_natural_measurement_for_ascii() {
             &face_resolver,
         ),
         DisplaySourceRenderPlanRequest::new(
-            b"x",
+            crate::unicode::EmacsTextSlice::multibyte(b"x"),
             0,
             DisplaySourceTextRange::new(CharPos0::new(0), CharPos0::new(1)),
             DisplaySourceClusterState::for_char('x', None),
@@ -4768,7 +4816,7 @@ fn buffer_text_source_append_context_resolves_complex_text_measurement() {
             &face_resolver,
         ),
         DisplaySourceRenderPlanRequest::new(
-            "\u{0633}".as_bytes(),
+            crate::unicode::EmacsTextSlice::multibyte("\u{0633}".as_bytes()),
             0,
             DisplaySourceTextRange::new(CharPos0::new(0), CharPos0::new(1)),
             DisplaySourceClusterState::for_char('\u{0633}', None),
@@ -5844,7 +5892,7 @@ fn append_rendered_display_row_fragment_to_text_row_and_emit_appends_glyphs_and_
             crate::display_source::LispStringInvisibility::capture(buffer, &eval),
         );
         let mut renderer = DisplayRowRenderer::new(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             DisplayRowMeasurementMode::LogicalCells,
             crate::types::OverlineMargin::GNU_DEFAULT,
         );
@@ -6446,7 +6494,7 @@ fn display_row_append_surface_builds_frame_from_active_face_state() {
                 row_height: 18.0,
                 ascent: 13.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         );
     let active_face = DisplayRowActiveFaceState::new(base, measured);
     let surface = DisplayRowAppendSurface::new(
@@ -6702,8 +6750,14 @@ fn resolve_next_display_source_item_merges_glyphless_char_face() {
 fn resolve_next_display_source_item_resolves_height_modifier_to_pending_face() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let table = neovm_core::face::FaceTable::new();
-    let face_resolver =
-        crate::neovm_bridge::FaceResolver::new(&table, 0x00ffffff, 0x000000, 14.0, None);
+    let face_resolver = crate::neovm_bridge::FaceResolver::new(
+        &table,
+        0x00ffffff,
+        0x000000,
+        14.0,
+        // GNU realizes height faces only on window-system frames.
+        Some("neo".to_owned()),
+    );
     let base_face = face_resolver.default_face();
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(20);
     let mut resolve_state = crate::display_source_resolver::DisplaySourceResolveState::default();
@@ -7060,7 +7114,7 @@ fn buffer_text_source_append_context_appends_source_char() {
                 &face_resolver,
             ),
             &source_char,
-            b"a",
+            crate::unicode::EmacsTextSlice::multibyte(b"a"),
             0,
             DisplayRowPosition::new(0.0, 0),
             &source_item,
@@ -7328,6 +7382,7 @@ fn buffer_text_source_render_request_appends_plain_text_run_with_cursor_inside()
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -7489,6 +7544,7 @@ fn buffer_text_source_render_request_keeps_space_run_whole_when_trailing_enabled
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -7657,6 +7713,7 @@ fn buffer_text_source_render_request_keeps_space_run_whole_when_word_wrap_enable
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -7827,6 +7884,7 @@ fn buffer_text_source_render_request_renders_fit_prefix_before_overflow() {
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -7938,7 +7996,7 @@ fn buffer_text_source_append_context_prepares_current_text_row_source_char() {
             &mut append_state,
             &mut source_render,
             &source_char,
-            b"a",
+            crate::unicode::EmacsTextSlice::multibyte(b"a"),
             0,
             DisplayRowPosition::new(0.0, 0),
             &source_item,
@@ -8204,7 +8262,7 @@ fn buffer_text_window_tail_finalize_request_publishes_cursor_and_finishes_row() 
 
     let outcome = TextWindowTailFinalizeRequest::new(TextWindowTailFinalizeContext::new(
         &params,
-        b"abc",
+        crate::unicode::EmacsTextSlice::multibyte(b"abc"),
         0,
         0.0,
         0.0,
@@ -8266,7 +8324,7 @@ fn buffer_text_window_tail_finalize_reports_missing_cursor_capture() {
 
     let outcome = TextWindowTailFinalizeRequest::new(TextWindowTailFinalizeContext::new(
         &params,
-        b"abc",
+        crate::unicode::EmacsTextSlice::multibyte(b"abc"),
         0,
         0.0,
         0.0,
@@ -8378,7 +8436,7 @@ fn buffer_text_window_body_install_request_records_positions_and_edge_markers() 
             TextWindowOutputTarget::from_builder(&mut builder),
             &mut output_emitter,
             crate::display_status_line::ChromeRowRenderServices::new(
-                &mut font_metrics,
+                FrameFonts::of_optional(&mut font_metrics),
                 &face_resolver,
                 &mut face_ids,
                 StringSourceRootScope::Rooted(eval.owned_root_retainer()),
@@ -8540,7 +8598,7 @@ fn buffer_text_window_terminal_right_border_request_installs_face_and_border() {
     let face_id = TextWindowTerminalRightBorderRequest::new(8.0).install_and_apply(
         TextWindowOutputTarget::from_builder(&mut builder),
         crate::display_status_line::ChromeRowRenderServices::new(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::CallbackFree,
@@ -8586,7 +8644,7 @@ fn terminal_right_border_decoration_preserves_the_rows_semantic_role() {
     TextWindowTerminalRightBorderRequest::new(8.0).install_and_apply(
         TextWindowOutputTarget::from_builder(&mut builder),
         crate::display_status_line::ChromeRowRenderServices::new(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::CallbackFree,
@@ -8641,7 +8699,7 @@ fn terminal_right_border_face_id_comes_from_the_shared_frame_allocator() {
     let border_face_id = TextWindowTerminalRightBorderRequest::new(8.0).install_and_apply(
         TextWindowOutputTarget::from_builder(&mut builder),
         crate::display_status_line::ChromeRowRenderServices::new(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::CallbackFree,
@@ -8688,7 +8746,7 @@ fn buffer_text_window_terminal_right_border_request_pads_blank_rows_and_preserve
     let face_id = TextWindowTerminalRightBorderRequest::new(8.0).install_and_apply(
         TextWindowOutputTarget::from_builder(&mut builder),
         crate::display_status_line::ChromeRowRenderServices::new(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::CallbackFree,
@@ -8785,7 +8843,7 @@ fn terminal_right_border_padding_uses_the_effective_window_default_face() {
     crate::display_row::special_glyphs::install_text_window_right_border_rows(
         &mut builder,
         crate::display_status_line::ChromeRowRenderServices::new(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::Rooted(_runtime.owned_root_retainer()),
@@ -8899,7 +8957,7 @@ fn right_edge_truncation_marker_measures_text_area_only_with_margins() {
     crate::display_row::special_glyphs::install_text_window_right_edge_markers(
         &mut builder,
         crate::display_status_line::ChromeRowRenderServices::new(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::CallbackFree,
@@ -9249,7 +9307,7 @@ fn measure_buffer_text_source_range_append_uses_shared_renderer_without_mutating
                 &face_resolver,
             ),
             DisplaySourceRenderPlanRequest::new(
-                b"b",
+                crate::unicode::EmacsTextSlice::multibyte(b"b"),
                 0,
                 source_range,
                 DisplaySourceClusterState::for_char('b', None),
@@ -10782,7 +10840,7 @@ impl DisplayRowRenderPolicy for SourceMappedTextWidthByFace {
         &mut self,
         item: &crate::display_item::DisplayItem,
         face_id: FaceId,
-        _font_metrics: &mut Option<FontMetricsService>,
+        _font_metrics: FrameFonts<'_>,
     ) -> DisplayRowItemMeasurement {
         let DisplayItemKind::SourceMappedText(text) = &item.kind else {
             return DisplayRowItemMeasurement::Default;
@@ -10900,7 +10958,7 @@ fn display_replacement_string_append_item_measures_source_text_from_active_face(
         &active_face,
         &source_item,
         FaceId::new(7),
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
     );
 
     let DisplayRowItemMeasurement::TextRun(measurement) = measurement else {
@@ -10927,9 +10985,9 @@ fn test_display_property_replacement_resolve_context<'a>(
     DisplayPropertyReplacementSourceResolveRequest::from_typed_replacement(
         classification,
         CharPos0::new(4),
-        b"x",
+        crate::unicode::EmacsTextSlice::multibyte(b"x"),
         active_face,
-        font_metrics,
+        FrameFonts::of_optional(font_metrics),
         0.0,
         0.0,
         params,
@@ -10971,7 +11029,7 @@ fn display_property_replacement_append_item_resolves_string_replacement() {
 fn display_property_replacement_resolves_raw_byte_strings_in_either_storage() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
-    let active_face = test_concrete_replacement_face(&mut font_metrics);
+    let active_face = test_concrete_replacement_face(FrameFonts::of_optional(&mut font_metrics));
     let params = test_display_space_window_params();
     for (bytes, expected, first_glyph) in [
         (
@@ -10994,7 +11052,11 @@ fn display_property_replacement_resolves_raw_byte_strings_in_either_storage() {
                 DisplayPropertyObject::Buffer,
                 crate::display_property::DisplayPropertyTarget::Graphical,
             );
-            let expected_width = active_face.advance_for_char(&mut font_metrics, first_glyph, 31.0);
+            let expected_width = active_face.advance_for_char(
+                FrameFonts::of_optional(&mut font_metrics),
+                first_glyph,
+                31.0,
+            );
             assert_ne!(expected_width, 31.0, "must measure a font, not fallback");
             assert_ne!(
                 expected_width, 8.0,
@@ -11018,9 +11080,7 @@ fn display_property_replacement_resolves_raw_byte_strings_in_either_storage() {
     }
 }
 
-fn test_concrete_replacement_face(
-    font_metrics: &mut Option<FontMetricsService>,
-) -> DisplayRowActiveFaceState {
+fn test_concrete_replacement_face(font_metrics: FrameFonts<'_>) -> DisplayRowActiveFaceState {
     let mut base = test_active_face_state(FaceId::new(7), 31.0)
         .resolved_face()
         .clone();
@@ -11078,8 +11138,10 @@ fn display_property_replacement_measures_non_unicode_first_escape_glyph() {
             crate::display_property::DisplayPropertyTarget::Graphical,
         );
         let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
-        let active_face = test_concrete_replacement_face(&mut font_metrics);
-        let expected_width = active_face.advance_for_char(&mut font_metrics, '\\', 31.0);
+        let active_face =
+            test_concrete_replacement_face(FrameFonts::of_optional(&mut font_metrics));
+        let expected_width =
+            active_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics), '\\', 31.0);
         assert_ne!(expected_width, 31.0);
         assert_ne!(expected_width, 8.0);
         assert_eq!(bounded_replacement_source_text(value), expected);
@@ -11134,9 +11196,9 @@ fn display_property_media_replacement_carries_the_frame_foreground() {
     let _item = DisplayPropertyReplacementSourceResolveRequest::from_typed_replacement(
         &classification,
         CharPos0::new(4),
-        b"x",
+        crate::unicode::EmacsTextSlice::multibyte(b"x"),
         &active_face,
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         0.0,
         0.0,
         &params,
@@ -11193,9 +11255,9 @@ fn margin_media_replacement_carries_the_frame_foreground() {
     let _item = DisplayPropertyReplacementSourceResolveRequest::from_typed_replacement(
         &classification,
         CharPos0::new(4),
-        b"x",
+        crate::unicode::EmacsTextSlice::multibyte(b"x"),
         &active_face,
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         0.0,
         0.0,
         &params,
@@ -11427,9 +11489,9 @@ fn display_property_replacement_row_render_request_builds_append_plan() {
     );
     let request = DisplayPropertyReplacementRowRenderRequest::from_typed_replacement_descriptor(
         &descriptor,
-        b"x",
+        crate::unicode::EmacsTextSlice::multibyte(b"x"),
         &active_face,
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         24.0,
         8.0,
         &params,
@@ -11677,9 +11739,9 @@ fn display_property_replacement_resolve_request_appends_and_reports_outcome() {
     );
     let request = DisplayPropertyReplacementRowRenderRequest::from_typed_replacement_descriptor(
         &descriptor,
-        b"x",
+        crate::unicode::EmacsTextSlice::multibyte(b"x"),
         &active_face,
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         24.0,
         8.0,
         &params,
@@ -12105,7 +12167,8 @@ fn display_replacement_stretch_append_item_resolves_display_space_property() {
         Value::fixnum(40),
     ]);
 
-    let display_char_width = active_face.advance_for_char(&mut font_metrics, 'x', 8.0);
+    let display_char_width =
+        active_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics), 'x', 8.0);
     let item = DisplayReplacementStretchSourceItem::from_display_space_spec(
         &spec,
         0.0,
@@ -13909,6 +13972,7 @@ fn display_property_live_render_outcome(
                     &mut context.row_flags,
                     &mut row_extend,
                     &mut box_face,
+                    &mut crate::display_min_width::DisplayMinWidthTracker::default(),
                 ),
                 &mut row_source_start,
                 BufferSourceRowCarryoverState::new(

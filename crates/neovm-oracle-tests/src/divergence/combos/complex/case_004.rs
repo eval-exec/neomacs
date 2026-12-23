@@ -7,11 +7,9 @@
 //! before-string under narrowing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx4_process_environment_subprocess() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hello123\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx4_process_environment_subprocess() {
 
 #[test]
 fn div_cx4_process_coding_subprocess_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"café世界\\n\" 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -39,7 +36,6 @@ fn div_cx4_process_coding_subprocess_output() {
 
 #[test]
 fn div_cx4_bool_vector_bitwise() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 8 1 void-function t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -57,7 +53,6 @@ fn div_cx4_bool_vector_bitwise() {
 
 #[test]
 fn div_cx4_keymap_parent_chain_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (grand mid t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -76,7 +71,6 @@ fn div_cx4_keymap_parent_chain_lookup() {
 
 #[test]
 fn div_cx4_obarray_intern_unintern_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function obarray)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -91,7 +85,6 @@ fn div_cx4_obarray_intern_unintern_lifecycle() {
 
 #[test]
 fn div_cx4_syntax_table_switch_forward_word() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 8""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -110,7 +103,6 @@ fn div_cx4_syntax_table_switch_forward_word() {
 
 #[test]
 fn div_cx4_print_gensym_notation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -125,7 +117,6 @@ fn div_cx4_print_gensym_notation() {
 
 #[test]
 fn div_cx4_cl_rotatef_hash_table_places() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-rotatef)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -141,7 +132,6 @@ fn div_cx4_cl_rotatef_hash_table_places() {
 
 #[test]
 fn div_cx4_char_table_parent_chain_aref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:parent-val #^[nil nil cx4-test #^^[3 0 nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil :parent-val nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] #^^[1 0 #^^[2 0 #^^[3 0 nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil :parent-val nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] t)""#
     ]];
@@ -158,7 +148,6 @@ fn div_cx4_char_table_parent_chain_aref() {
 
 #[test]
 fn div_cx4_map_char_table_range_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -173,7 +162,6 @@ fn div_cx4_map_char_table_range_iteration() {
 
 #[test]
 fn div_cx4_buffer_undo_list_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -193,7 +181,6 @@ fn div_cx4_buffer_undo_list_structure() {
 
 #[test]
 fn div_cx4_overlay_before_string_under_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 4 1 \"012\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -213,7 +200,6 @@ fn div_cx4_overlay_before_string_under_narrowing() {
 
 #[test]
 fn div_cx4_print_gensym_circular_shared() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"(#1=#:g0 #1#)\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -227,7 +213,6 @@ fn div_cx4_print_gensym_circular_shared() {
 
 #[test]
 fn div_cx4_set_char_table_extra_slot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments make-char-table 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -244,7 +229,6 @@ fn div_cx4_set_char_table_extra_slot() {
 
 #[test]
 fn div_cx4_process_plist_put_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:cx4-prop :value) :value)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -261,7 +245,6 @@ fn div_cx4_process_plist_put_get() {
 
 #[test]
 fn div_cx4_with_current_buffer_nested_switch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"aaa\" \"bbb\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -281,7 +264,6 @@ fn div_cx4_with_current_buffer_nested_switch() {
 
 #[test]
 fn div_cx4_prefer_coding_system_effect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable prefer-coding-system)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -297,7 +279,6 @@ fn div_cx4_prefer_coding_system_effect() {
 
 #[test]
 fn div_cx4_buffer_locals_set_then_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:local global t neo-cx4-bl global)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -316,7 +297,6 @@ fn div_cx4_buffer_locals_set_then_default() {
 
 #[test]
 fn div_cx4_marker_kill_buffer_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable last)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -336,7 +316,6 @@ fn div_cx4_marker_kill_buffer_cleanup() {
 
 #[test]
 fn div_cx4_format_multibyte_s_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"\\\"café\\\"\" \"café\" #(\"x\" 0 1 (face bold)) \"#(\\\"x\\\" 0 1 (face bold))\")""##
     ]];

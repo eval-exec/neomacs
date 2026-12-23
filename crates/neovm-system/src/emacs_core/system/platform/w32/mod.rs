@@ -128,7 +128,7 @@ fn w32_long_file_name(ctx: &mut Context, filename: Value) -> EvalResult {
 
 #[cfg(windows)]
 fn expand_w32_filename(ctx: &mut Context, filename: Value) -> Result<String, Flow> {
-    let expanded = super::fileio::builtin_expand_file_name(ctx, vec![filename, Value::NIL])?;
+    let expanded = super::fileio::builtin_expand_file_name(ctx, &[filename, Value::NIL])?;
     expect_string_runtime(&expanded)
 }
 

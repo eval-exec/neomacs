@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_e9_regex_posix_classes_backrefs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (0 3 2 0 4 3 (0 2 0 1) \"\\\\(?:foo\\\\|x\\\\\\\\_<word\\\\\\\\_>\\\\)\")""#
     ]];
@@ -31,7 +29,6 @@ fn div_e9_regex_posix_classes_backrefs() {
 
 #[test]
 fn div_e9_event_and_key_coding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((control shift) a (meta) 120 1 134217848 \"C-<S-a>\" \"M-<f5>\" \"<f5>\" (shift down) nil)""#
     ]];
@@ -55,7 +52,6 @@ fn div_e9_event_and_key_coding() {
 
 #[test]
 fn div_e9_match_data_save_set_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((5 6 #<killed buffer>) (1 2) (5 6 #<killed buffer>))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -77,7 +73,6 @@ fn div_e9_match_data_save_set_restore() {
 
 #[test]
 fn div_e9_replace_with_case_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<buffer *scratch*> 0 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -97,7 +92,6 @@ fn div_e9_replace_with_case_function() {
 
 #[test]
 fn div_e9_encode_decode_time_extremes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((-948114 45504) (3866612 59968) (0 0 0 1 1 1970 4 nil 0) (0 0 0 1 1 2038 5 nil 0) \"1900\")""#
     ]];
@@ -115,7 +109,6 @@ fn div_e9_encode_decode_time_extremes() {
 
 #[test]
 fn div_e9_assoc_rassoc_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"a\" . 1) (b . 2) (b . 2) (b . 2) 1 ((\"a\" . 1) (\"a\" . 3)))""#
     ]];
@@ -135,7 +128,6 @@ fn div_e9_assoc_rassoc_variants() {
 
 #[test]
 fn div_e9_split_string_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"a\" \"b\" \"c\") (\"a\" \"b\" \"\" \"c\") (\"a\" \"b\" \"c\") (\"a\" \"'b\" \"c'\" \"d\"))""#
     ]];

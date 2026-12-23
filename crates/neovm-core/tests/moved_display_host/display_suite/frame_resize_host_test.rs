@@ -51,7 +51,8 @@ fn overlapping_native_observations_commit_actual_grid_before_font_changes() {
     let host = RecordingDisplayHost::with_resolved_frame_font(remapped_mono_font_metrics());
     let requests = host.resized.clone();
     eval.set_display_host(Box::new(host));
-    let realize_req = GuiFrameHostRequest::for_frame(eval.frame_manager().get(fid).unwrap());
+    let realize_req =
+        GuiFrameHostRequest::for_frame(eval.frame_manager().get(fid).unwrap(), Default::default());
     eval.with_local_display_host(|_ctx, host| host.realize_gui_frame(realize_req))
         .unwrap()
         .unwrap();
@@ -1101,7 +1102,7 @@ impl ChromeResizeFixture {
                 frame.width,
                 frame.height,
                 frame.host_title_lisp_string(),
-                frame.gui_geometry_hints(),
+                frame.gui_geometry_hints(Default::default()),
                 frame.visibility,
             )
         };
@@ -1117,6 +1118,7 @@ impl ChromeResizeFixture {
                     visibility,
                     decorated: true,
                     fullscreen: None,
+                    override_redirect: false,
                 })
             })
             .unwrap()

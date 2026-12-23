@@ -512,6 +512,18 @@ impl ProgrammaticMoveGate {
     }
 }
 
+/// Whether a window's native `wgpu::Surface` has been configured for the
+/// current [`GuiFrameNativeWindowState::surface_config`] dimensions.
+///
+/// Deferring `surface.configure` from `WindowEvent::SurfaceResized` to the
+/// next actual render pass coalesces bursty Wayland/X11 configure streams so
+/// skipped or withheld intermediate sizes never recreate the swapchain (#1317).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SurfaceConfigSync {
+    Configured,
+    NeedsConfigure,
+}
+
 /// Native window/surface state for a top-level GUI frame.
 pub(crate) struct GuiFrameNativeWindowState {
     pub(super) window_chrome: crate::window_chrome::WindowChromeController,
@@ -523,6 +535,7 @@ pub(crate) struct GuiFrameNativeWindowState {
     /// do not expose it, and the GL resize quirk needs it.
     pub surface_backend: wgpu::Backend,
     pub surface_config: wgpu::SurfaceConfiguration,
+    pub(super) surface_config_sync: SurfaceConfigSync,
     pub width: u32,
     pub height: u32,
     pub scale_factor: f64,
@@ -535,6 +548,9 @@ pub(crate) struct GuiFrameNativeWindowState {
     /// Last native decoration insets (left, top, right, bottom, tool_bar_height)
     /// in logical Emacs pixels reported to the evaluator.
     pub(super) last_reported_frame_insets: Option<(u32, u32, u32, u32, u32)>,
+    /// Last linear frame background synced to the native swapchain fill color
+    /// (DX12 `IDXGISwapChain1::SetBackgroundColor` for `DXGI_SCALING_NONE`).
+    pub(super) last_swapchain_background: Option<neomacs_display_protocol::Color>,
     /// Resize publication and async configure tracking for this native window.
     pub(super) resize_tracker: NativeResizeTracker,
     /// Programmatic vs external move-frame notification gate.
@@ -743,13 +759,22 @@ impl GuiFrameNativeWindowState {
         let right = to_logical(insets.right);
         let bottom = to_logical(insets.bottom);
         #[cfg(target_os = "macos")]
-        let tool_bar_height = {
-            let (_title_h, tb_h) = super::macos_tool_bar::measure_window_chrome_heights(
-                self.window.as_ref(),
-                self.chrome.decorations_enabled,
-                Some(top.saturating_sub(bottom)),
-            );
-            tb_h.min(top.saturating_sub(bottom))
+        let (top, tool_bar_height) = {
+            if top == 0 && self.chrome.decorations_enabled && self.window.fullscreen().is_none() {
+                let (title_h, tb_h) = super::macos_tool_bar::measure_window_chrome_heights(
+                    self.window.as_ref(),
+                    true,
+                    None,
+                );
+                (title_h.saturating_add(tb_h), tb_h)
+            } else {
+                let (_title_h, tb_h) = super::macos_tool_bar::measure_window_chrome_heights(
+                    self.window.as_ref(),
+                    self.chrome.decorations_enabled,
+                    Some(top.saturating_sub(bottom)),
+                );
+                (top, tb_h.min(top.saturating_sub(bottom)))
+            }
         };
         #[cfg(not(target_os = "macos"))]
         let tool_bar_height = 0;
@@ -789,6 +814,7 @@ impl GuiFrameNativeWindowState {
         self.content_insets = crate::window_chrome::WindowChromeController::insets(
             self.window.as_ref(),
             self.chrome.decorations_enabled,
+            self.chrome.transparent_titlebar,
         );
     }
 
@@ -811,6 +837,27 @@ impl GuiFrameNativeWindowState {
         }
     }
 
+    /// Mark the native swapchain as needing reconfiguration on the next render
+    /// pass (deferred so rapid resize bursts coalesce into one configure).
+    pub(super) fn mark_surface_needs_configure(&mut self) {
+        self.surface_config_sync = SurfaceConfigSync::NeedsConfigure;
+    }
+
+    /// Reconfigure or rebuild the native surface once before acquiring a
+    /// swapchain texture if `surface_config` or exposure state changed.
+    pub(super) fn ensure_surface_configured(
+        &mut self,
+        device: &wgpu::Device,
+        instance: &wgpu::Instance,
+    ) {
+        match self.surface_config_sync {
+            SurfaceConfigSync::Configured => {}
+            SurfaceConfigSync::NeedsConfigure => {
+                self.surface_configure_or_rebuild(device, instance);
+            }
+        }
+    }
+
     /// Bring the present surface to `surface_config`'s geometry after a
     /// window resize, encoding the backend quirk in one place: GL's
     /// emulated swapchain needs a rebuilt window surface, every other
@@ -822,6 +869,7 @@ impl GuiFrameNativeWindowState {
         instance: &wgpu::Instance,
     ) -> bool {
         self.surface_generation = next_surface_generation();
+        self.surface_config_sync = SurfaceConfigSync::Configured;
         if self.surface_backend == wgpu::Backend::Gl {
             let rebuilt = instance
                 .create_surface(self.window.clone())
@@ -832,7 +880,7 @@ impl GuiFrameNativeWindowState {
             match rebuilt {
                 Ok(surface) => {
                     self.surface = surface;
-                    #[cfg(target_os = "linux")]
+                    self.last_swapchain_background = None;
                     // SAFETY: the rebuilt surface and device share this renderer instance.
                     unsafe {
                         neomacs_renderer_wgpu::native_presentation::prepare_surface(
@@ -850,13 +898,26 @@ impl GuiFrameNativeWindowState {
                 }
             }
         }
-        #[cfg(target_os = "linux")]
         // SAFETY: this surface and device share the renderer instance; configure follows immediately.
         unsafe {
             neomacs_renderer_wgpu::native_presentation::prepare_surface(device, &self.surface);
         }
         self.surface.configure(device, &self.surface_config);
         false
+    }
+
+    /// Keep the native swapchain background fill color in sync with the frame's
+    /// linear background so uncovered margins under `DXGI_SCALING_NONE` match
+    /// the frame background instead of flashing black.
+    pub(super) fn sync_swapchain_background(&mut self, color: neomacs_display_protocol::Color) {
+        if self.last_swapchain_background == Some(color) {
+            return;
+        }
+        neomacs_renderer_wgpu::native_presentation::set_surface_background_color(
+            &self.surface,
+            color,
+        );
+        self.last_swapchain_background = Some(color);
     }
 }
 
@@ -1048,6 +1109,7 @@ pub(crate) struct GuiFrameRenderState {
     /// Last known pointer position in native root-surface logical coordinates.
     pub mouse_pos: (f32, f32),
     pub(super) scroll_input: super::scroll_input::ScrollInput,
+    pub(super) pinch_input: super::pinch_input::PinchInput,
     /// Whether the native window currently owns the pointer. The last position
     /// remains useful for input coordinates after leave, but must not reactivate
     /// a visual range on a captured release.
@@ -1075,12 +1137,34 @@ pub(crate) struct GuiFrameRenderState {
     pub(super) native_size_move: super::native_size_move::NativeSizeMoveWatch,
 }
 
-/// How long a requested native extent may be withheld before the retained
-/// presentation is drawn anyway. GNU does not face this because its redisplay
-/// applies the queued size itself; Neomacs' relayout crosses to the evaluator,
-/// so a size it cannot reproduce (for example a window clamped to a minimum
-/// width) must not leave the window blank.
+/// How long a requested native extent may withhold a stale *pre-resize*
+/// presentation before the retained presentation is drawn anyway. GNU does not
+/// face this because its redisplay applies the queued size itself; Neomacs'
+/// relayout crosses to the evaluator, so a size it cannot reproduce (for
+/// example a window clamped to a minimum width) must not leave the window
+/// blank.
 const NATIVE_RESIZE_WITHHOLD_LIMIT: Duration = Duration::from_secs(1);
+
+/// Short settle window used when the evaluator has already delivered a freshly
+/// relaid presentation whose extent differs from the pre-resize baseline while
+/// the native window is still being dragged to newer sizes.
+///
+/// If a discrete resize completes within ~2 refresh intervals, the exact-size
+/// frame lands with zero mismatched edge; if the user keeps dragging, fresh
+/// relaid frames present smoothly (~30–60 FPS) instead of freezing for the full
+/// `NATIVE_RESIZE_WITHHOLD_LIMIT` (1 s, issue #1317).
+const INTERACTIVE_RESIZE_SETTLE_GRACE: Duration = Duration::from_millis(32);
+
+/// Progress of an active native-resize withhold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NativeResizeProgress {
+    /// Still holding the pre-resize (or previously presented) extent; no newer
+    /// relaid extent has arrived yet.
+    AwaitingFirstRelaid { baseline_extent: Option<(u32, u32)> },
+    /// A freshly relaid intermediate extent arrived while the native size kept
+    /// advancing; withhold only until `grace_deadline` (capped by `deadline`).
+    ChasingIntermediate { grace_deadline: EventTime },
+}
 
 /// One outstanding native size report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1089,7 +1173,27 @@ struct NativeResizeAwaiting {
     /// receives in [`crate::thread_comm::InputEvent::WindowResize`].
     width: u32,
     height: u32,
+    /// Anchor instant for [`INTERACTIVE_RESIZE_SETTLE_GRACE`] once a freshly
+    /// relaid intermediate extent arrives.
+    grace_anchor: EventTime,
+    /// Outer failsafe deadline anchored to the first unanswered report.
     deadline: EventTime,
+    progress: NativeResizeProgress,
+}
+
+impl NativeResizeAwaiting {
+    fn effective_deadline(&self) -> EventTime {
+        match self.progress {
+            NativeResizeProgress::AwaitingFirstRelaid { .. } => self.deadline,
+            NativeResizeProgress::ChasingIntermediate { grace_deadline } => {
+                if grace_deadline < self.deadline {
+                    grace_deadline
+                } else {
+                    self.deadline
+                }
+            }
+        }
+    }
 }
 
 /// Compile-time separation of a suspended surface from drawable geometry.
@@ -1169,6 +1273,42 @@ pub(crate) enum ChromePress {
     ToolBar(u32),
 }
 
+/// Which Emacs frame currently owns keyboard, IME, and native focus events
+/// within a top-level native OS window.
+///
+/// Child frames in Neomacs are composited inside their owning top-level
+/// native window rather than creating separate OS windows. Tracking this
+/// explicitly on each [`GuiFrameWindowState`] routes keyboard/IME input and
+/// focus-in/focus-out events to a focused child frame instead of the root
+/// frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum WindowInputFocus {
+    /// Keyboard and focus events target the owning top-level root frame.
+    #[default]
+    RootFrame,
+    /// Keyboard and focus events target this child frame ID within the window.
+    ChildFrame(u64),
+}
+
+/// An intra-window focus handoff between two Emacs frames hosted in the
+/// same native OS window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct IntraWindowFocusTransition {
+    pub previous_frame_id: u64,
+    pub next_frame_id: u64,
+}
+
+/// Result of applying [`WindowCommand::FocusWindow`] to [`GuiFrameWindowManager`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FocusWindowOutcome {
+    /// Target top-level window is unknown (neither live nor pending creation).
+    Unknown,
+    /// Target window was found (live or pending) and focus state updated.
+    Applied {
+        transition: Option<IntraWindowFocusTransition>,
+    },
+}
+
 /// Per-window state for a top-level GUI frame.
 ///
 /// The frame window lifecycle is modeled as an explicit state machine.
@@ -1182,6 +1322,10 @@ pub(crate) struct GuiFrameWindowState {
     /// A scale notification is not yet a size observation. Keep it out of
     /// committed render geometry until the corresponding native size is known.
     pub(super) pending_scale_factor: Option<f64>,
+    /// Which Emacs frame within this native window currently owns keyboard focus.
+    pub(super) input_focus: WindowInputFocus,
+    /// Whether this native OS window currently holds OS input focus.
+    pub(super) os_focused: bool,
     pub render: GuiFrameRenderState,
 }
 
@@ -1220,11 +1364,9 @@ pub(super) enum FrameLifecycle {
 
 impl GuiFrameRenderState {
     fn extend_retained_images(&self, retained: &mut RetainedImageSet) {
-        if let Some(frame) = &self.compositor.current_frame {
-            retained.extend(frame.referenced_images());
-        }
+        retained.extend(self.compositor.current_frame_media.images().iter());
         for entry in self.compositor.child_frames.frames.values() {
-            retained.extend(entry.frame.referenced_images());
+            retained.extend(entry.media.images().iter());
         }
     }
 
@@ -1301,6 +1443,7 @@ impl GuiFrameRenderState {
             last_presented_frame: None,
             mouse_pos: (0.0, 0.0),
             scroll_input: super::scroll_input::ScrollInput::default(),
+            pinch_input: super::pinch_input::PinchInput::default(),
             pointer_inside: false,
             native_resize_awaiting: None,
             native_size_move: super::native_size_move::NativeSizeMoveWatch::default(),
@@ -1952,8 +2095,25 @@ impl GuiFrameRenderState {
             self.native_size_move.sync_withheld_timer(false);
             return;
         }
+        let retained_extent = self.retained_extent();
         match self.native_resize_awaiting {
-            Some(ref mut awaiting) if now < awaiting.deadline => {
+            Some(ref mut awaiting) if now < awaiting.effective_deadline() => {
+                awaiting.width = width;
+                awaiting.height = height;
+            }
+            Some(ref mut awaiting)
+                if now < awaiting.deadline
+                    && matches!(
+                        awaiting.progress,
+                        NativeResizeProgress::ChasingIntermediate { .. }
+                    ) =>
+            {
+                // Interactive drag grace already elapsed for a freshly relaid
+                // frame (within the outer 1 s bound): retarget without
+                // re-arming a fresh 1 s freeze so the pending render presents
+                // immediately. Once the outer deadline expires, fall through
+                // to start a fresh wait so later resizes never stay permanently
+                // unwithheld (#178).
                 awaiting.width = width;
                 awaiting.height = height;
             }
@@ -1961,7 +2121,11 @@ impl GuiFrameRenderState {
                 self.native_resize_awaiting = Some(NativeResizeAwaiting {
                     width,
                     height,
+                    grace_anchor: now,
                     deadline: now.plus(NATIVE_RESIZE_WITHHOLD_LIMIT),
+                    progress: NativeResizeProgress::AwaitingFirstRelaid {
+                        baseline_extent: retained_extent,
+                    },
                 });
             }
         }
@@ -1979,7 +2143,8 @@ impl GuiFrameRenderState {
         let Some(awaiting) = self.native_resize_awaiting else {
             return false;
         };
-        now < awaiting.deadline && !self.retained_extent_matches(awaiting.width, awaiting.height)
+        now < awaiting.effective_deadline()
+            && !self.retained_extent_matches(awaiting.width, awaiting.height)
     }
 
     /// When the bounded wait expires, observed at the pass instant, so the
@@ -1992,15 +2157,27 @@ impl GuiFrameRenderState {
     /// wake entirely.
     pub(super) fn native_resize_withhold_deadline_at(&self, now: EventTime) -> Option<EventTime> {
         let awaiting = self.native_resize_awaiting?;
-        (now < awaiting.deadline && !self.retained_extent_matches(awaiting.width, awaiting.height))
-            .then_some(awaiting.deadline)
+        let deadline = awaiting.effective_deadline();
+        (now < deadline && !self.retained_extent_matches(awaiting.width, awaiting.height))
+            .then_some(deadline)
+    }
+
+    fn frame_extent(frame: &FrameGlyphBuffer) -> (u32, u32) {
+        (
+            frame.width.round().max(0.0) as u32,
+            frame.height.round().max(0.0) as u32,
+        )
+    }
+
+    fn retained_extent(&self) -> Option<(u32, u32)> {
+        self.compositor
+            .current_frame
+            .as_ref()
+            .map(Self::frame_extent)
     }
 
     fn retained_extent_matches(&self, width: u32, height: u32) -> bool {
-        self.compositor.current_frame.as_ref().is_some_and(|frame| {
-            frame.width.round() as i64 == i64::from(width)
-                && frame.height.round() as i64 == i64::from(height)
-        })
+        self.retained_extent() == Some((width, height))
     }
 
     /// Test convenience: sample the platform clock. Production demand
@@ -2069,6 +2246,27 @@ impl GuiFrameRenderState {
         let Some(frame) = self.compositor.current_frame.as_ref() else {
             return;
         };
+        if matches!(
+            work,
+            RenderWork::RepaintLayers { .. } | RenderWork::RebuildScene
+        ) {
+            let presented_extent = Self::frame_extent(frame);
+            if let Some(awaiting) = self.native_resize_awaiting
+                && ((awaiting.width == presented_extent.0 && awaiting.height == presented_extent.1)
+                    || matches!(
+                        awaiting.progress,
+                        NativeResizeProgress::ChasingIntermediate { .. }
+                    ))
+            {
+                // A freshly relaid frame (exact match or interactive-drag
+                // intermediate after grace) is now reaching the surface. Clear
+                // the wait so clamped/rounded frames never freeze subsequent
+                // edits and any later compositor resize starts cleanly from
+                // this newly presented baseline.
+                self.native_resize_awaiting = None;
+                self.native_size_move.sync_withheld_timer(false);
+            }
+        }
         let presentation = frame.presentation_id;
         if self
             .compositor
@@ -2157,6 +2355,8 @@ impl GuiFrameRenderState {
         let before = self.active_pointer_damage();
         let visual_changed = self.pointer_appearance.cancel();
         self.pointer_inside = false;
+        self.scroll_input.reset();
+        self.pinch_input.reset();
         self.chrome.interaction.clear_menu_bar();
         self.clear_presented_capture();
         self.chrome.interaction.clear_toolbar();
@@ -2172,9 +2372,25 @@ impl GuiFrameRenderState {
         (changed, self.take_deferred_pointer_retirements())
     }
 
+    #[cfg(test)]
     pub(super) fn set_current_frame(
         &mut self,
         frame: Option<crate::core::frame_glyphs::FrameGlyphBuffer>,
+        row_damage: Option<neomacs_renderer_wgpu::FrameRowDamage>,
+        scroll_anchors: super::frame_compositor::ScrollAnchorsByWindow,
+        reflow_imprints: super::frame_compositor::ReflowImprintsByWindow,
+    ) -> Option<ActivePresentationTransition> {
+        let media = frame
+            .as_ref()
+            .map(neomacs_display_protocol::FrameMediaInventory::from_frame)
+            .unwrap_or_default();
+        self.set_current_frame_with_media(frame, media, row_damage, scroll_anchors, reflow_imprints)
+    }
+
+    pub(super) fn set_current_frame_with_media(
+        &mut self,
+        frame: Option<crate::core::frame_glyphs::FrameGlyphBuffer>,
+        media: neomacs_display_protocol::FrameMediaInventory,
         row_damage: Option<neomacs_renderer_wgpu::FrameRowDamage>,
         scroll_anchors: super::frame_compositor::ScrollAnchorsByWindow,
         reflow_imprints: super::frame_compositor::ReflowImprintsByWindow,
@@ -2230,20 +2446,38 @@ impl GuiFrameRenderState {
         });
         self.compositor.child_frames.set_root_frame(frame.as_ref());
         if let Some(frame) = frame.as_ref() {
-            // Only a presentation of the requested extent answers the native
-            // size report. A frame already in flight when the resize was sent
-            // still describes the old geometry, however recently it arrived.
-            let (width, height) = (frame.width.round() as u32, frame.height.round() as u32);
-            if let Some(awaiting) = self.native_resize_awaiting
-                && awaiting.width == width
-                && awaiting.height == height
-            {
-                self.native_resize_awaiting = None;
+            // Exact-extent presentations answer the native size report
+            // immediately. A presentation already in flight when the resize
+            // began (matching `baseline_extent`) keeps the full failsafe
+            // withhold; a freshly relaid intermediate extent during an active
+            // drag transitions to the short interactive settle grace.
+            let extent = Self::frame_extent(frame);
+            if let Some(ref mut awaiting) = self.native_resize_awaiting {
+                if awaiting.width == extent.0 && awaiting.height == extent.1 {
+                    self.native_resize_awaiting = None;
+                } else if let NativeResizeProgress::AwaitingFirstRelaid { baseline_extent } =
+                    awaiting.progress
+                    && baseline_extent != Some(extent)
+                {
+                    let grace_deadline =
+                        awaiting.grace_anchor.plus(INTERACTIVE_RESIZE_SETTLE_GRACE);
+                    awaiting.progress = NativeResizeProgress::ChasingIntermediate {
+                        grace_deadline: if grace_deadline < awaiting.deadline {
+                            grace_deadline
+                        } else {
+                            awaiting.deadline
+                        },
+                    };
+                }
             }
+        }
+        let has_frame = frame.is_some();
+        self.compositor.current_frame = frame;
+        if has_frame {
             self.native_size_move
                 .sync_withheld_timer(self.native_resize_withheld());
         }
-        self.compositor.current_frame = frame;
+        self.compositor.current_frame_media = media;
         #[cfg(feature = "neo-term")]
         {
             self.compositor.terminal_expansion = TerminalExpansion::default();
@@ -2308,6 +2542,13 @@ impl GuiFrameRenderState {
 
 impl FrameLifecycle {
     pub fn native(&self) -> Option<&GuiFrameNativeWindowState> {
+        match self {
+            Self::Active { native, .. } => Some(native),
+            _ => None,
+        }
+    }
+
+    pub fn native_mut(&mut self) -> Option<&mut GuiFrameNativeWindowState> {
         match self {
             Self::Active { native, .. } => Some(native),
             _ => None,
@@ -2455,13 +2696,19 @@ impl GuiFrameWindowState {
             return None;
         };
         let previous_size = native.content_size();
-        if let Some(frame) = self.render.compositor.current_frame.as_ref() {
-            native.window_chrome.synchronize(
-                native.window.as_ref(),
-                native.chrome.decorations_enabled,
-                frame.background,
-            );
-        }
+        let background = self
+            .render
+            .compositor
+            .current_frame
+            .as_ref()
+            .map(|frame| frame.background);
+        native.window_chrome.synchronize(
+            native.window.as_ref(),
+            native.chrome.decorations_enabled,
+            native.chrome.transparent_titlebar,
+            native.chrome.appearance,
+            background,
+        );
         native.refresh_content_geometry();
         self.render.set_surface_state(native.surface_state());
         let size = native.content_size();
@@ -2628,30 +2875,32 @@ impl GuiFrameWindowState {
         surface_state
     }
 
-    pub fn handle_resize(
-        &mut self,
-        device: &wgpu::Device,
-        instance: &wgpu::Instance,
-        width: u32,
-        height: u32,
-    ) {
+    pub fn handle_resize(&mut self, width: u32, height: u32) {
         if let Some(scale_factor) = self.pending_scale_factor.take() {
             self.set_scale_factor(scale_factor);
         }
+        let was_suspended = matches!(self.render.present_state, GuiFramePresentState::Suspended);
         let SurfaceState::Drawable(surface) = self.observe_surface_size(width, height) else {
             return;
         };
         if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
-            native.surface_config.width = surface.device_width().get();
-            native.surface_config.height = surface.device_height().get();
-            // The GL backend's emulated swapchain does not survive a
-            // reconfigure-and-keep-surface resize: presents after it land a
-            // buffer with stale geometry (the present-path contract test
-            // shows exactly the stale-height fraction).  Rebuilding the
-            // surface from the window gives EGL a fresh window surface at
-            // the new size; every other backend reconfigures in place, as
-            // the same contract verifies for Vulkan.
-            native.surface_configure_or_rebuild(device, instance);
+            let next_width = surface.device_width().get();
+            let next_height = surface.device_height().get();
+            if was_suspended
+                || native.surface_config.width != next_width
+                || native.surface_config.height != next_height
+            {
+                native.surface_config.width = next_width;
+                native.surface_config.height = next_height;
+                // Defer swapchain configure/rebuild until the next actual
+                // render pass so bursty Wayland/X11 configure streams coalesce
+                // and skipped intermediate drag sizes never recreate the
+                // swapchain (#1317). GL still rebuilds inside
+                // `ensure_surface_configured` -> `surface_configure_or_rebuild`,
+                // and `Suspended -> Drawable` restores always reconfigure even
+                // when returning to the prior dimensions.
+                native.mark_surface_needs_configure();
+            }
             clear_frame_transition_textures(&mut self.render.compositor.transitions);
             self.render.compositor.dirty = true;
         }
@@ -2843,17 +3092,37 @@ impl GuiFrameWindowState {
         resize_request_id: Option<neovm_core::window::GuiResizeRequestId>,
     ) -> super::surface_resize::ResizeRequestOutcome {
         use super::surface_resize::ResizeRequestOutcome;
-        let has_pending_scale = self.pending_scale_factor.is_some();
+        let mut has_pending_scale = self.pending_scale_factor.is_some();
         match &mut self.lifecycle {
             FrameLifecycle::Active { native, .. } => {
                 let window_id = native.window.id();
-                let raw_scale_factor = native.window.scale_factor();
+                let raw_scale_factor =
+                    super::surface_resize::observe_live_window_scale(native.window.as_ref())
+                        .raw_scale;
                 let current_surface_size = native.window.surface_size();
                 let cached_surface_size = PhysicalSize::new(native.width, native.height);
                 let configured_surface_size =
                     PhysicalSize::new(native.surface_config.width, native.surface_config.height);
                 let insets = native.content_insets();
                 let cached_scale_factor = native.scale_factor;
+                let baseline_effective = self
+                    .pending_scale_factor
+                    .map(effective_window_scale_factor)
+                    .unwrap_or(cached_scale_factor);
+                if matches!(
+                    super::surface_resize::reconcile_observed_scale(
+                        baseline_effective,
+                        raw_scale_factor,
+                    ),
+                    super::surface_resize::ScaleReconciliation::ApplyScale { .. }
+                ) {
+                    // Arm `pending_scale_factor` so `handle_resize` applies the
+                    // same live scale used to compute the physical request size,
+                    // preventing half/double-sized `WindowResize` replies when
+                    // `set-frame-size` arrives before DPI reconciliation runs.
+                    self.pending_scale_factor = Some(raw_scale_factor);
+                    has_pending_scale = true;
+                }
                 let window = &native.window;
                 match native.resize_tracker.request_inner_size(
                     (width, height),
@@ -3025,17 +3294,137 @@ impl GuiFrameWindowState {
         self.reset_ime_cursor_area();
     }
 
-    pub(super) fn remove_child_frame(&mut self, frame_id: u64) -> bool {
+    pub(super) fn input_focus_frame_id(&self) -> u64 {
+        match self.input_focus {
+            WindowInputFocus::RootFrame => self.render.emacs_frame_id,
+            WindowInputFocus::ChildFrame(child_id) => child_id,
+        }
+    }
+
+    pub(super) fn set_os_focused(&mut self, focused: bool) {
+        self.os_focused = focused;
+    }
+
+    pub(super) fn set_input_focus(
+        &mut self,
+        next: WindowInputFocus,
+    ) -> Option<IntraWindowFocusTransition> {
+        let next = match next {
+            WindowInputFocus::ChildFrame(id)
+                if self.render.emacs_frame_id != 0 && id == self.render.emacs_frame_id =>
+            {
+                WindowInputFocus::RootFrame
+            }
+            other => other,
+        };
+        let previous_frame_id = self.input_focus_frame_id();
+        self.input_focus = next;
+        let next_frame_id = self.input_focus_frame_id();
+        if self.os_focused && previous_frame_id != next_frame_id {
+            Some(IntraWindowFocusTransition {
+                previous_frame_id,
+                next_frame_id,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Update intra-window keyboard focus in response to a mouse press on
+    /// `target_frame_id`.
+    ///
+    /// Matches GNU Emacs's `no-accept-focus` contract: clicking a child frame
+    /// with `no-accept-focus` non-nil leaves input focus where it was, while
+    /// clicking a focusable child frame or the root frame moves input focus
+    /// there.
+    pub(super) fn focus_from_pointer_press(
+        &mut self,
+        target_frame_id: u64,
+    ) -> Option<IntraWindowFocusTransition> {
+        let next = if target_frame_id == self.render.emacs_frame_id {
+            WindowInputFocus::RootFrame
+        } else {
+            let entry = self
+                .render
+                .compositor
+                .child_frames
+                .frames
+                .get(&target_frame_id)?;
+            if entry.frame.no_accept_focus {
+                return None;
+            }
+            WindowInputFocus::ChildFrame(target_frame_id)
+        };
+        self.set_input_focus(next)
+    }
+
+    /// Resolve the fallback focus target when `frame_id` (and its subtree) is
+    /// removed from this top-level window, walking ancestors like X11's
+    /// `RevertToParent` while skipping `no-accept-focus` frames.
+    fn fallback_focus_after_child_removal(
+        &self,
+        focused_child_id: u64,
+        removed: &std::collections::HashSet<u64>,
+    ) -> WindowInputFocus {
+        let mut cursor = Some(focused_child_id);
+        let mut hops = 0usize;
+        while let Some(current) = cursor {
+            if hops > self.render.compositor.child_frames.frames.len() + 1 {
+                break;
+            }
+            hops += 1;
+            let parent = self
+                .render
+                .compositor
+                .child_frames
+                .frames
+                .get(&current)
+                .and_then(|entry| entry.frame.frame_placement.parent())
+                .map(|parent| parent.get());
+            let Some(parent_id) = parent else {
+                return WindowInputFocus::RootFrame;
+            };
+            if parent_id == self.render.emacs_frame_id {
+                return WindowInputFocus::RootFrame;
+            }
+            if !removed.contains(&parent_id)
+                && let Some(parent_entry) =
+                    self.render.compositor.child_frames.frames.get(&parent_id)
+                && !parent_entry.frame.no_accept_focus
+            {
+                return WindowInputFocus::ChildFrame(parent_id);
+            }
+            cursor = Some(parent_id);
+        }
+        WindowInputFocus::RootFrame
+    }
+
+    pub(super) fn remove_child_frame(
+        &mut self,
+        frame_id: u64,
+    ) -> (bool, Option<IntraWindowFocusTransition>) {
         let target_was_child = self
             .render
             .cursor
             .target_cloned()
             .is_some_and(|target| target.frame_id == frame_id);
+        let removed = self
+            .render
+            .compositor
+            .child_frames
+            .subtree_frame_ids(frame_id);
+        let focus_transition = match self.input_focus {
+            WindowInputFocus::ChildFrame(focused_id) if removed.contains(&focused_id) => {
+                let fallback = self.fallback_focus_after_child_removal(focused_id, &removed);
+                self.set_input_focus(fallback)
+            }
+            _ => None,
+        };
         let changed = self.render.remove_child_frame(frame_id);
         if target_was_child {
             self.reset_ime_cursor_area();
         }
-        changed
+        (changed, focus_transition)
     }
 
     pub(super) fn show_child_frame(&mut self, frame_id: u64) -> bool {
@@ -3177,6 +3566,8 @@ pub(crate) struct GuiFrameWindowManager {
     /// The primary window lives in `windows` under a pending lifecycle, not in
     /// `pending_creates`.
     pub(super) pending_primary_focus: bool,
+    /// Create the primary window override-redirect (GNU `x-no-window-manager`).
+    primary_override_redirect: bool,
     /// Native chrome defaults applied to future secondary frame windows.
     pub(super) chrome_defaults: WindowChrome,
     /// Whether future secondary frame windows should start with FPS enabled.
@@ -3198,11 +3589,19 @@ pub(crate) struct PendingWindow {
     pub height: u32,
     pub title: String,
     pub geometry_hints: GuiFrameGeometryHints,
+    /// Create the window override-redirect (GNU's `x-no-window-manager`).
+    pub override_redirect: bool,
     pub visibility: WindowVisibility,
     /// Outer position requested before the native window exists.
     pub position: Option<(i32, i32)>,
     /// Activation requested before the native window exists.
     pub focus: bool,
+    /// Logical child-frame focus requested before the native window exists.
+    pub input_focus: WindowInputFocus,
+    /// Native window appearance requested before the window exists.
+    pub appearance: neomacs_display_protocol::NativeWindowAppearance,
+    /// Explicit transparent titlebar override requested before the window exists.
+    pub transparent_titlebar: Option<bool>,
 }
 
 impl GuiFrameWindowManager {
@@ -3216,6 +3615,7 @@ impl GuiFrameWindowManager {
             pending_creates: Vec::new(),
             pending_destroys: Vec::new(),
             pending_primary_focus: false,
+            primary_override_redirect: false,
             chrome_defaults: WindowChrome::default(),
             fps_enabled: false,
             option_as_alt: neomacs_display_protocol::OptionAsAltShape::Both,
@@ -3384,6 +3784,14 @@ impl GuiFrameWindowManager {
         self.windows.get_mut(&self.primary_frame_key())
     }
 
+    pub(super) fn set_primary_override_redirect(&mut self, override_redirect: bool) {
+        self.primary_override_redirect = override_redirect;
+    }
+
+    pub(super) fn primary_override_redirect(&self) -> bool {
+        self.primary_override_redirect
+    }
+
     pub(super) fn set_primary_pending(&mut self, mut window_state: GuiFrameWindowState) {
         window_state
             .render
@@ -3409,9 +3817,11 @@ impl GuiFrameWindowManager {
                 } => (None, applied_geometry_hints),
             };
             let winit_id = native.window.id();
+            let os_focused = native.window.has_focus();
             let surface_state = native.surface_state();
             self.primary_winit_id = Some(winit_id);
             let mouse_hidden = window_state.lifecycle.mouse_hidden_for_typing();
+            window_state.os_focused = os_focused;
             window_state.lifecycle = FrameLifecycle::Active {
                 native,
                 mouse_hidden_for_typing: mouse_hidden,
@@ -3481,6 +3891,7 @@ impl GuiFrameWindowManager {
         height: u32,
         title: String,
         geometry_hints: GuiFrameGeometryHints,
+        override_redirect: bool,
         visibility: WindowVisibility,
     ) {
         self.pending_creates.push(PendingWindow {
@@ -3489,9 +3900,13 @@ impl GuiFrameWindowManager {
             height,
             title,
             geometry_hints,
+            override_redirect,
             visibility,
             position: None,
             focus: false,
+            input_focus: WindowInputFocus::RootFrame,
+            appearance: self.chrome_defaults.appearance,
+            transparent_titlebar: self.chrome_defaults.transparent_titlebar,
         });
     }
 
@@ -3541,46 +3956,182 @@ impl GuiFrameWindowManager {
         found
     }
 
-    /// Activate a frame's native window, GNU's `x-focus-frame` host half.
+    pub(super) fn set_appearance(
+        &mut self,
+        emacs_frame_id: u64,
+        appearance: neomacs_display_protocol::NativeWindowAppearance,
+        comms: &crate::thread_comm::RenderComms,
+    ) -> bool {
+        if let Some(window) = self.get_mut(emacs_frame_id) {
+            window.chrome_mut().appearance = appearance;
+            let target_fid = window.render.emacs_frame_id;
+            window.synchronize_window_chrome_and_publish(comms, target_fid);
+            return true;
+        }
+        if self.is_primary_frame_id(emacs_frame_id)
+            && let Some(primary) = self.primary_window_mut()
+        {
+            primary.chrome_mut().appearance = appearance;
+            let target_fid = primary.render.emacs_frame_id;
+            primary.synchronize_window_chrome_and_publish(comms, target_fid);
+            return true;
+        }
+        let mut found = false;
+        for pending in self
+            .pending_creates
+            .iter_mut()
+            .filter(|pending| pending.emacs_frame_id == emacs_frame_id)
+        {
+            pending.appearance = appearance;
+            found = true;
+        }
+        found
+    }
+
+    pub(super) fn set_transparent_titlebar(
+        &mut self,
+        emacs_frame_id: u64,
+        transparent: bool,
+        comms: &crate::thread_comm::RenderComms,
+    ) -> bool {
+        if let Some(window) = self.get_mut(emacs_frame_id) {
+            window.chrome_mut().transparent_titlebar = Some(transparent);
+            let target_fid = window.render.emacs_frame_id;
+            window.synchronize_window_chrome_and_publish(comms, target_fid);
+            return true;
+        }
+        if self.is_primary_frame_id(emacs_frame_id)
+            && let Some(primary) = self.primary_window_mut()
+        {
+            primary.chrome_mut().transparent_titlebar = Some(transparent);
+            let target_fid = primary.render.emacs_frame_id;
+            primary.synchronize_window_chrome_and_publish(comms, target_fid);
+            return true;
+        }
+        let mut found = false;
+        for pending in self
+            .pending_creates
+            .iter_mut()
+            .filter(|pending| pending.emacs_frame_id == emacs_frame_id)
+        {
+            pending.transparent_titlebar = Some(transparent);
+            found = true;
+        }
+        found
+    }
+
+    /// Activate a frame's native window and/or update its logical child-frame
+    /// input focus, GNU's `x-focus-frame` host half.
     ///
-    /// A presented child frame activates the top-level window that owns it.
+    /// A child frame resolves to its owning top-level window (even before the
+    /// child's first display payload is presented) and switches that window's
+    /// [`WindowInputFocus`] to the child frame. When the owning native window
+    /// already holds OS focus, an [`IntraWindowFocusTransition`] is returned so
+    /// the render thread updates `frame_opacity` and emits paired focus-out /
+    /// focus-in events immediately.
+    ///
     /// A frame whose native window does not exist yet records the request and
     /// activates the window once it is realized; the primary window lives in
     /// `windows` under a pending lifecycle rather than in `pending_creates`.
-    /// The latest request is authoritative: a presented activation clears
-    /// every deferred request, and a deferred activation replaces them. False
-    /// when the frame is unknown.
-    pub(super) fn focus(&mut self, emacs_frame_id: u64) -> bool {
-        let presented = self
-            .get_mut_by_presented_frame(emacs_frame_id)
-            .map(|window_state| window_state.window().cloned());
-        match presented {
-            Some(Some(window)) => {
-                window.focus_window();
-                self.clear_deferred_focus();
-                true
-            }
-            Some(None) => {
-                // The primary frame before `populate_primary_native`.
-                self.pending_primary_focus = true;
-                self.clear_pending_create_focus();
-                true
-            }
-            None => {
-                if !self
-                    .pending_creates
-                    .iter()
-                    .any(|pending| pending.emacs_frame_id == emacs_frame_id)
-                {
-                    return false;
+    pub(super) fn focus(
+        &mut self,
+        target: crate::thread_comm::WindowFocusTarget,
+        activation: crate::thread_comm::WindowFocusActivation,
+    ) -> FocusWindowOutcome {
+        use crate::thread_comm::{WindowFocusActivation, WindowFocusTarget};
+
+        let activate_native = matches!(activation, WindowFocusActivation::ActivateNative);
+        let (owner_key, desired_focus, pending_root_id) = match target {
+            WindowFocusTarget::TopLevel { frame } => {
+                let fid = frame.raw_id();
+                if self.is_primary_frame_id(fid) {
+                    (
+                        Some(self.primary_frame_key()),
+                        WindowInputFocus::RootFrame,
+                        fid,
+                    )
+                } else if self.windows.contains_key(&FrameKey::Adopted(fid)) {
+                    (
+                        Some(FrameKey::Adopted(fid)),
+                        WindowInputFocus::RootFrame,
+                        fid,
+                    )
+                } else if let Some(key) = self.owner_key_for_presented_child(fid) {
+                    (Some(key), WindowInputFocus::ChildFrame(fid), fid)
+                } else {
+                    (None, WindowInputFocus::RootFrame, fid)
                 }
-                self.pending_primary_focus = false;
-                for pending in self.pending_creates.iter_mut() {
-                    pending.focus = pending.emacs_frame_id == emacs_frame_id;
+            }
+            WindowFocusTarget::Child {
+                root_frame,
+                child_frame,
+            } => {
+                let root_id = root_frame.raw_id();
+                let child_id = child_frame.raw_id();
+                let key = if self.is_primary_frame_id(root_id) {
+                    Some(self.primary_frame_key())
+                } else if self.windows.contains_key(&FrameKey::Adopted(root_id)) {
+                    Some(FrameKey::Adopted(root_id))
+                } else {
+                    self.owner_key_for_presented_child(child_id)
+                };
+                (key, WindowInputFocus::ChildFrame(child_id), root_id)
+            }
+        };
+
+        if let Some(key) = owner_key
+            && let Some(window_state) = self.windows.get_mut(&key)
+        {
+            let transition = window_state.set_input_focus(desired_focus);
+            if activate_native {
+                match window_state.window().cloned() {
+                    Some(window) => {
+                        window.focus_window();
+                        self.clear_deferred_focus();
+                    }
+                    None => {
+                        // The primary frame before `populate_primary_native`.
+                        self.pending_primary_focus = true;
+                        self.clear_pending_create_focus();
+                    }
                 }
-                true
+            }
+            return FocusWindowOutcome::Applied { transition };
+        }
+
+        if !self
+            .pending_creates
+            .iter()
+            .any(|pending| pending.emacs_frame_id == pending_root_id)
+        {
+            return FocusWindowOutcome::Unknown;
+        }
+        if activate_native {
+            self.pending_primary_focus = false;
+        }
+        for pending in self.pending_creates.iter_mut() {
+            if pending.emacs_frame_id == pending_root_id {
+                pending.input_focus = desired_focus;
+                if activate_native {
+                    pending.focus = true;
+                }
+            } else if activate_native {
+                pending.focus = false;
             }
         }
+        FocusWindowOutcome::Applied { transition: None }
+    }
+
+    fn owner_key_for_presented_child(&self, child_frame_id: u64) -> Option<FrameKey> {
+        self.windows.iter().find_map(|(key, window)| {
+            window
+                .render
+                .compositor
+                .child_frames
+                .frames
+                .contains_key(&child_frame_id)
+                .then_some(*key)
+        })
     }
 
     fn clear_deferred_focus(&mut self) {
@@ -3663,11 +4214,13 @@ impl GuiFrameWindowManager {
             let attrs = crate::window_chrome::WindowChromeController::prepare(
                 attrs,
                 self.chrome_defaults.decorations_enabled,
+                req.transparent_titlebar,
             );
             let attrs = crate::window_identity::apply_platform_window_identity(
                 attrs,
                 event_loop,
                 &self.window_identity,
+                req.override_redirect,
             );
 
             match event_loop.create_window(attrs) {
@@ -3681,12 +4234,14 @@ impl GuiFrameWindowManager {
                         window.as_ref(),
                         Some(event_loop.owned_display_handle()),
                     );
-                    let raw_scale_factor = window.scale_factor();
+                    let raw_scale_factor =
+                        super::surface_resize::observe_live_window_scale(window.as_ref()).raw_scale;
                     let scale_factor = effective_window_scale_factor(raw_scale_factor);
                     let phys =
                         crate::window_chrome::WindowChromeController::request_initial_content_size(
                             window.as_ref(),
                             self.chrome_defaults.decorations_enabled,
+                            req.transparent_titlebar,
                             window_size_from_emacs_pixels(req.width, req.height)
                                 .to_physical(raw_scale_factor),
                         );
@@ -3734,7 +4289,6 @@ impl GuiFrameWindowManager {
                         desired_maximum_frame_latency:
                             crate::presentation::pacing::MAXIMUM_FRAME_LATENCY,
                     };
-                    #[cfg(target_os = "linux")]
                     // SAFETY: this surface and device share the renderer instance; configure follows immediately.
                     unsafe {
                         neomacs_renderer_wgpu::native_presentation::prepare_surface(
@@ -3753,6 +4307,13 @@ impl GuiFrameWindowManager {
                     }
 
                     let winit_id = window.id();
+                    // Publish this frame's X11 window ids (if any) before the
+                    // window moves into the lifecycle state.
+                    crate::native_window_id::record_native_window_ids(
+                        &comms.native_window_ids,
+                        req.emacs_frame_id,
+                        window.as_ref(),
+                    );
                     tracing::info!(
                         "Created window for frame {} (winit {:?}, {}x{}, raw_scale={}, effective_scale={})",
                         req.emacs_frame_id,
@@ -3766,6 +4327,8 @@ impl GuiFrameWindowManager {
                     self.winit_to_emacs.insert(winit_id, req.emacs_frame_id);
                     let chrome = WindowChrome {
                         title: req.title.clone(),
+                        appearance: req.appearance,
+                        transparent_titlebar: req.transparent_titlebar,
                         titlebar_hover: 0,
                         resize_edge: None,
                         last_titlebar_click: None,
@@ -3791,11 +4354,14 @@ impl GuiFrameWindowManager {
                         )
                         .expect("native surface dimensions have finite logical extents"),
                     );
+                    let os_focused = window.has_focus();
                     self.windows.insert(
                         FrameKey::Adopted(req.emacs_frame_id),
                         GuiFrameWindowState {
                             visibility: req.visibility,
                             pending_scale_factor: None,
+                            input_focus: req.input_focus,
+                            os_focused,
                             lifecycle: FrameLifecycle::Active {
                                 native: GuiFrameNativeWindowState {
                                     window_chrome: Default::default(),
@@ -3805,6 +4371,7 @@ impl GuiFrameWindowManager {
                                     surface_generation: next_surface_generation(),
                                     surface_backend: adapter.get_info().backend,
                                     surface_config: config,
+                                    surface_config_sync: SurfaceConfigSync::Configured,
                                     width: phys.width,
                                     height: phys.height,
                                     scale_factor,
@@ -3812,6 +4379,7 @@ impl GuiFrameWindowManager {
                                     last_reported_outer_position: None,
                                     last_reported_fullscreen: None,
                                     last_reported_frame_insets: None,
+                                    last_swapchain_background: None,
                                     resize_tracker: NativeResizeTracker::default(),
                                     move_gate: ProgrammaticMoveGate::host_default(),
                                     #[cfg(target_os = "macos")]
@@ -3838,6 +4406,13 @@ impl GuiFrameWindowManager {
                                 &mut native.macos_tool_bar,
                             );
                         }
+                        native.window_chrome.synchronize(
+                            native.window.as_ref(),
+                            native.chrome.decorations_enabled,
+                            native.chrome.transparent_titlebar,
+                            native.chrome.appearance,
+                            None,
+                        );
                         native.refresh_content_geometry();
                         state.render.set_surface_state(native.surface_state());
                         native.seed_published_content_size(req.emacs_frame_id);
@@ -3919,6 +4494,22 @@ impl GuiFrameWindowManager {
             Some(self.primary_event_frame_id())
         } else {
             self.emacs_frame_for_winit(winit_id)
+        }
+    }
+
+    /// Look up the Emacs frame ID that should receive keyboard, IME, and
+    /// native focus events arriving on `winit_id`.
+    ///
+    /// Unlike [`Self::event_frame_for_winit`] (which always identifies the
+    /// owning top-level native window for geometry, resize, close, and
+    /// scheduling), this honors the window's active [`WindowInputFocus`] so
+    /// focused child frames receive keystrokes and focus-in/focus-out events
+    /// directly.
+    pub fn keyboard_frame_for_winit(&self, winit_id: WindowId) -> Option<u64> {
+        let window_state = self.get_by_winit(winit_id)?;
+        match window_state.input_focus {
+            WindowInputFocus::RootFrame => self.event_frame_for_winit(winit_id),
+            WindowInputFocus::ChildFrame(child_id) => Some(child_id),
         }
     }
 
@@ -4149,12 +4740,20 @@ impl GuiFrameWindowManager {
         });
     }
 
-    pub(super) fn remove_child_frame_from_top_level_windows(&mut self, frame_id: u64) -> bool {
+    pub(super) fn remove_child_frame_from_top_level_windows(
+        &mut self,
+        frame_id: u64,
+    ) -> (bool, Vec<IntraWindowFocusTransition>) {
         let mut changed = false;
+        let mut transitions = Vec::new();
         self.for_each_top_level_window_mut(|window_state| {
-            changed |= window_state.remove_child_frame(frame_id);
+            let (removed, transition) = window_state.remove_child_frame(frame_id);
+            changed |= removed;
+            if let Some(transition) = transition {
+                transitions.push(transition);
+            }
         });
-        changed
+        (changed, transitions)
     }
 
     pub(super) fn show_child_frame_in_top_level_windows(&mut self, frame_id: u64) -> bool {
@@ -4216,10 +4815,10 @@ impl GuiFrameWindowManager {
     /// leave panes wherever the policy change happened to catch them.
     pub(super) fn apply_top_level_pane_motion(
         &mut self,
-        specs: crate::render_thread::render_quality::WindowAnimationSpecs,
+        spec: crate::render_thread::render_quality::LayoutMotionSpec,
     ) {
         self.for_each_top_level_window_mut(|window_state| {
-            window_state.render.compositor.pane_motion = specs;
+            window_state.render.compositor.pane_motion = spec;
         });
     }
 
@@ -4333,7 +4932,6 @@ impl GuiFrameWindowManager {
                 view_formats: vec![],
                 desired_maximum_frame_latency: crate::presentation::pacing::MAXIMUM_FRAME_LATENCY,
             };
-            #[cfg(target_os = "linux")]
             // SAFETY: this surface and device share the renderer instance; configure follows immediately.
             unsafe {
                 neomacs_renderer_wgpu::native_presentation::prepare_surface(device, &surface);
@@ -4343,6 +4941,8 @@ impl GuiFrameWindowManager {
             // Replacing the fields drops the old-instance surface in place.
             native.surface = surface;
             native.surface_config = config;
+            native.surface_config_sync = SurfaceConfigSync::Configured;
+            native.last_swapchain_background = None;
             let scale_factor = native.scale_factor;
             window_state
                 .render

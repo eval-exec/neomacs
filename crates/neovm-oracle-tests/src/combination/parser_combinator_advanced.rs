@@ -4,8 +4,6 @@
 //! `try` for backtracking, label for error messages, full arithmetic expression
 //! parser with precedence, and a JSON-subset parser.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_combination_parser_combinator_advanced_monadic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parser: (input pos) -> (value . new-pos) | nil
     // return: always succeeds with a given value, consuming no input
     // fail: always fails
@@ -101,8 +97,6 @@ fn oracle_prop_combination_parser_combinator_advanced_monadic() {
 
 #[test]
 fn oracle_prop_combination_parser_combinator_advanced_many1_try() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--pcb-char-pred
     (lambda (pred)
@@ -220,8 +214,6 @@ fn oracle_prop_combination_parser_combinator_advanced_many1_try() {
 
 #[test]
 fn oracle_prop_combination_parser_combinator_advanced_sep_end_by() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--pcc-char-pred
     (lambda (pred)
@@ -369,8 +361,6 @@ fn oracle_prop_combination_parser_combinator_advanced_sep_end_by() {
 
 #[test]
 fn oracle_prop_combination_parser_combinator_advanced_chainl1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--pcd-skip-ws
     (lambda (input pos)
@@ -520,8 +510,6 @@ fn oracle_prop_combination_parser_combinator_advanced_chainl1() {
 
 #[test]
 fn oracle_prop_combination_parser_combinator_advanced_full_arith() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Uses chainl1 for proper operator precedence:
     //   expr = term chainl1 ('+' | '-')
     //   term = factor chainl1 ('*' | '/')
@@ -624,8 +612,6 @@ fn oracle_prop_combination_parser_combinator_advanced_full_arith() {
 
 #[test]
 fn oracle_prop_combination_parser_combinator_advanced_json_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--pcf-ws
     (lambda (input pos)
@@ -797,8 +783,6 @@ fn oracle_prop_combination_parser_combinator_advanced_json_parser() {
 
 #[test]
 fn oracle_prop_combination_parser_combinator_advanced_error_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parsers that track the furthest position reached for error reporting
     let form = r#"(progn
   ;; Parser result is (value pos furthest-pos) on success

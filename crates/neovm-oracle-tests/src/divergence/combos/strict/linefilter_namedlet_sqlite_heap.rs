@@ -7,11 +7,9 @@
 
 use crate::common::assert_oracle_parity;
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_n4_keep_flush_how_many_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"foo\\nbar\\nfoo\\nbaz\\n\" \"foo\\nbar\\nfoo\\nbaz\\n\" 3)""#
     ]];
@@ -35,7 +33,6 @@ fn div_n4_keep_flush_how_many_lines() {
 
 #[test]
 fn div_n4_delete_duplicate_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"a\\nb\\nc\\n\" \"a\\nb\\na\\nc\\nb\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -54,7 +51,6 @@ fn div_n4_delete_duplicate_lines() {
 
 #[test]
 fn div_n4_named_let_tco() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (15 720 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -71,7 +67,6 @@ fn div_n4_named_let_tco() {
 
 #[test]
 fn div_n4_heap_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"[ORACLE-LOAD-ROOT]/emacs-lisp/heap.el\")""#
     ]];

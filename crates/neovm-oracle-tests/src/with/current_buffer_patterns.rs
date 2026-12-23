@@ -3,8 +3,6 @@
 //! object, cross-buffer text copying, multi-buffer state management,
 //! interaction with save-excursion, and error handling.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_with_current_buffer_basic_switch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create a temp buffer, insert text, use with-current-buffer to read it
     // from the original buffer context, verify we return to the original.
     let form = r#"(let ((buf (generate-new-buffer " *neovm-wcb-test-1*")))
@@ -40,8 +36,6 @@ fn oracle_prop_with_current_buffer_basic_switch() {
 
 #[test]
 fn oracle_prop_with_current_buffer_string_vs_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // with-current-buffer accepts both a buffer object and a buffer name string
     let form = r#"(let ((buf (generate-new-buffer " *neovm-wcb-test-2*")))
   (unwind-protect
@@ -64,8 +58,6 @@ fn oracle_prop_with_current_buffer_string_vs_object() {
 
 #[test]
 fn oracle_prop_with_current_buffer_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three buffers: A, B, C. Nested with-current-buffer switching between them.
     let form = r#"(let ((buf-a (generate-new-buffer " *neovm-wcb-a*"))
       (buf-b (generate-new-buffer " *neovm-wcb-b*"))
@@ -98,8 +90,6 @@ fn oracle_prop_with_current_buffer_nested() {
 
 #[test]
 fn oracle_prop_with_current_buffer_buffer_local_vars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Buffer-local variables should be visible inside with-current-buffer
     let form = r#"(let ((buf-x (generate-new-buffer " *neovm-wcb-local-x*"))
       (buf-y (generate-new-buffer " *neovm-wcb-local-y*")))
@@ -133,8 +123,6 @@ fn oracle_prop_with_current_buffer_buffer_local_vars() {
 
 #[test]
 fn oracle_prop_with_current_buffer_cross_buffer_copy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Copy text from one buffer to another using with-current-buffer
     let form = r#"(let ((src (generate-new-buffer " *neovm-wcb-src*"))
       (dst (generate-new-buffer " *neovm-wcb-dst*")))
@@ -176,8 +164,6 @@ fn oracle_prop_with_current_buffer_cross_buffer_copy() {
 
 #[test]
 fn oracle_prop_with_current_buffer_multi_buffer_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create multiple buffers, insert numbered content, then aggregate
     let form = r#"(let ((bufs nil)
       (names '(" *neovm-ms-1*" " *neovm-ms-2*" " *neovm-ms-3*" " *neovm-ms-4*")))
@@ -219,8 +205,6 @@ fn oracle_prop_with_current_buffer_multi_buffer_state() {
 
 #[test]
 fn oracle_prop_with_current_buffer_inside_save_excursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // save-excursion should preserve point and buffer around with-current-buffer
     let form = r#"(with-temp-buffer
   (insert "original buffer text here")
@@ -258,8 +242,6 @@ fn oracle_prop_with_current_buffer_inside_save_excursion() {
 
 #[test]
 fn oracle_prop_with_current_buffer_return_and_side_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // with-current-buffer should return the value of the last form in body
     // and any modifications should persist in the target buffer
     let form = r#"(let ((buf (generate-new-buffer " *neovm-wcb-ret*")))
@@ -287,8 +269,6 @@ fn oracle_prop_with_current_buffer_return_and_side_effects() {
 
 #[test]
 fn oracle_prop_with_current_buffer_multiple_body_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple forms in body, last one determines return value
     let form = r#"(let ((buf (generate-new-buffer " *neovm-wcb-multi*"))
       (log nil))
@@ -315,8 +295,6 @@ fn oracle_prop_with_current_buffer_multiple_body_forms() {
 
 #[test]
 fn oracle_prop_with_current_buffer_error_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // If an error occurs inside with-current-buffer, it should propagate
     // and the current buffer should be restored
     let form = r#"(with-temp-buffer

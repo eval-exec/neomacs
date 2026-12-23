@@ -3,11 +3,9 @@
 //! and property preservation.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx114_concat_various_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"alphabetagamma\" \"x y z\" \"\" \"pre: 42 :post\" \"abc\" \"startabc\" \"a-b-c\" \"1,2,3\" \"10/20/30\")""#
     ]];
@@ -29,7 +27,6 @@ fn div_cx114_concat_various_types() {
 
 #[test]
 fn div_cx114_split_string_with_various_separators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"a\" \"b\" \"c\" \"d\") (\"a\" \"b\" \"c\" \"d\") (\"a\" \"b\" \"c\") (\"a\" \"b\" \"c\" \"d\") (\"a\" \"b\" \"c\") (\"\") (\"single\") (\"a\" \"b\" \"c\" \"\") (\"\" \"a\" \"b\"))""#
     ]];
@@ -51,7 +48,6 @@ fn div_cx114_split_string_with_various_separators() {
 
 #[test]
 fn div_cx114_string_join_with_separator_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"a,b,c\" \"a b c\" \"abc\" \"single\" \"\" \"a -> b -> c\")""#
     ]];
@@ -70,7 +66,6 @@ fn div_cx114_string_join_with_separator_variants() {
 
 #[test]
 fn div_cx114_string_trim_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"hello\" \"hello\" \"hello\" \"hello\" \"hello\" \"hello\" \"hello\" \"hello\")""#
     ]];
@@ -91,7 +86,6 @@ fn div_cx114_string_trim_variants() {
 
 #[test]
 fn div_cx114_string_pad_with_spaces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"                  hi\" \"hi                  |\" \"         a|         b\" \"hello     \" \"hello-----\" \"hello\" \"hello\")""#
     ]];
@@ -111,7 +105,6 @@ fn div_cx114_string_pad_with_spaces() {
 
 #[test]
 fn div_cx114_string_replace_with_subgroups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"abc # def # ghi #\" \"beta alpha\" \"a_b_c_d\" \"*lph*b*t\" \"ALPHA BETA\")""#
     ]];
@@ -128,7 +121,6 @@ fn div_cx114_string_replace_with_subgroups() {
 
 #[test]
 fn div_cx114_subst_char_in_string_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"bXnXnX\" \"BANANA\" \"snake_case_var\" \"with-spaces\")""#
     ]];
@@ -144,7 +136,6 @@ fn div_cx114_subst_char_in_string_variants() {
 
 #[test]
 fn div_cx114_string_to_multibyte_and_back_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"café 世界\" t 12 \"caf� \u{16}L\" nil \"caf\\351 \u{16}L\" nil)""#
     ]];
@@ -165,7 +156,6 @@ fn div_cx114_string_to_multibyte_and_back_round_trip() {
 
 #[test]
 fn div_cx114_format_with_special_specifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"hello\" \"\\\"hello\\\"\" \"(1 \\\"two\\\" 3)\" \"[1 2 3]\" \"symbol\" \"65\" \"A\" \"42\" \"ff\" \"100\" \"1010\" \"3.140000e+00\" \"3.140000\" \"0.0001\" \"%\" \"   42\" \"42   |\" \"00042\" \"+42\")""#
     ]];
@@ -197,7 +187,6 @@ fn div_cx114_format_with_special_specifiers() {
 
 #[test]
 fn div_cx114_string_with_text_properties_concat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"alpha-beta-gamma\" 0 5 (face bold) 11 16 (face italic)) (face bold) nil nil (face italic) (face italic))""#
     ]];
@@ -220,7 +209,6 @@ fn div_cx114_string_with_text_properties_concat() {
 
 #[test]
 fn div_cx114_compare_strings_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t -3 -4 3 t 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -237,7 +225,6 @@ fn div_cx114_compare_strings_variants() {
 
 #[test]
 fn div_cx114_concat_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

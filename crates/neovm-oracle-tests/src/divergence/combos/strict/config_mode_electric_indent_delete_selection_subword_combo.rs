@@ -3,11 +3,8 @@
 //! toggle state round-trips and buffer-local behavior.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_electric_indent_delete_selection_global_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((ei electric-indent-mode)
       (ds delete-selection-mode))
@@ -29,7 +26,6 @@ fn div_v8_electric_indent_delete_selection_global_toggle() {
 
 #[test]
 fn div_v8_subword_show_paren_buffer_local_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((sp show-paren-mode))
   (unwind-protect
@@ -51,7 +47,6 @@ fn div_v8_subword_show_paren_buffer_local_toggle() {
 
 #[test]
 fn div_v8_global_mode_state_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (booleanp electric-indent-mode)
       (booleanp delete-selection-mode)

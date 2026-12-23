@@ -5,12 +5,10 @@
 //! org-clock-in/out, org-todo-yesterday, org-agenda-skip.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// org-crypt: headline encryption (may be stubbed).
 #[test]
 fn div_cx437_org_crypt_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-crypt)
@@ -25,7 +23,6 @@ fn div_cx437_org_crypt_ops() {
 /// org-mobile: mobile synchronization.
 #[test]
 fn div_cx437_org_mobile_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-mobile)
@@ -39,7 +36,6 @@ fn div_cx437_org_mobile_ops() {
 /// org-persist: persistence of org data.
 #[test]
 fn div_cx437_org_persist_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-persist)
@@ -53,7 +49,6 @@ fn div_cx437_org_persist_ops() {
 /// org-eldoc: eldoc integration.
 #[test]
 fn div_cx437_org_eldoc_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"org-eldoc\")""#
     ]];
@@ -68,7 +63,6 @@ fn div_cx437_org_eldoc_ops() {
 /// org-compat: compatibility functions.
 #[test]
 fn div_cx437_org_compat_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-compat)
@@ -80,7 +74,6 @@ fn div_cx437_org_compat_ops() {
 /// org-attach-git: git attachment integration.
 #[test]
 fn div_cx437_org_attach_git_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-attach-git)
@@ -92,7 +85,6 @@ fn div_cx437_org_attach_git_ops() {
 /// org-capture deep: capture template expansion.
 #[test]
 fn div_cx437_org_capture_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-capture)
@@ -109,7 +101,6 @@ fn div_cx437_org_capture_deep() {
 /// org-export with advanced filters.
 #[test]
 fn div_cx437_org_export_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"1 HELLO\\n=======\\n\\n  WORLD\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ox)
@@ -127,7 +118,6 @@ fn div_cx437_org_export_filter() {
 /// org-element cache operations.
 #[test]
 fn div_cx437_org_element_cache() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-element)
@@ -144,7 +134,6 @@ fn div_cx437_org_element_cache() {
 /// org-todo-yesterday: TODO state change with yesterday.
 #[test]
 fn div_cx437_org_todo_yesterday() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -161,7 +150,6 @@ fn div_cx437_org_todo_yesterday() {
 /// org-agenda-skip: agenda skip conditions.
 #[test]
 fn div_cx437_org_agenda_skip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-agenda)
@@ -178,7 +166,6 @@ fn div_cx437_org_agenda_skip() {
 /// org-timer-pause / org-timer-continue.
 #[test]
 fn div_cx437_org_timer_pause() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-timer)
@@ -192,7 +179,6 @@ fn div_cx437_org_timer_pause() {
 /// org-clock-in/out deep.
 #[test]
 fn div_cx437_org_clock_in_out_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-clock)
@@ -210,7 +196,6 @@ fn div_cx437_org_clock_in_out_deep() {
 /// org-indent with inline tasks.
 #[test]
 fn div_cx437_org_indent_inlinetask() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-indent) (require 'org-inlinetask)
@@ -228,7 +213,6 @@ fn div_cx437_org_indent_inlinetask() {
 /// org-table sort lines.
 #[test]
 fn div_cx437_org_table_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not in table data field\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-table)
@@ -245,7 +229,6 @@ fn div_cx437_org_table_sort() {
 /// org-export to ODT format.
 #[test]
 fn div_cx437_org_export_odt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ox-odt)

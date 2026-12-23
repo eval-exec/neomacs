@@ -742,7 +742,7 @@ fn alternating_rich_buffer_face_spans_avoid_nested_captures_and_preserve_mutatio
 fn synchronous_query_resolves_cold_pending_image_via_resolve_image_sync() {
     use neomacs_display_protocol::{
         ImageEmbeddedMetadata, ImageId, ImageLayoutExtent, ImageLoadAttempt, ImageLoadToken,
-        ImageMaskKind, ImageReportedExtent,
+        ImageMaskKind,
     };
     use neovm_core::emacs_core::eval::{DisplayHost, GuiFrameHostRequest};
     use neovm_core::emacs_core::image_catalog::{
@@ -784,7 +784,6 @@ fn synchronous_query_resolves_cold_pending_image_via_resolve_image_sync() {
                 load,
                 metadata: ResolvedImageMetadata {
                     layout: extent,
-                    reported: ImageReportedExtent::new(17, 17),
                     background: 0,
                     background_transparent: true,
                     mask: ImageMaskKind::None,
@@ -877,4 +876,170 @@ fn synchronous_query_resolves_cold_pending_image_via_resolve_image_sync() {
     let queued = queue.take();
     assert_eq!(queued.len(), 1);
     assert_eq!(queued[0].0.image(), ImageId::new(17));
+}
+
+#[test]
+fn lisp_string_indirect_properties_honor_category_aliases_defaults_and_cycles() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    eval.eval_str(
+        r#"(progn
+          (put 'str-cat 'face 'bold)
+          (put 'str-cat 'charset 'iso-8859-5)
+          (put 'str-cat 'display "CAT")
+          (put 'str-cat 'invisible 'hide-cat)
+          (put 'str-cat 'mouse-face 'highlight)
+          (setq char-property-alias-alist
+                '((face my-face-alias)
+                  (charset my-charset-alias)))
+          (setq default-text-properties '(charset default-cs face underline)))"#,
+    )
+    .expect("setup string indirect property env");
+
+    let s_cat = eval
+        .eval_str(r#"(propertize "A" 'category 'str-cat)"#)
+        .unwrap();
+    let s_nil_cat = eval
+        .eval_str(r#"(propertize "A" 'charset nil 'category 'str-cat)"#)
+        .unwrap();
+    let s_alias = eval
+        .eval_str(r#"(propertize "A" 'my-face-alias 'italic 'my-charset-alias 'koi8-r)"#)
+        .unwrap();
+    let circular = eval
+        .eval_str(
+            r#"(let* ((inner (list 'my-charset-alias))
+                      (entry (cons 'charset inner))
+                      (outer (list entry)))
+                 (setcdr inner inner)
+                 (setcdr outer outer)
+                 outer)"#,
+        )
+        .unwrap();
+    let root_scope = crate::string_property_snapshot::StringSourceRootScope::CallbackFree;
+    let cat_props = root_scope.capture(s_cat).unwrap();
+    let nil_cat_props = root_scope.capture(s_nil_cat).unwrap();
+    let alias_props = root_scope.capture(s_alias).unwrap();
+
+    let table = FaceTable::new();
+    let face_resolver = test_face_resolver(&table);
+    let mut state = DisplaySourceResolveState::default();
+    let mut face_ids = FrameFaceAttempt::for_test_with_next_id(20);
+    let mut pending = Vec::new();
+    let params = DisplaySourceResolveParams::new(
+        DisplaySourceFaceBasis::new(
+            &face_resolver,
+            FaceId::new(0),
+            face_resolver.default_face(),
+            DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
+        ),
+        None,
+        ImageScaleEnvironment::default(),
+    )
+    .with_category_lookup(Some(eval.obarray()));
+    let scope = DisplaySourceFaceScope::frame_local_with_vars(eval.variables());
+    let resolver = DisplaySourcePropertyResolver::with_scope(
+        scope,
+        params,
+        &mut state,
+        &mut face_ids,
+        &mut pending,
+    );
+
+    // 1. Category symbol plist supplies face, charset, display, invisible, mouse-face.
+    assert_eq!(
+        resolver
+            .resolve_string_text_property(cat_props.as_ref(), CharPos0::ZERO, Value::symbol("face"))
+            .and_then(|v| v.as_bare_symbol_name()),
+        Some("bold")
+    );
+    assert_eq!(
+        resolver
+            .resolve_string_text_property(
+                cat_props.as_ref(),
+                CharPos0::ZERO,
+                Value::symbol("charset")
+            )
+            .and_then(|v| v.as_bare_symbol_name()),
+        Some("iso-8859-5")
+    );
+    assert_eq!(
+        resolver
+            .resolve_string_text_property(
+                cat_props.as_ref(),
+                CharPos0::ZERO,
+                Value::symbol("display")
+            )
+            .and_then(|v| v.as_utf8_str().map(str::to_owned)),
+        Some("CAT".to_string())
+    );
+    assert_eq!(
+        resolver
+            .resolve_string_text_property(
+                cat_props.as_ref(),
+                CharPos0::ZERO,
+                Value::symbol("invisible")
+            )
+            .and_then(|v| v.as_bare_symbol_name()),
+        Some("hide-cat")
+    );
+    assert_eq!(
+        resolver
+            .resolve_string_text_property(
+                cat_props.as_ref(),
+                CharPos0::ZERO,
+                Value::symbol("mouse-face")
+            )
+            .and_then(|v| v.as_bare_symbol_name()),
+        Some("highlight")
+    );
+
+    // 2. Explicit direct `nil` shadows category, aliases, and default-text-properties.
+    assert_eq!(
+        resolver.resolve_string_text_property(
+            nil_cat_props.as_ref(),
+            CharPos0::ZERO,
+            Value::symbol("charset"),
+        ),
+        Some(Value::NIL)
+    );
+
+    // 3. `char-property-alias-alist` resolves aliases in the string interval.
+    assert_eq!(
+        resolver
+            .resolve_string_text_property(
+                alias_props.as_ref(),
+                CharPos0::ZERO,
+                Value::symbol("face")
+            )
+            .and_then(|v| v.as_bare_symbol_name()),
+        Some("italic")
+    );
+    assert_eq!(
+        resolver
+            .resolve_string_text_property(
+                alias_props.as_ref(),
+                CharPos0::ZERO,
+                Value::symbol("charset")
+            )
+            .and_then(|v| v.as_bare_symbol_name()),
+        Some("koi8-r")
+    );
+
+    // 4. `default-text-properties` applies even when the string has NO intervals (`None`).
+    assert_eq!(
+        resolver
+            .resolve_string_text_property(None, CharPos0::ZERO, Value::symbol("charset"))
+            .and_then(|v| v.as_bare_symbol_name()),
+        Some("default-cs")
+    );
+    assert_eq!(
+        resolver
+            .resolve_string_text_property(None, CharPos0::ZERO, Value::symbol("face"))
+            .and_then(|v| v.as_bare_symbol_name()),
+        Some("underline")
+    );
+
+    // 5. Circular `char-property-alias-alist` (outer and inner) terminates cleanly.
+    let aliases = char_property_aliases_for(Some(circular), Value::symbol("charset"));
+    assert_eq!(aliases.len(), 1);
+    assert_eq!(aliases[0].as_bare_symbol_name(), Some("my-charset-alias"));
 }

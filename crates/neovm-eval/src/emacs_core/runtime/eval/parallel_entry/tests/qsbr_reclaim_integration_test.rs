@@ -311,9 +311,9 @@ fn owner_poll_epoch_advance_refreshes_pinned_epoch_without_stopping() {
 fn f6_main_thread_join_vs_owner_cow_backpressure_and_negative_control() {
     use crate::emacs_core::eval::host_input::HostInputReceiver;
     use crate::emacs_core::eval::keyboard::{InputEvent, KeyEvent};
-    use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use crate::emacs_core::subr::SubrSpec;
 
-    fn await_host_input(ctx: &mut Context, _args: Vec<Value>) -> neovm_value::error::EvalResult {
+    fn await_host_input(ctx: &mut Context, _args: &[Value]) -> neovm_value::error::EvalResult {
         loop {
             if ctx.wait_for_next_host_input_event(Duration::from_secs(5), true)? {
                 return Ok(Value::symbol("joined"));
@@ -337,11 +337,9 @@ fn f6_main_thread_join_vs_owner_cow_backpressure_and_negative_control() {
     {
         let mut ctx =
             Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
-        ctx.register_subr(SubrSpec::new(
-            "f6-test-await-host-input",
-            NativeFn::ContextVec(await_host_input),
-            SubrArity::new(0, Some(0)),
-        ));
+        ctx.register_subr(SubrSpec::fixed0("f6-test-await-host-input", |ctx| {
+            await_host_input(ctx, &[])
+        }));
         ctx.setup_thread_locals();
         ctx.start_green_threads()
             .expect("start Green threads on Main");
@@ -437,11 +435,9 @@ fn f6_main_thread_join_vs_owner_cow_backpressure_and_negative_control() {
     {
         let mut ctx =
             Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
-        ctx.register_subr(SubrSpec::new(
-            "f6-test-await-host-input",
-            NativeFn::ContextVec(await_host_input),
-            SubrArity::new(0, Some(0)),
-        ));
+        ctx.register_subr(SubrSpec::fixed0("f6-test-await-host-input", |ctx| {
+            await_host_input(ctx, &[])
+        }));
         ctx.setup_thread_locals();
         ctx.start_green_threads()
             .expect("start Green threads on Main");

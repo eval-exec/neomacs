@@ -12,8 +12,6 @@
 //! Regenerate the expectations from GNU only:
 //! `NEOVM_ORACLE_MODE=refresh UPDATE_EXPECT=1 cargo nextest run -p neovm-oracle-tests -E 'test(/cconv_memo/)'`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// The Neomacs configurations every form must answer identically under.
 const KNOB_MATRIX: &[&[(&str, &str)]] = &[
     &[],
@@ -31,7 +29,6 @@ const KNOB_MATRIX: &[&[(&str, &str)]] = &[
 /// every creation sees the same `#'(lambda ...)' constant.
 #[test]
 fn oracle_cconv_memo_closure_shapes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (eval
@@ -66,7 +63,6 @@ fn oracle_cconv_memo_closure_shapes() {
 /// call `byte-compile-warn-x', void in GNU -Q, on every creation.
 #[test]
 fn oracle_cconv_memo_warning_error_repeats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defun cm-o-w (y) (lambda () (let ((x)) (list x y))))
@@ -85,7 +81,6 @@ fn oracle_cconv_memo_warning_error_repeats() {
 /// `defmacro', a compiler macro and an autoloaded macro take the head.
 #[test]
 fn oracle_cconv_memo_changes_between_creations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defun cm-o-f () (let ((a 1)) (lambda () (let ((cm-o-later 2)) (cm-o-g a cm-o-later)))))
@@ -109,7 +104,6 @@ fn oracle_cconv_memo_changes_between_creations() {
 /// T0.4: advice on the filter and on the expander runs on every creation.
 #[test]
 fn oracle_cconv_memo_advice_runs_every_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defvar cm-o-n 0)
@@ -135,7 +129,6 @@ fn oracle_cconv_memo_advice_runs_every_time() {
 /// the caller's value).
 #[test]
 fn oracle_cconv_memo_buffer_lexical_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defun cm-o-lb () (let ((a 1)) (lambda () (let ((b 2)) (list a b)))))
@@ -154,7 +147,6 @@ fn oracle_cconv_memo_buffer_lexical_binding() {
 /// `(:documentation FORM)', and a body the expansion rewrites.
 #[test]
 fn oracle_cconv_memo_special_bodies() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defun cm-o-6a () (let ((a 1) (b 2)) (lambda () :closure-dont-trim-context a)))
@@ -178,7 +170,6 @@ fn oracle_cconv_memo_special_bodies() {
 /// T0.7: the lambda body is mutated between creations.
 #[test]
 fn oracle_cconv_memo_mutated_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defun cm-o-7 () (let ((a 1) (b 2)) (lambda () (list a))))
@@ -197,7 +188,6 @@ fn oracle_cconv_memo_mutated_body() {
 /// under a lowered `max-lisp-eval-depth', found by binary search.
 #[test]
 fn oracle_cconv_memo_depth_threshold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defun cm-o-deep (n) (if (> n 0) (cm-o-deep (1- n)) (let ((a 1)) (lambda () (list (list a))))))

@@ -79,8 +79,8 @@ fn point_marker_family_creation_does_not_visit_existing_marker_chains() {
     let before_visits = marker_unlink_visit_count();
     let mut created = Vec::new();
     {
-        let mut create = |constructor: fn(&mut BufferManager, Vec<Value>) -> EvalResult| {
-            let marker = constructor(&mut buffers, Vec::new()).unwrap();
+        let mut create = |constructor: fn(&mut BufferManager) -> EvalResult| {
+            let marker = constructor(&mut buffers).unwrap();
             push_scratch_gc_root(marker);
             created.push(marker);
         };

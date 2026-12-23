@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_prop_gde_overlay_collapsed_start_query_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let (out)
 (dolist (text (list (make-string 60 ?a) (make-string 60 ?ж)
 (apply #'unibyte-string (make-list 60 255))

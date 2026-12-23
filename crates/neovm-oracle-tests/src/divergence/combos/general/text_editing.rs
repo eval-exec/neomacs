@@ -1,12 +1,9 @@
 //! Divergence tests: complex text editing combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_kill_yank_rectangle_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"line1\\nline1-B\\nline1-C\" \"line1\\nline1-B\\nline1-C-A\" \"line1\\nline1-B\\nline1-C-A\")""#
     ]];
@@ -29,8 +26,6 @@ fn divergence_kill_yank_rectangle_undo() {
 
 #[test]
 fn divergence_transpose_regions_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"-DDD-BBBB-CCCCAAAD\"""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -43,8 +38,6 @@ fn divergence_transpose_regions_combo() {
 
 #[test]
 fn divergence_format_region_insert_delete_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"item-000\" \"item-001\" \"item-002\" \"item-003\" \"item-004\") 1 nil)""#
     ]];
@@ -65,8 +58,6 @@ fn divergence_format_region_insert_delete_cycle() {
 
 #[test]
 fn divergence_kill_ring_save_excursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"FIRST PAR\" \"FIRST PART\" \" SECOND PART THIRD PARTFIRST PART\" 34)""#
     ]];
@@ -90,8 +81,6 @@ fn divergence_kill_ring_save_excursion() {
 
 #[test]
 fn divergence_replace_regex_with_backref_transform() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK \"name:Alice age:31 city:NYC\\nname:Bob age:26 city:LA\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -108,8 +97,6 @@ fn divergence_replace_regex_with_backref_transform() {
 
 #[test]
 fn divergence_fill_region_paragraphs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"This is a very long line that should be filled at the fill column\\n boundary.\" t t 2)""#
     ]];
@@ -129,8 +116,6 @@ fn divergence_fill_region_paragraphs() {
 
 #[test]
 fn divergence_sort_lines_in_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"apple\\nbanana\\ncherry\\ndate\\nelm\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -144,8 +129,6 @@ fn divergence_sort_lines_in_region() {
 
 #[test]
 fn divergence_delete_duplicate_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"aaa\\nbbb\\nccc\\nddd\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -159,8 +142,6 @@ fn divergence_delete_duplicate_lines() {
 
 #[test]
 fn divergence_align_regex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"No match for subexpression 1\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -174,8 +155,6 @@ fn divergence_align_regex() {
 
 #[test]
 fn divergence_indent_rigidly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"    line1\\n      line2\\n\tline3\" \"  line1\\n    line2\\n      line3\")""#
     ]];

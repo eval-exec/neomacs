@@ -4,8 +4,6 @@
 //! balanced parentheses validator with error positions, INI/config file parser,
 //! URL parser, CSV parser with quoted fields, and a simple JSON-like parser.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_strparse_arithmetic_precedence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full recursive descent with +, -, *, /, %, unary minus, and parens.
     // Returns both the parsed AST and evaluated result.
     let form = r#"(progn
@@ -136,8 +132,6 @@ fn oracle_prop_strparse_arithmetic_precedence() {
 
 #[test]
 fn oracle_prop_strparse_balanced_parens_validator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Validate balanced (), [], {}, <> with detailed error info:
     // Returns 'ok or (error-type position context-string)
     let form = r#"(progn
@@ -214,8 +208,6 @@ fn oracle_prop_strparse_balanced_parens_validator() {
 
 #[test]
 fn oracle_prop_strparse_ini_config_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Split string by character
   (fset 'neovm--test-ini-split-lines
@@ -325,8 +317,6 @@ fn oracle_prop_strparse_ini_config_parser() {
 
 #[test]
 fn oracle_prop_strparse_url_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse URL into components. Returns alist with scheme, host, port, path,
     // query (as alist), fragment.
     let form = r#"(progn
@@ -433,8 +423,6 @@ fn oracle_prop_strparse_url_parser() {
 
 #[test]
 fn oracle_prop_strparse_csv_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse CSV rows: handles quoted fields (double-quote delimited),
     // embedded commas inside quotes, escaped quotes ("").
     let form = r#"(progn
@@ -543,8 +531,6 @@ fn oracle_prop_strparse_csv_parser() {
 
 #[test]
 fn oracle_prop_strparse_json_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse simplified JSON into Elisp structures:
     //   object -> alist, array -> list, string -> string,
     //   number -> number, true -> t, false -> nil, null -> 'null
@@ -741,8 +727,6 @@ fn oracle_prop_strparse_json_parser() {
 
 #[test]
 fn oracle_prop_strparse_c_like_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tokenize a C-like snippet into typed tokens:
     // keywords, identifiers, numbers, strings, operators, delimiters
     let form = r#"(progn

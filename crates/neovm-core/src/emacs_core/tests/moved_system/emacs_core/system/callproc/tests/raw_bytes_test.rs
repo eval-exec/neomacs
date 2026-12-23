@@ -117,7 +117,7 @@ fn builtin_call_process_preserves_raw_unibyte_argument_and_output_path_bytes() {
     if raw_names_rejected() {
         let flow = builtin_call_process(
             &mut eval,
-            vec![
+            &[
                 Value::string(printf),
                 Value::NIL,
                 Value::list(vec![Value::keyword(":file"), raw_path_value(&out)]),
@@ -133,7 +133,7 @@ fn builtin_call_process_preserves_raw_unibyte_argument_and_output_path_bytes() {
 
     let result = builtin_call_process(
         &mut eval,
-        vec![
+        &[
             Value::string(printf),
             Value::NIL,
             Value::list(vec![Value::keyword(":file"), raw_path_value(&out)]),
@@ -175,7 +175,7 @@ fn builtin_call_process_buffer_output_signals_one_semantic_change() {
 
     let status = builtin_call_process(
         &mut eval,
-        vec![
+        &[
             Value::string(find_bin("printf")),
             Value::NIL,
             Value::T,
@@ -213,7 +213,7 @@ fn builtin_call_process_preserves_raw_unibyte_infile_path_bytes() {
         // missing capability is reported against the input path.
         let flow = builtin_call_process(
             &mut eval,
-            vec![
+            &[
                 Value::string(cat),
                 raw_path_value(&infile),
                 Value::list(vec![Value::keyword(":file"), raw_path_value(&out)]),
@@ -229,7 +229,7 @@ fn builtin_call_process_preserves_raw_unibyte_infile_path_bytes() {
 
     let result = builtin_call_process(
         &mut eval,
-        vec![
+        &[
             Value::string(cat),
             raw_path_value(&infile),
             Value::list(vec![Value::keyword(":file"), raw_path_value(&out)]),
@@ -263,7 +263,7 @@ fn builtin_call_process_region_preserves_raw_unibyte_string_input_bytes() {
     if raw_names_rejected() {
         let flow = builtin_call_process_region(
             &mut eval,
-            vec![
+            &[
                 Value::heap_string(LispString::from_unibyte(vec![0xFF, b'A', 0x80])),
                 Value::NIL,
                 Value::string(cat),
@@ -279,7 +279,7 @@ fn builtin_call_process_region_preserves_raw_unibyte_string_input_bytes() {
 
     let result = builtin_call_process_region(
         &mut eval,
-        vec![
+        &[
             Value::heap_string(LispString::from_unibyte(vec![0xFF, b'A', 0x80])),
             Value::NIL,
             Value::string(cat),
@@ -327,7 +327,7 @@ fn builtin_call_process_region_extracts_byte8_buffer_input_bytes() {
     if raw_names_rejected() {
         let flow = builtin_call_process_region(
             &mut eval,
-            vec![
+            &[
                 Value::fixnum(1),
                 Value::fixnum(6),
                 Value::string(cat),
@@ -343,7 +343,7 @@ fn builtin_call_process_region_extracts_byte8_buffer_input_bytes() {
 
     let result = builtin_call_process_region(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(6),
             Value::string(cat),

@@ -3,11 +3,9 @@
 //! page, defun, filename, url, email, whitespace, number.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx224_thing_at_point_word_and_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"my\" \"my_symbol_name\" (1 . 3) (1 . 15))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx224_thing_at_point_word_and_symbol() {
 
 #[test]
 fn div_cx224_thing_at_point_line_and_sentence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"First sentence.\" \"First sentence.  Second sentence.  Third.\\n\" (1 . 16))""#
     ]];
@@ -44,7 +41,6 @@ fn div_cx224_thing_at_point_line_and_sentence() {
 
 #[test]
 fn div_cx224_thing_at_point_list_and_sexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"(gamma delta)\" \"gamma\" (13 . 26))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -61,7 +57,6 @@ fn div_cx224_thing_at_point_list_and_sexp() {
 
 #[test]
 fn div_cx224_thing_at_point_filename_and_url() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"/home/user/file.txt\" \"https://example.com/path?q=1\" (29 . 53) (29 . 57))""#
     ]];
@@ -83,7 +78,6 @@ fn div_cx224_thing_at_point_filename_and_url() {
 
 #[test]
 fn div_cx224_thing_at_point_email() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"user@example.com\" (9 . 25))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -99,7 +93,6 @@ fn div_cx224_thing_at_point_email() {
 
 #[test]
 fn div_cx224_thing_at_point_paragraph_and_page() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"Para one line A.\\nPara one line B.\\n\" (1 . 35))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -116,7 +109,6 @@ fn div_cx224_thing_at_point_paragraph_and_page() {
 
 #[test]
 fn div_cx224_thing_at_point_defun_in_elisp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -136,7 +128,6 @@ fn div_cx224_thing_at_point_defun_in_elisp() {
 
 #[test]
 fn div_cx224_thing_at_point_whitespace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"    \t   \" (6 . 14))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -152,7 +143,6 @@ fn div_cx224_thing_at_point_whitespace() {
 
 #[test]
 fn div_cx224_thing_at_point_number() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (42 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -170,7 +160,6 @@ fn div_cx224_thing_at_point_number() {
 
 #[test]
 fn div_cx224_thing_at_point_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

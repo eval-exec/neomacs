@@ -37,7 +37,7 @@ use crate::display_source_append_plan::NaturalDisplayRowAppendRenderPolicy;
 use crate::display_source_resolver::{
     DisplayPropertyReplacementSourceResolveRequest, DisplayStringBaseFace,
 };
-use crate::font::metrics::FontMetricsService;
+use crate::font::frame_fonts::FrameFonts;
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::neovm_bridge::{LayoutBufferView, ResolvedFace};
 use crate::types::WindowParams;
@@ -54,12 +54,20 @@ impl DisplayRowRenderPolicy for DisplayReplacementStringItemMeasurer {
     fn measurement_for(
         &mut self,
         item: &DisplayItem,
-        _face_id: FaceId,
-        font_metrics: &mut Option<FontMetricsService>,
+        face_id: FaceId,
+        font_metrics: FrameFonts<'_>,
     ) -> DisplayRowItemMeasurement {
         let DisplayItemKind::SourceMappedText(text) = &item.kind else {
             return DisplayRowItemMeasurement::Default;
         };
+        // Only reuse the covered anchor's `active_face_state` measurement when
+        // the replacement string item actually resolved to that exact face id;
+        // otherwise let `DisplayRowGlyphMeasurer` measure using `row_faces[face_id]`
+        // (e.g. string `face` / `charset` properties, or anchor `charset` not
+        // inherited by the replacement string per GNU `src/xdisp.c:8714-8733`).
+        if face_id != self.active_face_state.face_id() {
+            return DisplayRowItemMeasurement::Default;
+        }
         DisplayRowItemMeasurement::TextRun(
             self.active_face_state
                 .text_run_measurement(font_metrics, text.text.as_ref()),
@@ -119,7 +127,7 @@ impl<M: DisplayRowRenderPolicy> DisplayRowRenderPolicy
         &mut self,
         item: &DisplayItem,
         face_id: FaceId,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
     ) -> DisplayRowItemMeasurement {
         self.item_policy
             .measurement_for(item, face_id, font_metrics)
@@ -598,7 +606,7 @@ impl DisplayReplacementStringSourceItem {
         active_face_state: &DisplayRowActiveFaceState,
         item: &DisplayItem,
         face_id: FaceId,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
     ) -> DisplayRowItemMeasurement {
         let mut measurer = DisplayReplacementStringItemMeasurer {
             active_face_state: active_face_state.clone(),
@@ -879,9 +887,9 @@ impl DisplayPropertyReplacementAppendRequest {
     #[allow(clippy::too_many_arguments)]
     fn from_typed_replacement_descriptor(
         descriptor: &DisplayPropertyReplacementDescriptor,
-        source_text: &[u8],
+        source_text: crate::unicode::EmacsTextSlice<'_>,
         active_face_state: &DisplayRowActiveFaceState,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
         current_x: f32,
         content_x: f32,
         params: &WindowParams,
@@ -971,9 +979,9 @@ impl DisplayPropertyReplacementRowRenderRequest {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_typed_replacement_descriptor(
         descriptor: &DisplayPropertyReplacementDescriptor,
-        source_text: &[u8],
+        source_text: crate::unicode::EmacsTextSlice<'_>,
         active_face_state: &DisplayRowActiveFaceState,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
         current_x: f32,
         content_x: f32,
         params: &WindowParams,

@@ -5,12 +5,9 @@
 //! the character length to the previous byte length.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_clear_string_zeroes_bytes_removes_properties_and_returns_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((s (propertize (copy-sequence "éx") 'face 'bold))
        (before (list s (length s) (string-bytes s)
@@ -36,8 +33,6 @@ fn oracle_clear_string_zeroes_bytes_removes_properties_and_returns_nil() {
 
 #[test]
 fn oracle_clear_string_empty_and_wrong_type_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (let ((s "")) (list (clear-string s) s (length s) (string-bytes s)))

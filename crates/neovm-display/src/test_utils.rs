@@ -53,7 +53,14 @@ pub mod window_cmds_host {
         pub fullscreen_changes: Rc<RefCell<Vec<(crate::window::FrameId, FrameFullscreen)>>>,
         pub visibility_changes:
             Rc<RefCell<Vec<(crate::window::FrameId, crate::window::FrameVisibility)>>>,
-        pub focus_requests: Rc<RefCell<Vec<(crate::window::FrameId, bool)>>>,
+        pub focus_requests: Rc<
+            RefCell<
+                Vec<(
+                    neovm_eval::emacs_core::eval::GuiFrameFocusTarget,
+                    neovm_eval::emacs_core::eval::GuiFrameFocusActivation,
+                )>,
+            >,
+        >,
         pub title_changes: Rc<RefCell<Vec<(crate::window::FrameId, String)>>>,
         pub icon_changes: Rc<
             RefCell<
@@ -73,6 +80,9 @@ pub mod window_cmds_host {
         pub positions: Rc<RefCell<Vec<(crate::window::FrameId, i32, i32)>>>,
         /// Frames whose opacity state the host released.
         pub retired_alpha: Rc<RefCell<Vec<crate::window::FrameId>>>,
+        /// Makes the opacity release fail, the first native release of a
+        /// deleted frame.
+        pub fail_alpha_retire: Rc<Cell<bool>>,
         /// `x-open-connection` resource strings the host received.
         pub resource_databases: Rc<RefCell<Vec<String>>>,
         /// Toolkit (instance, class) identities the host received.
@@ -87,6 +97,8 @@ pub mod window_cmds_host {
         pub next_opening_token: Rc<Cell<u64>>,
         /// Frames that adopted the opening primary window on realize.
         pub opening_adopted: Rc<RefCell<Vec<crate::window::FrameId>>>,
+        /// Native X11 window ids served for `window-id` / `outer-window-id`.
+        pub native_x11_ids: Rc<RefCell<Vec<(crate::window::FrameId, (u64, u64))>>>,
     }
 
     impl RecordingDisplayHost {
@@ -276,14 +288,21 @@ pub mod window_cmds_host {
         }
         fn focus_gui_frame(
             &mut self,
-            frame: crate::window::FrameId,
-            no_activate: bool,
+            target: neovm_eval::emacs_core::eval::GuiFrameFocusTarget,
+            activation: neovm_eval::emacs_core::eval::GuiFrameFocusActivation,
         ) -> Result<(), String> {
-            self.focus_requests.borrow_mut().push((frame, no_activate));
+            self.focus_requests.borrow_mut().push((target, activation));
             if self.fail_focus_sync.get() {
                 return Err("focus channel closed".into());
             }
             Ok(())
+        }
+        fn native_x11_window_ids(&self, frame_id: crate::window::FrameId) -> Option<(u64, u64)> {
+            self.native_x11_ids
+                .borrow()
+                .iter()
+                .find(|(id, _)| *id == frame_id)
+                .map(|(_, ids)| *ids)
         }
         fn realize_gui_frame(&mut self, request: GuiFrameHostRequest) -> Result<(), String> {
             self.realized.borrow_mut().push(request);
@@ -372,6 +391,9 @@ pub mod window_cmds_host {
             frame_id: crate::window::FrameId,
         ) -> Result<(), String> {
             self.retired_alpha.borrow_mut().push(frame_id);
+            if self.fail_alpha_retire.get() {
+                return Err("opacity channel closed".into());
+            }
             Ok(())
         }
 
@@ -416,6 +438,27 @@ pub mod window_cmds_host {
             self.frame_font_queries.borrow_mut().push(query);
             Ok(self.resolved_frame_font.clone())
         }
+    }
+
+    /// The state startup leaves for a fixture's first GUI frame:
+    /// `neomacs::main` names it `default-minibuffer-frame`, as GNU's
+    /// `x-create-frame` does for a frame with its own minibuffer
+    /// (`src/xfns.c:5557-5564`).  A fixture that builds that frame with
+    /// `FrameManager::create_frame` skips that path, so a later
+    /// `(minibuffer . nil)` frame would otherwise ask
+    /// `make-initial-minibuffer-frame` (`src/frame.c:1329-1345`) for one.
+    pub fn register_startup_minibuffer_frame(
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+        frame: crate::window::FrameId,
+    ) {
+        let kb = eval
+            .frame_kboard(frame)
+            .expect("startup minibuffer frame is live");
+        eval.kset(
+            kb,
+            neovm_value::forward::KeyboardVariable::DefaultMinibufferFrame,
+            Value::make_frame(frame.0),
+        );
     }
 
     pub fn resolved_frame_font(
@@ -507,7 +550,10 @@ mod unit_runtime {
     };
     use neovm_eval::emacs_core::eval::perf::PerfHooks;
     use neovm_eval::emacs_core::eval::process_hooks::ProcessHooks;
-    use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use neovm_eval::emacs_core::subr::{
+        FixedMin1, FixedMin2, FixedMin3, FixedMin4, FixedMin5, FixedMin6, FixedMin7, FixedMin8,
+        SubrSpec,
+    };
     use neovm_eval::test_utils::CanonicalEvalStep;
     use neovm_value::display_vocab::FrameId;
     use neovm_value::error::EvalResult;
@@ -1173,7 +1219,7 @@ mod unit_runtime {
                                 row.name
                             )
                         });
-                        let (_, min, max, function) = UPPER_SUBRS[index];
+                        let (_, min, max, make_spec) = UPPER_SUBRS[index];
                         assert_eq!(
                             (min, max),
                             (row.min, row.max),
@@ -1186,11 +1232,7 @@ mod unit_runtime {
                             row.name
                         );
                         consumed[index] = true;
-                        ctx.register_subr(SubrSpec::new(
-                            row.name,
-                            NativeFn::ContextVec(function),
-                            SubrArity::new(row.min, row.max),
-                        ));
+                        ctx.register_subr(make_spec());
                     }
                 }
             }
@@ -1338,6 +1380,49 @@ mod unit_runtime {
     #[cfg(not(debug_assertions))]
     const DYNAMIC_MODULE_FINGERPRINT: Option<fn(&mut u64)> = None;
 
+    fn unit_expand_file_name_entry(ctx: &mut Context, args: &[Value]) -> EvalResult {
+        if args.is_empty() || args.len() > 2 {
+            return Err(neovm_value::error::signal(
+                neovm_value::error::LispCondition::WrongNumberOfArguments,
+                vec![
+                    Value::symbol("expand-file-name"),
+                    Value::fixnum(args.len() as i64),
+                ],
+            ));
+        }
+        let filename =
+            neovm_edit::emacs_core::edit_host::EditHost::expect_lisp_string(ctx, args[0])?.clone();
+        let default_dir = match args.get(1).copied() {
+            None => None,
+            Some(v) if v.is_nil() => None,
+            Some(v) => Some(
+                neovm_edit::emacs_core::edit_host::EditHost::expect_lisp_string(ctx, v)?.clone(),
+            ),
+        };
+        let expanded = match default_dir {
+            Some(dir) => {
+                neovm_eval::emacs_core::eval::data::file_name_expand::expand_file_name_lisp(
+                    &filename,
+                    Some(&dir),
+                )
+            }
+            None => {
+                neovm_eval::emacs_core::eval::data::file_name_expand::resolve_filename_lisp_for_eval(
+                    ctx, &filename,
+                )
+            }
+        };
+        Ok(Value::heap_string(expanded))
+    }
+
+    fn unit_dispatch_file_handler(
+        _ctx: &mut Context,
+        _operation: &str,
+        _args: &[Value],
+    ) -> Result<Option<Value>, neovm_value::error::Flow> {
+        Ok(None)
+    }
+
     static LIFECYCLE: LifecycleHooks = LifecycleHooks::new(
         DynamicModuleHooks::new(
             s::dynamic_module_reset,
@@ -1385,8 +1470,8 @@ mod unit_runtime {
             crate::emacs_core::xfaces::clear_font_cache_state,
         ),
         FileIoHooks::new(
-            s::fileio_expand_file_name_entry,
-            s::fileio_dispatch_file_handler,
+            unit_expand_file_name_entry,
+            unit_dispatch_file_handler,
             s::fileio_lock_file,
             s::fileio_unlock_file,
             s::fileio_unlink_file_path,
@@ -2106,7 +2191,7 @@ pub mod xfaces_upper_layer_helpers {
     use neovm_value::value::Value;
 
     pub fn integer_font_spec() -> Value {
-        font_spec(vec![
+        font_spec(&[
             Value::keyword("family"),
             Value::string("Monospace"),
             Value::keyword("size"),

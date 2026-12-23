@@ -4,8 +4,6 @@
 //! column extraction, region transposition, Caesar cipher on buffer
 //! content, and comment toggling with prefix.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_bufedit_sort_lines_and_paragraphs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Collect lines, sort them, rewrite buffer.
     // Then treat blank-line-separated blocks as paragraphs and sort those.
     let form = r####"(progn
@@ -94,8 +90,6 @@ fn oracle_prop_bufedit_sort_lines_and_paragraphs() {
 
 #[test]
 fn oracle_prop_bufedit_deduplicate_adjacent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Remove consecutive duplicate lines (like Unix `uniq`),
     // optionally case-insensitive, and report how many were removed
     let form = r####"(progn
@@ -154,8 +148,6 @@ fn oracle_prop_bufedit_deduplicate_adjacent() {
 
 #[test]
 fn oracle_prop_bufedit_column_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract specific columns from a fixed-width table, rewrite buffer
     // with only selected columns
     let form = r####"(progn
@@ -213,8 +205,6 @@ fn oracle_prop_bufedit_column_extraction() {
 
 #[test]
 fn oracle_prop_bufedit_transpose_regions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Swap two non-overlapping regions in a buffer,
     // handling the index shifting from the first replacement
     let form = r####"(progn
@@ -264,8 +254,6 @@ fn oracle_prop_bufedit_transpose_regions() {
 
 #[test]
 fn oracle_prop_bufedit_caesar_cipher() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Apply Caesar cipher (rotate letters by N) to buffer content in-place,
     // preserving non-letter characters. Verify encrypt then decrypt = original.
     let form = r####"(progn
@@ -332,8 +320,6 @@ fn oracle_prop_bufedit_caesar_cipher() {
 
 #[test]
 fn oracle_prop_bufedit_comment_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Toggle line comments: if line starts with prefix, remove it;
     // otherwise add it. Handle indentation-preserving comments.
     let form = r##"(progn
@@ -403,8 +389,6 @@ fn oracle_prop_bufedit_comment_toggle() {
 
 #[test]
 fn oracle_prop_bufedit_reverse_lines_in_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Reverse the order of lines within a specified region, leaving
     // content before and after the region untouched
     let form = r####"(progn

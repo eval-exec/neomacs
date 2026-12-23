@@ -5,8 +5,6 @@
 //! character-at-index, split-at-position, to-string conversion,
 //! and a text editor buffer model using rope operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_rope_construction_and_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build ropes from strings, concatenate them, compute lengths,
     // and verify structural properties. Rope representation:
     //   Leaf: (leaf . "string")
@@ -113,8 +109,6 @@ fn oracle_prop_rope_construction_and_length() {
 
 #[test]
 fn oracle_prop_rope_index_char_at() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Index into a rope to retrieve the character at a given 0-based position.
     // Handles navigation through concat nodes by comparing index with left subtree length.
     let form = r#"(progn
@@ -187,8 +181,6 @@ fn oracle_prop_rope_index_char_at() {
 
 #[test]
 fn oracle_prop_rope_split() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Split a rope at a given position into (left-rope . right-rope).
     // The split descends into concat nodes and splits leaf strings.
     let form = r#"(progn
@@ -290,8 +282,6 @@ fn oracle_prop_rope_split() {
 
 #[test]
 fn oracle_prop_rope_insert_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build insert and delete on top of split and concat.
     // Insert: split at position, concat left + new + right.
     // Delete: split at start, split right at (end-start), concat left + right-right.
@@ -395,8 +385,6 @@ fn oracle_prop_rope_insert_delete() {
 
 #[test]
 fn oracle_prop_rope_editor_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Model a text editor buffer with cursor position, insert-at-cursor,
     // delete-before-cursor (backspace), move cursor, and undo stack.
     // The buffer state is (rope cursor-pos undo-stack).
@@ -560,8 +548,6 @@ fn oracle_prop_rope_editor_buffer() {
 
 #[test]
 fn oracle_prop_rope_balance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a degenerate (left-linear) rope by repeated concat,
     // then rebalance it into a more balanced tree. Verify content
     // is preserved and depth is reduced.

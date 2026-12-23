@@ -5,12 +5,9 @@
 //! behavior exposed by the public API.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_map_lookup_contains_and_nested_elt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'map)
@@ -34,8 +31,6 @@ fn oracle_prop_map_lookup_contains_and_nested_elt() {
 
 #[test]
 fn oracle_prop_map_keys_values_pairs_and_apply_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'map)
@@ -56,8 +51,6 @@ fn oracle_prop_map_keys_values_pairs_and_apply_order() {
 
 #[test]
 fn oracle_prop_map_into_merge_and_merge_with() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'map)
@@ -85,8 +78,6 @@ fn oracle_prop_map_into_merge_and_merge_with() {
 
 #[test]
 fn oracle_prop_map_let_and_mutation_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'map)
@@ -117,8 +108,6 @@ fn oracle_prop_map_let_and_mutation_semantics() {
 
 #[test]
 fn oracle_prop_map_nested_and_inplace_edge_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'map)
@@ -159,8 +148,6 @@ fn oracle_prop_map_nested_and_inplace_edge_contracts() {
 
 #[test]
 fn oracle_prop_map_predicate_iteration_and_copy_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'map)

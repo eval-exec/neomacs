@@ -6,12 +6,9 @@
 //! `temporary-file-directory`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_temporary_file_directory_default_and_mounted_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((root (make-temp-file "neomacs-oracle-temp-dir-fn-" t))
        (tmp (expand-file-name "tmp/" root))

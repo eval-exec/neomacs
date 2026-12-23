@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_pcomplete_file_options_startup_tags_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"STA\" (#(\"STARTUP: \" 0 1 (completion--unquoted \"STARTUP: \" face completions-common-part) 1 3 (face completions-common-part)))) (\"hid\" (#(\"hideblocks\" 0 1 (completion--unquoted \"hideblocks\" face completions-common-part) 1 3 (face completions-common-part)) #(\"hidedrawers\" 0 1 (completion--unquoted \"hidedrawers\" face completions-common-part) 1 3 (face completions-common-part)) #(\"hidestars\" 0 1 (completion--unquoted \"hidestars\" face completions-common-part) 1 3 (face completions-common-part)))) (\"\" (#(\"work(w) home(h) { a(a) b(b) }\" 0 1 (completion--unquoted \"work(w) home(h) { a(a) b(b) }\")))) (\"\" (#(\"export ship\" 0 1 (completion--unquoted \"export ship\")))) (\"\" (#(\"noexport draft\" 0 1 (completion--unquoted \"noexport draft\")))) (\"\" (#(\"Ada Lovelace\" 0 1 (completion--unquoted \"Ada Lovelace\")))))""#
     ]];
@@ -53,8 +50,6 @@ fn org_pcomplete_file_options_startup_tags_combo() {
 
 #[test]
 fn org_pcomplete_heading_todo_tag_property_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"TO\" (#(\"TODO\" 0 1 (completion--unquoted \"TODO\" face completions-common-part) 1 2 (face completions-common-part))) (\"todo\") \"todo\") (\"\" (#(\"blocked:\" 0 1 (completion--unquoted \"blocked:\")) #(\"work:\" 0 1 (completion--unquoted \"work:\"))) (\"tag\") \"tag\") (\"Eff\" nil (\"prop\") \"prop\"))""#
     ]];
@@ -99,8 +94,6 @@ fn org_pcomplete_heading_todo_tag_property_combo() {
 
 #[test]
 fn org_pcomplete_link_drawer_src_block_option_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"is\" (#(\"issue:\" 0 1 (completion--unquoted \"issue:\" face completions-common-part) 1 2 (face completions-common-part))) (\"link\") \"link\") (\"PRO\" (#(\"PROPERTIES:\" 0 1 (completion--unquoted \"PROPERTIES:\" face completions-common-part) 1 3 (face completions-common-part))) (\"drawer\") \"drawer\") (\":res\" (#(\":results\" 0 1 (completion--unquoted \":results\" face completions-common-part) 1 4 (face completions-common-part))) (\"block-option\" . \"src\") \"block-option/src\") (\":sc\" (#(\":scope\" 0 1 (completion--unquoted \":scope\" face completions-common-part) 1 3 (face completions-common-part))) (\"block-option\" . \"clocktable\") \"block-option/clocktable\"))""#
     ]];
@@ -143,8 +136,6 @@ fn org_pcomplete_link_drawer_src_block_option_combo() {
 
 #[test]
 fn org_pcomplete_keyword_tag_drawer_property_omission_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK ((\"#+TITLE: \" (\"file-option\" . \"TITLE\") \"file-option/title\" \"\" (#(\"oracle-title\" 0 1 (completion--unquoted \"oracle-title\"))) ((\"#+TITLE:\" \"\") 34 43)) (\"sample-bound\" (\"file-option\" . \"BIND\") \"file-option/bind\" \"sample-bound\" nil ((\"#+BIND:\" \"sample-bound\") 44 52)) (\"pa\" (\"file-option\" . \"INFOJS_OPT\") \"file-option/infojs_opt\" \"pa\" (#(\"path:\" 0 1 (completion--unquoted \"path:\" face completions-common-part) 1 2 (face completions-common-part))) ((\"#+INFOJS_OPT:\" \"pa\") 65 79)) (\":work:ur\" (\"tag\") \"tag\" \"ur\" (#(\"urgent:\" 0 1 (completion--unquoted \"urgent:\" face completions-common-part) 1 2 (face completions-common-part))) ((\"*\" \"TODO\" \"Alpha\" \":work:ur\") 82 84 89 95)) (\":Eff\" (\"prop\") \"prop\" \"Eff\" nil ((\":Eff\") 129)) (\":LO\\n\" (\"drawer\") \"drawer\" \"LO\" (#(\"LOGBOOK:\" 0 1 (completion--unquoted \"LOGBOOK:\" face completions-common-part) 1 2 (face completions-common-part))) ((\":LO\") 156)))""##
     ]];
@@ -208,8 +199,6 @@ fn org_pcomplete_keyword_tag_drawer_property_omission_combo() {
 
 #[test]
 fn org_pcomplete_entities_searchhead_options_matrix_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK ((\"[[*Al\" (\"searchhead\") \"searchhead\" \"Al\" (#(\"Alpha Heading\" 0 1 (completion--unquoted \"Alpha Heading\" face completions-common-part) 1 2 (face completions-common-part))) ((\"Al\") 34)) (\"\\\\alp\" (\"tex\") \"tex\" \"alp\" (#(\"alpha\" 0 1 (completion--unquoted \"alpha\" face completions-common-part) 1 3 (face completions-common-part))) ((\"\\\\alp\") 37)) (\"#+DATE: \" (\"file-option\" . \"DATE\") \"file-option/date\" \"\" (#(\"<2026-06-15 Mon>\" 0 1 (completion--unquoted \"<2026-06-15 Mon>\"))) ((\"#+DATE:\" \"\") 42 50)) (\"#+EMAIL: \" (\"file-option\" . \"EMAIL\") \"file-option/email\" \"\" (#(\"ada@example.invalid\" 0 1 (completion--unquoted \"ada@example.invalid\"))) ((\"#+EMAIL:\" \"\") 51 60)) (\"#+LANGUAGE: \" (\"file-option\" . \"LANGUAGE\") \"file-option/language\" \"\" (#(\"en\" 0 1 (completion--unquoted \"en\"))) ((\"#+LANGUAGE:\" \"\") 61 73)) (\"#+PRIORITIES: \" (\"file-option\" . \"PRIORITIES\") \"file-option/priorities\" \"\" (#(\"A D B\" 0 1 (completion--unquoted \"A D B\"))) ((\"#+PRIORITIES:\" \"\") 74 88)) (filetags-invalid-completion-table) (\"to\" (\"file-option\" . \"OPTIONS\") \"file-option/options\" \"to\" (#(\"toc:\" 0 1 (completion--unquoted \"toc:\" face completions-common-part) 1 2 (face completions-common-part)) #(\"todo:\" 0 1 (completion--unquoted \"todo:\" face completions-common-part) 1 2 (face completions-common-part))) ((\"#+OPTIONS:\" \"to\") 102 113)))""##
     ]];
@@ -281,8 +270,6 @@ fn org_pcomplete_entities_searchhead_options_matrix_combo() {
 
 #[test]
 fn org_pcomplete_repeated_options_babel_searchhead_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"ispell-lookup-words: No plain word-list found at systemdefault locations.  Customize ‘ispell-alternate-dictionary’ to set yours.\")""#
     ]];
@@ -397,8 +384,6 @@ fn org_pcomplete_repeated_options_babel_searchhead_combo() {
 
 #[test]
 fn org_pcomplete_keyword_tag_link_option_at_point_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK ((\"#+\" (\"file-option\" . \"TITLE\") \"file-option/title\" ((\"#+TITLE:\" \"Test\") 1 10) \"TITLE: \" nil 9 2) (\"#+T\" (\"file-option\" . \"TITLE\") \"file-option/title\" ((\"#+TITLE:\" \"Test\") 1 10) \"ITLE: \" nil 9 3) (\"#+TAGS: \" (\"file-option\" . \"TAGS\") \"file-option/tags\" ((\"#+TAGS:\" \"work(w)\" \"home(h)\" \"urgent(u)\") 15 23 31 39) nil nil nil nil) (\"#+TODO: \" (\"file-option\" . \"TODO\") \"file-option/todo\" ((\"#+TODO:\" \"TODO\" \"WAIT\" \"|\" \"DONE\" \"CANCELED\") 49 57 62 67 69 74) nil nil nil nil) (\"* TODO \" nil nil ((\"*\" \"TODO\" \"Alpha\" \":work:\") 83 85 90 96) nil nil nil nil) (\":wor\" (\"tag\") \"tag\" ((\"*\" \"TODO\" \"Alpha\" \":work:\") 83 85 90 96) \"\" (#(\"home:\" 0 1 (completion--unquoted \"home:\"))) 99 99) (\"[[\" (\"file-option\" . \"TITLE\") \"file-option/title\" ((\"#+TITLE:\" \"Test\") 1 10) \"#+TITLE: \" nil 9 0) (\"[[b\" (\"file-option\" . \"TITLE\") \"file-option/title\" ((\"#+TITLE:\" \"Test\") 1 10) \"#+TITLE: \" nil 9 0))""##
     ]];

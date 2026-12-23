@@ -360,6 +360,11 @@ pub fn canonical_host_active_trace_for_test() -> Vec<crate::emacs_core::subr::Su
 mod unit_runtime {
     #![allow(unexpected_cfgs)]
 
+    use crate::emacs_core::subr::{
+        FixedMin1, FixedMin2, FixedMin3, FixedMin4, FixedMin5, FixedMin6, FixedMin7, FixedMin8,
+        SubrSpec,
+    };
+
     use crate::emacs_core::eval::Context;
     use crate::emacs_core::eval::buffer_kill::BufferKillHooks;
     use crate::emacs_core::eval::call_interactively::CallInteractivelyHooks;
@@ -508,10 +513,10 @@ mod unit_runtime {
         let names = super::canonical_plan_names();
         let mut upper: std::collections::BTreeMap<
             &'static str,
-            (u16, Option<u16>, fn(&mut Context, Vec<Value>) -> EvalResult),
+            (u16, Option<u16>, fn() -> crate::emacs_core::subr::SubrSpec),
         > = UPPER_SUBRS
             .iter()
-            .map(|&(name, min, max, function)| (name, (min, max, function)))
+            .map(|&(name, min, max, make_spec)| (name, (min, max, make_spec)))
             .collect();
         for step in super::canonical_plan_steps() {
             match step.kind {
@@ -573,7 +578,7 @@ mod unit_runtime {
                             }
                             continue;
                         }
-                        let (upper_min, upper_max, function) =
+                        let (upper_min, upper_max, make_spec) =
                             upper.remove(row.name).unwrap_or_else(|| {
                                 panic!("plan row {:?} has no compiled panicking entry", row.name)
                             });
@@ -601,11 +606,7 @@ mod unit_runtime {
                             ctx.register_subr(spec);
                             continue;
                         }
-                        ctx.register_subr(crate::emacs_core::subr::SubrSpec::new(
-                            row.name,
-                            crate::emacs_core::subr::NativeFn::ContextVec(function),
-                            crate::emacs_core::subr::SubrArity::new(upper_min, upper_max),
-                        ));
+                        ctx.register_subr(make_spec());
                     }
                 }
                 other => panic!("unknown canonical step kind {other:?}"),
@@ -622,6 +623,44 @@ mod unit_runtime {
     const DYNAMIC_MODULE_FINGERPRINT: Option<fn(&mut u64)> = Some(s::dynamic_module_fingerprint);
     #[cfg(not(debug_assertions))]
     const DYNAMIC_MODULE_FINGERPRINT: Option<fn(&mut u64)> = None;
+
+    fn unit_expand_file_name_entry(ctx: &mut Context, args: &[Value]) -> EvalResult {
+        if args.is_empty() || args.len() > 2 {
+            return Err(neovm_value::error::signal(
+                neovm_value::error::LispCondition::WrongNumberOfArguments,
+                vec![
+                    Value::symbol("expand-file-name"),
+                    Value::fixnum(args.len() as i64),
+                ],
+            ));
+        }
+        let filename = ctx.expect_lisp_string(args[0])?.clone();
+        let default_dir = match args.get(1).copied() {
+            None => None,
+            Some(v) if v.is_nil() => None,
+            Some(v) => Some(ctx.expect_lisp_string(v)?.clone()),
+        };
+        let expanded = match default_dir {
+            Some(dir) => crate::emacs_core::eval::data::file_name_expand::expand_file_name_lisp(
+                &filename,
+                Some(&dir),
+            ),
+            None => {
+                crate::emacs_core::eval::data::file_name_expand::resolve_filename_lisp_for_eval(
+                    ctx, &filename,
+                )
+            }
+        };
+        Ok(Value::heap_string(expanded))
+    }
+
+    fn unit_dispatch_file_handler(
+        _ctx: &mut Context,
+        _operation: &str,
+        _args: &[Value],
+    ) -> Result<Option<Value>, neovm_value::error::Flow> {
+        Ok(None)
+    }
 
     static LIFECYCLE: LifecycleHooks = LifecycleHooks::new(
         DynamicModuleHooks::new(
@@ -670,8 +709,8 @@ mod unit_runtime {
             s::boot_clear_font_cache_state,
         ),
         FileIoHooks::new(
-            s::fileio_expand_file_name_entry,
-            s::fileio_dispatch_file_handler,
+            unit_expand_file_name_entry,
+            unit_dispatch_file_handler,
             s::fileio_lock_file,
             s::fileio_unlock_file,
             s::fileio_unlink_file_path,
@@ -1178,20 +1217,18 @@ mod unit_runtime {
     /// the same entry shape production registers in `subrs.rs`.
     fn propertize_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
         use crate::emacs_core::builtins::builtin_propertize;
-        use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+        use crate::emacs_core::subr::{
+            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
+        };
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
-        fn bind_propertize(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        fn bind_propertize(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_propertize(args)
         }
 
         Some(match name {
-            "propertize" => SubrSpec::new(
-                "propertize",
-                NativeFn::ContextVec(bind_propertize),
-                SubrArity::new(1, None),
-            ),
+            "propertize" => SubrSpec::variadic("propertize", bind_propertize, 1),
             _ => return None,
         })
     }
@@ -1200,15 +1237,17 @@ mod unit_runtime {
     /// binds the same entry shape production registers in `subrs.rs`.
     fn editfns_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
         use crate::emacs_core::eval::interactive_registry::BuiltinInteractiveSpec;
-        use crate::emacs_core::subr::{FixedMin2, NativeFn, SubrArity, SubrSpec};
+        use crate::emacs_core::subr::{
+            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
+        };
         use neovm_edit::emacs_core::editfns::{
             builtin_delete_region_2, builtin_erase_buffer, builtin_following_char_0,
         };
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
-        fn bind_erase_buffer(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-            builtin_erase_buffer(ctx, args)
+        fn bind_erase_buffer(ctx: &mut Context) -> EvalResult {
+            builtin_erase_buffer(ctx)
         }
         fn bind_delete_region(ctx: &mut Context, start: Value, end: Value) -> EvalResult {
             builtin_delete_region_2(ctx, start, end)
@@ -1219,13 +1258,9 @@ mod unit_runtime {
 
         Some(match name {
             "bobp" => crate::emacs_core::builtins::buffer_subrs::BOBP_SUBR,
-            "erase-buffer" => SubrSpec::new(
-                "erase-buffer",
-                NativeFn::ContextVec(bind_erase_buffer),
-                SubrArity::new(0, Some(0)),
-            )
-            .disabled_command()
-            .interactive(BuiltinInteractiveSpec::String("*")),
+            "erase-buffer" => SubrSpec::fixed0("erase-buffer", bind_erase_buffer)
+                .disabled_command()
+                .interactive(BuiltinInteractiveSpec::String("*")),
             "delete-region" => {
                 SubrSpec::fixed2("delete-region", bind_delete_region, FixedMin2::Two)
                     .interactive(BuiltinInteractiveSpec::String("r"))
@@ -1295,7 +1330,7 @@ mod unit_runtime {
     /// timeout path with an empty process table (asserted). Any premise in
     /// which a process could produce output is an explicit ABSENT-LAYER
     /// refusal, never a silent no-op.
-    fn unit_accept_process_output(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn unit_accept_process_output(ctx: &mut Context, args: &[Value]) -> EvalResult {
         use neovm_value::error::{LispCondition, expect_max_args, signal};
         use neovm_value::value::{ValueKind, VecLikeType};
 
@@ -1369,14 +1404,16 @@ mod unit_runtime {
         };
         use crate::emacs_core::misc::{builtin_make_list, builtin_string_to_unibyte};
         use crate::emacs_core::print::builtin_print_preprocess;
-        use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+        use crate::emacs_core::subr::{
+            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
+        };
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
-        fn bind_make_list(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        fn bind_make_list(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_make_list(args)
         }
-        fn bind_string_to_unibyte(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        fn bind_string_to_unibyte(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_string_to_unibyte(args)
         }
 
@@ -1390,26 +1427,20 @@ mod unit_runtime {
             "try-completion" => crate::emacs_core::builtins::misc_eval::TRY_COMPLETION_SUBR,
             "command-modes" => crate::emacs_core::builtins::misc_eval::COMMAND_MODES_SUBR,
             "commandp" => crate::emacs_core::builtins::misc_eval::COMMANDP_SUBR,
-            "current-time" => SubrSpec::new(
-                "current-time",
-                NativeFn::ContextVec(builtin_current_time_in_context),
-                SubrArity::new(0, Some(0)),
-            ),
-            "print--preprocess" => SubrSpec::new(
+            "current-time" => SubrSpec::fixed0("current-time", |ctx| {
+                builtin_current_time_in_context(ctx, &[])
+            }),
+            "print--preprocess" => SubrSpec::fixed1(
                 "print--preprocess",
-                NativeFn::ContextVec(builtin_print_preprocess),
-                SubrArity::new(1, Some(1)),
+                |ctx, a0| builtin_print_preprocess(ctx, &[a0]),
+                FixedMin1::One,
             ),
-            "this-single-command-keys" => SubrSpec::new(
-                "this-single-command-keys",
-                NativeFn::ContextVec(builtin_this_single_command_keys),
-                SubrArity::new(0, Some(0)),
-            ),
-            "waiting-for-user-input-p" => SubrSpec::new(
-                "waiting-for-user-input-p",
-                NativeFn::ContextVec(builtin_waiting_for_user_input_p_ctx),
-                SubrArity::new(0, Some(0)),
-            ),
+            "this-single-command-keys" => SubrSpec::fixed0("this-single-command-keys", |ctx| {
+                builtin_this_single_command_keys(ctx, &[])
+            }),
+            "waiting-for-user-input-p" => SubrSpec::fixed0("waiting-for-user-input-p", |ctx| {
+                builtin_waiting_for_user_input_p_ctx(ctx, &[])
+            }),
             "make-char-table" => crate::emacs_core::builtins::misc_eval::MAKE_CHAR_TABLE_SUBR,
             "standard-syntax-table" => {
                 crate::emacs_core::builtins::misc_pure::STANDARD_SYNTAX_TABLE_SUBR
@@ -1418,10 +1449,10 @@ mod unit_runtime {
             "sleep-for" => crate::emacs_core::builtins::misc_eval::SLEEP_FOR_SUBR,
             // The system owns production `accept-process-output`; the unit
             // runtime binds its own exact timeout-only entry (see above).
-            "accept-process-output" => SubrSpec::new(
+            "accept-process-output" => SubrSpec::fixed4(
                 "accept-process-output",
-                NativeFn::ContextVec(unit_accept_process_output),
-                SubrArity::new(0, Some(4)),
+                |ctx, a0, a1, a2, a3| unit_accept_process_output(ctx, &[a0, a1, a2, a3]),
+                FixedMin4::Zero,
             ),
             "char-table-subtype" => crate::emacs_core::builtins::misc_pure::CHAR_TABLE_SUBTYPE_SUBR,
             "set-char-table-range" => {
@@ -1429,15 +1460,15 @@ mod unit_runtime {
             }
             "set-syntax-table" => crate::emacs_core::builtins::misc_eval::SET_SYNTAX_TABLE_SUBR,
             "copy-syntax-table" => crate::emacs_core::builtins::misc_eval::COPY_SYNTAX_TABLE_SUBR,
-            "make-list" => SubrSpec::new(
+            "make-list" => SubrSpec::fixed2(
                 "make-list",
-                NativeFn::ContextVec(bind_make_list),
-                SubrArity::new(2, Some(2)),
+                |ctx, a0, a1| bind_make_list(ctx, &[a0, a1]),
+                FixedMin2::Two,
             ),
-            "string-to-unibyte" => SubrSpec::new(
+            "string-to-unibyte" => SubrSpec::fixed1(
                 "string-to-unibyte",
-                NativeFn::ContextVec(bind_string_to_unibyte),
-                SubrArity::new(1, Some(1)),
+                |ctx, a0| bind_string_to_unibyte(ctx, &[a0]),
+                FixedMin1::One,
             ),
             _ => return None,
         })
@@ -1462,13 +1493,17 @@ mod unit_runtime {
         assert_eq!(actual.no_eval_policy(), NoEvalPolicy::Native);
         assert_eq!(actual.command_default(), expected.command_default());
         assert_eq!(expected.command_default(), CommandDefault::Enabled);
-        assert!(actual.leaf_spec().is_none());
-        assert!(expected.leaf_spec().is_none());
-        let Some(SubrFn::Many(expected_fn)) = expected.function() else {
-            panic!("ContextVec ABI");
+        assert!(actual.leaf_spec().is_some());
+        assert!(expected.leaf_spec().is_some());
+        assert_eq!(
+            actual.leaf_spec().unwrap().id,
+            crate::emacs_core::builtins::leaves::HASH_TABLE_COUNT.id
+        );
+        let Some(SubrFn::A1(expected_fn)) = expected.function() else {
+            panic!("fixed1 ABI");
         };
-        let Some(SubrFn::Many(actual_fn)) = actual.function() else {
-            panic!("unit ContextVec ABI");
+        let Some(SubrFn::A1(actual_fn)) = actual.function() else {
+            panic!("unit fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
 
@@ -1477,8 +1512,8 @@ mod unit_runtime {
             "hash-table-count",
         ))
         .expect("registered unit hash-table-count");
-        let Some(SubrFn::Many(registered_fn)) = entry.function else {
-            panic!("registered ContextVec ABI");
+        let Some(SubrFn::A1(registered_fn)) = entry.function else {
+            panic!("registered fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(registered_fn, expected_fn));
         assert_eq!(
@@ -1489,7 +1524,10 @@ mod unit_runtime {
         assert!(entry.interactive_spec.is_none());
         let id = neovm_value::intern::intern(expected.name());
         assert_eq!(no_eval_policy(id), expected.no_eval_policy());
-        assert!(crate::emacs_core::subr::leaf::subr_leaf(id).is_none());
+        assert_eq!(
+            crate::emacs_core::subr::leaf::subr_leaf(id).map(|leaf| leaf.id),
+            Some(crate::emacs_core::builtins::leaves::HASH_TABLE_COUNT.id)
+        );
         assert!(
             context
                 .obarray_view()
@@ -1531,11 +1569,11 @@ mod unit_runtime {
         assert_eq!(expected.command_default(), CommandDefault::Enabled);
         assert!(actual.leaf_spec().is_none());
         assert!(expected.leaf_spec().is_none());
-        let Some(SubrFn::ManySlice(expected_fn)) = expected.function() else {
-            panic!("ContextSlice ABI");
+        let Some(SubrFn::A1(expected_fn)) = expected.function() else {
+            panic!("fixed1 ABI");
         };
-        let Some(SubrFn::ManySlice(actual_fn)) = actual.function() else {
-            panic!("unit ContextSlice ABI");
+        let Some(SubrFn::A1(actual_fn)) = actual.function() else {
+            panic!("unit fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
 
@@ -1543,8 +1581,8 @@ mod unit_runtime {
         let entry =
             crate::emacs_core::eval::lookup_global_subr_entry(neovm_value::intern::intern("subrp"))
                 .expect("registered unit subrp");
-        let Some(SubrFn::ManySlice(registered_fn)) = entry.function else {
-            panic!("registered ContextSlice ABI");
+        let Some(SubrFn::A1(registered_fn)) = entry.function else {
+            panic!("registered fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(registered_fn, expected_fn));
         assert_eq!(
@@ -1593,11 +1631,11 @@ mod unit_runtime {
         assert_eq!(expected.command_default(), CommandDefault::Enabled);
         assert!(actual.leaf_spec().is_none());
         assert!(expected.leaf_spec().is_none());
-        let Some(SubrFn::Many(expected_fn)) = expected.function() else {
-            panic!("ContextVec ABI");
+        let Some(SubrFn::A1(expected_fn)) = expected.function() else {
+            panic!("fixed1 ABI");
         };
-        let Some(SubrFn::Many(actual_fn)) = actual.function() else {
-            panic!("unit ContextVec ABI");
+        let Some(SubrFn::A1(actual_fn)) = actual.function() else {
+            panic!("unit fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
 
@@ -1606,8 +1644,8 @@ mod unit_runtime {
             "reverse",
         ))
         .expect("registered unit reverse");
-        let Some(SubrFn::Many(registered_fn)) = entry.function else {
-            panic!("registered ContextVec ABI");
+        let Some(SubrFn::A1(registered_fn)) = entry.function else {
+            panic!("registered fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(registered_fn, expected_fn));
         assert_eq!(
@@ -1682,18 +1720,18 @@ mod unit_runtime {
             match (name, expected.function(), actual.function(), entry.function) {
                 (
                     "commandp",
-                    Some(SubrFn::ManySlice(expected_fn)),
-                    Some(SubrFn::ManySlice(actual_fn)),
-                    Some(SubrFn::ManySlice(installed_fn)),
+                    Some(SubrFn::A2(expected_fn)),
+                    Some(SubrFn::A2(actual_fn)),
+                    Some(SubrFn::A2(installed_fn)),
                 ) => {
                     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
                     assert!(std::ptr::fn_addr_eq(installed_fn, expected_fn));
                 }
                 (
                     "command-modes",
-                    Some(SubrFn::Many(expected_fn)),
-                    Some(SubrFn::Many(actual_fn)),
-                    Some(SubrFn::Many(installed_fn)),
+                    Some(SubrFn::A1(expected_fn)),
+                    Some(SubrFn::A1(actual_fn)),
+                    Some(SubrFn::A1(installed_fn)),
                 ) => {
                     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
                     assert!(std::ptr::fn_addr_eq(installed_fn, expected_fn));
@@ -1761,14 +1799,14 @@ mod unit_runtime {
             assert!(crate::emacs_core::subr::leaf::subr_leaf(id).is_none());
             match (expected.function(), actual.function(), entry.function) {
                 (
-                    Some(SubrFn::Many(expected_fn)),
-                    Some(SubrFn::Many(actual_fn)),
-                    Some(SubrFn::Many(installed_fn)),
+                    Some(SubrFn::A3(expected_fn)),
+                    Some(SubrFn::A3(actual_fn)),
+                    Some(SubrFn::A3(installed_fn)),
                 ) => {
                     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
                     assert!(std::ptr::fn_addr_eq(installed_fn, expected_fn));
                 }
-                _ => panic!("{name}: production, unit and installed ContextVec ABIs must match"),
+                _ => panic!("{name}: production, unit and installed fixed3 ABIs must match"),
             }
         }
     }
@@ -1793,11 +1831,11 @@ mod unit_runtime {
         assert_eq!(expected.command_default(), CommandDefault::Enabled);
         assert!(actual.leaf_spec().is_none());
         assert!(expected.leaf_spec().is_none());
-        let Some(SubrFn::Many(expected_fn)) = expected.function() else {
-            panic!("ContextVec ABI");
+        let Some(SubrFn::A1(expected_fn)) = expected.function() else {
+            panic!("fixed1 ABI");
         };
-        let Some(SubrFn::Many(actual_fn)) = actual.function() else {
-            panic!("unit ContextVec ABI");
+        let Some(SubrFn::A1(actual_fn)) = actual.function() else {
+            panic!("unit fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
 
@@ -1806,8 +1844,8 @@ mod unit_runtime {
             "identity",
         ))
         .expect("registered unit identity");
-        let Some(SubrFn::Many(registered_fn)) = entry.function else {
-            panic!("registered ContextVec ABI");
+        let Some(SubrFn::A1(registered_fn)) = entry.function else {
+            panic!("registered fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(registered_fn, expected_fn));
         assert_eq!(
@@ -1861,10 +1899,10 @@ mod unit_runtime {
         assert_eq!(descriptor.command_default(), expected.command_default());
         assert!(descriptor.leaf_spec().is_none());
         assert!(expected.leaf_spec().is_none());
-        let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(descriptor_fn))) =
+        let (Some(SubrFn::A2(expected_fn)), Some(SubrFn::A2(descriptor_fn))) =
             (expected.function(), descriptor.function())
         else {
-            panic!("make-char-table retains the ContextVec ABI");
+            panic!("make-char-table uses the fixed2 ABI");
         };
         assert!(std::ptr::fn_addr_eq(descriptor_fn, expected_fn));
 
@@ -1872,8 +1910,8 @@ mod unit_runtime {
         let id = intern("make-char-table");
         let actual = crate::emacs_core::eval::lookup_global_subr_entry(id)
             .expect("registered unit make-char-table");
-        let Some(SubrFn::Many(actual_fn)) = actual.function else {
-            panic!("registered make-char-table ContextVec ABI");
+        let Some(SubrFn::A2(actual_fn)) = actual.function else {
+            panic!("registered make-char-table fixed2 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
         assert_eq!((actual.min_args, actual.max_args), (1, Some(2)));
@@ -1899,16 +1937,16 @@ mod unit_runtime {
             )
             .expect("real extra-slot property");
         let init = Value::fixnum(29);
-        let table =
-            actual_fn(&mut context, vec![purpose, init]).expect("registered constructor body");
+        let table = actual_fn(&mut context, purpose, init).expect("registered constructor body");
         assert!(is_char_table(&table));
-        assert_eq!(builtin_char_table_subtype(vec![table]).unwrap(), purpose);
+        assert_eq!(builtin_char_table_subtype(table).unwrap(), purpose);
         assert_eq!(char_table_default(&table), init);
         assert_eq!(ct_ref(&table, 65), init);
         assert_eq!(char_table_extra_slot_value(&table, 0), Some(init));
         assert_eq!(char_table_extra_slot_value(&table, 1), Some(init));
         assert_eq!(char_table_extra_slot_value(&table, 2), None);
-        let defaulted = actual_fn(&mut context, vec![purpose])
+        let defaulted = context
+            .apply(Value::symbol("make-char-table"), vec![purpose])
             .expect("registered constructor optional initializer");
         assert!(is_char_table(&defaulted));
         assert_eq!(char_table_default(&defaulted), Value::NIL);
@@ -1943,10 +1981,10 @@ mod unit_runtime {
         assert_eq!(descriptor.command_default(), expected.command_default());
         assert!(descriptor.leaf_spec().is_none());
         assert!(expected.leaf_spec().is_none());
-        let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(descriptor_fn))) =
+        let (Some(SubrFn::A1(expected_fn)), Some(SubrFn::A1(descriptor_fn))) =
             (expected.function(), descriptor.function())
         else {
-            panic!("char-table-subtype retains the ContextVec ABI");
+            panic!("char-table-subtype uses the fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(descriptor_fn, expected_fn));
 
@@ -1954,8 +1992,8 @@ mod unit_runtime {
         let id = intern("char-table-subtype");
         let actual = crate::emacs_core::eval::lookup_global_subr_entry(id)
             .expect("registered unit char-table-subtype");
-        let Some(SubrFn::Many(actual_fn)) = actual.function else {
-            panic!("registered char-table-subtype ContextVec ABI");
+        let Some(SubrFn::A1(actual_fn)) = actual.function else {
+            panic!("registered char-table-subtype fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
         assert_eq!((actual.min_args, actual.max_args), (1, Some(1)));
@@ -1973,25 +2011,23 @@ mod unit_runtime {
 
         let purpose = Value::symbol("round4-subtype-purpose");
         let table = make_char_table_value(purpose, Value::fixnum(23));
-        let result = actual_fn(&mut context, vec![table]).expect("registered subtype body");
+        let result = actual_fn(&mut context, table).expect("registered subtype body");
         assert_eq!(result, purpose);
         let nil_purpose = make_char_table_value(Value::NIL, Value::NIL);
-        assert_eq!(
-            actual_fn(&mut context, vec![nil_purpose]).unwrap(),
-            Value::NIL
-        );
+        assert_eq!(actual_fn(&mut context, nil_purpose).unwrap(), Value::NIL);
         let bad = Value::fixnum(9);
-        let error = actual_fn(&mut context, vec![bad]).unwrap_err();
+        let error = actual_fn(&mut context, bad).unwrap_err();
         let signal = error.as_signal().expect("wrong-type signal");
         assert_eq!(signal.symbol, intern("wrong-type-argument"));
         assert_eq!(signal.data, vec![Value::symbol("char-table-p"), bad]);
-        let error = actual_fn(&mut context, vec![]).unwrap_err();
+        let error = context
+            .apply(Value::symbol("char-table-subtype"), vec![])
+            .unwrap_err();
         let signal = error.as_signal().expect("arity signal");
         assert_eq!(signal.symbol, intern("wrong-number-of-arguments"));
-        assert_eq!(
-            signal.data,
-            vec![Value::symbol("char-table-subtype"), Value::fixnum(0)]
-        );
+        assert_eq!(signal.data.len(), 2);
+        assert_eq!(signal.data[0].as_subr_id(), Some(id));
+        assert_eq!(signal.data[1], Value::fixnum(0));
     }
 
     #[test]
@@ -2208,20 +2244,20 @@ mod unit_runtime {
         assert_eq!(descriptor.no_eval_policy(), expected.no_eval_policy());
         assert_eq!(descriptor.command_default(), expected.command_default());
         assert!(descriptor.leaf_spec().is_none());
-        let (Some(SubrFn::Many(descriptor_fn)), Some(SubrFn::Many(expected_fn))) =
+        let (Some(SubrFn::A1(descriptor_fn)), Some(SubrFn::A1(expected_fn))) =
             (descriptor.function(), expected.function())
         else {
-            panic!("original Many ABI");
+            panic!("fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(descriptor_fn, expected_fn));
         let mut context = crate::emacs_core::eval::Context::new(unit_runtime());
         let context = &mut context;
         let id = intern("copy-syntax-table");
         let actual = lookup_global_subr_entry(id).expect("actual registered copy-syntax-table");
-        let (Some(SubrFn::Many(actual_fn)), Some(SubrFn::Many(expected_fn))) =
+        let (Some(SubrFn::A1(actual_fn)), Some(SubrFn::A1(expected_fn))) =
             (actual.function, expected.function())
         else {
-            panic!("original registered Many ABI");
+            panic!("registered fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
         assert_eq!(
@@ -2244,11 +2280,12 @@ mod unit_runtime {
         };
         use neovm_value::tagged::SymbolMode;
         let current = context.edit.buffers.current_buffer_id();
-        let standard =
-            neovm_text::emacs_core::syntax::builtin_standard_syntax_table(vec![]).unwrap();
+        let standard = neovm_text::emacs_core::syntax::builtin_standard_syntax_table(&[]).unwrap();
         let standard_a = ct_ref(&standard, 'a' as i64);
-        let defaulted = actual_fn(context, vec![]).expect("default standard source");
-        let nil_source = actual_fn(context, vec![Value::NIL]).expect("nil standard source");
+        let defaulted = context
+            .apply(Value::symbol("copy-syntax-table"), vec![])
+            .expect("default standard source");
+        let nil_source = actual_fn(context, Value::NIL).expect("nil standard source");
         assert!(is_char_table(&defaulted) && is_char_table(&nil_source));
         assert_ne!(defaulted.bits(), standard.bits());
         assert_ne!(nil_source.bits(), standard.bits());
@@ -2276,7 +2313,7 @@ mod unit_runtime {
             })
             .unwrap();
         char_table_set_char_direct(source, 0x1234, shared, SymbolMode::Bare);
-        let copied = actual_fn(context, vec![source]).expect("explicit source");
+        let copied = actual_fn(context, source).expect("explicit source");
         assert_ne!(copied.bits(), source.bits());
         assert_eq!(
             copied.as_char_table_obj().unwrap().purpose().bits(),
@@ -2326,25 +2363,29 @@ mod unit_runtime {
             Value::fixnum(9),
             make_char_table_value(Value::symbol("not-syntax-table"), Value::NIL),
         ] {
-            let error = actual_fn(context, vec![bad]).unwrap_err();
+            let error = actual_fn(context, bad).unwrap_err();
             let signal = error.as_signal().expect("wrong type");
             assert_eq!(signal.symbol, intern("wrong-type-argument"));
             assert_eq!(signal.data, vec![Value::symbol("syntax-table-p"), bad]);
         }
-        let error = actual_fn(context, vec![Value::NIL, Value::NIL]).unwrap_err();
+        let error = context
+            .apply(
+                Value::symbol("copy-syntax-table"),
+                vec![Value::NIL, Value::NIL],
+            )
+            .unwrap_err();
         let signal = error.as_signal().expect("wrong arity");
         assert_eq!(signal.symbol, intern("wrong-number-of-arguments"));
-        assert_eq!(
-            signal.data,
-            vec![Value::symbol("copy-syntax-table"), Value::fixnum(2)]
-        );
+        assert_eq!(signal.data.len(), 2);
+        assert_eq!(signal.data[0].as_subr_id(), Some(id));
+        assert_eq!(signal.data[1], Value::fixnum(2));
         let original_mode = context.symbols_with_pos_enabled;
         let positioned_purpose = context
             .tagged_heap
             .alloc_symbol_with_pos(purpose, Value::fixnum(17));
         let positioned = make_char_table_value(positioned_purpose, Value::NIL);
         context.symbols_with_pos_enabled = false;
-        let error = actual_fn(context, vec![positioned]).unwrap_err();
+        let error = actual_fn(context, positioned).unwrap_err();
         let signal = error
             .as_signal()
             .expect("bare policy rejects positioned purpose");
@@ -2355,7 +2396,7 @@ mod unit_runtime {
         );
         context.symbols_with_pos_enabled = true;
         let positioned_copy =
-            actual_fn(context, vec![positioned]).expect("positioned policy projects purpose");
+            actual_fn(context, positioned).expect("positioned policy projects purpose");
         assert_eq!(
             positioned_copy
                 .as_char_table_obj()
@@ -2395,10 +2436,10 @@ mod unit_runtime {
         assert_eq!(expected.command_default(), CommandDefault::Enabled);
         assert!(descriptor.leaf_spec().is_none());
         assert!(expected.leaf_spec().is_none());
-        let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(descriptor_fn))) =
+        let (Some(SubrFn::A0(expected_fn)), Some(SubrFn::A0(descriptor_fn))) =
             (expected.function(), descriptor.function())
         else {
-            panic!("standard-syntax-table retains the ContextVec ABI");
+            panic!("standard-syntax-table uses the fixed0 ABI");
         };
         assert!(std::ptr::fn_addr_eq(descriptor_fn, expected_fn));
 
@@ -2406,8 +2447,8 @@ mod unit_runtime {
         let id = intern("standard-syntax-table");
         let actual = crate::emacs_core::eval::lookup_global_subr_entry(id)
             .expect("registered unit standard-syntax-table");
-        let Some(SubrFn::Many(actual_fn)) = actual.function else {
-            panic!("registered standard-syntax-table ContextVec ABI");
+        let Some(SubrFn::A0(actual_fn)) = actual.function else {
+            panic!("registered standard-syntax-table fixed0 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
         assert_eq!((actual.min_args, actual.max_args), (0, Some(0)));
@@ -2424,13 +2465,13 @@ mod unit_runtime {
             Value::NIL
         );
 
-        let table = actual_fn(&mut context, vec![]).expect("registered standard syntax body");
+        let table = actual_fn(&mut context).expect("registered standard syntax body");
         assert!(is_char_table(&table));
         assert_eq!(
-            builtin_char_table_subtype(vec![table]).unwrap(),
+            builtin_char_table_subtype(table).unwrap(),
             Value::symbol("syntax-table")
         );
-        let again = actual_fn(&mut context, vec![]).expect("registered cached standard syntax");
+        let again = actual_fn(&mut context).expect("registered cached standard syntax");
         assert_eq!(
             again.bits(),
             table.bits(),
@@ -2470,10 +2511,10 @@ mod unit_runtime {
         assert_eq!(expected.command_default(), CommandDefault::Enabled);
         assert!(descriptor.leaf_spec().is_none());
         assert!(expected.leaf_spec().is_none());
-        let (Some(SubrFn::ManySlice(expected_fn)), Some(SubrFn::ManySlice(descriptor_fn))) =
+        let (Some(SubrFn::A2(expected_fn)), Some(SubrFn::A2(descriptor_fn))) =
             (expected.function(), descriptor.function())
         else {
-            panic!("copy-marker retains the ContextSlice ABI");
+            panic!("copy-marker uses the fixed2 ABI");
         };
         assert!(std::ptr::fn_addr_eq(descriptor_fn, expected_fn));
 
@@ -2481,8 +2522,8 @@ mod unit_runtime {
         let id = intern("copy-marker");
         let actual = crate::emacs_core::eval::lookup_global_subr_entry(id)
             .expect("registered unit copy-marker");
-        let Some(SubrFn::ManySlice(actual_fn)) = actual.function else {
-            panic!("registered copy-marker ContextSlice ABI");
+        let Some(SubrFn::A2(actual_fn)) = actual.function else {
+            panic!("registered copy-marker fixed2 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
         assert_eq!((actual.min_args, actual.max_args), (0, Some(2)));
@@ -2497,8 +2538,10 @@ mod unit_runtime {
                 .is_none_or(|value| value.is_nil())
         );
         let context = &mut context;
-        let detached = actual_fn(context, &[]).expect("registered no-argument marker copy");
-        let second = actual_fn(context, &[Value::NIL]).expect("registered nil marker copy");
+        let detached =
+            actual_fn(context, Value::NIL, Value::NIL).expect("registered no-argument marker copy");
+        let second =
+            actual_fn(context, Value::NIL, Value::NIL).expect("registered nil marker copy");
         assert!(detached.is_marker() && second.is_marker());
         assert_ne!(
             detached.bits(),
@@ -2506,7 +2549,7 @@ mod unit_runtime {
             "each copy allocates a fresh marker"
         );
         assert_eq!(marker_logical_fields(&detached), Some((None, None, false)));
-        let advancing = actual_fn(context, &[Value::NIL, Value::T])
+        let advancing = actual_fn(context, Value::NIL, Value::T)
             .expect("registered detached marker with insertion type");
         assert_eq!(marker_logical_fields(&advancing), Some((None, None, true)));
 
@@ -2535,8 +2578,8 @@ mod unit_runtime {
             LispCharPos1::new(2),
             true,
         );
-        let copied = actual_fn(context, &[source]).expect("registered marker source copy");
-        let typed = actual_fn(context, &[source, Value::T]).expect("registered typed marker copy");
+        let copied = actual_fn(context, source, Value::NIL).expect("registered marker source copy");
+        let typed = actual_fn(context, source, Value::T).expect("registered typed marker copy");
         assert_ne!(copied.bits(), source.bits());
         assert_ne!(typed.bits(), source.bits());
         assert_ne!(typed.bits(), copied.bits());
@@ -2568,8 +2611,12 @@ mod unit_runtime {
 
         assert_eq!(context.edit.buffers.current_buffer_id(), Some(current));
         let full_end = context.edit.buffers.get(current).unwrap().z_lisp_char_pos();
-        let numeric = actual_fn(context, &[Value::fixnum(Value::MOST_POSITIVE_FIXNUM)])
-            .expect("registered numeric copy in the current buffer");
+        let numeric = actual_fn(
+            context,
+            Value::fixnum(Value::MOST_POSITIVE_FIXNUM),
+            Value::NIL,
+        )
+        .expect("registered numeric copy in the current buffer");
         assert_eq!(
             marker_logical_fields(&numeric),
             Some((Some(current), Some(full_end), false))
@@ -2580,10 +2627,6 @@ mod unit_runtime {
         ($expected:expr, $actual:expr) => {{
             use crate::emacs_core::eval::subr_abi::SubrFn;
             match ($expected.function(), $actual.function()) {
-                (Some(SubrFn::Many(a)), Some(SubrFn::Many(b))) => a as usize == b as usize,
-                (Some(SubrFn::ManyNoContext(a)), Some(SubrFn::ManyNoContext(b))) => {
-                    a as usize == b as usize
-                }
                 (Some(SubrFn::ManySlice(a)), Some(SubrFn::ManySlice(b))) => {
                     a as usize == b as usize
                 }
@@ -2605,10 +2648,6 @@ mod unit_runtime {
         ($expected:expr, $actual:expr) => {{
             use crate::emacs_core::eval::subr_abi::SubrFn;
             match ($expected.function(), $actual.function) {
-                (Some(SubrFn::Many(a)), Some(SubrFn::Many(b))) => a as usize == b as usize,
-                (Some(SubrFn::ManyNoContext(a)), Some(SubrFn::ManyNoContext(b))) => {
-                    a as usize == b as usize
-                }
                 (Some(SubrFn::ManySlice(a)), Some(SubrFn::ManySlice(b))) => {
                     a as usize == b as usize
                 }
@@ -2742,18 +2781,18 @@ mod unit_runtime {
         assert_eq!(descriptor.no_eval_policy(), expected.no_eval_policy());
         assert_eq!(descriptor.command_default(), expected.command_default());
         assert!(descriptor.leaf_spec().is_none());
-        let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(descriptor_fn))) =
+        let (Some(SubrFn::A3(expected_fn)), Some(SubrFn::A3(descriptor_fn))) =
             (expected.function(), descriptor.function())
         else {
-            panic!("range setter retains ContextVec ABI");
+            panic!("range setter uses fixed3 ABI");
         };
         assert!(std::ptr::fn_addr_eq(descriptor_fn, expected_fn));
         let mut context = Context::new(unit_runtime());
         let id = intern("set-char-table-range");
         let actual = crate::emacs_core::eval::lookup_global_subr_entry(id)
             .expect("registered unit range setter");
-        let Some(SubrFn::Many(actual_fn)) = actual.function else {
-            panic!("registered range setter retains ContextVec ABI");
+        let Some(SubrFn::A3(actual_fn)) = actual.function else {
+            panic!("registered range setter uses fixed3 ABI");
         };
         assert!(
             std::ptr::fn_addr_eq(actual_fn, expected_fn),
@@ -2790,14 +2829,14 @@ mod unit_runtime {
         let before_tick = char_table_write_tick();
         let before_layout = current_char_table_layout_revision();
         assert_eq!(
-            actual_fn(context, vec![table, Value::NIL, Value::fixnum(42)]).unwrap(),
+            actual_fn(context, table, Value::NIL, Value::fixnum(42)).unwrap(),
             Value::fixnum(42)
         );
         assert_eq!(char_table_default(&table), Value::fixnum(42));
         assert_ne!(char_table_write_tick(), before_tick);
         assert_ne!(current_char_table_layout_revision(), before_layout);
         assert_eq!(
-            actual_fn(context, vec![table, Value::T, Value::fixnum(7)]).unwrap(),
+            actual_fn(context, table, Value::T, Value::fixnum(7)).unwrap(),
             Value::fixnum(7)
         );
         assert_eq!(
@@ -2808,18 +2847,14 @@ mod unit_runtime {
         assert_eq!(ct_ref(&table, 65), Value::fixnum(7));
         assert_eq!(ct_ref(&table, 0x3f_ffff), Value::fixnum(7));
         assert_eq!(
-            actual_fn(
-                context,
-                vec![table, Value::fixnum(0x4e2d), Value::fixnum(9)]
-            )
-            .unwrap(),
+            actual_fn(context, table, Value::fixnum(0x4e2d), Value::fixnum(9)).unwrap(),
             Value::fixnum(9)
         );
         assert_eq!(ct_ref(&table, 0x4e2d), Value::fixnum(9));
 
         let payload = Value::vector(vec![Value::fixnum(17)]);
         let range = Value::cons(Value::fixnum(126), Value::fixnum(129));
-        let returned = actual_fn(context, vec![table, range, payload]).unwrap();
+        let returned = actual_fn(context, table, range, payload).unwrap();
         assert_eq!(returned.bits(), payload.bits());
         for ch in 126..=129 {
             assert_eq!(ct_ref(&table, ch).bits(), payload.bits());
@@ -2828,19 +2863,20 @@ mod unit_runtime {
         assert_eq!(ct_ref(&table, 130), Value::fixnum(7));
         let reverse = Value::cons(Value::fixnum(90), Value::fixnum(65));
         assert_eq!(
-            actual_fn(context, vec![table, reverse, Value::fixnum(10)]).unwrap(),
+            actual_fn(context, table, reverse, Value::fixnum(10)).unwrap(),
             Value::fixnum(10)
         );
         assert_eq!(ct_ref(&table, 65), Value::fixnum(7));
 
         let tick = char_table_write_tick();
-        let error = actual_fn(context, vec![]).unwrap_err();
+        let error = context
+            .apply(Value::symbol("set-char-table-range"), vec![])
+            .unwrap_err();
         let signal = error.as_signal().expect("arity signal");
         assert_eq!(signal.symbol, intern("wrong-number-of-arguments"));
-        assert_eq!(
-            signal.data,
-            vec![Value::symbol("set-char-table-range"), Value::fixnum(0)]
-        );
+        assert_eq!(signal.data.len(), 2);
+        assert_eq!(signal.data[0].as_subr_id(), Some(id));
+        assert_eq!(signal.data[1], Value::fixnum(0));
         assert_eq!(
             char_table_write_tick(),
             tick,
@@ -2851,7 +2887,7 @@ mod unit_runtime {
         let bad_range = Value::string("invalid");
         let tick = char_table_write_tick();
         let layout = current_char_table_layout_revision();
-        let error = actual_fn(context, vec![bad_table, bad_range, Value::NIL]).unwrap_err();
+        let error = actual_fn(context, bad_table, bad_range, Value::NIL).unwrap_err();
         let signal = error.as_signal().expect("table validation signal");
         assert_eq!(signal.symbol, intern("wrong-type-argument"));
         assert_eq!(signal.data, vec![Value::symbol("char-table-p"), bad_table]);
@@ -2868,7 +2904,7 @@ mod unit_runtime {
         ] {
             let pair = Value::cons(car, cdr);
             let layout = current_char_table_layout_revision();
-            let error = actual_fn(context, vec![table, pair, Value::NIL]).unwrap_err();
+            let error = actual_fn(context, table, pair, Value::NIL).unwrap_err();
             let signal = error.as_signal().expect("endpoint validation signal");
             assert_eq!(signal.symbol, intern("wrong-type-argument"));
             assert_eq!(signal.data, vec![Value::symbol("characterp"), offending]);
@@ -2878,7 +2914,10 @@ mod unit_runtime {
         // Exercise the real TextHost variable view, not the no-view style helper.
         let previous_style = context
             .variables()
-            .value_by_name("text-quoting-style")
+            .value_in_buffer(
+                context.edit.buffers.current_buffer(),
+                intern("text-quoting-style"),
+            )
             .unwrap_or(Value::NIL);
         for (style, message) in [
             ("grave", "Invalid RANGE argument to `set-char-table-range'"),
@@ -2895,7 +2934,7 @@ mod unit_runtime {
             let table = make_char_table_value(Value::NIL, Value::NIL);
             for bad in [Value::fixnum(-1), Value::string("invalid")] {
                 let layout = current_char_table_layout_revision();
-                let error = actual_fn(context, vec![table, bad, Value::NIL]).unwrap_err();
+                let error = actual_fn(context, table, bad, Value::NIL).unwrap_err();
                 let signal = error.as_signal().expect("invalid-range signal");
                 assert_eq!(signal.symbol, intern("error"));
                 assert_eq!(signal.data.len(), 1);
@@ -2909,15 +2948,17 @@ mod unit_runtime {
     /// String subrs whose bodies live in this crate. The unit runtime binds
     /// the same entry shape production registers in `subrs.rs`.
     fn strings_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
-        use crate::emacs_core::builtins::{builtin_concat_slice, builtin_unibyte_string};
-        use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+        use crate::emacs_core::builtins::{builtin_concat, builtin_unibyte_string};
+        use crate::emacs_core::subr::{
+            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
+        };
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
         fn bind_concat(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_concat_slice(args)
+            builtin_concat(args)
         }
-        fn bind_unibyte_string(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        fn bind_unibyte_string(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_unibyte_string(args)
         }
 
@@ -2928,16 +2969,8 @@ mod unit_runtime {
             "base64-encode-string" => {
                 crate::emacs_core::builtins::strings::BASE64_ENCODE_STRING_SUBR
             }
-            "concat" => SubrSpec::new(
-                "concat",
-                NativeFn::ContextSlice(bind_concat),
-                SubrArity::new(0, None),
-            ),
-            "unibyte-string" => SubrSpec::new(
-                "unibyte-string",
-                NativeFn::ContextVec(bind_unibyte_string),
-                SubrArity::new(0, None),
-            ),
+            "concat" => SubrSpec::variadic("concat", bind_concat, 0),
+            "unibyte-string" => SubrSpec::variadic("unibyte-string", bind_unibyte_string, 0),
             _ => return None,
         })
     }
@@ -2956,12 +2989,12 @@ mod unit_runtime {
         let actual =
             crate::emacs_core::eval::lookup_global_subr_entry(id).expect("installed substring");
         let (
-            Some(SubrFn::ManySlice(expected_fn)),
-            Some(SubrFn::ManySlice(selected_fn)),
-            Some(SubrFn::ManySlice(actual_fn)),
+            Some(SubrFn::A3(expected_fn)),
+            Some(SubrFn::A3(selected_fn)),
+            Some(SubrFn::A3(actual_fn)),
         ) = (expected.function(), selected.function(), actual.function)
         else {
-            panic!("substring retains ContextSlice");
+            panic!("substring uses the fixed3 ABI");
         };
         assert!(std::ptr::fn_addr_eq(selected_fn, expected_fn));
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
@@ -2990,7 +3023,13 @@ mod unit_runtime {
         assert!(expected.leaf_spec().is_none());
         assert!(selected.leaf_spec().is_none());
         assert!(crate::emacs_core::subr::leaf::subr_leaf(id).is_none());
-        let result = actual_fn(&mut context, &[Value::string("abc"), Value::fixnum(1)]).unwrap();
+        let result = actual_fn(
+            &mut context,
+            Value::string("abc"),
+            Value::fixnum(1),
+            Value::NIL,
+        )
+        .unwrap();
         assert_eq!(result.as_lisp_string().unwrap().as_bytes(), b"bc");
     }
 
@@ -3082,11 +3121,11 @@ mod unit_runtime {
         assert_eq!(expected.command_default(), CommandDefault::Enabled);
         assert!(actual.leaf_spec().is_none());
         assert!(expected.leaf_spec().is_none());
-        let Some(SubrFn::Many(expected_fn)) = expected.function() else {
-            panic!("ContextVec ABI");
+        let Some(SubrFn::A1(expected_fn)) = expected.function() else {
+            panic!("fixed1 ABI");
         };
-        let Some(SubrFn::Many(actual_fn)) = actual.function() else {
-            panic!("unit ContextVec ABI");
+        let Some(SubrFn::A1(actual_fn)) = actual.function() else {
+            panic!("unit fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
 
@@ -3095,8 +3134,8 @@ mod unit_runtime {
             "number-to-string",
         ))
         .expect("registered unit number-to-string");
-        let Some(SubrFn::Many(registered_fn)) = entry.function else {
-            panic!("registered ContextVec ABI");
+        let Some(SubrFn::A1(registered_fn)) = entry.function else {
+            panic!("registered fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(registered_fn, expected_fn));
         assert_eq!(
@@ -3115,7 +3154,7 @@ mod unit_runtime {
                 .unwrap_or(Value::NIL)
                 .is_nil()
         );
-        let result = registered_fn(&mut context, vec![Value::fixnum(17)]).unwrap();
+        let result = registered_fn(&mut context, Value::fixnum(17)).unwrap();
         assert_eq!(result.as_lisp_string().unwrap().as_bytes(), b"17");
     }
 
@@ -3182,11 +3221,11 @@ mod unit_runtime {
         assert_eq!(actual.command_default(), CommandDefault::Enabled);
         assert!(actual.leaf_spec().is_none());
         assert!(expected.leaf_spec().is_none());
-        let Some(SubrFn::Many(expected_fn)) = expected.function() else {
-            panic!("ContextVec ABI");
+        let Some(SubrFn::A1(expected_fn)) = expected.function() else {
+            panic!("fixed1 ABI");
         };
-        let Some(SubrFn::Many(actual_fn)) = actual.function() else {
-            panic!("unit ContextVec ABI");
+        let Some(SubrFn::A1(actual_fn)) = actual.function() else {
+            panic!("unit fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
 
@@ -3195,8 +3234,8 @@ mod unit_runtime {
             "string-to-multibyte",
         ))
         .expect("registered unit string-to-multibyte");
-        let Some(SubrFn::Many(registered_fn)) = entry.function else {
-            panic!("registered ContextVec ABI");
+        let Some(SubrFn::A1(registered_fn)) = entry.function else {
+            panic!("registered fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(registered_fn, expected_fn));
         assert_eq!(
@@ -3217,7 +3256,7 @@ mod unit_runtime {
         );
 
         let unicode = Value::string("λ🙂");
-        let unchanged = registered_fn(&mut context, vec![unicode]).unwrap();
+        let unchanged = registered_fn(&mut context, unicode).unwrap();
         assert_eq!(unchanged.bits(), unicode.bits());
         let byte_cases: [(&[u8], &[u8]); 4] = [
             (b"", b""),
@@ -3227,7 +3266,7 @@ mod unit_runtime {
         ];
         for (bytes, expected_bytes) in byte_cases {
             let input = Value::heap_string(LispString::from_unibyte_slice(bytes));
-            let converted = registered_fn(&mut context, vec![input]).unwrap();
+            let converted = registered_fn(&mut context, input).unwrap();
             assert_ne!(converted.bits(), input.bits());
             let string = converted.as_lisp_string().unwrap();
             assert!(string.is_multibyte());
@@ -3256,10 +3295,10 @@ mod unit_runtime {
         assert_eq!(expected.command_default(), CommandDefault::Enabled);
         assert!(bound.leaf_spec().is_none());
         assert!(expected.leaf_spec().is_none());
-        let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(bound_fn))) =
+        let (Some(SubrFn::A2(expected_fn)), Some(SubrFn::A2(bound_fn))) =
             (expected.function(), bound.function())
         else {
-            panic!("base64-encode-string retains ContextVec ABI");
+            panic!("base64-encode-string uses fixed2 ABI");
         };
         assert!(std::ptr::fn_addr_eq(bound_fn, expected_fn));
 
@@ -3267,8 +3306,8 @@ mod unit_runtime {
         let id = neovm_value::intern::intern("base64-encode-string");
         let actual = crate::emacs_core::eval::lookup_global_subr_entry(id)
             .expect("registered unit base64-encode-string");
-        let Some(SubrFn::Many(actual_fn)) = actual.function else {
-            panic!("registered ContextVec ABI");
+        let Some(SubrFn::A2(actual_fn)) = actual.function else {
+            panic!("registered fixed2 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
         assert_eq!((actual.min_args, actual.max_args), (1, Some(2)));
@@ -3286,8 +3325,8 @@ mod unit_runtime {
                 .unwrap_or(Value::NIL)
                 .is_nil()
         );
-        let result = actual_fn(&mut context, vec![Value::string("abc"), Value::T])
-            .expect("unit base64 body");
+        let result =
+            actual_fn(&mut context, Value::string("abc"), Value::T).expect("unit base64 body");
         assert_eq!(crate::emacs_core::print::print_value(&result), r#""YWJj""#);
     }
 
@@ -3297,43 +3336,33 @@ mod unit_runtime {
         use crate::emacs_core::builtins::{
             builtin_make_byte_code, builtin_make_closure, builtin_obarray_make, builtin_record,
         };
-        use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+        use crate::emacs_core::subr::{
+            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
+        };
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
-        fn bind_make_byte_code(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        fn bind_make_byte_code(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_make_byte_code(args)
         }
         fn bind_make_closure(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_make_closure(args)
         }
-        fn bind_record(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        fn bind_record(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_record(args)
         }
-        fn bind_obarray_make(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        fn bind_obarray_make(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_obarray_make(args)
         }
 
         Some(match name {
-            "make-byte-code" => SubrSpec::new(
-                "make-byte-code",
-                NativeFn::ContextVec(bind_make_byte_code),
-                SubrArity::new(4, None),
-            ),
-            "make-closure" => SubrSpec::new(
-                "make-closure",
-                NativeFn::ContextSlice(bind_make_closure),
-                SubrArity::new(1, None),
-            ),
-            "record" => SubrSpec::new(
-                "record",
-                NativeFn::ContextVec(bind_record),
-                SubrArity::new(1, None),
-            ),
-            "obarray-make" => SubrSpec::new(
+            "make-byte-code" => SubrSpec::variadic("make-byte-code", bind_make_byte_code, 4),
+            "make-closure" => SubrSpec::variadic("make-closure", bind_make_closure, 1),
+            "record" => SubrSpec::variadic("record", bind_record, 1),
+            "obarray-make" => SubrSpec::fixed1(
                 "obarray-make",
-                NativeFn::ContextVec(bind_obarray_make),
-                SubrArity::new(0, Some(1)),
+                |ctx, a0| bind_obarray_make(ctx, &[a0]),
+                FixedMin1::Zero,
             ),
             _ => return None,
         })
@@ -3346,7 +3375,9 @@ mod unit_runtime {
             builtin_ash_slice, builtin_div, builtin_expt, builtin_float, builtin_logand_slice,
             builtin_mul,
         };
-        use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+        use crate::emacs_core::subr::{
+            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
+        };
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
@@ -3356,7 +3387,7 @@ mod unit_runtime {
         fn bind_div(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_div(args)
         }
-        fn bind_expt(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        fn bind_expt(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_expt(args)
         }
         fn bind_logand(_ctx: &mut Context, args: &[Value]) -> EvalResult {
@@ -3370,36 +3401,20 @@ mod unit_runtime {
         }
 
         Some(match name {
-            "*" => SubrSpec::new(
-                "*",
-                NativeFn::ContextSlice(bind_mul),
-                SubrArity::new(0, None),
-            ),
-            "/" => SubrSpec::new(
-                "/",
-                NativeFn::ContextSlice(bind_div),
-                SubrArity::new(1, None),
-            ),
-            "expt" => SubrSpec::new(
+            "*" => SubrSpec::variadic("*", bind_mul, 0),
+            "/" => SubrSpec::variadic("/", bind_div, 1),
+            "expt" => SubrSpec::fixed2(
                 "expt",
-                NativeFn::ContextVec(bind_expt),
-                SubrArity::new(2, Some(2)),
+                |ctx, a0, a1| bind_expt(ctx, &[a0, a1]),
+                FixedMin2::Two,
             ),
-            "logand" => SubrSpec::new(
-                "logand",
-                NativeFn::ContextSlice(bind_logand),
-                SubrArity::new(0, None),
-            ),
-            "ash" => SubrSpec::new(
+            "logand" => SubrSpec::variadic("logand", bind_logand, 0),
+            "ash" => SubrSpec::fixed2(
                 "ash",
-                NativeFn::ContextSlice(bind_ash),
-                SubrArity::new(2, Some(2)),
+                |ctx, a0, a1| bind_ash(ctx, &[a0, a1]),
+                FixedMin2::Two,
             ),
-            "float" => SubrSpec::new(
-                "float",
-                NativeFn::ContextSlice(bind_float),
-                SubrArity::new(1, Some(1)),
-            ),
+            "float" => SubrSpec::fixed1("float", |ctx, a0| bind_float(ctx, &[a0]), FixedMin1::One),
             _ => return None,
         })
     }
@@ -3426,10 +3441,10 @@ mod unit_runtime {
         assert_eq!(expected.command_default(), CommandDefault::Enabled);
         assert!(bound.leaf_spec().is_none());
         assert!(expected.leaf_spec().is_none());
-        let (Some(SubrFn::Many(expected_fn)), Some(SubrFn::Many(bound_fn))) =
+        let (Some(SubrFn::A1(expected_fn)), Some(SubrFn::A1(bound_fn))) =
             (expected.function(), bound.function())
         else {
-            panic!("buffer-line-statistics retains ContextVec ABI");
+            panic!("buffer-line-statistics uses fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(bound_fn, expected_fn));
 
@@ -3437,8 +3452,8 @@ mod unit_runtime {
         let id = neovm_value::intern::intern("buffer-line-statistics");
         let actual = crate::emacs_core::eval::lookup_global_subr_entry(id)
             .expect("registered unit buffer-line-statistics");
-        let Some(SubrFn::Many(actual_fn)) = actual.function else {
-            panic!("registered ContextVec ABI");
+        let Some(SubrFn::A1(actual_fn)) = actual.function else {
+            panic!("registered fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
         assert_eq!((actual.min_args, actual.max_args), (0, Some(1)));
@@ -3459,10 +3474,15 @@ mod unit_runtime {
         context
             .eval_str("(progn (erase-buffer) (insert \"a\\nbb\"))")
             .expect("statistics fixture");
-        for args in [vec![], vec![Value::NIL]] {
-            let result = actual_fn(&mut context, args).expect("unit statistics body");
-            assert_eq!(crate::emacs_core::print::print_value(&result), "(2 2 1.5)");
-        }
+        let result = actual_fn(&mut context, Value::NIL).expect("unit statistics body");
+        assert_eq!(crate::emacs_core::print::print_value(&result), "(2 2 1.5)");
+        let result_defaulted = context
+            .apply(Value::symbol("buffer-line-statistics"), vec![])
+            .expect("unit statistics defaulted body");
+        assert_eq!(
+            crate::emacs_core::print::print_value(&result_defaulted),
+            "(2 2 1.5)"
+        );
     }
 
     /// Buffer subrs whose bodies live in `neovm-edit`. The unit runtime
@@ -3472,7 +3492,9 @@ mod unit_runtime {
         use crate::emacs_core::eval::interactive_registry::{
             BuiltinInteractiveSpec, FORWARD_CHAR_INTERACTIVE_SPEC, WIDEN_INTERACTIVE_SPEC,
         };
-        use crate::emacs_core::subr::{FixedMin1, FixedMin2, NativeFn, SubrArity, SubrSpec};
+        use crate::emacs_core::subr::{
+            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
+        };
         use neovm_edit::emacs_core::buffer::{
             builtin_char_after_1, builtin_current_buffer_0, builtin_get_buffer,
             builtin_get_buffer_create, builtin_get_file_buffer, builtin_goto_char_1,
@@ -3484,13 +3506,13 @@ mod unit_runtime {
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
-        fn bind_get_buffer_create(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        fn bind_get_buffer_create(ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_get_buffer_create(ctx, args)
         }
-        fn bind_get_buffer(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        fn bind_get_buffer(ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_get_buffer(&mut ctx.edit.buffers, args)
         }
-        fn bind_get_file_buffer(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        fn bind_get_file_buffer(ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_get_file_buffer(ctx, args)
         }
         fn bind_current_buffer(ctx: &mut Context) -> EvalResult {
@@ -3517,19 +3539,19 @@ mod unit_runtime {
         fn bind_goto_char(ctx: &mut Context, arg: Value) -> EvalResult {
             builtin_goto_char_1(ctx, arg)
         }
-        fn bind_insert(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        fn bind_insert(ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_insert(ctx, args)
         }
-        fn bind_insert_byte(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        fn bind_insert_byte(ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_insert_byte(ctx, args)
         }
-        fn bind_kill_all_local_variables(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        fn bind_kill_all_local_variables(ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_kill_all_local_variables(ctx, args)
         }
         fn bind_narrow_to_region(ctx: &mut Context, start: Value, end: Value) -> EvalResult {
             builtin_narrow_to_region_2(ctx, start, end)
         }
-        fn bind_ntake(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        fn bind_ntake(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_ntake(args)
         }
 
@@ -3541,20 +3563,20 @@ mod unit_runtime {
             "buffer-line-statistics" => {
                 crate::emacs_core::builtins::buffer_subrs::BUFFER_LINE_STATISTICS_SUBR
             }
-            "get-buffer-create" => SubrSpec::new(
+            "get-buffer-create" => SubrSpec::fixed2(
                 "get-buffer-create",
-                NativeFn::ContextVec(bind_get_buffer_create),
-                SubrArity::new(1, Some(2)),
+                |ctx, a0, a1| bind_get_buffer_create(ctx, &[a0, a1]),
+                FixedMin2::One,
             ),
-            "get-buffer" => SubrSpec::new(
+            "get-buffer" => SubrSpec::fixed1(
                 "get-buffer",
-                NativeFn::ContextVec(bind_get_buffer),
-                SubrArity::new(1, Some(1)),
+                |ctx, a0| bind_get_buffer(ctx, &[a0]),
+                FixedMin1::One,
             ),
-            "get-file-buffer" => SubrSpec::new(
+            "get-file-buffer" => SubrSpec::fixed1(
                 "get-file-buffer",
-                NativeFn::ContextVec(bind_get_file_buffer),
-                SubrArity::new(1, Some(1)),
+                |ctx, a0| bind_get_file_buffer(ctx, &[a0]),
+                FixedMin1::One,
             ),
             "current-buffer" => SubrSpec::fixed0("current-buffer", bind_current_buffer),
             "set-buffer" => SubrSpec::fixed1("set-buffer", bind_set_buffer, FixedMin1::One),
@@ -3572,30 +3594,26 @@ mod unit_runtime {
             "point-max" => SubrSpec::fixed0("point-max", bind_point_max),
             "goto-char" => SubrSpec::fixed1("goto-char", bind_goto_char, FixedMin1::One)
                 .interactive(BuiltinInteractiveSpec::Form(goto_char_interactive_spec)),
-            "insert" => SubrSpec::new(
-                "insert",
-                NativeFn::ContextVec(bind_insert),
-                SubrArity::new(0, None),
-            ),
-            "insert-byte" => SubrSpec::new(
+            "insert" => SubrSpec::variadic("insert", bind_insert, 0),
+            "insert-byte" => SubrSpec::fixed3(
                 "insert-byte",
-                NativeFn::ContextVec(bind_insert_byte),
-                SubrArity::new(2, Some(3)),
+                |ctx, a0, a1, a2| bind_insert_byte(ctx, &[a0, a1, a2]),
+                FixedMin3::Two,
             ),
-            "kill-all-local-variables" => SubrSpec::new(
+            "kill-all-local-variables" => SubrSpec::fixed1(
                 "kill-all-local-variables",
-                NativeFn::ContextVec(bind_kill_all_local_variables),
-                SubrArity::new(0, Some(1)),
+                |ctx, a0| bind_kill_all_local_variables(ctx, &[a0]),
+                FixedMin1::Zero,
             )
             .requires_eval_state(),
             "narrow-to-region" => {
                 SubrSpec::fixed2("narrow-to-region", bind_narrow_to_region, FixedMin2::Two)
                     .interactive(BuiltinInteractiveSpec::String("r"))
             }
-            "ntake" => SubrSpec::new(
+            "ntake" => SubrSpec::fixed2(
                 "ntake",
-                NativeFn::ContextVec(bind_ntake),
-                SubrArity::new(2, Some(2)),
+                |ctx, a0, a1| bind_ntake(ctx, &[a0, a1]),
+                FixedMin2::Two,
             ),
             _ => return None,
         })
@@ -3617,12 +3635,12 @@ mod unit_runtime {
         let actual = crate::emacs_core::eval::lookup_global_subr_entry(id)
             .expect("installed indirect descriptor");
         let (
-            Some(SubrFn::Many(expected_fn)),
-            Some(SubrFn::Many(selected_fn)),
-            Some(SubrFn::Many(actual_fn)),
+            Some(SubrFn::A4(expected_fn)),
+            Some(SubrFn::A4(selected_fn)),
+            Some(SubrFn::A4(actual_fn)),
         ) = (expected.function(), selected.function(), actual.function)
         else {
-            panic!("make-indirect-buffer retains ContextVec");
+            panic!("make-indirect-buffer uses the fixed4 ABI");
         };
         assert!(std::ptr::fn_addr_eq(selected_fn, expected_fn));
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
@@ -3671,12 +3689,10 @@ mod unit_runtime {
             .create_buffer("*libeval-indirect-meta-base*");
         let result = actual_fn(
             &mut context,
-            vec![
-                Value::make_buffer(base_id),
-                Value::string("*libeval-indirect-meta-child*"),
-                Value::NIL,
-                Value::T,
-            ],
+            Value::make_buffer(base_id),
+            Value::string("*libeval-indirect-meta-child*"),
+            Value::NIL,
+            Value::T,
         )
         .unwrap();
         assert!(result.is_buffer());
@@ -3724,7 +3740,7 @@ mod unit_runtime {
         let indirect_id = indirect.as_buffer_id().expect("indirect buffer result");
         assert_eq!(context.buffer_manager().current_buffer_id(), Some(base_id));
         assert_eq!(
-            builtin_buffer_base_buffer(context.buffer_manager_mut(), vec![indirect]).unwrap(),
+            builtin_buffer_base_buffer(context.buffer_manager_mut(), &[indirect]).unwrap(),
             base
         );
         assert!(
@@ -3765,7 +3781,7 @@ mod unit_runtime {
         )
         .unwrap();
         assert_eq!(
-            builtin_buffer_base_buffer(context.buffer_manager_mut(), vec![second]).unwrap(),
+            builtin_buffer_base_buffer(context.buffer_manager_mut(), &[second]).unwrap(),
             base
         );
 
@@ -3833,11 +3849,11 @@ mod unit_runtime {
         assert_eq!(expected.command_default(), CommandDefault::Enabled);
         assert!(actual.leaf_spec().is_none());
         assert!(expected.leaf_spec().is_none());
-        let Some(SubrFn::Many(expected_fn)) = expected.function() else {
-            panic!("ContextVec ABI");
+        let Some(SubrFn::A1(expected_fn)) = expected.function() else {
+            panic!("fixed1 ABI");
         };
-        let Some(SubrFn::Many(actual_fn)) = actual.function() else {
-            panic!("unit ContextVec ABI");
+        let Some(SubrFn::A1(actual_fn)) = actual.function() else {
+            panic!("unit fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
 
@@ -3846,8 +3862,8 @@ mod unit_runtime {
             "bufferp",
         ))
         .expect("registered unit bufferp");
-        let Some(SubrFn::Many(registered_fn)) = entry.function else {
-            panic!("registered ContextVec ABI");
+        let Some(SubrFn::A1(registered_fn)) = entry.function else {
+            panic!("registered fixed1 ABI");
         };
         assert!(std::ptr::fn_addr_eq(registered_fn, expected_fn));
         assert_eq!(

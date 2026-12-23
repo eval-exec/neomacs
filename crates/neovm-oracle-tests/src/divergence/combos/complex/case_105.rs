@@ -2,11 +2,9 @@
 //! network-security availability and metadata.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx105_message_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx105_message_mode_availability() {
 
 #[test]
 fn div_cx105_sendmail_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -44,7 +41,6 @@ fn div_cx105_sendmail_availability() {
 
 #[test]
 fn div_cx105_smtpmail_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -62,7 +58,6 @@ fn div_cx105_smtpmail_availability() {
 
 #[test]
 fn div_cx105_gnus_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -80,7 +75,6 @@ fn div_cx105_gnus_availability() {
 
 #[test]
 fn div_cx105_auth_source_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -99,7 +93,6 @@ fn div_cx105_auth_source_availability() {
 
 #[test]
 fn div_cx105_epa_epg_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -119,7 +112,6 @@ fn div_cx105_epa_epg_availability() {
 
 #[test]
 fn div_cx105_network_security_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -137,7 +129,6 @@ fn div_cx105_network_security_availability() {
 
 #[test]
 fn div_cx105_gnutls_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -154,7 +145,6 @@ fn div_cx105_gnutls_availability() {
 
 #[test]
 fn div_cx105_url_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -172,7 +162,6 @@ fn div_cx105_url_availability() {
 
 #[test]
 fn div_cx105_json_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -191,7 +180,6 @@ fn div_cx105_json_availability() {
 
 #[test]
 fn div_cx105_json_roundtrip_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"{\\\"name\\\":\\\"alpha\\\",\\\"value\\\":42,\\\"tags\\\":[\\\"x\\\",\\\"y\\\",\\\"z\\\"],\\\"nested\\\":{\\\"deep\\\":\\\"val\\\"}}\" 72 \"alpha\" 42 3)""#
     ]];
@@ -219,7 +207,6 @@ fn div_cx105_json_roundtrip_basic() {
 
 #[test]
 fn div_cx105_xml_dom_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -240,7 +227,6 @@ fn div_cx105_xml_dom_availability() {
 
 #[test]
 fn div_cx105_xml_parse_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -260,7 +246,6 @@ fn div_cx105_xml_parse_basic() {
 
 #[test]
 fn div_cx105_message_encode_decode_headers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"plain\" \"=?utf-8?B?Y2Fmw6kg5LiW55WM?=\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

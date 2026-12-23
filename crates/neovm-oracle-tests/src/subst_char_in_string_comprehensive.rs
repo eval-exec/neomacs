@@ -4,7 +4,6 @@
 //! inplace vs copy semantics, empty strings, strings with only target chars,
 //! Unicode codepoint edge cases, and combination with other string operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_subst_char_basic_single_and_multi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"zbcdef\"""#]];
     // Single occurrence
     crate::common::assert_oracle_parity_expect(r#"(subst-char-in-string ?a ?z "abcdef")"#, expect);
@@ -51,8 +48,6 @@ fn oracle_prop_subst_char_basic_single_and_multi() {
 
 #[test]
 fn oracle_prop_subst_char_identity_substitution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"abcabc\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(subst-char-in-string ?a ?a "abcabc")"#, expect);
     let expect = expect_test::expect![[r#""OK \"\"""#]];
@@ -73,8 +68,6 @@ fn oracle_prop_subst_char_identity_substitution() {
 
 #[test]
 fn oracle_prop_subst_char_inplace_vs_copy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Without inplace (default): returns a new string, original unchanged
     let form = r#"(let* ((original "hello")
                          (result (subst-char-in-string ?l ?r original)))
@@ -110,8 +103,6 @@ fn oracle_prop_subst_char_inplace_vs_copy() {
 
 #[test]
 fn oracle_prop_subst_char_special_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello_world_foo\"""#]];
     // Replace space with underscore
     crate::common::assert_oracle_parity_expect(
@@ -147,8 +138,6 @@ fn oracle_prop_subst_char_special_ascii() {
 
 #[test]
 fn oracle_prop_subst_char_multibyte_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Replace ASCII in multibyte string
     let form = r#"(subst-char-in-string ?a ?z "café")"#;
     let expect = expect_test::expect![[r#""OK \"czfé\"""#]];
@@ -191,8 +180,6 @@ fn oracle_prop_subst_char_multibyte_chars() {
 
 #[test]
 fn oracle_prop_subst_char_chained_substitutions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Chain multiple substitutions: ROT13-like
     let form = r#"(let ((s "hello"))
                     (setq s (subst-char-in-string ?h ?H s))
@@ -230,8 +217,6 @@ fn oracle_prop_subst_char_chained_substitutions() {
 
 #[test]
 fn oracle_prop_subst_char_combined_with_string_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // subst then concat
     let form = r#"(concat (subst-char-in-string ?- ?_ "foo-bar")
                           "."
@@ -274,8 +259,6 @@ fn oracle_prop_subst_char_combined_with_string_ops() {
 
 #[test]
 fn oracle_prop_subst_char_boundary_and_performance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Long repeated string
     let form = r#"(let ((s (make-string 200 ?x)))
                     (let ((result (subst-char-in-string ?x ?y s)))
@@ -310,8 +293,6 @@ fn oracle_prop_subst_char_boundary_and_performance() {
 
 #[test]
 fn oracle_prop_subst_char_return_type_checks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Always returns a string
     let form = r#"(list
                     (stringp (subst-char-in-string ?a ?b "abc"))
@@ -342,8 +323,6 @@ fn oracle_prop_subst_char_return_type_checks() {
 
 #[test]
 fn oracle_prop_subst_char_integration_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Path separator conversion (Unix to Windows style)
     let form = r#"(subst-char-in-string ?/ ?\\ "/usr/local/bin")"#;
     let expect = expect_test::expect![[r#""OK \"\\\\usr\\\\local\\\\bin\"""#]];
@@ -385,8 +364,6 @@ fn oracle_prop_subst_char_integration_patterns() {
 
 #[test]
 fn oracle_prop_subst_char_codepoint_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // DEL char (127)
     let form = r#"(subst-char-in-string 127 ?X (string 65 127 66 127 67))"#;
     let expect = expect_test::expect![[r#""OK \"AXBXC\"""#]];
@@ -419,8 +396,6 @@ fn oracle_prop_subst_char_codepoint_edges() {
 
 #[test]
 fn oracle_prop_subst_char_comprehensive_multi_aspect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; Basic operations
       (subst-char-in-string ?a ?z "abracadabra")

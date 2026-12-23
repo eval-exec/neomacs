@@ -10,7 +10,7 @@ use crate::display_row::source_state::DisplayRowSourceState;
 use crate::display_row::{DisplayRowRenderExecutor, DisplayRowSourceFragmentFrame};
 use crate::display_source::{DisplayItemSource, DisplaySourceContext};
 use crate::display_text_output_install::install_display_row;
-use crate::font::metrics::FontMetricsService;
+use crate::font::frame_fonts::FrameFonts;
 use crate::frame_face_arena::{FrameFaceArena, FrameFaceAttempt};
 use crate::mock_frame::{MockDisplayProperty, MockFrameContent, MockStyledLine};
 use crate::neovm_bridge::{FaceResolver, ResolvedFace};
@@ -54,6 +54,10 @@ pub(crate) fn resolved_mock_face(
         resolved.font_family = face.font_family.clone();
         resolved.font_foundry = face.font_foundry.clone();
         resolved.font_fontset = face.font_fontset.clone();
+        resolved.preferred_charset = face
+            .preferred_charset
+            .as_deref()
+            .map(neovm_core::emacs_core::intern::intern);
         resolved.font_weight = face.font_weight;
         let slant = face
             .font_slant
@@ -247,7 +251,7 @@ struct MockDisplayAreaRenderRequest<'a> {
     geometry: DisplayRowGeometry,
     base_face: &'a ResolvedFace,
     face_resolver: &'a FaceResolver,
-    font_metrics: &'a mut Option<FontMetricsService>,
+    font_metrics: FrameFonts<'a>,
     face_ids: &'a mut FrameFaceAttempt,
 }
 
@@ -260,7 +264,7 @@ fn render_mock_display_area(request: MockDisplayAreaRenderRequest<'_>) {
         geometry,
         base_face,
         face_resolver,
-        font_metrics,
+        mut font_metrics,
         face_ids,
     } = request;
     let render_width = geometry.width();
@@ -280,7 +284,7 @@ fn render_mock_display_area(request: MockDisplayAreaRenderRequest<'_>) {
         area,
     );
     let mut executor = DisplayRowRenderExecutor::new(
-        font_metrics,
+        font_metrics.reborrow(),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::ZERO,
         face_resolver,
@@ -304,7 +308,7 @@ pub(crate) fn mock_display_row_from_line(
     fill_to_cols: Option<(usize, FaceId)>,
     base_face: &ResolvedFace,
     face_resolver: &FaceResolver,
-    font_metrics: &mut Option<FontMetricsService>,
+    mut font_metrics: FrameFonts<'_>,
     face_ids: &mut FrameFaceAttempt,
 ) -> GlyphRow {
     let geometry = mock_display_row_geometry(pixel_y, width_px, char_w, char_h, ascent);
@@ -318,7 +322,7 @@ pub(crate) fn mock_display_row_from_line(
             geometry: geometry.clone(),
             base_face,
             face_resolver,
-            font_metrics,
+            font_metrics: font_metrics.reborrow(),
             face_ids,
         });
     }
@@ -349,6 +353,7 @@ fn set_mock_frame_identity(builder: &mut DisplayOutputBuilder, identity: FrameOu
         identity.parent_id,
         identity.parent_x,
         identity.parent_y,
+        identity.external_bar_insets,
         identity.z_order,
         identity.undecorated,
         identity.border_width,
@@ -367,7 +372,7 @@ pub(crate) fn layout_mock_frame_content(
     content: &MockFrameContent,
     char_w: f32,
     char_h: f32,
-    font_metrics: &mut Option<FontMetricsService>,
+    mut font_metrics: FrameFonts<'_>,
 ) -> Vec<FrameDisplayState> {
     let mut builder = DisplayOutputBuilder::new();
 
@@ -378,6 +383,7 @@ pub(crate) fn layout_mock_frame_content(
             parent_id: 0,
             parent_x: 0.0,
             parent_y: 0.0,
+            external_bar_insets: neomacs_display_protocol::ExternalBarInsets::ZERO,
             z_order: 0,
             undecorated: false,
             border_width: 0.0,
@@ -505,7 +511,7 @@ pub(crate) fn layout_mock_frame_content(
                 None,
                 &mock_base_face,
                 &mock_face_resolver,
-                font_metrics,
+                font_metrics.reborrow(),
                 &mut mock_face_ids,
             );
             install_mock_display_row(&mut builder, row_idx, &row);
@@ -525,7 +531,7 @@ pub(crate) fn layout_mock_frame_content(
             Some((ml_ncols, FaceId::new(1))),
             &mock_base_face,
             &mock_face_resolver,
-            font_metrics,
+            font_metrics.reborrow(),
             &mut mock_face_ids,
         );
         install_mock_display_row(&mut builder, mode_line_row, &row);
@@ -569,7 +575,7 @@ pub(crate) fn layout_mock_frame_content(
                 None,
                 &mock_base_face,
                 &mock_face_resolver,
-                font_metrics,
+                font_metrics.reborrow(),
                 &mut mock_face_ids,
             );
             install_mock_display_row(&mut builder, row_idx, &row);
@@ -590,7 +596,7 @@ pub(crate) fn layout_mock_frame_content(
                 Some((mini_ncols, FaceId::new(1))),
                 &mock_base_face,
                 &mock_face_resolver,
-                font_metrics,
+                font_metrics.reborrow(),
                 &mut mock_face_ids,
             );
             install_mock_display_row(&mut builder, mode_line_row, &row);
@@ -616,6 +622,7 @@ pub(crate) fn layout_mock_frame_content(
                 parent_id: content.frame_id,
                 parent_x: cf.parent_x,
                 parent_y: cf.parent_y,
+                external_bar_insets: neomacs_display_protocol::ExternalBarInsets::ZERO,
                 z_order: cf.z_order,
                 undecorated: true,
                 border_width: 0.0,
@@ -663,7 +670,7 @@ pub(crate) fn layout_mock_frame_content(
                 None,
                 &mock_base_face,
                 &mock_face_resolver,
-                font_metrics,
+                font_metrics.reborrow(),
                 &mut mock_face_ids,
             );
             install_mock_display_row(&mut cb, ri, &row);

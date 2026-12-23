@@ -575,3 +575,31 @@ fn regex_matcher_polls_quit_at_bounded_interval() {
         ctrl.aborted()
     );
 }
+
+#[test]
+fn compiled_pattern_distinguishes_word_boundary_from_other_syntax_ops() {
+    for pat in [r"\bfoo\b", r"\Bfoo", r"\<worker\>", r"worker\>"] {
+        let compiled = regex_compile(pat, false, false).expect("compile");
+        assert!(compiled.uses_syntax, "{pat:?} must set uses_syntax");
+        assert!(
+            compiled.uses_word_boundary,
+            "{pat:?} must set uses_word_boundary"
+        );
+    }
+    for pat in [r"\_<worker\_>", r"\sw+", r"\s-+"] {
+        let compiled = regex_compile(pat, false, false).expect("compile");
+        assert!(compiled.uses_syntax, "{pat:?} must set uses_syntax");
+        assert!(
+            !compiled.uses_word_boundary,
+            "{pat:?} must not require word-boundary tables"
+        );
+    }
+    for pat in [r"worker=[0-9]+", r"^foo$"] {
+        let compiled = regex_compile(pat, false, false).expect("compile");
+        assert!(!compiled.uses_syntax, "{pat:?} must not set uses_syntax");
+        assert!(
+            !compiled.uses_word_boundary,
+            "{pat:?} must not set uses_word_boundary"
+        );
+    }
+}

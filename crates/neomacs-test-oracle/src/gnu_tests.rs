@@ -5,12 +5,8 @@
 use super::*;
 use std::process::{Command, Output};
 
-struct TestDirectory(neomacs_test_env::TestScratchDir);
-
-impl TestDirectory {
-    fn new() -> Self {
-        Self(neomacs_test_env::TestScratchDir::new("oracle-resolver").unwrap())
-    }
+fn test_scratch_dir() -> neomacs_test_env::TestScratchDir {
+    neomacs_test_env::TestScratchDir::new("oracle-resolver").unwrap()
 }
 
 #[test]
@@ -54,29 +50,39 @@ fn run_child(configure: impl FnOnce(&mut Command)) -> Output {
 }
 
 /// A version/dump-compatible editor on PATH used to be silently accepted.
-/// Exercise the public resolver in a fresh process, including its cache.
+/// Exercise the public resolver in a fresh process, including its cache,
+/// inside an isolated workspace with no `tmp/gnu-emacs-oracle` build.
 #[cfg(unix)]
 #[test]
-fn explicit_oracle_path_is_required_even_when_path_has_a_pinned_editor() {
+fn path_is_never_searched_even_when_path_has_a_pinned_editor() {
     use std::os::unix::fs::PermissionsExt;
-    let directory = TestDirectory::new();
-    let program = directory.0.join("emacs");
+    let directory = test_scratch_dir();
+    std::fs::write(
+        directory.join("parity-reference.toml"),
+        std::fs::read(manifest_path()).unwrap(),
+    )
+    .unwrap();
+    let program = directory.join("emacs");
     std::fs::write(&program, "#!/bin/sh\nprintf 31.1\n").unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut dump = b"DUMPEDGNUEMACS\0\0".to_vec();
     dump.extend_from_slice(&[0; 32]);
-    std::fs::write(directory.0.join("emacs.pdmp"), dump).unwrap();
+    std::fs::write(directory.join("emacs.pdmp"), dump).unwrap();
     for mode in ["verify", "live", "snapshot"] {
         let output = run_child(|command| {
             command
-                .env("PATH", &directory.0)
+                .env(
+                    "NEOMACS_PARITY_REFERENCE_FILE",
+                    directory.join("parity-reference.toml"),
+                )
+                .env("PATH", &directory)
                 .env("NEOVM_ORACLE_MODE", mode);
         });
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success(), "{output:?}");
         assert!(
             stdout.contains("ORACLE-REFUSED") && stdout.contains(ENV_OVERRIDE),
-            "{mode}: the direct resolver must require an explicit path, even for a live GUI comparison under snapshot mode: {stdout}"
+            "{mode}: PATH must never be searched when the workspace default oracle is absent: {stdout}"
         );
     }
 }
@@ -116,11 +122,21 @@ fn snapshot_mode_needs_no_executable_or_manifest() {
 }
 
 #[test]
-fn every_mode_that_executes_gnu_requires_an_explicit_path() {
+fn every_mode_that_executes_gnu_refuses_when_override_and_default_are_missing() {
+    let directory = test_scratch_dir();
+    std::fs::write(
+        directory.join("parity-reference.toml"),
+        std::fs::read(manifest_path()).unwrap(),
+    )
+    .unwrap();
     for mode in ["verify", "live", "refresh"] {
         let output = run_child(|command| {
             command
                 .env("NEOMACS_ORACLE_RESOLVER_CHILD", "mode")
+                .env(
+                    "NEOMACS_PARITY_REFERENCE_FILE",
+                    directory.join("parity-reference.toml"),
+                )
                 .env("NEOVM_ORACLE_MODE", mode);
         });
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -132,9 +148,20 @@ fn every_mode_that_executes_gnu_requires_an_explicit_path() {
 
 #[test]
 fn empty_and_missing_filesystem_paths_are_refused() {
+    let directory = test_scratch_dir();
+    std::fs::write(
+        directory.join("parity-reference.toml"),
+        std::fs::read(manifest_path()).unwrap(),
+    )
+    .unwrap();
     for path in ["", "/missing/gnu-oracle/bin/emacs"] {
         let output = run_child(|command| {
-            command.env(ENV_OVERRIDE, path);
+            command
+                .env(
+                    "NEOMACS_PARITY_REFERENCE_FILE",
+                    directory.join("parity-reference.toml"),
+                )
+                .env(ENV_OVERRIDE, path);
         });
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success(), "{output:?}");
@@ -180,7 +207,7 @@ fn canonical_doc_slot_is_accepted_and_other_shapes_are_refused() {
 
 #[cfg(unix)]
 struct ProbeFixture {
-    directory: TestDirectory,
+    directory: neomacs_test_env::TestScratchDir,
     program: PathBuf,
     check_args: PathBuf,
 }
@@ -189,8 +216,8 @@ struct ProbeFixture {
 impl ProbeFixture {
     fn new(doc_slot: &str) -> Self {
         use std::os::unix::fs::PermissionsExt;
-        let directory = TestDirectory::new();
-        let program = directory.0.join("oracle/bin/emacs");
+        let directory = test_scratch_dir();
+        let program = directory.join("oracle/bin/emacs");
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(
             &program,
@@ -203,7 +230,7 @@ impl ProbeFixture {
         let mut dump = b"DUMPEDGNUEMACS\0\0".to_vec();
         dump.extend_from_slice(&[1; 32]);
         std::fs::write(program.with_extension("pdmp"), dump).unwrap();
-        let scripts = directory.0.join("scripts/ci");
+        let scripts = directory.join("scripts/ci");
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(
             scripts.join("check-gnu-oracle.sh"),
@@ -211,11 +238,11 @@ impl ProbeFixture {
         )
         .unwrap();
         std::fs::write(
-            directory.0.join("parity-reference.toml"),
+            directory.join("parity-reference.toml"),
             std::fs::read(manifest_path()).unwrap(),
         )
         .unwrap();
-        let check_args = directory.0.join("check-args.txt");
+        let check_args = directory.join("check-args.txt");
         Self {
             directory,
             program,
@@ -236,13 +263,52 @@ impl ProbeFixture {
                 .env(ENV_OVERRIDE, &self.program)
                 .env(
                     "NEOMACS_PARITY_REFERENCE_FILE",
-                    self.directory.0.join("parity-reference.toml"),
+                    self.directory.join("parity-reference.toml"),
                 )
                 .env("NEOMACS_ORACLE_CHECK_ARGS", &self.check_args)
                 .env("NEOMACS_ORACLE_CHECK_STATUS", "0");
             configure(command);
         })
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn resolver_defaults_to_workspace_tmp_gnu_emacs_oracle_when_env_unset() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = test_scratch_dir();
+    let program = directory.join("tmp/gnu-emacs-oracle/bin/emacs");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    std::fs::write(
+        &program,
+        "#!/bin/sh\nif [ \"$4\" = '(princ emacs-version)' ]; then printf 31.1; else printf '%s' '31.1 lazy-doc-ref'; fi\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut dump = b"DUMPEDGNUEMACS\0\0".to_vec();
+    dump.extend_from_slice(&[1; 32]);
+    std::fs::write(program.with_extension("pdmp"), dump).unwrap();
+    std::fs::write(
+        directory.join("parity-reference.toml"),
+        std::fs::read(manifest_path()).unwrap(),
+    )
+    .unwrap();
+    let check_args = directory.join("check-args.txt");
+    let output = run_child(|command| {
+        command
+            .env("NEOMACS_ORACLE_RESOLVER_CHILD", "fixture")
+            .env(
+                "NEOMACS_PARITY_REFERENCE_FILE",
+                directory.join("parity-reference.toml"),
+            )
+            .env("NEOMACS_ORACLE_CHECK_ARGS", &check_args)
+            .env("NEOMACS_ORACLE_CHECK_STATUS", "0");
+    });
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{output:?}");
+    assert!(stdout.contains("ORACLE-ACCEPTED"), "{stdout}");
+    let args = std::fs::read_to_string(&check_args).unwrap();
+    assert_eq!(args.lines().next(), program.to_str());
 }
 
 #[cfg(unix)]
@@ -262,7 +328,6 @@ fn resolver_checks_recipe_manifest_commit_and_doc_tree_without_historical_hashes
             pin.emacs_version.as_str(),
             fixture
                 .directory
-                .0
                 .join("oracle/share/gnu-emacs-oracle/build-manifest")
                 .to_str()
                 .unwrap(),
@@ -309,5 +374,27 @@ fn manifest_override_cannot_replace_the_recipe_checker() {
     assert!(
         !fixture.check_args.exists(),
         "the planted checker beside the overridden manifest must never run"
+    );
+}
+
+#[test]
+fn checker_path_arguments_use_the_spelling_msys_bash_reads() {
+    // `canonicalize` on Windows returns verbatim paths, and an MSYS `bash`
+    // strips backslashes from its native command line.
+    assert_eq!(
+        msys_path_spelling(r"\\?\C:\Users\x\tmp\gnu-emacs-oracle\bin\emacs.exe"),
+        "C:/Users/x/tmp/gnu-emacs-oracle/bin/emacs.exe"
+    );
+    assert_eq!(
+        msys_path_spelling(r"\\?\UNC\server\share\oracle\bin\emacs.exe"),
+        "//server/share/oracle/bin/emacs.exe"
+    );
+    assert_eq!(
+        msys_path_spelling(r"C:\oracle\emacs.exe"),
+        "C:/oracle/emacs.exe"
+    );
+    assert_eq!(
+        msys_path_spelling("/opt/oracle/bin/emacs"),
+        "/opt/oracle/bin/emacs"
     );
 }

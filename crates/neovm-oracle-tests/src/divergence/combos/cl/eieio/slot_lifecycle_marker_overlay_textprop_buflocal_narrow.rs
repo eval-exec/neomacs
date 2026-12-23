@@ -3,12 +3,9 @@
 //! Tests slot binding state tracking through editing operations with EIEIO.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_slot_boundp_makeunbound_with_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -85,8 +82,6 @@ fn combo_eieio_slot_boundp_makeunbound_with_edit() {
 
 #[test]
 fn combo_eieio_slot_boundp_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -154,8 +149,6 @@ fn combo_eieio_slot_boundp_narrow_undo() {
 
 #[test]
 fn combo_eieio_slot_missing_handler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -215,8 +208,6 @@ fn combo_eieio_slot_missing_handler() {
 
 #[test]
 fn combo_eieio_slot_boundp_marker_in_slot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -279,8 +270,6 @@ fn combo_eieio_slot_boundp_marker_in_slot() {
 
 #[test]
 fn combo_eieio_slot_boundp_overlay_in_slot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function overlay-live-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

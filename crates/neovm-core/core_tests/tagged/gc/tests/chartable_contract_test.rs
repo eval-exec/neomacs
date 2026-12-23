@@ -119,7 +119,7 @@ fn mapped_subtable_owned_slot_mutation_follows_collector_contract() {
     for index in 0..16_384 {
         let character = index % 128;
         builtin_set_char_table_range(
-            vec![
+            &[
                 table,
                 TaggedValue::fixnum(character),
                 TaggedValue::fixnum(index),
@@ -141,9 +141,9 @@ fn mapped_char_table_fields_and_extras_mutation_follows_collector_contract() {
     launch_image_scan(&mut heap, table);
     for index in 0..4_096 {
         let value = TaggedValue::fixnum(index);
-        builtin_set_char_table_range(vec![table, TaggedValue::NIL, value], None).unwrap();
-        builtin_set_char_table_range(vec![table, TaggedValue::T, value], None).unwrap();
-        builtin_set_char_table_extra_slot(vec![table, TaggedValue::fixnum(1), value]).unwrap();
+        builtin_set_char_table_range(&[table, TaggedValue::NIL, value], None).unwrap();
+        builtin_set_char_table_range(&[table, TaggedValue::T, value], None).unwrap();
+        builtin_set_char_table_extra_slot(&[table, TaggedValue::fixnum(1), value]).unwrap();
     }
     heap.join_concurrent_mark();
     let obj = table.as_char_table_obj().unwrap();
@@ -166,7 +166,7 @@ fn mapped_char_table_backing_promotion_retains_capture_storage() {
     launch_image_scan(&mut heap, table);
     for index in 0..16_384 {
         builtin_set_char_table_range(
-            vec![
+            &[
                 table,
                 TaggedValue::fixnum(index % 128),
                 TaggedValue::fixnum(index),
@@ -174,7 +174,7 @@ fn mapped_char_table_backing_promotion_retains_capture_storage() {
             None,
         )
         .unwrap();
-        builtin_set_char_table_extra_slot(vec![
+        builtin_set_char_table_extra_slot(&[
             table,
             TaggedValue::fixnum(1),
             TaggedValue::fixnum(index),
@@ -207,7 +207,7 @@ fn mapped_chartable_promotion_retains_start_graph_heap_children() {
     // start graph and owner barrier must keep both alive through this cycle.
     for character in 0..128 {
         builtin_set_char_table_range(
-            vec![
+            &[
                 table,
                 TaggedValue::fixnum(character),
                 TaggedValue::fixnum(7),
@@ -266,8 +266,8 @@ fn readable_subtable_outside_its_span_preserves_optional_slot_policy() {
 
     assert_eq!(
         builtin_set_char_table_range(
-            vec![table, TaggedValue::fixnum(128), TaggedValue::fixnum(9)],
-            None,
+            &[table, TaggedValue::fixnum(128), TaggedValue::fixnum(9)],
+            None
         )
         .unwrap(),
         TaggedValue::fixnum(9),
@@ -283,7 +283,7 @@ fn readable_subtable_outside_its_span_preserves_optional_slot_policy() {
     assert_eq!(ct_lookup(&table, 128).unwrap(), TaggedValue::NIL);
     // The caller's bounds policy does not drop valid stores.
     builtin_set_char_table_range(
-        vec![table, TaggedValue::fixnum(9), TaggedValue::fixnum(11)],
+        &[table, TaggedValue::fixnum(9), TaggedValue::fixnum(11)],
         None,
     )
     .unwrap();

@@ -3,8 +3,6 @@
 //! Tests `eq`, `eql`, `equal`, `string-equal`, `/=`, and complex
 //! structural equality patterns across all value types.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_eq_all_value_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // eq on symbols, integers, strings, cons, vectors, nil, t, characters
     let form = r#"(let ((sym 'foo)
                         (n 42)
@@ -57,8 +53,6 @@ fn oracle_prop_eq_all_value_types() {
 
 #[test]
 fn oracle_prop_eql_vs_eq_number_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // eql compares numbers by value and type; eq uses identity
     let form = r#"(let ((i1 42)
                         (i2 42)
@@ -95,8 +89,6 @@ fn oracle_prop_eql_vs_eq_number_semantics() {
 
 #[test]
 fn oracle_prop_equal_deeply_nested_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // equal compares structurally: lists of vectors of strings
     let form = r#"(list
                    ;; Equal nested structures
@@ -129,8 +121,6 @@ fn oracle_prop_equal_deeply_nested_mixed() {
 
 #[test]
 fn oracle_prop_equal_hash_tables_not_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // In Emacs, equal on hash tables compares identity (like eq),
     // so two hash tables with identical content are NOT equal
     let form = r#"(let ((h1 (make-hash-table :test 'equal))
@@ -160,8 +150,6 @@ fn oracle_prop_equal_hash_tables_not_equal() {
 
 #[test]
 fn oracle_prop_string_equal_case_and_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // string-equal (string=) ignores text properties but is case-sensitive
     let form = r#"(list
                    ;; Basic equality
@@ -193,8 +181,6 @@ fn oracle_prop_string_equal_case_and_properties() {
 
 #[test]
 fn oracle_prop_not_equal_numeric() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // /= returns t if args are numerically not equal
     let form = r#"(list
                    ;; Basic integer comparisons
@@ -229,8 +215,6 @@ fn oracle_prop_not_equal_numeric() {
 
 #[test]
 fn oracle_prop_equality_custom_structural() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a custom deep-equal that handles vectors, lists, strings,
     // numbers recursively, and test it on complex nested structures
     let form = r#"(let ((my-deep-equal nil))
@@ -290,8 +274,6 @@ fn oracle_prop_equality_custom_structural() {
 
 #[test]
 fn oracle_prop_equality_bst_with_equal_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // BST that uses numeric comparison; tests equality in search/insert
     let form = r#"(let ((bst-insert nil)
                         (bst-search nil)

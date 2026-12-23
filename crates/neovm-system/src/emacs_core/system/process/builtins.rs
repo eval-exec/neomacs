@@ -27,7 +27,7 @@ fn process_signal_recipient(args: &[Value]) -> ProcessSignalRecipient {
 #[doc(hidden)]
 pub(crate) fn builtin_internal_default_interrupt_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (processes, buffers) = eval.processes_and_buffer_view_mut();
     builtin_internal_default_interrupt_process_impl(processes, &buffers, args)
@@ -36,7 +36,7 @@ pub(crate) fn builtin_internal_default_interrupt_process(
 pub(crate) fn builtin_internal_default_interrupt_process_impl(
     processes: &mut ProcessManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() > 2 {
         return Err(signal(
@@ -62,7 +62,7 @@ pub(crate) fn builtin_internal_default_interrupt_process_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_internal_default_signal_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (processes, buffers) = eval.processes_and_buffer_view_mut();
     builtin_internal_default_signal_process_impl(processes, &buffers, args)
@@ -72,7 +72,7 @@ pub(crate) fn builtin_internal_default_signal_process(
 pub(crate) fn builtin_internal_default_signal_process_impl(
     processes: &mut ProcessManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("internal-default-signal-process", &args, 2)?;
     if args.len() > 3 {
@@ -301,11 +301,11 @@ pub(super) fn insert_default_process_buffer_payload(
 /// When no custom filter is set, insert output into the process's associated
 /// buffer at the process mark position (or end of buffer when mark is None).
 /// This matches GNU Emacs's `internal-default-process-filter` behavior.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_internal_default_process_filter(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("internal-default-process-filter", &args, 2)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(&eval.processes(), &args[0])?;
@@ -335,11 +335,11 @@ pub(crate) fn builtin_internal_default_process_filter(
 }
 
 /// (internal-default-process-sentinel PROCESS STRING) -> nil
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_internal_default_process_sentinel(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("internal-default-process-sentinel", &args, 2)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(&eval.processes(), &args[0])?;
@@ -375,7 +375,7 @@ pub(crate) fn builtin_internal_default_process_sentinel(
 #[doc(hidden)]
 pub(crate) fn builtin_gnutls_boot(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("gnutls-boot", &args, 3)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(&eval.processes(), &args[0])?;
@@ -486,7 +486,7 @@ pub(crate) fn builtin_gnutls_boot(
 #[doc(hidden)]
 pub(crate) fn builtin_gnutls_asynchronous_parameters(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("gnutls-asynchronous-parameters", &args, 2)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(&eval.processes(), &args[0])?;
@@ -498,11 +498,11 @@ pub(crate) fn builtin_gnutls_asynchronous_parameters(
     Ok(Value::NIL)
 }
 
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_gnutls_bye(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("gnutls-bye", &args, 2)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(&eval.processes(), &args[0])?;
@@ -559,7 +559,7 @@ pub(super) fn deinit_process_tls(processes: &mut ProcessManager, id: ProcessId) 
 #[doc(hidden)]
 pub(crate) fn builtin_gnutls_deinit(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("gnutls-deinit", &args, 1)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(&eval.processes(), &args[0])?;
@@ -569,7 +569,7 @@ pub(crate) fn builtin_gnutls_deinit(
 #[doc(hidden)]
 pub(crate) fn builtin_gnutls_get_initstage(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("gnutls-get-initstage", &args, 1)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(&eval.processes(), &args[0])?;
@@ -583,7 +583,7 @@ pub(crate) fn builtin_gnutls_get_initstage(
 #[doc(hidden)]
 pub(crate) fn builtin_gnutls_peer_status(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("gnutls-peer-status", &args, 1)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(&eval.processes(), &args[0])?;
@@ -610,13 +610,13 @@ pub(crate) fn builtin_gnutls_peer_status(
 #[doc(hidden)]
 pub(crate) fn builtin_neomacs_open_tls_stream(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("neomacs-open-tls-stream", &args, 4)?;
     let host = expect_string_strict(&args[2])?;
     let process = builtin_make_network_process(
         eval,
-        vec![
+        &[
             Value::keyword(":name"),
             args[0],
             Value::keyword(":buffer"),
@@ -787,16 +787,16 @@ pub use neovm_eval::emacs_core::print::builtin_print_preprocess;
 /// (window-adjust-process-window-size-largest PROCESS WINDOW) -> nil
 /// (window-adjust-process-window-size-smallest PROCESS WINDOW) -> nil
 /// (format-network-address ADDRESS &optional OMIT-PORT) -> string-or-nil
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_format_network_address(
     _eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_format_network_address_impl(args)
 }
 
-pub(crate) fn builtin_format_network_address_impl(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_format_network_address_impl(args: &[Value]) -> EvalResult {
     expect_min_args("format-network-address", &args, 1)?;
     if args.len() > 2 {
         return Err(signal(
@@ -843,12 +843,12 @@ pub(crate) fn builtin_format_network_address_impl(args: Vec<Value>) -> EvalResul
 #[doc(hidden)]
 pub(crate) fn builtin_network_interface_list(
     _eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_network_interface_list_impl(args)
 }
 
-pub(crate) fn builtin_network_interface_list_impl(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_network_interface_list_impl(args: &[Value]) -> EvalResult {
     if args.len() > 2 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
@@ -908,13 +908,13 @@ pub(crate) fn builtin_network_interface_list_impl(args: Vec<Value>) -> EvalResul
 #[doc(hidden)]
 pub(crate) fn builtin_network_interface_info(
     _eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_network_interface_info_impl(args)
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_network_interface_info_impl(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_network_interface_info_impl(args: &[Value]) -> EvalResult {
     expect_args("network-interface-info", &args, 1)?;
     let ifname_raw = args[0]
         .as_lisp_string()
@@ -972,14 +972,14 @@ pub(crate) fn builtin_network_interface_info_impl(args: Vec<Value>) -> EvalResul
 #[doc(hidden)]
 pub(crate) fn builtin_network_lookup_address_info(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_network_lookup_address_info_impl(eval, args)
 }
 
 pub(crate) fn builtin_network_lookup_address_info_impl(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("network-lookup-address-info", &args, 1)?;
     if args.len() > 3 {
@@ -1020,12 +1020,12 @@ pub(crate) fn builtin_network_lookup_address_info_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_signal_names(
     _eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_signal_names_impl(args)
 }
 
-pub(crate) fn builtin_signal_names_impl(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_signal_names_impl(args: &[Value]) -> EvalResult {
     expect_args("signal-names", &args, 0)?;
     Ok(Value::list(
         sys::signal_names()
@@ -1039,7 +1039,7 @@ pub(crate) fn builtin_signal_names_impl(args: Vec<Value>) -> EvalResult {
 #[doc(hidden)]
 pub(crate) fn builtin_list_system_processes(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("list-system-processes", &args, 0)?;
     if let Some(default_directory) = visible_default_directory_lisp(eval) {
@@ -1056,7 +1056,7 @@ pub(crate) fn builtin_list_system_processes(
     builtin_list_system_processes_impl(args)
 }
 
-pub(crate) fn builtin_list_system_processes_impl(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_list_system_processes_impl(args: &[Value]) -> EvalResult {
     expect_args("list-system-processes", &args, 0)?;
 
     let mut pids = sys::list_process_ids();
@@ -1068,12 +1068,12 @@ pub(crate) fn builtin_list_system_processes_impl(args: Vec<Value>) -> EvalResult
 #[doc(hidden)]
 pub(crate) fn builtin_num_processors(
     _eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_num_processors_impl(args)
 }
 
-pub(crate) fn builtin_num_processors_impl(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_num_processors_impl(args: &[Value]) -> EvalResult {
     if args.len() > 1 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
@@ -2730,11 +2730,11 @@ pub(super) fn connect_local_socket_process(
     }
 }
 
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_make_network_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.is_empty() {
         return Ok(Value::NIL);
@@ -2756,7 +2756,7 @@ pub(crate) fn builtin_make_network_process(
     let mut local_address_value = Value::NIL;
     let mut remote_address_value = Value::NIL;
     let mut nowait = false;
-    let mut contact = Value::list(args.clone());
+    let mut contact = Value::list(args.to_vec());
     let mut filter_val = Value::NIL;
     let mut sentinel_val = Value::NIL;
     let mut log_val = Value::NIL;
@@ -3205,7 +3205,7 @@ fn initialize_created_process_output(
 #[doc(hidden)]
 pub(crate) fn builtin_make_pipe_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     eval.sync_process_read_config_from_visible_variables();
@@ -3244,7 +3244,7 @@ pub(crate) fn builtin_make_pipe_process_impl(
     threads: &ThreadManager,
     coding_systems: Option<&neovm_text::emacs_core::coding::CodingSystemManager>,
     coding_variables: ConnectionProcessCodingVariables,
-    args: Vec<Value>,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     if args.is_empty() {
@@ -3252,7 +3252,7 @@ pub(crate) fn builtin_make_pipe_process_impl(
     }
     check_keyword_arg_pairs(&args)?;
 
-    let contact = Value::list(args.clone());
+    let contact = Value::list(args.to_vec());
     let mut name: Option<LispString> = None;
     let mut buffer: Option<Value> = None;
     let mut filter = Value::NIL;
@@ -3328,12 +3328,13 @@ pub(crate) fn builtin_make_pipe_process_impl(
     );
     validate_resolved_process_coding_systems(coding_systems, resolved_coding, mode)?;
     let plist = copy_process_plist(plist)?;
-    let (pipe_reader, pipe_writer) = os_pipe::pipe().map_err(|error| {
-        signal(
-            LispCondition::FileError,
-            vec![Value::string(format!("Creating pipe: {error}"))],
-        )
-    })?;
+    let (pipe_reader, pipe_writer) =
+        crate::emacs_core::cloexec_pipe::os_pipe().map_err(|error| {
+            signal(
+                LispCondition::FileError,
+                vec![Value::string(format!("Creating pipe: {error}"))],
+            )
+        })?;
     let pipe_reader = ChildOutputReader::Shared(pipe_reader);
 
     let id = processes.create_process_with_kind_lisp(
@@ -3384,7 +3385,7 @@ pub(crate) fn builtin_make_pipe_process_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_make_serial_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     eval.sync_process_read_config_from_visible_variables();
@@ -3409,7 +3410,7 @@ pub(crate) fn builtin_make_serial_process_impl(
     threads: &ThreadManager,
     coding_systems: Option<&neovm_text::emacs_core::coding::CodingSystemManager>,
     coding_variables: ConnectionProcessCodingVariables,
-    args: Vec<Value>,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     if args.is_empty() {
@@ -3417,7 +3418,7 @@ pub(crate) fn builtin_make_serial_process_impl(
     }
     check_keyword_arg_pairs(&args)?;
 
-    let contact = Value::list(args.clone());
+    let contact = Value::list(args.to_vec());
     let mut name: Option<LispString> = None;
     let mut port: Option<Value> = None;
     let mut port_name: Option<LispString> = None;
@@ -3559,7 +3560,7 @@ pub(crate) fn builtin_make_serial_process_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_serial_process_configure(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (processes, buffers) = eval.processes_and_buffer_view_mut();
     builtin_serial_process_configure_impl(processes, &buffers, args)
@@ -3568,11 +3569,11 @@ pub(crate) fn builtin_serial_process_configure(
 pub(crate) fn builtin_serial_process_configure_impl(
     processes: &mut ProcessManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     check_keyword_arg_pairs(&args)?;
 
-    let contact = Value::list(args);
+    let contact = Value::list(args.to_vec());
     let process_designator = [
         ProcessKeyword::Process,
         ProcessKeyword::Name,
@@ -3617,7 +3618,7 @@ pub(crate) fn builtin_serial_process_configure_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_set_network_process_option(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if (3..=4).contains(&args.len())
         && let Some(id) = pending_network_connect_id(&eval.processes(), args[0])?
@@ -3629,7 +3630,7 @@ pub(crate) fn builtin_set_network_process_option(
 
 pub(crate) fn builtin_set_network_process_option_impl(
     processes: &mut ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() < 3 || args.len() > 4 {
         return Err(signal(
@@ -3704,11 +3705,11 @@ pub(crate) fn builtin_set_network_process_option_impl(
 ///
 /// Runs the command synchronously using `std::process::Command`, captures
 /// output.  Returns the exit code as an integer.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_call_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     super::super::callproc::builtin_call_process(eval, args)
 }
@@ -3718,7 +3719,7 @@ pub(crate) fn builtin_call_process(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_call_process_shell_command(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     super::super::callproc::builtin_call_process_shell_command(eval, args)
 }
@@ -3727,7 +3728,7 @@ pub(crate) fn builtin_call_process_shell_command(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_process_file(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     super::super::callproc::builtin_process_file(eval, args)
 }
@@ -3737,7 +3738,7 @@ pub(crate) fn builtin_process_file(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_process_file_shell_command(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     super::super::callproc::builtin_process_file_shell_command(eval, args)
 }
@@ -3745,21 +3746,21 @@ pub(crate) fn builtin_process_file_shell_command(
 /// (call-process-region START END PROGRAM &optional DELETE DESTINATION DISPLAY &rest ARGS)
 ///
 /// Pipes buffer region from START to END through PROGRAM.
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_call_process_region(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     super::super::callproc::builtin_call_process_region(eval, args)
 }
 
 /// (delete-process PROCESS) -> nil
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_delete_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() > 1 {
         return Err(signal(
@@ -3804,7 +3805,7 @@ pub(crate) fn builtin_delete_process(
 pub(crate) fn builtin_delete_process_impl(
     processes: &mut ProcessManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() > 1 {
         return Err(signal(
@@ -3832,7 +3833,7 @@ pub(crate) fn builtin_delete_process_impl(
 #[doc(hidden)]
 pub fn builtin_continue_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() > 2 {
         return Err(signal(
@@ -3864,7 +3865,7 @@ pub fn builtin_continue_process(
 pub(crate) fn builtin_continue_process_impl(
     processes: &mut ProcessManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() > 2 {
         return Err(signal(
@@ -3930,7 +3931,7 @@ pub(crate) fn builtin_continue_process_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_interrupt_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() > 2 {
         return Err(signal(
@@ -3955,7 +3956,7 @@ pub(crate) fn builtin_interrupt_process(
 #[doc(hidden)]
 pub(crate) fn builtin_kill_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (processes, buffers) = eval.processes_and_buffer_view_mut();
     builtin_kill_process_impl(processes, &buffers, args)
@@ -3964,7 +3965,7 @@ pub(crate) fn builtin_kill_process(
 pub(crate) fn builtin_kill_process_impl(
     processes: &mut ProcessManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() > 2 {
         return Err(signal(
@@ -3988,7 +3989,7 @@ pub(crate) fn builtin_kill_process_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_signal_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("signal-process", &args, 2)?;
     if args.len() > 3 {
@@ -4016,7 +4017,7 @@ pub(crate) fn builtin_signal_process(
 pub(crate) fn builtin_signal_process_impl(
     processes: &mut ProcessManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("signal-process", &args, 2)?;
     if args.len() > 3 {
@@ -4082,7 +4083,7 @@ pub(crate) fn builtin_signal_process_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_stop_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (processes, buffers) = eval.processes_and_buffer_view_mut();
     builtin_stop_process_impl(processes, &buffers, args)
@@ -4092,7 +4093,7 @@ pub(crate) fn builtin_stop_process(
 pub(crate) fn builtin_stop_process_impl(
     processes: &mut ProcessManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() > 2 {
         return Err(signal(
@@ -4136,7 +4137,7 @@ pub(crate) fn builtin_stop_process_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_quit_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (processes, buffers) = eval.processes_and_buffer_view_mut();
     builtin_quit_process_impl(processes, &buffers, args)
@@ -4145,7 +4146,7 @@ pub(crate) fn builtin_quit_process(
 pub(crate) fn builtin_quit_process_impl(
     processes: &mut ProcessManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() > 2 {
         return Err(signal(
@@ -4173,7 +4174,7 @@ pub(crate) fn builtin_quit_process_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_attributes(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-attributes", &args, 1)?;
     if let Some(default_directory) = visible_default_directory_lisp(eval) {
@@ -4198,7 +4199,7 @@ pub(crate) fn builtin_process_attributes(
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn builtin_process_attributes_impl(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_process_attributes_impl(args: &[Value]) -> EvalResult {
     expect_args("process-attributes", &args, 1)?;
     let pid = cons_to_os_pid(args[0])?;
     darwin_attributes::attributes(pid)
@@ -4212,7 +4213,7 @@ mod darwin_attributes;
 pub use darwin_attributes::elapsed_time;
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn builtin_process_attributes_impl(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_process_attributes_impl(args: &[Value]) -> EvalResult {
     expect_args("process-attributes", &args, 1)?;
     let pid = cons_to_os_pid(args[0])?;
     if !sys::process_is_alive(pid) {
@@ -4411,11 +4412,11 @@ pub(super) fn process_id_max() -> i64 {
 }
 
 /// (make-process &rest ARGS) -> process-or-nil
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_make_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     if !args.is_empty() {
@@ -4439,7 +4440,8 @@ pub(crate) fn builtin_make_process(
         }
     }
 
-    let use_pty = process_connection_type_is_pty(eval.variables());
+    let use_pty =
+        process_connection_type_is_pty(eval.variables(), eval.edit.buffers.current_buffer());
     let executable_search = ExecutableSearch::capture(eval);
     let subprocess_cwd = super::super::callproc::subprocess_default_directory(eval);
     let child_environment = Some(super::super::environment::ChildEnvironment::materialize(
@@ -4533,7 +4535,7 @@ pub(super) fn make_process_coding_environment(
     }
     let result = neovm_eval::emacs_core::builtins::builtin_find_operation_coding_system(
         eval,
-        operation_args,
+        &operation_args,
     );
     eval.restore_specpdl_roots(roots);
     env.operation_coding_system = result?;
@@ -4560,7 +4562,7 @@ pub(crate) fn builtin_make_process_impl(
     processes: &mut ProcessManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     threads: &ThreadManager,
-    args: Vec<Value>,
+    args: &[Value],
     default_use_pty: bool,
     mode: SymbolMode,
 ) -> EvalResult {
@@ -4568,7 +4570,7 @@ pub(crate) fn builtin_make_process_impl(
         processes,
         buffers,
         threads,
-        args,
+        &args,
         default_use_pty,
         None,
         None,
@@ -4584,7 +4586,7 @@ pub(super) fn builtin_make_process_impl_with_environment(
     processes: &mut ProcessManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     threads: &ThreadManager,
-    args: Vec<Value>,
+    args: &[Value],
     default_use_pty: bool,
     child_environment: Option<super::super::environment::ChildEnvironment>,
     executable_search: Option<ExecutableSearch>,
@@ -4728,7 +4730,7 @@ pub(super) fn builtin_make_process_impl_with_environment(
             // it is not handed `Fmake_process`'s answer.  Measured: a
             // `coding-system-for-read` binding decodes the child's stderr.
             coding_environment.connection_variables(),
-            vec![
+            &[
                 ProcessKeyword::Name.value(),
                 Value::heap_string(name.concat(&LispString::from_unibyte(b" stderr".to_vec()))),
                 ProcessKeyword::Buffer.value(),
@@ -5034,7 +5036,7 @@ fn encode_process_send_input_in_context(
 #[doc(hidden)]
 pub(crate) fn builtin_process_send_string(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-send-string", &args, 2)?;
     let input = args[1]
@@ -5081,7 +5083,7 @@ pub(crate) fn builtin_process_send_string(
 pub(crate) fn builtin_process_send_string_impl(
     processes: &mut ProcessManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-send-string", &args, 2)?;
     let input = args[1]
@@ -5122,7 +5124,7 @@ pub(crate) fn builtin_process_send_string_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_status(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (processes, buffers) = eval.processes_and_buffer_view_mut();
     builtin_process_status_impl(processes, &buffers, args)
@@ -5132,7 +5134,7 @@ pub(crate) fn builtin_process_status(
 pub(crate) fn builtin_process_status_impl(
     processes: &mut ProcessManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-status", &args, 1)?;
     let Some(id) = resolve_process_for_status_in_state(processes, buffers, &args[0])? else {
@@ -5155,14 +5157,14 @@ pub(crate) fn builtin_process_status_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_exit_status(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_process_exit_status_impl(eval.processes_mut(), args)
 }
 
 pub(crate) fn builtin_process_exit_status_impl(
     processes: &mut ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-exit-status", &args, 1)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -5204,15 +5206,12 @@ pub(crate) fn builtin_process_exit_status_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_list(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_process_list_impl(&eval.processes(), args)
 }
 
-pub(crate) fn builtin_process_list_impl(
-    processes: &ProcessManager,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_process_list_impl(processes: &ProcessManager, args: &[Value]) -> EvalResult {
     expect_args("process-list", &args, 0)?;
     let ids = processes.list_processes();
     let values: Vec<Value> = ids.iter().map(|id| Value::make_process(*id)).collect();
@@ -5223,16 +5222,13 @@ pub(crate) fn builtin_process_list_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_name(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_process_name_impl(&eval.processes(), args)
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_process_name_impl(
-    processes: &ProcessManager,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_process_name_impl(processes: &ProcessManager, args: &[Value]) -> EvalResult {
     expect_args("process-name", &args, 1)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
     match processes.get_any(id) {
@@ -5245,7 +5241,7 @@ pub(crate) fn builtin_process_name_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_buffer(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_process_buffer_impl(&eval.processes(), args)
 }
@@ -5253,7 +5249,7 @@ pub(crate) fn builtin_process_buffer(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_process_buffer_impl(
     processes: &ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-buffer", &args, 1)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -5267,14 +5263,14 @@ pub(crate) fn builtin_process_buffer_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_coding_system(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_process_coding_system_impl(&eval.processes(), args)
 }
 
 pub(crate) fn builtin_process_coding_system_impl(
     processes: &ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-coding-system", &args, 1)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -5291,7 +5287,7 @@ pub(crate) fn builtin_process_coding_system_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_datagram_address(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() == 1
         && let Some(id) = pending_network_connect_id(&eval.processes(), args[0])?
@@ -5303,7 +5299,7 @@ pub(crate) fn builtin_process_datagram_address(
 
 pub(crate) fn builtin_process_datagram_address_impl(
     processes: &ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-datagram-address", &args, 1)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -5324,14 +5320,14 @@ pub(crate) fn builtin_process_datagram_address_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_inherit_coding_system_flag(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_process_inherit_coding_system_flag_impl(&eval.processes(), args)
 }
 
 pub(crate) fn builtin_process_inherit_coding_system_flag_impl(
     processes: &ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-inherit-coding-system-flag", &args, 1)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -5348,7 +5344,7 @@ pub(crate) fn builtin_process_inherit_coding_system_flag_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_set_process_buffer(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let process = args.first().copied();
     let (processes, mut buffers) = eval.processes_and_buffer_view_mut();
@@ -5365,7 +5361,7 @@ pub(crate) fn builtin_set_process_buffer(
 pub(crate) fn builtin_set_process_buffer_impl(
     processes: &mut ProcessManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-process-buffer", &args, 2)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -5404,7 +5400,7 @@ pub(crate) fn builtin_set_process_buffer_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_set_process_coding_system(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     let process = args.first().copied();
@@ -5422,7 +5418,7 @@ pub(crate) fn builtin_set_process_coding_system(
 pub(crate) fn builtin_set_process_coding_system_impl(
     processes: &mut ProcessManager,
     coding_systems: &neovm_text::emacs_core::coding::CodingSystemManager,
-    args: Vec<Value>,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_min_args("set-process-coding-system", &args, 1)?;
@@ -5443,16 +5439,8 @@ pub(crate) fn builtin_set_process_coding_system_impl(
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
     let decoding = args.get(1).cloned().unwrap_or(Value::NIL);
     let encoding = args.get(2).cloned().unwrap_or(Value::NIL);
-    neovm_text::emacs_core::coding::builtin_check_coding_system(
-        coding_systems,
-        vec![decoding],
-        mode,
-    )?;
-    neovm_text::emacs_core::coding::builtin_check_coding_system(
-        coding_systems,
-        vec![encoding],
-        mode,
-    )?;
+    neovm_text::emacs_core::coding::builtin_check_coding_system(coding_systems, &[decoding], mode)?;
+    neovm_text::emacs_core::coding::builtin_check_coding_system(coding_systems, &[encoding], mode)?;
     let encoding = neovm_text::emacs_core::coding::coding_inherit_eol_type_unix(
         coding_systems,
         encoding,
@@ -5481,7 +5469,7 @@ pub(crate) fn builtin_set_process_coding_system_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_set_process_datagram_address(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() == 2
         && let Some(id) = pending_network_connect_id(&eval.processes(), args[0])?
@@ -5493,7 +5481,7 @@ pub(crate) fn builtin_set_process_datagram_address(
 
 pub(crate) fn builtin_set_process_datagram_address_impl(
     processes: &mut ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-process-datagram-address", &args, 2)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -5541,14 +5529,14 @@ pub(crate) fn builtin_set_process_datagram_address_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_set_process_inherit_coding_system_flag(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_set_process_inherit_coding_system_flag_impl(eval.processes_mut(), args)
 }
 
 pub(crate) fn builtin_set_process_inherit_coding_system_flag_impl(
     processes: &mut ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-process-inherit-coding-system-flag", &args, 2)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -5566,7 +5554,7 @@ pub(crate) fn builtin_set_process_inherit_coding_system_flag_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_set_process_thread(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (processes, threads) = eval.processes_and_threads();
     let (id, read_lock, value) = builtin_set_process_thread_core(processes, threads, args)?;
@@ -5582,7 +5570,7 @@ pub(crate) fn builtin_set_process_thread(
 fn builtin_set_process_thread_core(
     processes: &mut ProcessManager,
     threads: &ThreadManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> Result<(ProcessId, ProcessReadLock, Value), Flow> {
     expect_args("set-process-thread", &args, 2)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -5616,14 +5604,14 @@ fn builtin_set_process_thread_core(
 #[doc(hidden)]
 pub(crate) fn builtin_set_process_window_size(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_set_process_window_size_impl(eval.processes_mut(), args)
 }
 
 pub(crate) fn builtin_set_process_window_size_impl(
     processes: &mut ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-process-window-size", &args, 3)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -5661,7 +5649,7 @@ pub(crate) fn builtin_set_process_window_size_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_tty_name(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_process_tty_name_impl(&eval.processes(), args)
 }
@@ -5669,7 +5657,7 @@ pub(crate) fn builtin_process_tty_name(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_process_tty_name_impl(
     processes: &ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("process-tty-name", &args, 1)?;
     if args.len() > 2 {
@@ -5725,7 +5713,7 @@ pub(crate) fn builtin_process_tty_name_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_mark(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_process_mark_impl(&eval.processes(), &eval.edit.buffers, args)
 }
@@ -5734,7 +5722,7 @@ pub(crate) fn builtin_process_mark(
 pub(crate) fn builtin_process_mark_impl(
     processes: &ProcessManager,
     _buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-mark", &args, 1)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -5751,7 +5739,7 @@ pub(crate) fn builtin_process_mark_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_type(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_process_type_impl(&eval.processes(), &eval.edit.buffers, args)
 }
@@ -5760,7 +5748,7 @@ pub(crate) fn builtin_process_type(
 pub(crate) fn builtin_process_type_impl(
     processes: &ProcessManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-type", &args, 1)?;
     let id = resolve_get_process_designator_in_state(processes, buffers, &args[0])?;
@@ -5777,14 +5765,14 @@ pub(crate) fn builtin_process_type_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_thread(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_process_thread_impl(&eval.processes(), args)
 }
 
 pub(crate) fn builtin_process_thread_impl(
     processes: &ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-thread", &args, 1)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -5801,7 +5789,7 @@ pub(crate) fn builtin_process_thread_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_send_region(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-send-region", &args, 3)?;
 
@@ -5859,7 +5847,7 @@ pub(crate) fn builtin_process_send_region(
 pub(crate) fn builtin_process_send_region_impl(
     processes: &mut ProcessManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-send-region", &args, 3)?;
 
@@ -5909,7 +5897,7 @@ pub(crate) fn builtin_process_send_region_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_send_eof(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() <= 1 {
         let maybe_id = args
@@ -6016,7 +6004,7 @@ pub(super) fn send_eof_to_process(proc: &mut Process) -> EvalResult {
 pub(crate) fn builtin_process_send_eof_impl(
     processes: &mut ProcessManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() > 1 {
         return Err(signal(
@@ -6081,7 +6069,7 @@ pub(super) fn process_send_eof_liveness_gate(
 #[doc(hidden)]
 pub(crate) fn builtin_process_running_child_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_process_running_child_p_impl(&eval.processes(), &eval.edit.buffers, args)
 }
@@ -6140,7 +6128,7 @@ pub(super) fn process_running_child_value(proc: &Process) -> Value {
 pub(crate) fn builtin_process_running_child_p_impl(
     processes: &ProcessManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() > 1 {
         return Err(signal(
@@ -6174,11 +6162,11 @@ pub(crate) fn builtin_process_running_child_p_impl(
 }
 
 /// (accept-process-output &optional PROCESS SECONDS MILLISECS JUST-THIS-ONE) -> bool
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_accept_process_output(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if let Some(process) = args.first()
         && !process.is_nil()
@@ -6237,12 +6225,12 @@ fn signal_if_process_locked_to_other_thread(
 #[doc(hidden)]
 pub(crate) fn builtin_get_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_get_process_impl(&eval.processes(), args)
 }
 
-pub(crate) fn builtin_get_process_impl(processes: &ProcessManager, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_get_process_impl(processes: &ProcessManager, args: &[Value]) -> EvalResult {
     expect_args("get-process", &args, 1)?;
     // GNU `Fget_process`: a process object is returned unchanged; otherwise the
     // argument must be a name string.
@@ -6260,7 +6248,7 @@ pub(crate) fn builtin_get_process_impl(processes: &ProcessManager, args: Vec<Val
 #[doc(hidden)]
 pub(crate) fn builtin_get_buffer_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_get_buffer_process_impl(&eval.edit.buffers, &eval.processes(), args)
 }
@@ -6268,7 +6256,7 @@ pub(crate) fn builtin_get_buffer_process(
 pub(crate) fn builtin_get_buffer_process_impl(
     buffers: &BufferManager,
     processes: &ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("get-buffer-process", &args, 1)?;
     let Some(buffer_id) = resolve_buffer_for_process_lookup_in_state(buffers, &args[0])? else {
@@ -6284,12 +6272,12 @@ pub(crate) fn builtin_get_buffer_process_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_processp(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_processp_impl(&eval.processes(), args)
 }
 
-pub(crate) fn builtin_processp_impl(_processes: &ProcessManager, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_processp_impl(_processes: &ProcessManager, args: &[Value]) -> EvalResult {
     expect_args("processp", &args, 1)?;
     // GNU `Fprocessp` is purely structural: any process object is `t`, even
     // after it has exited (it stays a process object).  A bare integer is not a
@@ -6301,7 +6289,7 @@ pub(crate) fn builtin_processp_impl(_processes: &ProcessManager, args: Vec<Value
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_process_live_p_impl(
     processes: &mut ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-live-p", &args, 1)?;
     let Some(id) = process_value_to_id(&args[0]).and_then(|id| processes.get(id).map(|_| id))
@@ -6324,12 +6312,12 @@ pub(crate) fn builtin_process_live_p_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_id(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_process_id_impl(&eval.processes(), args)
 }
 
-pub(crate) fn builtin_process_id_impl(processes: &ProcessManager, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_process_id_impl(processes: &ProcessManager, args: &[Value]) -> EvalResult {
     expect_args("process-id", &args, 1)?;
     // GNU `Fprocess_id` uses CHECK_PROCESS — it requires a genuine process
     // object (no name-string designator), so resolve structurally only.
@@ -6353,14 +6341,14 @@ pub(crate) fn builtin_process_id_impl(processes: &ProcessManager, args: Vec<Valu
 #[doc(hidden)]
 pub(crate) fn builtin_process_query_on_exit_flag(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_process_query_on_exit_flag_impl(&eval.processes(), args)
 }
 
 pub(crate) fn builtin_process_query_on_exit_flag_impl(
     processes: &ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-query-on-exit-flag", &args, 1)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -6377,14 +6365,14 @@ pub(crate) fn builtin_process_query_on_exit_flag_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_set_process_query_on_exit_flag(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_set_process_query_on_exit_flag_impl(eval.processes_mut(), args)
 }
 
 pub(crate) fn builtin_set_process_query_on_exit_flag_impl(
     processes: &mut ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-process-query-on-exit-flag", &args, 2)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -6403,7 +6391,7 @@ pub(crate) fn builtin_set_process_query_on_exit_flag_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_command(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_process_command_impl(&eval.processes(), args)
 }
@@ -6411,7 +6399,7 @@ pub(crate) fn builtin_process_command(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_process_command_impl(
     processes: &ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-command", &args, 1)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -6425,11 +6413,11 @@ pub(crate) fn builtin_process_command_impl(
 }
 
 /// (process-contact PROCESS &optional KEY NO-BLOCK) -> value
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_process_contact(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if (1..=3).contains(&args.len()) {
         let no_block = args.get(2).is_some_and(|value| value.is_truthy());
@@ -6446,7 +6434,7 @@ pub(crate) fn builtin_process_contact(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_process_contact_impl(
     processes: &ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("process-contact", &args, 1)?;
     if args.len() > 3 {
@@ -6515,18 +6503,18 @@ pub(crate) fn builtin_process_contact_impl(
 }
 
 /// (process-filter PROCESS) -> function
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_process_filter(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_process_filter_impl(&eval.processes(), args)
 }
 
 pub(crate) fn builtin_process_filter_impl(
     processes: &ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-filter", &args, 1)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -6540,11 +6528,11 @@ pub(crate) fn builtin_process_filter_impl(
 }
 
 /// (set-process-filter PROCESS FILTER) -> FILTER
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_set_process_filter(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let process = args.first().copied();
     let result = builtin_set_process_filter_impl(eval.processes_mut(), args)?;
@@ -6559,7 +6547,7 @@ pub(crate) fn builtin_set_process_filter(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_set_process_filter_impl(
     processes: &mut ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-process-filter", &args, 2)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -6596,14 +6584,14 @@ pub(crate) fn builtin_set_process_filter_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_sentinel(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_process_sentinel_impl(&eval.processes(), args)
 }
 
 pub(crate) fn builtin_process_sentinel_impl(
     processes: &ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-sentinel", &args, 1)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -6617,11 +6605,11 @@ pub(crate) fn builtin_process_sentinel_impl(
 }
 
 /// (set-process-sentinel PROCESS SENTINEL) -> SENTINEL
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_set_process_sentinel(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_set_process_sentinel_impl(eval.processes_mut(), args)
 }
@@ -6629,7 +6617,7 @@ pub(crate) fn builtin_set_process_sentinel(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_set_process_sentinel_impl(
     processes: &mut ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-process-sentinel", &args, 2)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -6656,15 +6644,12 @@ pub(crate) fn builtin_set_process_sentinel_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_process_plist(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_process_plist_impl(&eval.processes(), args)
 }
 
-pub(crate) fn builtin_process_plist_impl(
-    processes: &ProcessManager,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_process_plist_impl(processes: &ProcessManager, args: &[Value]) -> EvalResult {
     expect_args("process-plist", &args, 1)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
     let proc = processes.get_any(id).ok_or_else(|| {
@@ -6680,14 +6665,14 @@ pub(crate) fn builtin_process_plist_impl(
 #[doc(hidden)]
 pub(crate) fn builtin_set_process_plist(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_set_process_plist_impl(eval.processes_mut(), args)
 }
 
 pub(crate) fn builtin_set_process_plist_impl(
     processes: &mut ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-process-plist", &args, 2)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
@@ -6712,11 +6697,11 @@ pub(crate) fn builtin_set_process_plist_impl(
 // ---------------------------------------------------------------------------
 
 /// (getenv-internal VARIABLE &optional ENV) -> string or nil
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[doc(hidden)]
 pub(crate) fn builtin_getenv_internal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("getenv-internal", &args, 1)?;
     if args.len() > 2 {
@@ -6744,7 +6729,7 @@ pub(crate) fn builtin_getenv_internal(
 ///
 /// Batch/runtime compatibility path. Accepts stdin/stdout/stderr symbols.
 #[doc(hidden)]
-pub(crate) fn builtin_set_binary_mode(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_set_binary_mode(args: &[Value]) -> EvalResult {
     expect_args("set-binary-mode", &args, 2)?;
     let stream = args[0].as_bare_symbol_name().ok_or_else(|| {
         signal(

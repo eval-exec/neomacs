@@ -4,8 +4,6 @@
 //! roundtrip verification across charsets, boundary conditions, and
 //! a complex charset-aware character classification engine.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_decode_encode_char_encode_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Encode a variety of characters into multiple charsets and verify
     // the returned code points
     let form = r#"(let ((results nil))
@@ -47,8 +43,6 @@ fn oracle_prop_decode_encode_char_encode_basic() {
 
 #[test]
 fn oracle_prop_decode_encode_char_decode_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Decode code points from various charsets back to characters
     let form = r#"(let ((results nil))
   ;; ASCII decode: codes 0-127 should decode to themselves
@@ -81,8 +75,6 @@ fn oracle_prop_decode_encode_char_decode_basic() {
 
 #[test]
 fn oracle_prop_decode_encode_char_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // For each character, encode into a charset then decode back,
     // verifying we get the original character
     let form = r#"(let ((results nil))
@@ -123,8 +115,6 @@ fn oracle_prop_decode_encode_char_roundtrip() {
 
 #[test]
 fn oracle_prop_decode_encode_char_cross_charset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare encode-char results across charsets for the same characters
     let form = r#"(let ((test-chars (list ?A ?Z ?0 ?9 32 #xC0 #xE9 #xFF #x100 #x4E00 #x1F600))
       (charsets '(ascii unicode iso-8859-1))
@@ -169,8 +159,6 @@ fn oracle_prop_decode_encode_char_cross_charset() {
 
 #[test]
 fn oracle_prop_decode_encode_char_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test at charset boundaries and special code points
     let form = r#"(list
   ;; ASCII boundary: 127 is in, 128 is out
@@ -211,8 +199,6 @@ fn oracle_prop_decode_encode_char_boundaries() {
 
 #[test]
 fn oracle_prop_decode_encode_char_classification_engine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a comprehensive character classifier that uses encode-char
     // to determine charset membership, then categorize characters
     let form = r#"(progn
@@ -321,8 +307,6 @@ fn oracle_prop_decode_encode_char_classification_engine() {
 
 #[test]
 fn oracle_prop_decode_encode_char_consistency_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a matrix of (character x charset) encode results and verify
     // consistency properties
     let form = r#"(progn

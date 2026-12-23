@@ -5,12 +5,9 @@
 //! keyword values that appear first take precedence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_json_duplicate_keyword_options_use_first_value_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -38,8 +35,6 @@ fn oracle_json_duplicate_keyword_options_use_first_value_like_gnu() {
 
 #[test]
 fn oracle_json_serialize_default_null_and_false_sentinels_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -68,8 +63,6 @@ fn oracle_json_serialize_default_null_and_false_sentinels_like_gnu() {
 /// symbol is not interned at boot.
 #[test]
 fn oracle_json_serialize_error_conditions_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((nested (lambda (n) (let ((v 1)) (dotimes (_ n) (setq v (vector v))) v))))
   (list
@@ -100,5 +93,21 @@ fn oracle_json_serialize_error_conditions_match_gnu() {
     let expect = expect_test::expect![[
         r#""OK (101 (error (\"Maximum JSON serialization depth exceeded\")) (error (\"JSON does not allow Inf or NaN\" 0.0e+NaN)) (error (\"JSON does not allow Inf or NaN\" 1.0e+INF)) (wrong-type-argument (symbolp 1)) (wrong-type-argument (consp 1)) (wrong-type-argument (listp ((a . 1) . 2))) (wrong-type-argument (json-value-p #<marker in no buffer>)) nil t (error (\"Maximum JSON serialization depth exceeded\")) (error (\"JSON does not allow Inf or NaN\" 0.0e+NaN)))""#
     ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_json_parse_string_hash_table_size() {
+    let form = r#"(let* ((pairs (mapconcat (lambda (i) (format "\"k%d\":%d" i i))
+                             (number-sequence 1 20) ","))
+       (json20 (concat "{" pairs "}")))
+  (list
+   (hash-table-size (json-parse-string "{}"))
+   (hash-table-size (json-parse-string "{\"a\":1}"))
+   (hash-table-size (json-parse-string "{\"a\":1,\"b\":2}"))
+   (hash-table-size (json-parse-string "{\"a\":1,\"a\":2}"))
+   (hash-table-size (json-parse-string json20))
+   (hash-table-count (json-parse-string json20))))"#;
+    let expect = expect_test::expect![[r#""OK (0 1 2 2 20 20)""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

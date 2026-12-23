@@ -45,12 +45,13 @@
                                        :slowdown))
                (popup-width-before . ,child-frame-animation-popup-size-before)
                (popup-width-after . ,child-frame-animation-popup-size-after)
+               (parent-native-top . ,(nth 1 (frame-edges (selected-frame) 'native-edges)))
                (snapshot-env . ,(getenv "NEOMACS_GUI_ANIMATION_SNAPSHOT_JSON")))))))
 
 (defun child-frame-animation-setup ()
-  ;; Child-frame animations are off by default; this fixture exists to verify
-  ;; the fades, so opt in explicitly before the popup is created.
-  (customize-set-variable 'neomacs-child-frame-animations-off nil)
+  ;; Child-frame animations ship nil; this fixture exists to verify the
+  ;; fades, so opt in explicitly before the popup is created.
+  (customize-set-variable 'neomacs-child-frame-animations-enabled t)
   (customize-set-variable
    'neomacs-child-frame-animations-slowdown child-frame-animation-slowdown)
   ;; Keep the popup exactly on its final rect while it fades, so every pixel

@@ -4,8 +4,6 @@
 //! (foreach), nested templates, template inheritance/include patterns,
 //! escape sequences, and template compilation to a list of operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_template_variable_interpolation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple template engine that replaces {{var}} with values from an alist.
     // Handles missing keys, nested lookups, and multiple occurrences.
     let form = r#"(progn
@@ -74,8 +70,6 @@ fn oracle_prop_template_variable_interpolation() {
 
 #[test]
 fn oracle_prop_template_conditional_blocks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Template engine that processes {%if var%}...{%else%}...{%endif%} blocks.
     // A variable is truthy if present and non-nil in the context.
     let form = r#"(progn
@@ -147,8 +141,6 @@ fn oracle_prop_template_conditional_blocks() {
 
 #[test]
 fn oracle_prop_template_loop_blocks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Template engine with foreach loops that iterate over a list variable
     // in the context, replacing {{item}} inside the loop body.
     let form = r#"(progn
@@ -223,8 +215,6 @@ fn oracle_prop_template_loop_blocks() {
 
 #[test]
 fn oracle_prop_template_combined_features() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full template pipeline: first expand foreach loops, then conditionals,
     // then variable interpolation.
     let form = r#"(progn
@@ -332,8 +322,6 @@ fn oracle_prop_template_combined_features() {
 
 #[test]
 fn oracle_prop_template_inheritance_include() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a template include system using an alist of named templates.
     // {%include name%} is replaced with the named template's content.
     // Supports one level of includes (no infinite recursion).
@@ -395,8 +383,6 @@ fn oracle_prop_template_inheritance_include() {
 
 #[test]
 fn oracle_prop_template_escape_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Handle escape sequences: HTML-escape output values,
     // and support a raw output syntax {{{var}}} that skips escaping.
     let form = r#"(progn
@@ -477,8 +463,6 @@ fn oracle_prop_template_escape_sequences() {
 
 #[test]
 fn oracle_prop_template_compile_to_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compile a template string into a list of operations:
     // (text "literal") for literal text, (var "name") for variable lookup,
     // (if "var" then-ops else-ops) for conditionals.

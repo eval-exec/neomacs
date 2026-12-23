@@ -14,42 +14,38 @@ const WRITER: u64 = 1 << 63;
 fn p2ht_layout_pins_the_jit_read_offset() {
     use std::mem::{offset_of, size_of};
 
-    // Measured after the word and the depth moved onto the object:
-    // storage lost its trailing 8-byte word (200 → 192) and the shell
-    // followed (272 → 264). `test_depth` had been sitting in alignment
-    // padding, so removing it did not move `switch_epoch`. The object is
-    // header + shell + authority + depth, rounded to the 8-byte alignment
-    // (304). 304 does not fit the usable payload of the glibc 304-byte
-    // chunk (304 - 8 = 296), so this shell takes the 320-byte chunk.
-    // That chunk's usable payload is 312. Growth past 312 leaves the class.
-    assert_eq!(size_of::<HashTableObj>(), 304);
+    // Measured after dropping obsolete rehash_size/rehash_threshold, boxing
+    // cold custom-test/pending metadata into Option<Box<HashTableExtra>>,
+    // compacting SwitchPlanCache to an 8-byte AtomicPtr, using 16-byte
+    // sentinel HashTableSlot entries, and replacing free_slots: Vec<HashSlot>
+    // with a 4-byte intrusive freelist head (Option<FreeSlotNode>):
+    //   HashTableStorage = 88B  (down from 104B / 192B)
+    //   LispHashTable    = 104B (down from 120B / 264B)
+    //   HashTableObj     = 144B (down from 160B / 304B, 24B header + 104B
+    //                      payload + 8B authority + 1B test_depth + 7B pad) —
+    //                      drops into glibc's 160B chunk class (usable 152B).
+    assert_eq!(size_of::<HashTableSlot>(), 16);
+    assert_eq!(size_of::<HashTableObj>(), 144);
     assert!(
-        size_of::<HashTableObj>() <= 312,
-        "glibc 320-byte chunk usable payload is 312"
+        size_of::<HashTableObj>() <= 152,
+        "glibc 160-byte chunk usable payload is 152"
     );
-    assert_eq!(size_of::<LispHashTable>(), 264);
-    assert_eq!(size_of::<HashTableStorage>(), 192);
+    assert_eq!(size_of::<LispHashTable>(), 104);
+    assert_eq!(size_of::<HashTableStorage>(), 88);
 
     let epoch_offset = offset_of!(HashTableObj, table.data.switch_epoch);
-    assert_eq!(epoch_offset, 240);
     assert_eq!(
         switch_plan::SWITCH_EPOCH_OFFSET,
         epoch_offset,
         "the JIT const must name the real field"
     );
-    assert_eq!(offset_of!(HashTableObj, authority), 288);
-    assert_eq!(offset_of!(HashTableObj, test_depth), 296);
+    assert_eq!(offset_of!(HashTableObj, authority), 128);
+    assert_eq!(offset_of!(HashTableObj, test_depth), 136);
 }
 
 #[test]
 fn p2ht_payload_replace_keeps_writer_and_depth_and_a_new_object_starts_clear() {
-    let mut object = HashTableObj::new(LispHashTable::new_with_options(
-        HashTableTest::Eq,
-        0,
-        None,
-        1.5,
-        0.8125,
-    ));
+    let mut object = HashTableObj::new(LispHashTable::new_with_options(HashTableTest::Eq, 0, None));
     object
         .authority
         .store(WRITER | 7, std::sync::atomic::Ordering::Relaxed);
@@ -86,13 +82,7 @@ fn p2ht_payload_replace_keeps_writer_and_depth_and_a_new_object_starts_clear() {
 fn p2ht_fresh_constructions_are_quiescent() {
     // Every constructor the engine reaches a new table through starts the
     // object word and the depth at zero.
-    let fresh = HashTableObj::new(LispHashTable::new_with_options(
-        HashTableTest::Eq,
-        4,
-        None,
-        1.5,
-        0.8125,
-    ));
+    let fresh = HashTableObj::new(LispHashTable::new_with_options(HashTableTest::Eq, 4, None));
     assert_eq!(
         fresh.authority.load(std::sync::atomic::Ordering::Relaxed),
         0
@@ -104,38 +94,46 @@ fn p2ht_fresh_constructions_are_quiescent() {
 }
 
 /// B5r: `sealed_storage_bytes` must count the growth sources that
-/// `known_storage_bytes`'s Vec-capacity accounting misses — the user-hash
-/// memo maps (slots, and the boxed content of their keys) and the boxed
-/// `HashKey` materialization behind index entries. These are the bytes a
-/// sealed lease charges its owner (§4 Rev R3); `eq`-test keys must stay at
-/// zero so the common tables charge exactly their Vec growth.
+/// `known_storage_bytes`'s Vec-capacity accounting misses — specifically the
+/// user-hash memo maps (`user_hashes` and `user_buckets`). Index entries are
+/// 16-byte `Copy` POD (`{ hash: u64, slot: HashSlot }`), so ordinary tables
+/// never materialize boxed key objects beyond `known_storage_bytes()`.
 #[test]
-fn p2ht_sealed_storage_bytes_counts_memo_maps_and_boxed_keys() {
+fn p2ht_sealed_storage_bytes_counts_memo_maps_and_index_entries_are_pod() {
+    assert_eq!(
+        std::mem::size_of::<hash_index::IndexEntry>(),
+        16,
+        "IndexEntry must remain a 16-byte Copy POD without heap-allocated keys"
+    );
+
     let mut storage = HashTableStorage::default();
     let base = storage.sealed_storage_bytes();
     assert_eq!(base, storage.known_storage_bytes());
 
-    // An eq-test key never materializes heap bytes.
-    assert_eq!(HashKey::Int(7).heap_bytes(), 0);
-    assert_eq!(HashKey::Ptr(0x1234).heap_bytes(), 0);
-
-    // A boxed key in the index: 33 bignum limbs are 264 heap bytes the
-    // index's capacity accounting cannot see.
-    let bignum = HashKey::Bignum(vec![1u64; 33].into());
-    assert_eq!(bignum.heap_bytes(), 33 * 8);
-    storage.index.insert_new(7, bignum, 0);
+    // Inserting into the index never adds hidden heap bytes outside
+    // `known_storage_bytes` (only Vec/hashbrown backing capacity).
+    let slot = storage.insert_absent(
+        eq_value_hash(Value::fixnum(42)),
+        Value::fixnum(42),
+        Value::T,
+    );
+    assert_eq!(
+        storage.sealed_storage_bytes(),
+        storage.known_storage_bytes(),
+        "ordinary index entries carry zero boxed heap bytes"
+    );
     let with_index = storage.sealed_storage_bytes();
-    assert!(with_index >= base + 33 * 8);
 
-    // The user-hash memo maps: their slots and the boxed content of their
-    // keys are both outside `known_storage_bytes` (a user-test table's
-    // growth source). One remembered Text key under one bucket.
-    let text = HashKey::Text("abcdefgh".into());
-    assert_eq!(text.heap_bytes(), 8);
-    storage.user_hashes.insert(text.clone(), 7);
-    storage.user_buckets.insert(7, smallvec::smallvec![text]);
+    // The user-hash memo maps are outside `known_storage_bytes` (a user-test
+    // table's growth source), while the `HashTableExtra` box itself is counted
+    // once in `known_storage_bytes` when allocated.
+    storage.set_user_hash(slot, 7);
+    let known_with_extra = storage.known_storage_bytes();
+    assert_eq!(
+        known_with_extra,
+        with_index + std::mem::size_of::<HashTableExtra>(),
+        "HashTableExtra box extent must be counted once in known_storage_bytes"
+    );
     let with_memos = storage.sealed_storage_bytes();
-    assert!(with_memos > with_index);
-    // The boxed text is present somewhere in the delta (memo key content).
-    assert!(with_memos >= with_index + 8);
+    assert!(with_memos > known_with_extra);
 }

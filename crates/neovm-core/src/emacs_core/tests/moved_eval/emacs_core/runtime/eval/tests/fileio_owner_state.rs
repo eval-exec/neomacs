@@ -5,12 +5,12 @@ use neovm_value::intern::intern;
 use crate::emacs_core::eval::{AutoSaveNativeWritePolicy, Context};
 use crate::emacs_core::load_boot::load_from_dump;
 use crate::emacs_core::pdump::dump_to_file;
-use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::subr::SubrSpec;
 use neovm_value::error::EvalResult;
 use neovm_value::value::{Value, list_to_vec};
 use std::panic::{AssertUnwindSafe, catch_unwind, panic_any};
 
-fn snapshot(context: &mut Context, arguments: Vec<Value>) -> EvalResult {
+fn snapshot(context: &mut Context, arguments: &[Value]) -> EvalResult {
     assert!(arguments.is_empty());
     let (kind, mode) = match context.auto_save_native_write_policy() {
         AutoSaveNativeWritePolicy::Ordinary { preserved_mode } => ("ordinary", preserved_mode),
@@ -23,7 +23,7 @@ fn snapshot(context: &mut Context, arguments: Vec<Value>) -> EvalResult {
     ]))
 }
 
-fn activate_worker(context: &mut Context, arguments: Vec<Value>) -> EvalResult {
+fn activate_worker(context: &mut Context, arguments: &[Value]) -> EvalResult {
     assert!(arguments.is_empty());
     assert_eq!(
         context.replace_auto_save_native_write_policy(AutoSaveNativeWritePolicy::Active {
@@ -43,19 +43,12 @@ fn auto_save_native_policy_survives_same_world_green_owner_switch() {
         context.auto_save_native_write_policy(),
         AutoSaveNativeWritePolicy::Ordinary { preserved_mode: 0 },
     );
-    for (name, function) in [
-        (
-            "fileio-owner-snapshot",
-            snapshot as fn(&mut Context, Vec<Value>) -> EvalResult,
-        ),
-        ("fileio-owner-activate-worker", activate_worker),
-    ] {
-        context.register_subr(SubrSpec::new(
-            name,
-            NativeFn::ContextVec(function),
-            SubrArity::new(0, Some(0)),
-        ));
-    }
+    context.register_subr(SubrSpec::fixed0("fileio-owner-snapshot", |ctx| {
+        snapshot(ctx, &[])
+    }));
+    context.register_subr(SubrSpec::fixed0("fileio-owner-activate-worker", |ctx| {
+        activate_worker(ctx, &[])
+    }));
     let heap = context.tagged_heap().tagged_heap_identity();
     context.replace_auto_save_native_write_policy(AutoSaveNativeWritePolicy::Active {
         creation_mode: 0o640,
@@ -178,7 +171,7 @@ fn auto_save_native_policy_is_reconstructed_as_ordinary_after_dump() {
 #[derive(Debug, PartialEq, Eq)]
 struct NativeWritePanic(u32);
 
-fn panic_from_write_handler(context: &mut Context, arguments: Vec<Value>) -> EvalResult {
+fn panic_from_write_handler(context: &mut Context, arguments: &[Value]) -> EvalResult {
     assert_eq!(
         arguments.len(),
         8,
@@ -201,10 +194,10 @@ fn panic_from_write_handler(context: &mut Context, arguments: Vec<Value>) -> Eva
 #[test]
 fn auto_save_native_policy_panic_exit_clears_active_and_preserves_current_mode() {
     let mut context = crate::test_utils::new_context();
-    context.register_subr(SubrSpec::new(
+    context.register_subr(SubrSpec::variadic(
         "fileio-owner-panic-handler",
-        NativeFn::ContextVec(panic_from_write_handler),
-        SubrArity::new(1, None),
+        panic_from_write_handler,
+        1,
     ));
     let directory = tempfile::tempdir().expect("handler directory");
     let target = directory.path().join("fileio-owner-panic-target");

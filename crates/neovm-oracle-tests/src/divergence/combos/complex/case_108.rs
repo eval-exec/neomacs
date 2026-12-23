@@ -2,11 +2,9 @@
 //! redisplay / current-message / with-temp-message semantics.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx108_message_basic_and_current_message() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -22,7 +20,6 @@ fn div_cx108_message_basic_and_current_message() {
 
 #[test]
 fn div_cx108_message_clears_with_nil_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -39,7 +36,6 @@ fn div_cx108_message_clears_with_nil_arg() {
 
 #[test]
 fn div_cx108_with_temp_message_restores_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((nil :inside) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -57,7 +53,6 @@ fn div_cx108_with_temp_message_restores_after() {
 
 #[test]
 fn div_cx108_format_message_with_backtick_quotes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"plain\" \"with ‘quotes’ here\" \"with x substitution\" \"with ‘nested y inside’\" \"z and `backtick' literal\")""#
     ]];
@@ -76,7 +71,6 @@ fn div_cx108_format_message_with_backtick_quotes() {
 
 #[test]
 fn div_cx108_message_or_box_or_neutral() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -92,7 +86,6 @@ fn div_cx108_message_or_box_or_neutral() {
 
 #[test]
 fn div_cx108_sit_for_returns_t_on_idle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -108,7 +101,6 @@ fn div_cx108_sit_for_returns_t_on_idle() {
 
 #[test]
 fn div_cx108_sleep_for_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -124,7 +116,6 @@ fn div_cx108_sleep_for_basic() {
 
 #[test]
 fn div_cx108_redisplay_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -141,7 +132,6 @@ fn div_cx108_redisplay_basic() {
 
 #[test]
 fn div_cx108_force_mode_line_update() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -158,7 +148,6 @@ fn div_cx108_force_mode_line_update() {
 
 #[test]
 fn div_cx108_progress_reporter_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -177,7 +166,6 @@ fn div_cx108_progress_reporter_basic() {
 
 #[test]
 fn div_cx108_format_propertized_message() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"ALPHA 42 OMEGA\" 0 5 (face bold) 9 14 (face italic)) (face bold) nil (face italic))""#
     ]];
@@ -200,7 +188,6 @@ fn div_cx108_format_propertized_message() {
 
 #[test]
 fn div_cx108_minibuffer_message_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -217,7 +204,6 @@ fn div_cx108_minibuffer_message_basic() {
 
 #[test]
 fn div_cx108_message_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

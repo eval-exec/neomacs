@@ -209,10 +209,10 @@ fn current_column_and_indentation_handle_unibyte_raw_bytes() {
         &neovm_value::heap_types::LispString::from_unibyte(vec![b' ', b'\t', 0xFF, b'a']),
     );
 
-    let current_column = current_column(&mut ev, vec![]).expect("current-column");
+    let current_column = current_column(&mut ev).expect("current-column");
     assert_eq!(current_column, Value::fixnum(13));
 
-    let current_indentation = current_indentation(&mut ev, vec![]).expect("current-indentation");
+    let current_indentation = current_indentation(&mut ev).expect("current-indentation");
     assert_eq!(current_indentation, Value::fixnum(8));
 }
 
@@ -233,12 +233,12 @@ fn move_to_column_handles_unibyte_raw_byte_display_width() {
         .buffers
         .goto_buffer_emacs_byte_pos(buffer_id, neovm_edit::buffer::EmacsBytePos::new(0));
 
-    let reached = move_to_column(&mut ev, vec![Value::fixnum(9)]).expect("move-to-column");
+    let reached = move_to_column(&mut ev, Value::fixnum(9), Value::NIL).expect("move-to-column");
     assert_eq!(reached, Value::fixnum(12));
 
     let buffer = ev.edit.buffers.get(buffer_id).expect("buffer");
     assert_eq!(buffer.point_emacs_byte_pos().get(), 3);
-    let current_column = current_column(&mut ev, vec![]).expect("current-column");
+    let current_column = current_column(&mut ev).expect("current-column");
     assert_eq!(current_column, Value::fixnum(12));
 }
 
@@ -246,7 +246,7 @@ fn move_to_column_handles_unibyte_raw_byte_display_width() {
 fn eval_move_to_column_wholenump_validation() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let err = move_to_column(&mut ev, vec![Value::string("x")]).unwrap_err();
+    let err = move_to_column(&mut ev, Value::string("x"), Value::NIL).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -273,7 +273,7 @@ fn eval_move_to_column_force_subset() {
         .buffers
         .goto_buffer_emacs_byte_pos(buffer_id, neovm_edit::buffer::EmacsBytePos::new(0));
 
-    let first = move_to_column(&mut ev, vec![Value::fixnum(10), Value::T]).expect("force eol");
+    let first = move_to_column(&mut ev, Value::fixnum(10), Value::T).expect("force eol");
     assert_eq!(first, Value::fixnum(10));
     let buffer = ev.edit.buffers.get(buffer_id).expect("buffer");
     assert_eq!(buffer.point_emacs_byte_pos().get(), 6);
@@ -301,7 +301,7 @@ fn eval_move_to_column_force_subset() {
     ev.edit
         .buffers
         .goto_buffer_emacs_byte_pos(buffer_id, neovm_edit::buffer::EmacsBytePos::new(0));
-    let second = move_to_column(&mut ev, vec![Value::fixnum(5), Value::T]).expect("split tab");
+    let second = move_to_column(&mut ev, Value::fixnum(5), Value::T).expect("split tab");
     assert_eq!(second, Value::fixnum(5));
     let buffer = ev.edit.buffers.get(buffer_id).expect("buffer");
     assert_eq!(buffer.point_emacs_byte_pos().get(), 5);
@@ -334,8 +334,7 @@ fn eval_move_to_column_force_subset() {
     ev.edit
         .buffers
         .goto_buffer_emacs_byte_pos(buffer_id, neovm_edit::buffer::EmacsBytePos::new(0));
-    let third =
-        move_to_column(&mut ev, vec![Value::fixnum(4), Value::T]).expect("split tab with spaces");
+    let third = move_to_column(&mut ev, Value::fixnum(4), Value::T).expect("split tab with spaces");
     assert_eq!(third, Value::fixnum(4));
     let buffer = ev.edit.buffers.get(buffer_id).expect("buffer");
     assert_eq!(buffer.point_emacs_byte_pos().get(), 4);
@@ -578,26 +577,20 @@ fn wrong_arg_count_errors() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     // current-indentation takes no args
-    assert!(current_indentation(&mut eval, vec![Value::fixnum(1)]).is_err());
+    assert!(eval.eval_str("(current-indentation 1)").is_err());
     // indent-to requires at least 1 arg
-    assert!(indent_to(&mut eval, vec![]).is_err());
+    assert!(eval.eval_str("(indent-to)").is_err());
     // indent-to accepts at most 2 args
-    assert!(
-        indent_to(
-            &mut eval,
-            vec![Value::fixnum(1), Value::fixnum(2), Value::fixnum(3)]
-        )
-        .is_err()
-    );
+    assert!(eval.eval_str("(indent-to 1 2 3)").is_err());
     // current-column takes no args
-    assert!(current_column(&mut eval, vec![Value::fixnum(1)]).is_err());
+    assert!(eval.eval_str("(current-column 1)").is_err());
 }
 
 #[test]
 fn indent_to_rejects_non_integer() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    assert!(indent_to(&mut eval, vec![Value::string("foo")]).is_err());
+    assert!(indent_to(&mut eval, Value::string("foo"), Value::NIL).is_err());
 }
 
 #[test]
@@ -1680,5 +1673,54 @@ fn current_column_reflects_other_thread_narrow_and_widen() {
         result.as_utf8_str(),
         Some("(8 0 8)"),
         "thread A's current-column must reflect thread B's narrow/widen of the shared buffer"
+    );
+}
+
+/// GNU `current_column` (src/indent.c:352-357) reaches its simple backward
+/// scan only when the buffer has no intervals, no overlays and no multibyte
+/// characters; otherwise `current_column_1` scans forward. On ASCII text the
+/// two must agree. An empty overlay changes no width, so it routes the same
+/// line through the general scan. The line mixes TAB, control characters,
+/// CR and DEL, the gap sits inside it, and every position is compared for
+/// several `tab-width` and `ctl-arrow` settings.
+#[test]
+fn current_column_simple_scan_matches_general_scan_on_ascii() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::runtime_startup_context();
+    let mismatches = ev
+        .eval_str(
+            r#"(with-temp-buffer
+                 (let ((pieces ["a" "b" " " "\t" "\C-a" "\C-?" "\r" "{"])
+                       (seed 17) line mismatches)
+                   (dotimes (_ 600)
+                     (setq seed (% (+ (* seed 1103515245) 12345) 2147483648))
+                     (push (aref pieces (% (/ seed 65536) (length pieces))) line))
+                   (insert "prefix line\n" (apply #'concat line) "\nsuffix")
+                   ;; Park the gap in the middle of the long line.
+                   (goto-char 300) (insert "x") (delete-char -1)
+                   (dolist (tab '(1 4 8))
+                     (dolist (ctl '(t nil))
+                       (setq-local tab-width tab ctl-arrow ctl)
+                       (let ((simple nil) (general nil) (bol 13)
+                             (eol (save-excursion (goto-char 13) (line-end-position))))
+                         (goto-char bol)
+                         (while (<= (point) eol)
+                           (push (current-column) simple) (forward-char 1))
+                         (let ((ov (make-overlay 1 2)))
+                           ;; Overlays do not bump MODIFF; force a fresh scan.
+                           (goto-char (point-max)) (insert "z") (delete-char -1)
+                           (goto-char bol)
+                           (while (<= (point) eol)
+                             (push (current-column) general) (forward-char 1))
+                           (delete-overlay ov))
+                         (unless (equal simple general)
+                           (push (list tab ctl (length simple)) mismatches)))))
+                   (format "%S" mismatches)))"#,
+        )
+        .expect("compare simple and general column scans");
+    assert_eq!(
+        mismatches.as_utf8_str(),
+        Some("nil"),
+        "simple and general scans disagree as (tab-width ctl-arrow positions)"
     );
 }

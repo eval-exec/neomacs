@@ -1,10 +1,8 @@
 /// Batch 511: display table, glyph, character display edge cases.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx511_display_table_standard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function copy-display-table)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((dt (copy-display-table (standard-display-table))))
@@ -16,7 +14,6 @@ fn div_cx511_display_table_standard() {
 
 #[test]
 fn div_cx511_display_table_truncation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"a\tb\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((dt (make-display-table)))
@@ -32,7 +29,6 @@ fn div_cx511_display_table_truncation() {
 
 #[test]
 fn div_cx511_glyph_code_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4194369 66 88 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (make-glyph-code ?A 'bold)
@@ -46,7 +42,6 @@ fn div_cx511_glyph_code_char() {
 
 #[test]
 fn div_cx511_char_to_string_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument characterp 134217825)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (char-to-string ?a)
@@ -60,7 +55,6 @@ fn div_cx511_char_to_string_all() {
 
 #[test]
 fn div_cx511_single_key_description() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"a\" \"C-x\" \"M-x\" \"S-x\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (single-key-description ?a)
@@ -74,7 +68,6 @@ fn div_cx511_single_key_description() {
 
 #[test]
 fn div_cx511_text_char_description() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"^A\" \"^J\" \"^I\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (text-char-description ?\C-a)
@@ -87,7 +80,6 @@ fn div_cx511_text_char_description() {
 
 #[test]
 fn div_cx511_key_description_simple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"C-x C-f\" \"M-x\" \"C-c\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (key-description "\C-x\C-f")
@@ -100,7 +92,6 @@ fn div_cx511_key_description_simple() {
 
 #[test]
 fn div_cx511_lookup_key_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK forward-char""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((map (make-sparse-keymap)))
@@ -113,7 +104,6 @@ fn div_cx511_lookup_key_basic() {
 
 #[test]
 fn div_cx511_accessible_keymaps_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((map (make-sparse-keymap)))
@@ -127,7 +117,6 @@ fn div_cx511_accessible_keymaps_count() {
 
 #[test]
 fn div_cx511_copy_keymap_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK fn1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((map (make-sparse-keymap)))
@@ -143,7 +132,6 @@ fn div_cx511_copy_keymap_deep() {
 
 #[test]
 fn div_cx511_current_minor_mode_maps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((maps (current-minor-mode-maps)))
@@ -155,7 +143,6 @@ fn div_cx511_current_minor_mode_maps() {
 
 #[test]
 fn div_cx511_minor_mode_key_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (fboundp 'minor-mode-key-binding)
@@ -168,7 +155,6 @@ fn div_cx511_minor_mode_key_binding() {
 
 #[test]
 fn div_cx511_define_prefix_command_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s (make-symbol "cx511-prefix")))
@@ -181,7 +167,6 @@ fn div_cx511_define_prefix_command_basic() {
 
 #[test]
 fn div_cx511_describe_keys_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'help)
@@ -194,7 +179,6 @@ fn div_cx511_describe_keys_basic() {
 
 #[test]
 fn div_cx511_use_local_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (keymap (97 . forward-word))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

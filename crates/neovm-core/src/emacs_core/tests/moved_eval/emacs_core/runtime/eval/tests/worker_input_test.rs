@@ -1454,8 +1454,12 @@ fn r5_b_command_error_on_main_preserves_parallel_peer_press_and_clears_owned_pre
     main.run_main_lisp_in_read_char(|ctx| {
         ctx.eval_str("(setq command-error-function (lambda (_data _ctx _sig) nil))")
             .unwrap();
-        ctx.report_command_error(neovm_value::value::Value::symbol("error"), "timer")
-            .expect("report_command_error succeeds");
+        ctx.report_command_error(
+            neovm_value::value::Value::symbol("error"),
+            "timer",
+            neovm_eval::emacs_core::eval::CommandErrorQuitPolicy::RestoreBinding,
+        )
+        .expect("report_command_error succeeds");
     });
     main.set_read_char_idle_state(prev_idle);
 
@@ -1476,8 +1480,12 @@ fn r5_b_command_error_on_main_preserves_parallel_peer_press_and_clears_owned_pre
     main.unregister_parallel_peer_for_test(44);
     main.quit_requested.request();
     assert_eq!(main.quit_requested.owned_pending(), 1);
-    main.report_command_error(neovm_value::value::Value::symbol("error"), "main")
-        .expect("single-thread report_command_error succeeds");
+    main.report_command_error(
+        neovm_value::value::Value::symbol("error"),
+        "main",
+        neovm_eval::emacs_core::eval::CommandErrorQuitPolicy::ResetTopLevel,
+    )
+    .expect("single-thread report_command_error succeeds");
     assert_eq!(
         main.quit_requested.observe().pending,
         0,
@@ -1547,7 +1555,7 @@ fn r6_f2d_input_pending_p_respects_unwind_suspension_and_main_deferral() {
     neovm_value::quit::install_quit_requested_tls(ctx.quit_requested.clone());
     ctx.quit_requested.request();
     assert_eq!(ctx.quit_requested.owned_pending(), 0);
-    let deferred = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ctx, vec![])
+    let deferred = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ctx, &[])
         .expect("input-pending-p on deferred worker");
     assert!(
         deferred.is_nil(),
@@ -1556,7 +1564,7 @@ fn r6_f2d_input_pending_p_respects_unwind_suspension_and_main_deferral() {
     // Once Main yields keyboard-quit ownership, the same non-Main owner sees t.
     ctx.quit_requested.set_main_owns_keyboard_quit(false);
     assert_eq!(ctx.quit_requested.owned_pending(), 1);
-    let owned = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ctx, vec![])
+    let owned = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ctx, &[])
         .expect("input-pending-p once worker owns C-g");
     assert!(
         owned.is_t(),

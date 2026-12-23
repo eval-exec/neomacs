@@ -2,8 +2,6 @@
 //! Boyer-Moore-like search, Rabin-Karp rolling hash search, string rotation
 //! check, longest palindromic substring, and string interleaving check.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_algo_kmp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Build KMP failure function (partial match table)
   (fset 'neovm--test-kmp-failure
@@ -84,8 +80,6 @@ fn oracle_prop_string_algo_kmp() {
 
 #[test]
 fn oracle_prop_string_algo_boyer_moore_like() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Build bad-character table: for each char in pattern, store its last position.
   ;; Use a char-table for O(1) lookup by character code.
@@ -163,8 +157,6 @@ fn oracle_prop_string_algo_boyer_moore_like() {
 
 #[test]
 fn oracle_prop_string_algo_rabin_karp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Rabin-Karp: rolling hash with base 256 and prime modulus.
   ;; Uses modular arithmetic to avoid overflow on large strings.
@@ -264,8 +256,6 @@ fn oracle_prop_string_algo_rabin_karp() {
 
 #[test]
 fn oracle_prop_string_algo_rotation_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Method 1: concatenation — B is rotation of A iff B appears in A+A
   (fset 'neovm--test-rot-check-concat
@@ -336,8 +326,6 @@ fn oracle_prop_string_algo_rotation_check() {
 
 #[test]
 fn oracle_prop_string_algo_longest_palindrome() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Expand around center to find palindrome length
   (fset 'neovm--test-pal-expand
@@ -430,8 +418,6 @@ fn oracle_prop_string_algo_longest_palindrome() {
 
 #[test]
 fn oracle_prop_string_algo_interleaving() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Dynamic programming: is C an interleaving of A and B?
   ;; dp[i][j] = true if C[0..i+j-1] is an interleaving of A[0..i-1] and B[0..j-1]

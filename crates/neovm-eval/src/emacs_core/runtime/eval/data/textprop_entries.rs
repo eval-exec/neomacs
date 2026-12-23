@@ -15,7 +15,7 @@ use neovm_value::value::Value;
 #[doc(hidden)]
 pub fn builtin_get_char_property(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     neovm_value::error::expect_args_range("get-char-property", &args, 2, 3)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
@@ -47,7 +47,7 @@ pub fn builtin_get_char_property_3(
 #[doc(hidden)]
 pub fn builtin_get_char_property_and_overlay(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     neovm_edit::emacs_core::textprop::builtin_get_char_property_and_overlay_with_window_lookup(
         eval.variables(),

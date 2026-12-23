@@ -1540,16 +1540,23 @@ fn small_backward_pixel_measurement_starts_with_bounded_rows() {
         .get_mut(frame)
         .unwrap()
         .window_system = Some(Value::symbol("neomacs"));
-    let counts = Rc::new(RefCell::new(Vec::new()));
-    let observed = counts.clone();
+    let budgets = Rc::new(RefCell::new(Vec::new()));
+    let observed = budgets.clone();
     let mut query = WindowLayoutQueryEngine::new_without_font_metrics();
     eval.install_window_layout_query(move |eval, frame, window, scope| {
-        if let WindowLayoutQueryScope::Rows { count, .. }
-        | WindowLayoutQueryScope::RowsUntil { count, .. }
-        | WindowLayoutQueryScope::RowGeometry { count, .. }
-        | WindowLayoutQueryScope::RowGeometryUntil { count, .. } = &scope
-        {
-            observed.borrow_mut().push(count.get());
+        match &scope {
+            WindowLayoutQueryScope::Rows { count, .. }
+            | WindowLayoutQueryScope::RowsUntil { count, .. }
+            | WindowLayoutQueryScope::RowGeometry { count, .. }
+            | WindowLayoutQueryScope::RowGeometryUntil { count, .. } => {
+                observed.borrow_mut().push(count.get());
+            }
+            WindowLayoutQueryScope::PixelsGeometry { height, .. }
+            | WindowLayoutQueryScope::PixelsGeometryUntil { height, .. } => {
+                // Convert pixel budget to 16px default-row units.
+                observed.borrow_mut().push(height.get().div_ceil(16));
+            }
+            _ => {}
         }
         match query.query_window_layout(eval, frame, window, scope) {
             Ok(query) => WindowLayoutQueryOutcome::Ready(query),
@@ -1562,11 +1569,11 @@ fn small_backward_pixel_measurement_starts_with_bounded_rows() {
         neovm_core::emacs_core::print::print_value(&result),
         "(16 1997)"
     );
-    assert!(!counts.borrow().is_empty());
+    assert!(!budgets.borrow().is_empty());
     assert!(
-        counts.borrow().iter().all(|count| *count <= 4),
+        budgets.borrow().iter().all(|rows| *rows <= 4),
         "one-pixel measurement overmeasured: {:?}",
-        counts.borrow()
+        budgets.borrow()
     );
 }
 
@@ -3470,7 +3477,7 @@ fn bounded_gui_rows_walk_when_published_coverage_or_inputs_change() {
             "(setq fontification-functions
                    (list (lambda (start)
                            (put-text-property start (point-max) 'fontified t))))",
-            "(set-window-point nil 3)",
+            "(remove-text-properties 25 70 '(fontified nil))",
             3,
         ),
         ("nil", "(goto-char 32) (insert \"edit\")", 3),
@@ -7465,6 +7472,12 @@ fn tty_row_geometry_only_query_matches_full_presentation_rows_and_omits_points()
     let gui_frame = eval
         .frame_manager_mut()
         .create_frame("gui-row-geom-check", 320, 240, buffer);
+    // A GUI frame is a window-system frame; the engine's fonts alone do not
+    // make one.
+    eval.frame_manager_mut()
+        .get_mut(gui_frame)
+        .unwrap()
+        .set_window_system(Some(Value::symbol("neo")));
     eval.frame_manager_mut().select_frame(gui_frame);
     let gui_window = eval.frame_manager().get(gui_frame).unwrap().selected_window;
     let mut gui_engine = crate::font::metrics::test_catalog::query_engine();
@@ -8728,10 +8741,24 @@ fn gui_scroll_preserve_x_and_next_line_on_long_wrapped_line_avoids_pos1_rewalk_2
                 break;
             }
         }
-        eval.eval_str("(progn (goto-char (window-start)) (vertical-motion '(20 . 4)))")
+        // Point goes 20 characters into the fifth screen row, so the scroll
+        // below has a preserve-x goal on every platform's default font.
+        // `(vertical-motion '(20 . 4))` would not do it: GNU 31.1 moves to the
+        // row start there, as plain `(vertical-motion 4)` does, and the goal
+        // was then non-zero only where window-start falls mid-row.
+        eval.eval_str("(progn (goto-char (window-start)) (vertical-motion 4) (forward-char 20))")
             .expect("place point mid-row");
         display.layout_frame_rust(&mut eval, frame);
         activate_last_engine_presentation(&mut eval, &display, frame);
+        let point_x = eval
+            .eval_str("(car (nth 2 (posn-at-point)))")
+            .expect("point position")
+            .as_fixnum()
+            .expect("point is visible");
+        assert!(
+            point_x > 0,
+            "precondition: point must sit mid-row to give scroll a preserve-x goal, x = {point_x}"
+        );
 
         let snap_pos = |eval: &mut Context| -> (i64, i64) {
             (
@@ -8808,6 +8835,7 @@ fn gui_scroll_preserve_x_and_next_line_on_long_wrapped_line_avoids_pos1_rewalk_2
             | WindowLayoutQueryScope::PixelsGeometryUntil { start, .. } => Some(start),
             WindowLayoutQueryScope::Viewport
             | WindowLayoutQueryScope::TextExtent { .. }
+            | WindowLayoutQueryScope::TextExtentGeometry { .. }
             | WindowLayoutQueryScope::Position { .. } => None,
         }
     };

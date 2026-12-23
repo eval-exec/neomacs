@@ -3,8 +3,6 @@
 //! row echelon form (Gaussian elimination), system of linear equations
 //! solver, and LU decomposition.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_matrix_advanced_determinant() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; 2x2 det: ad - bc
   (fset 'neovm--test-adv-det2
@@ -104,8 +100,6 @@ fn oracle_prop_matrix_advanced_determinant() {
 
 #[test]
 fn oracle_prop_matrix_advanced_inverse_2x2() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // We compute the adjugate (integer) and verify A * adj(A) = det(A) * I
     let form = r#"(progn
   ;; 2x2 adjugate and determinant
@@ -166,8 +160,6 @@ fn oracle_prop_matrix_advanced_inverse_2x2() {
 
 #[test]
 fn oracle_prop_matrix_advanced_trace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-adv-trace
     (lambda (m)
@@ -240,8 +232,6 @@ fn oracle_prop_matrix_advanced_trace() {
 
 #[test]
 fn oracle_prop_matrix_advanced_row_echelon() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Transform to row echelon form using integer arithmetic to avoid floats.
     // Multiply rows to eliminate below-pivot entries (fraction-free).
     let form = r#"(progn
@@ -328,8 +318,6 @@ fn oracle_prop_matrix_advanced_row_echelon() {
 
 #[test]
 fn oracle_prop_matrix_advanced_cramers_rule() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Cramer's rule: x_i = det(A_i) / det(A) where A_i has column i replaced by b
     let form = r#"(progn
   (fset 'neovm--test-adv-det2cr
@@ -425,8 +413,6 @@ fn oracle_prop_matrix_advanced_cramers_rule() {
 
 #[test]
 fn oracle_prop_matrix_advanced_lu_decomposition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // LU decomposition: A = L * U where L is lower triangular with 1's on diagonal
     // and U is upper triangular. We use integer arithmetic and store
     // L and U scaled to avoid fractions, then verify L*U = scale * A.
@@ -545,8 +531,6 @@ fn oracle_prop_matrix_advanced_lu_decomposition() {
 
 #[test]
 fn oracle_prop_matrix_advanced_eigenvalues_2x2() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // For 2x2 matrix [[a,b],[c,d]], characteristic polynomial is:
     // lambda^2 - (a+d)*lambda + (ad-bc) = 0
     // Discriminant = (a+d)^2 - 4*(ad-bc) = (a-d)^2 + 4*bc

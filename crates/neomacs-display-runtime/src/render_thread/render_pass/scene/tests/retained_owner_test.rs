@@ -461,6 +461,8 @@ fn terminal_unique_pane_retires_without_surrendering_fractional_native() {
             native.view(),
             (W as f32, H as f32),
             &composition.blits,
+            after.background,
+            after.background_alpha,
         );
         drop(new);
     }

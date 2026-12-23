@@ -1,5 +1,5 @@
 #[doc(hidden)]
-pub(crate) use super::{FixedMin2, NativeFn, NoEvalPolicy, SubrArity, SubrSpec, no_eval_policy};
+pub(crate) use super::{FixedMin2, NoEvalPolicy, SubrArity, SubrSpec, no_eval_policy};
 use super::{FixedMin7, FixedMin8};
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::subr_abi::SubrFn;
@@ -21,8 +21,8 @@ fn two(_ctx: &mut Context, left: Value, _right: Value) -> neovm_value::error::Ev
     Ok(left)
 }
 
-fn vector(_ctx: &mut Context, arguments: Vec<Value>) -> neovm_value::error::EvalResult {
-    Ok(arguments.into_iter().next().unwrap_or(Value::NIL))
+fn slice(_ctx: &mut Context, arguments: &[Value]) -> neovm_value::error::EvalResult {
+    Ok(arguments.first().copied().unwrap_or(Value::NIL))
 }
 
 const OPTIONAL_TWO_SLOT: SubrSpec = SubrSpec::fixed2("test-optional-two-slot", two, FixedMin2::One);
@@ -61,15 +61,11 @@ fn crate_private_batch_form_is_crate_visible_and_installable() {
 }
 
 #[test]
-fn vector_abi_does_not_imply_unbounded_lisp_arity() {
-    let spec = SubrSpec::new(
-        "test-fixed-vector",
-        NativeFn::ContextVec(vector),
-        SubrArity::new(1, Some(2)),
-    );
+fn variadic_slice_abi_always_has_unbounded_lisp_arity() {
+    let spec = SubrSpec::variadic("test-variadic-slice", slice, 1);
 
-    assert!(matches!(spec.function(), Some(SubrFn::Many(_))));
-    assert_eq!(spec.arity(), SubrArity::new(1, Some(2)));
+    assert!(matches!(spec.function(), Some(SubrFn::ManySlice(_))));
+    assert_eq!(spec.arity(), SubrArity::new(1, None));
 }
 
 #[test]

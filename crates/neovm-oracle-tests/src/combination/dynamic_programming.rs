@@ -2,7 +2,6 @@
 //! Fibonacci (top-down and bottom-up), edit distance, LCS with backtracking,
 //! 0/1 knapsack, coin change, and Kadane's maximum subarray.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,7 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_dp_fibonacci_memoized_and_tabulated() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Top-down with memoization via hash table
   (fset 'neovm--test-fib-memo
@@ -72,7 +70,6 @@ fn oracle_prop_dp_fibonacci_memoized_and_tabulated() {
 
 #[test]
 fn oracle_prop_dp_edit_distance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-edit-distance
     (lambda (s1 s2)
@@ -135,7 +132,6 @@ fn oracle_prop_dp_edit_distance() {
 
 #[test]
 fn oracle_prop_dp_lcs_with_backtrack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-lcs
     (lambda (s1 s2)
@@ -199,7 +195,6 @@ fn oracle_prop_dp_lcs_with_backtrack() {
 
 #[test]
 fn oracle_prop_dp_knapsack_01() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-knapsack
     (lambda (capacity weights values)
@@ -281,7 +276,6 @@ fn oracle_prop_dp_knapsack_01() {
 
 #[test]
 fn oracle_prop_dp_coin_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-coin-change
     (lambda (coins amount)
@@ -344,7 +338,6 @@ fn oracle_prop_dp_coin_change() {
 
 #[test]
 fn oracle_prop_dp_kadanes_max_subarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-kadane
     (lambda (arr)
@@ -402,7 +395,6 @@ fn oracle_prop_dp_kadanes_max_subarray() {
 
 #[test]
 fn oracle_prop_dp_matrix_chain_multiplication() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-mcm
     (lambda (dims)

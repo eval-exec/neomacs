@@ -26,6 +26,8 @@
 //! wake path is unchanged.
 
 use std::sync::Arc;
+#[cfg(any(target_os = "windows", test))]
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Observed phase byte: not inside the modal loop.
@@ -155,6 +157,7 @@ pub(super) fn install(window: &dyn winit::window::Window) -> Option<Arc<AtomicU8
 #[cfg(target_os = "windows")]
 struct InstalledProc {
     phase: Arc<AtomicU8>,
+    wts_registered: bool,
 }
 
 #[cfg(target_os = "windows")]
@@ -195,6 +198,16 @@ fn install_win32(window: &dyn winit::window::Window) -> Option<Arc<AtomicU8>> {
     if !ensure_size_move_hook() {
         return None;
     }
+    // Register for WTS session notifications (`WM_WTSSESSION_CHANGE`) matching
+    // GNU `src/w32xfns.c`, outside the `slots()` mutex so any Win32 callback
+    // cannot re-enter the lock.
+    // SAFETY: `hwnd` is a valid live Win32 window created on this thread.
+    let wts_registered = unsafe {
+        windows_sys::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(
+            hwnd,
+            windows_sys::Win32::System::RemoteDesktop::NOTIFY_FOR_THIS_SESSION,
+        ) != 0
+    };
     let phase = Arc::new(AtomicU8::new(NATIVE_SIZE_MOVE_OUTSIDE));
     slots()
         .lock()
@@ -203,6 +216,7 @@ fn install_win32(window: &dyn winit::window::Window) -> Option<Arc<AtomicU8>> {
             key,
             InstalledProc {
                 phase: Arc::clone(&phase),
+                wts_registered,
             },
         );
     Some(phase)
@@ -276,11 +290,61 @@ fn phase_for(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<Arc<AtomicU8>
         .map(|installed| Arc::clone(&installed.phase))
 }
 
+/// Set by the Windows `WH_CALLWNDPROC` hook when the OS broadcasts a display
+/// topology or RDP/console session transition (`WM_DISPLAYCHANGE`,
+/// `WM_WTSSESSION_CHANGE`).
+#[cfg(any(target_os = "windows", test))]
+static WINDOWS_DISPLAY_TOPOLOGY_DIRTY: AtomicBool = AtomicBool::new(false);
+
+#[cfg(any(target_os = "windows", test))]
+fn is_windows_display_topology_message(message: u32) -> bool {
+    #[cfg(target_os = "windows")]
+    use windows_sys::Win32::UI::WindowsAndMessaging::{WM_DISPLAYCHANGE, WM_WTSSESSION_CHANGE};
+    #[cfg(not(target_os = "windows"))]
+    const WM_DISPLAYCHANGE: u32 = 0x007E;
+    #[cfg(not(target_os = "windows"))]
+    const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
+
+    matches!(message, WM_DISPLAYCHANGE | WM_WTSSESSION_CHANGE)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn note_windows_display_topology_message(message: u32) -> bool {
+    if is_windows_display_topology_message(message) {
+        WINDOWS_DISPLAY_TOPOLOGY_DIRTY.store(true, Ordering::Release);
+        true
+    } else {
+        false
+    }
+}
+
+/// Consume whether Windows delivered `WM_DISPLAYCHANGE` or
+/// `WM_WTSSESSION_CHANGE` since the last render-thread reconciliation pass.
+///
+/// Mirrors GNU Emacs's `WM_DISPLAYCHANGE` (`src/w32term.c:6038-6065`) and
+/// `WM_WTSSESSION_CHANGE` (`src/w32fns.c:5728`, `src/w32xfns.c:434`) hooks so
+/// existing frames re-query live monitor DPI after an RDP-to-local session
+/// switch even when Windows omits `WM_DPICHANGED`.
+pub(super) fn take_windows_display_change_pending() -> bool {
+    #[cfg(any(target_os = "windows", test))]
+    {
+        WINDOWS_DISPLAY_TOPOLOGY_DIRTY.swap(false, Ordering::AcqRel)
+    }
+    #[cfg(not(any(target_os = "windows", test)))]
+    {
+        false
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn observe_size_move(hwnd: windows_sys::Win32::Foundation::HWND, message: u32) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         KillTimer, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_NCDESTROY,
     };
+
+    if note_windows_display_topology_message(message) {
+        return;
+    }
 
     let Some(phase) = phase_for(hwnd) else {
         return;
@@ -293,11 +357,18 @@ fn observe_size_move(hwnd: windows_sys::Win32::Foundation::HWND, message: u32) {
         unsafe {
             KillTimer(hwnd, NATIVE_SIZE_MOVE_TIMER_ID);
         }
-        let empty = {
+        let (removed, empty) = {
             let mut slots = slots().lock().unwrap_or_else(|err| err.into_inner());
-            slots.remove(&(hwnd as isize));
-            slots.is_empty()
+            let removed = slots.remove(&(hwnd as isize));
+            (removed, slots.is_empty())
         };
+        if removed.is_some_and(|proc| proc.wts_registered) {
+            // SAFETY: `hwnd` was registered via `WTSRegisterSessionNotification`
+            // in `install_win32` and is now being destroyed (`WM_NCDESTROY`).
+            unsafe {
+                windows_sys::Win32::System::RemoteDesktop::WTSUnRegisterSessionNotification(hwnd);
+            }
+        }
         if empty {
             let mut hook = hook_slot().lock().unwrap_or_else(|err| err.into_inner());
             if let Some(installed) = hook.take() {
@@ -464,8 +535,9 @@ fn apply_size_move_timer(phase: &Arc<AtomicU8>, armed: bool) {
 mod tests {
     use super::{
         NATIVE_SIZE_MOVE_IN_LOOP, NATIVE_SIZE_MOVE_OUTSIDE, NATIVE_SIZE_MOVE_WITHHELD,
-        NativeSizeMove, enter_size_move_loop, leave_size_move_loop, size_move_timer_armed,
-        update_withheld_bit,
+        NativeSizeMove, enter_size_move_loop, leave_size_move_loop,
+        note_windows_display_topology_message, size_move_timer_armed,
+        take_windows_display_change_pending, update_withheld_bit,
     };
     use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -528,5 +600,25 @@ mod tests {
         assert!(update_withheld_bit(&phase, true));
         leave_size_move_loop(&phase);
         assert_eq!(phase.load(Ordering::Acquire), NATIVE_SIZE_MOVE_OUTSIDE);
+    }
+
+    #[test]
+    fn windows_display_topology_messages_latch_and_consume_once() {
+        let _ = take_windows_display_change_pending();
+        assert!(!take_windows_display_change_pending());
+
+        // Unrelated messages do not set the dirty flag.
+        assert!(!note_windows_display_topology_message(0x000F)); // WM_PAINT
+        assert!(!take_windows_display_change_pending());
+
+        // WM_DISPLAYCHANGE latches and consumes once.
+        assert!(note_windows_display_topology_message(0x007E));
+        assert!(take_windows_display_change_pending());
+        assert!(!take_windows_display_change_pending());
+
+        // WM_WTSSESSION_CHANGE latches and consumes once.
+        assert!(note_windows_display_topology_message(0x02B1));
+        assert!(take_windows_display_change_pending());
+        assert!(!take_windows_display_change_pending());
     }
 }

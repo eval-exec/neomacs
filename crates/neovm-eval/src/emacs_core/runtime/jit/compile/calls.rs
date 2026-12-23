@@ -34,7 +34,7 @@ pub(crate) fn named_builtin_call(op: &Op) -> Option<NamedBuiltinCall> {
             // Type/arity errors signal; the successful Tier-A read itself
             // neither allocates nor calls Lisp. Only exact nullary reads are
             // currently qualified for admission as read-only loop adapters.
-            if *nargs == 0 && dispatch::cbsym_read_expected_nargs(which) == 0 {
+            if *nargs == 0 && dispatch::cbsym_read_accepts_nargs(which, 0) {
                 reads
             } else {
                 reads.with(Effects::MAY_SIGNAL)
@@ -131,7 +131,7 @@ pub(crate) fn opcode_site_is_leaf_call(op: &Op, aot: bool) -> bool {
 /// dispatch, with the exact argument slice and ordinary arity checks. VM-owned
 /// special names and writeback operations keep their general dispatch. No
 /// obarray or per-site epoch slot is required.
-pub(super) fn cbsym_spec_kind(sym: SymId, _nargs: usize) -> Option<SpecCalleeKind> {
+pub(super) fn cbsym_spec_kind(sym: SymId, nargs: usize) -> Option<SpecCalleeKind> {
     let entry = lookup_global_subr_entry(sym)?;
     if entry.dispatch_kind != SubrDispatchKind::Builtin {
         return None;
@@ -143,9 +143,10 @@ pub(super) fn cbsym_spec_kind(sym: SymId, _nargs: usize) -> Option<SpecCalleeKin
     {
         return None;
     }
-    // Tier-A: provably-trivial GC-free reads (COMMIT 5 shims). char-after is
-    // Tier-A only in its 0-arg form; a 1-arg / marker call bounces to Tier-B's
-    // generic path via the None fall-through here.
+    // Tier-A: provably-trivial GC-free reads (COMMIT 5 shims). `char-after`
+    // accepts 0 or 1 arg (GNU's `Bchar_after` bytecode always passes 1 arg,
+    // pushing `nil` for `(char-after)`). Non-fixnum/marker args bounce to
+    // generic fallback inside `neovm_jit_cbsym_read`.
     let tier_a = match name {
         "point" => Some(CBSYM_A_POINT),
         "point-min" => Some(CBSYM_A_POINT_MIN),
@@ -156,7 +157,7 @@ pub(super) fn cbsym_spec_kind(sym: SymId, _nargs: usize) -> Option<SpecCalleeKin
         "eobp" => Some(CBSYM_A_EOBP),
         "following-char" => Some(CBSYM_A_FOLLOWING_CHAR),
         "preceding-char" => Some(CBSYM_A_PRECEDING_CHAR),
-        "char-after" if _nargs == 0 => Some(CBSYM_A_CHAR_AFTER),
+        "char-after" if nargs <= 1 => Some(CBSYM_A_CHAR_AFTER),
         "current-buffer" => Some(CBSYM_A_CURRENT_BUFFER),
         "match-beginning" => Some(CBSYM_A_MATCH_BEGINNING),
         "match-end" => Some(CBSYM_A_MATCH_END),
@@ -164,6 +165,22 @@ pub(super) fn cbsym_spec_kind(sym: SymId, _nargs: usize) -> Option<SpecCalleeKin
     };
     if let Some(which) = tier_a {
         return Some(SpecCalleeKind::CbsymTierA { which });
+    }
+    // Fast GC-free point motion: direct single-borrow point update when within
+    // `[BEGV, ZV]` with no motion properties, state markers, or pending quit;
+    // any edge case bounces to generic fallback before mutating.
+    let fast_move = match name {
+        "forward-char" if CbsymMoveOp::ForwardChar.accepts_nargs(nargs) => {
+            Some(CbsymMoveOp::ForwardChar)
+        }
+        "backward-char" if CbsymMoveOp::BackwardChar.accepts_nargs(nargs) => {
+            Some(CbsymMoveOp::BackwardChar)
+        }
+        "goto-char" if CbsymMoveOp::GotoChar.accepts_nargs(nargs) => Some(CbsymMoveOp::GotoChar),
+        _ => None,
+    };
+    if let Some(op) = fast_move {
+        return Some(SpecCalleeKind::CbsymFastMove { op });
     }
     // Tier-B: every other plain builtin reaches its primitive through
     // `neovm_jit_cbsym_spec`, which dispatches it directly like the

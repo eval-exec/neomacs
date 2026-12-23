@@ -9,8 +9,9 @@ use crate::display_spec::{
 use crate::display_when::{DisplayWhenConditions, DisplayWhenLookup};
 use neovm_core::emacs_core::Value;
 use neovm_core::emacs_core::display_spec::{
-    DisplayEval, DisplayMarginLocation, DisplayMediaSpecKind, DisplayPropertySpecs,
-    DisplaySpecKind, display_margin_spec, display_spec_kind, display_spec_when_parts,
+    DisplayEval, DisplayMarginLocation, DisplayMediaSpecKind, DisplayMinWidthSpec,
+    DisplayPropertySpecs, DisplaySpecKind, display_margin_spec, display_min_width_spec,
+    display_spec_kind, display_spec_when_parts,
 };
 use neovm_core::emacs_core::emacs_char::EmacsChar;
 use neovm_core::emacs_core::value::list_to_vec;
@@ -50,6 +51,7 @@ pub(crate) struct DisplayPropertyClassification {
     /// display the LIST as that string, rendering the original text instead.
     replacement_spec: Value,
     modifiers: DisplayTextPropertyModifiers,
+    min_width: Option<DisplayMinWidthSpec>,
     image_slice: Option<DisplayImageSliceSpec>,
 }
 
@@ -59,6 +61,7 @@ impl Default for DisplayPropertyClassification {
             replacement: None,
             replacement_spec: Value::NIL,
             modifiers: DisplayTextPropertyModifiers::default(),
+            min_width: None,
             image_slice: None,
         }
     }
@@ -78,6 +81,10 @@ impl DisplayPropertyClassification {
         self.modifiers
     }
 
+    pub(crate) fn min_width(&self) -> Option<DisplayMinWidthSpec> {
+        self.min_width
+    }
+
     pub(crate) fn image_slice(&self) -> Option<DisplayImageSliceSpec> {
         self.image_slice
     }
@@ -92,6 +99,7 @@ impl DisplayPropertyClassification {
             replacement,
             replacement_spec,
             modifiers,
+            min_width: None,
             image_slice: None,
         }
     }
@@ -283,6 +291,11 @@ pub(crate) enum DisplayPropertyObject {
 /// String objects stop at their first replacing element. Buffer lists continue
 /// processing later elements without transferring replacement ownership, like
 /// GNU's `display_replaced` guard (xdisp.c:6517).
+#[inline]
+fn observe_display_spec_value<T>(value: Value, project: impl FnOnce() -> T) -> T {
+    crate::cursor_source_dependencies::observe_heap_projection(value, project)
+}
+
 pub(crate) fn classify_display_property_at(
     value: Value,
     conditions: &DisplayWhenConditions,
@@ -290,29 +303,36 @@ pub(crate) fn classify_display_property_at(
     target: DisplayPropertyTarget,
     at: DisplayWhenLookup,
 ) -> DisplayPropertyClassification {
-    let mut result = DisplayPropertyClassification::default();
-    let specs = DisplayPropertySpecs::of(value);
-    specs.for_each(|spec| {
-        let element = classify_single_display_spec(spec, value, conditions, specs.eval, target, at);
-        if result.replacement.is_none() && element.replacement.is_some() {
-            result.replacement = element.replacement;
-            result.replacement_spec = element.replacement_spec;
+    observe_display_spec_value(value, || {
+        let mut result = DisplayPropertyClassification::default();
+        let specs = DisplayPropertySpecs::of(value);
+        specs.for_each(|spec| {
+            let element =
+                classify_single_display_spec(spec, value, conditions, specs.eval, target, at);
+            if result.replacement.is_none() && element.replacement.is_some() {
+                result.replacement = element.replacement;
+                result.replacement_spec = element.replacement_spec;
+            }
+            merge_modifiers(&mut result.modifiers, element.modifiers);
+            if let Some(min_width) = element.min_width {
+                result.min_width = Some(min_width);
+            }
+            if element.image_slice.is_some() {
+                result.image_slice = element.image_slice;
+            }
+            if result.replacement.is_some() && object == DisplayPropertyObject::LispString {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        });
+        // GNU suppresses inline modifiers once a replacement claims the text.
+        if result.replacement.is_some() {
+            result.modifiers = DisplayTextPropertyModifiers::default();
+            result.min_width = None;
         }
-        merge_modifiers(&mut result.modifiers, element.modifiers);
-        if element.image_slice.is_some() {
-            result.image_slice = element.image_slice;
-        }
-        if result.replacement.is_some() && object == DisplayPropertyObject::LispString {
-            ControlFlow::Break(())
-        } else {
-            ControlFlow::Continue(())
-        }
-    });
-    // GNU suppresses inline modifiers once a replacement claims the text.
-    if result.replacement.is_some() {
-        result.modifiers = DisplayTextPropertyModifiers::default();
-    }
-    result
+        result
+    })
 }
 
 /// [`classify_display_property_at`] for a spec shape with no walk behind it:
@@ -333,6 +353,13 @@ pub(crate) fn classify_display_property(
     )
 }
 
+/// Non-replacing display modifiers preserved inside display replacement strings.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct DisplayPropertyModifiersOnly {
+    pub(crate) layout: DisplayTextPropertyModifiers,
+    pub(crate) min_width: Option<DisplayMinWidthSpec>,
+}
+
 /// GNU ignores replacing display specs inside strings that themselves came from
 /// a display property, while still honoring non-replacing modifiers.
 pub(crate) fn classify_display_property_modifiers_only(
@@ -340,17 +367,21 @@ pub(crate) fn classify_display_property_modifiers_only(
     conditions: &DisplayWhenConditions,
     target: DisplayPropertyTarget,
     at: DisplayWhenLookup,
-) -> DisplayTextPropertyModifiers {
-    let mut modifiers = DisplayTextPropertyModifiers::default();
-    let specs = DisplayPropertySpecs::of(value);
-    specs.for_each(|spec| {
-        merge_modifiers(
-            &mut modifiers,
-            classify_single_display_spec(spec, value, conditions, specs.eval, target, at).modifiers,
-        );
-        ControlFlow::Continue(())
-    });
-    modifiers
+) -> DisplayPropertyModifiersOnly {
+    observe_display_spec_value(value, || {
+        let mut result = DisplayPropertyModifiersOnly::default();
+        let specs = DisplayPropertySpecs::of(value);
+        specs.for_each(|spec| {
+            let element =
+                classify_single_display_spec(spec, value, conditions, specs.eval, target, at);
+            merge_modifiers(&mut result.layout, element.modifiers);
+            if let Some(min_width) = element.min_width {
+                result.min_width = Some(min_width);
+            }
+            ControlFlow::Continue(())
+        });
+        result
+    })
 }
 
 /// Classify ONE display spec, matching GNU `handle_single_display_spec`'s arms.
@@ -482,14 +513,68 @@ pub(crate) fn classify_resolved_display_spec(
         DisplaySpecKind::When => return DisplayPropertyClassification::default(),
     };
 
-    let modifiers = if replacement.is_some() {
-        DisplayTextPropertyModifiers::default()
+    let (modifiers, min_width, image_slice) = if replacement.is_some() {
+        (DisplayTextPropertyModifiers::default(), None, None)
     } else {
-        DisplayTextPropertyModifiers {
-            raise: parse_display_raise_factor(value),
-            height: parse_display_height_factor(value),
-            space_width: parse_display_space_width_factor(value),
-            break_after_row: false,
+        match kind {
+            DisplaySpecKind::Raise => (
+                DisplayTextPropertyModifiers {
+                    raise: parse_display_head_number(value),
+                    ..DisplayTextPropertyModifiers::default()
+                },
+                None,
+                None,
+            ),
+            DisplaySpecKind::Height => (
+                DisplayTextPropertyModifiers {
+                    height: parse_display_head_number(value),
+                    ..DisplayTextPropertyModifiers::default()
+                },
+                None,
+                None,
+            ),
+            DisplaySpecKind::SpaceWidth => (
+                DisplayTextPropertyModifiers {
+                    space_width: parse_display_space_width_factor(value),
+                    ..DisplayTextPropertyModifiers::default()
+                },
+                None,
+                None,
+            ),
+            DisplaySpecKind::MinWidth => (
+                DisplayTextPropertyModifiers::default(),
+                display_min_width_spec(value),
+                None,
+            ),
+            DisplaySpecKind::Slice => (
+                DisplayTextPropertyModifiers::default(),
+                None,
+                parse_display_image_slice(value),
+            ),
+            DisplaySpecKind::KeywordPlist => {
+                let (raise, height) = parse_display_plist_modifiers(value);
+                (
+                    DisplayTextPropertyModifiers {
+                        raise,
+                        height,
+                        space_width: None,
+                        break_after_row: false,
+                    },
+                    None,
+                    None,
+                )
+            }
+            // Unrecognized specs and unparsed replacement heads have no text-modifier effect.
+            DisplaySpecKind::Other
+            | DisplaySpecKind::Text
+            | DisplaySpecKind::Space
+            | DisplaySpecKind::Image
+            | DisplaySpecKind::Media(_)
+            | DisplaySpecKind::Xwidget
+            | DisplaySpecKind::LeftFringe
+            | DisplaySpecKind::RightFringe
+            | DisplaySpecKind::Margin
+            | DisplaySpecKind::When => (DisplayTextPropertyModifiers::default(), None, None),
         }
     };
 
@@ -497,9 +582,8 @@ pub(crate) fn classify_resolved_display_spec(
         replacement,
         replacement_spec: value,
         modifiers,
-        image_slice: matches!(kind, DisplaySpecKind::Slice)
-            .then(|| parse_display_image_slice(value))
-            .flatten(),
+        min_width,
+        image_slice,
     }
 }
 
@@ -561,6 +645,7 @@ fn classify_margin_display_spec(
         )),
         replacement_spec: value,
         modifiers: DisplayTextPropertyModifiers::default(),
+        min_width: None,
         image_slice: inner.image_slice,
     }
 }
@@ -639,62 +724,73 @@ fn parse_display_length(value: Value) -> Option<DisplayLength> {
     Some(DisplayLength::Expr(value))
 }
 
-fn parse_display_raise_factor(value: Value) -> Option<f32> {
-    if value.is_cons() {
-        let car = value.cons_car();
-        let cdr = value.cons_cdr();
-        if car.is_bare_symbol_named("raise") {
-            if cdr.is_cons() {
-                return cdr.cons_car().as_number_f64().map(|factor| factor as f32);
-            }
-            return cdr.as_number_f64().map(|factor| factor as f32);
-        }
+fn parse_display_head_number(value: Value) -> Option<f32> {
+    if !value.is_cons() {
+        return None;
     }
-
-    plist_number(value, ":raise")
+    let cdr = value.cons_cdr();
+    if cdr.is_cons() {
+        cdr.cons_car().as_number_f64().map(|factor| factor as f32)
+    } else {
+        cdr.as_number_f64().map(|factor| factor as f32)
+    }
 }
 
 fn parse_display_space_width_factor(value: Value) -> Option<f32> {
-    if value.is_cons() {
-        let car = value.cons_car();
-        let cdr = value.cons_cdr();
-        if car.is_bare_symbol_named("space-width") {
-            let factor = if cdr.is_cons() {
-                cdr.cons_car().as_number_f64()
-            } else {
-                cdr.as_number_f64()
-            }? as f32;
-            return (factor.is_finite() && factor > 0.0).then_some(factor);
-        }
-    }
-    None
+    let factor = parse_display_head_number(value)?;
+    (factor.is_finite() && factor > 0.0).then_some(factor)
 }
 
-fn parse_display_height_factor(value: Value) -> Option<f32> {
-    if value.is_cons() {
-        let car = value.cons_car();
-        let cdr = value.cons_cdr();
-        if car.is_bare_symbol_named("height") {
-            if cdr.is_cons() {
-                return cdr.cons_car().as_number_f64().map(|factor| factor as f32);
+#[derive(Clone, Copy)]
+enum PlistNumberState {
+    Searching,
+    ExpectingValue,
+    Resolved(Option<f32>),
+}
+
+impl PlistNumberState {
+    #[inline]
+    fn step(&mut self, elem: Value, key_name: &str) {
+        match *self {
+            Self::Searching => {
+                if elem.is_bare_symbol_named(key_name) {
+                    *self = Self::ExpectingValue;
+                }
             }
-            return cdr.as_number_f64().map(|factor| factor as f32);
+            Self::ExpectingValue => {
+                *self = Self::Resolved(elem.as_number_f64().map(|factor| factor as f32));
+            }
+            Self::Resolved(_) => {}
         }
     }
 
-    plist_number(value, ":height")
+    #[inline]
+    fn finish(self) -> Option<f32> {
+        match self {
+            Self::Resolved(val) => val,
+            Self::Searching | Self::ExpectingValue => None,
+        }
+    }
 }
 
-fn plist_number(value: Value, key_name: &str) -> Option<f32> {
-    let items = list_to_vec(&value)?;
-    let mut i = 0;
-    while i + 1 < items.len() {
-        if items[i].is_bare_symbol_named(key_name) {
-            return items[i + 1].as_number_f64().map(|factor| factor as f32);
-        }
-        i += 1;
+/// Extract `:raise` and `:height` numeric factors from a proper plist in a
+/// single zero-allocation pass using [`neovm_value::value::list_iter`] and
+/// pointer-identity cycle detection. Improper or cyclic lists yield `(None, None)`.
+fn parse_display_plist_modifiers(value: Value) -> (Option<f32>, Option<f32>) {
+    if !value.is_cons() {
+        return (None, None);
     }
-    None
+    let mut raise = PlistNumberState::Searching;
+    let mut height = PlistNumberState::Searching;
+    let mut iter = neovm_value::value::list_iter(value);
+    for elem in iter.by_ref() {
+        raise.step(elem, ":raise");
+        height.step(elem, ":height");
+    }
+    if iter.finish_termination() != neovm_value::value::ListTermination::Proper {
+        return (None, None);
+    }
+    (raise.finish(), height.finish())
 }
 
 fn lisp_number(value: Value) -> Option<f32> {

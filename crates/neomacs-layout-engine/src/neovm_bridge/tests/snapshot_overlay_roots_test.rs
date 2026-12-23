@@ -544,7 +544,10 @@ fn check_snapshot_composition_rules_survive_fontification_gc(root: SnapshotCompo
     };
     let before_gc = eval
         .variables()
-        .value_by_name("gcs-done")
+        .value_by_name_without_buffer(
+            neovm_core::emacs_core::eval::BufferlessAccess::Test,
+            "gcs-done",
+        )
         .unwrap()
         .as_int()
         .unwrap();
@@ -560,7 +563,10 @@ fn check_snapshot_composition_rules_survive_fontification_gc(root: SnapshotCompo
     .unwrap();
     assert_eq!(
         eval.variables()
-            .value_by_name("snapshot-composition-calls")
+            .value_by_name_without_buffer(
+                neovm_core::emacs_core::eval::BufferlessAccess::Test,
+                "snapshot-composition-calls",
+            )
             .unwrap()
             .as_int(),
         Some(1),
@@ -568,7 +574,10 @@ fn check_snapshot_composition_rules_survive_fontification_gc(root: SnapshotCompo
     );
     assert!(
         eval.variables()
-            .value_by_name("gcs-done")
+            .value_by_name_without_buffer(
+                neovm_core::emacs_core::eval::BufferlessAccess::Test,
+                "gcs-done",
+            )
             .unwrap()
             .as_int()
             .unwrap()
@@ -756,7 +765,10 @@ fn check_initial_display_when_answers_survive_fontification_gc(root: InitialDisp
     };
     let before_gc = eval
         .variables()
-        .value_by_name("gcs-done")
+        .value_by_name_without_buffer(
+            neovm_core::emacs_core::eval::BufferlessAccess::Test,
+            "gcs-done",
+        )
         .unwrap()
         .as_int()
         .unwrap();
@@ -772,14 +784,20 @@ fn check_initial_display_when_answers_survive_fontification_gc(root: InitialDisp
     .unwrap();
     assert_eq!(
         eval.variables()
-            .value_by_name("snapshot-when-calls")
+            .value_by_name_without_buffer(
+                neovm_core::emacs_core::eval::BufferlessAccess::Test,
+                "snapshot-when-calls",
+            )
             .unwrap()
             .as_int(),
         Some(1)
     );
     assert!(
         eval.variables()
-            .value_by_name("gcs-done")
+            .value_by_name_without_buffer(
+                neovm_core::emacs_core::eval::BufferlessAccess::Test,
+                "gcs-done",
+            )
             .unwrap()
             .as_int()
             .unwrap()
@@ -787,7 +805,10 @@ fn check_initial_display_when_answers_survive_fontification_gc(root: InitialDisp
     );
     assert!(
         eval.variables()
-            .value_by_name("snapshot-when-source")
+            .value_by_name_without_buffer(
+                neovm_core::emacs_core::eval::BufferlessAccess::Test,
+                "snapshot-when-source",
+            )
             .unwrap()
             .is_nil()
     );

@@ -1,8 +1,6 @@
 //! Oracle parity tests for `vector-or-char-table-p` predicate and
 //! polymorphic operations that dispatch on vector vs char-table type.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,8 +9,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_vector_or_char_table_p_basic_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (vector-or-char-table-p [1 2 3])
   (vector-or-char-table-p (make-char-table 'generic))
@@ -33,8 +29,6 @@ fn oracle_prop_vector_or_char_table_p_basic_types() {
 
 #[test]
 fn oracle_prop_vector_or_char_table_p_vs_other_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((objects (list [1 2] (make-char-table 'generic) "str" '(a b) nil 99)))
   (mapcar (lambda (obj)
             (list (vector-or-char-table-p obj)
@@ -55,8 +49,6 @@ fn oracle_prop_vector_or_char_table_p_vs_other_predicates() {
 
 #[test]
 fn oracle_prop_vector_or_char_table_p_type_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-voct-classify
     (lambda (obj)
@@ -87,8 +79,6 @@ fn oracle_prop_vector_or_char_table_p_type_dispatch() {
 
 #[test]
 fn oracle_prop_vector_or_char_table_p_polymorphic_aref_aset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // aref/aset work on both vectors and char-tables; build a function
     // that populates and reads from whichever is passed in.
     let form = r#"(progn
@@ -125,8 +115,6 @@ fn oracle_prop_vector_or_char_table_p_polymorphic_aref_aset() {
 
 #[test]
 fn oracle_prop_vector_or_char_table_p_frequency_counter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a generic "frequency table" that works on both vectors (index by int)
     // and char-tables (index by char). Stores counts, retrieves them, finds max.
     let form = r#"(progn
@@ -182,8 +170,6 @@ fn oracle_prop_vector_or_char_table_p_frequency_counter() {
 
 #[test]
 fn oracle_prop_vector_or_char_table_p_nested_containers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((ct1 (make-char-table 'generic nil))
        (ct2 (make-char-table 'generic nil))
        (_ (set-char-table-range ct1 ?x 'found-x))

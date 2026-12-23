@@ -106,7 +106,7 @@ fn display_host(eval: &Context, operation: TerminalOperation) -> Result<&dyn Dis
 }
 
 /// `(neomacs-terminal-create COLS ROWS MODE &optional SHELL)`.
-fn create(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn create(eval: &mut Context, args: &[Value]) -> EvalResult {
     const OPERATION: TerminalOperation = TerminalOperation::Create;
     let cols = positive_u16(args[0], OPERATION, "COLS")?;
     let rows = positive_u16(args[1], OPERATION, "ROWS")?;
@@ -151,7 +151,7 @@ fn create(eval: &mut Context, args: Vec<Value>) -> EvalResult {
 }
 
 /// `(neomacs-terminal-write TERMINAL-ID STRING)`.
-fn write(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn write(eval: &mut Context, args: &[Value]) -> EvalResult {
     const OPERATION: TerminalOperation = TerminalOperation::Write;
     let id = terminal_id(args[0], OPERATION)?;
     let data = args[1]
@@ -166,7 +166,7 @@ fn write(eval: &mut Context, args: Vec<Value>) -> EvalResult {
 }
 
 /// `(neomacs-terminal-resize TERMINAL-ID COLS ROWS)`.
-fn resize(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn resize(eval: &mut Context, args: &[Value]) -> EvalResult {
     const OPERATION: TerminalOperation = TerminalOperation::Resize;
     let id = terminal_id(args[0], OPERATION)?;
     let size = TerminalGridSize {
@@ -180,7 +180,7 @@ fn resize(eval: &mut Context, args: Vec<Value>) -> EvalResult {
 }
 
 /// `(neomacs-terminal-destroy TERMINAL-ID)`.
-fn destroy(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn destroy(eval: &mut Context, args: &[Value]) -> EvalResult {
     const OPERATION: TerminalOperation = TerminalOperation::Destroy;
     let id = terminal_id(args[0], OPERATION)?;
     display_host(eval, OPERATION)?
@@ -190,7 +190,7 @@ fn destroy(eval: &mut Context, args: Vec<Value>) -> EvalResult {
 }
 
 /// `(neomacs-terminal-set-float TERMINAL-ID X Y OPACITY)`.
-fn set_float(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn set_float(eval: &mut Context, args: &[Value]) -> EvalResult {
     const OPERATION: TerminalOperation = TerminalOperation::SetFloat;
     let id = terminal_id(args[0], OPERATION)?;
     let x = number(args[1], OPERATION, "X")?;
@@ -205,7 +205,7 @@ fn set_float(eval: &mut Context, args: Vec<Value>) -> EvalResult {
 }
 
 /// `(neomacs-terminal-get-text TERMINAL-ID)`.
-fn get_text(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn get_text(eval: &mut Context, args: &[Value]) -> EvalResult {
     const OPERATION: TerminalOperation = TerminalOperation::GetText;
     let id = terminal_id(args[0], OPERATION)?;
     Ok(display_host(eval, OPERATION)?

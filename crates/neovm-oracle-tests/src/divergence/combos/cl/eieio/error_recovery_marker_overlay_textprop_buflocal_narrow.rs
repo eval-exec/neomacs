@@ -2,12 +2,9 @@
 //! Tests EIEIO error conditions (unbound slots, missing methods, invalid initargs) with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_slot_unbound_error_recovery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function slot-makunbound)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -74,8 +71,6 @@ fn combo_eieio_slot_unbound_error_recovery() {
 
 #[test]
 fn combo_eieio_no_method_error_with_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -145,8 +140,6 @@ fn combo_eieio_no_method_error_with_narrow() {
 
 #[test]
 fn combo_eieio_invalid_initarg_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -204,8 +197,6 @@ fn combo_eieio_invalid_initarg_error() {
 
 #[test]
 fn combo_eieio_slot_missing_error_multi_buf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -286,8 +277,6 @@ fn combo_eieio_slot_missing_error_multi_buf() {
 
 #[test]
 fn combo_eieio_nested_condition_case_generics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

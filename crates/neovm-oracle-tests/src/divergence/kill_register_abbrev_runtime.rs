@@ -2,12 +2,9 @@
 //! transpose-words, and abbrev expansion/table queries parity.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn kill_append() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"one two\" 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -20,8 +17,6 @@ fn kill_append() {
 
 #[test]
 fn kill_yank() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"defghabc\" \"abc\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -35,8 +30,6 @@ fn kill_yank() {
 
 #[test]
 fn rectangle_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"XX12\\nYY34\\nZZ56\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -50,8 +43,6 @@ fn rectangle_insert() {
 
 #[test]
 fn rectangle_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"ab\" \"de\" \"gh\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -63,8 +54,6 @@ fn rectangle_ops() {
 
 #[test]
 fn registers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hello\" 42 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((register-alist nil))
@@ -77,8 +66,6 @@ fn registers() {
 
 #[test]
 fn transpose_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"def abc\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -91,8 +78,6 @@ fn transpose_ops() {
 
 #[test]
 fn abbrev_expand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"the receive\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -108,8 +93,6 @@ fn abbrev_expand() {
 
 #[test]
 fn abbrev_table_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"by the way\" nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

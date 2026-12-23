@@ -120,9 +120,7 @@ fn parse_mb(output: &str) -> Vec<MbSnap> {
 }
 
 fn neo_binary(root: &Path) -> PathBuf {
-    std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"))
+    neomacs_test_env::neomacs_binary_path(root)
 }
 
 fn observe_mb(root: &Path, artifacts: &Path, binary: &Path) -> (Vec<MbSnap>, String) {
@@ -173,7 +171,7 @@ fn macos_menu_bar_geometry_and_mode_toggles_match_gnu() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
     );
     let neomacs_bin = neo_binary(&root);
 
@@ -613,7 +611,7 @@ mod native_nsmenu_e2e {
         let oracle = neomacs_test_oracle::gnu::gnu_oracle();
         assert!(
             oracle.is_attested(),
-            "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+            "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
         );
         let gnu_events = observe_gnu_event_shape(
             &root,
@@ -1456,7 +1454,7 @@ mod native_nsmenu_e2e {
         let oracle = neomacs_test_oracle::gnu::gnu_oracle();
         assert!(
             oracle.is_attested(),
-            "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+            "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
         );
         let gnu = observe_hook_boundary(
             &root,
@@ -1600,7 +1598,7 @@ mod native_nsmenu_e2e {
         let oracle = neomacs_test_oracle::gnu::gnu_oracle();
         assert!(
             oracle.is_attested(),
-            "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+            "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
         );
         let gnu = observe_hook_flow(&root, "gui-macos-hook-flow-gnu", &oracle.executable_path());
         let neo = observe_hook_flow(&root, "gui-macos-hook-flow-neo", &neo_binary(&root));

@@ -3,12 +3,8 @@
 //! of the prototype's with the first N slots replaced, every other slot
 //! shared with the prototype.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_make_closure_instances_identity_slots_and_calls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((proto (make-byte-code 0 "\300\301\302E\207"
                               [V0 V1 neomacs--oracle-mc-tail] 3
@@ -44,8 +40,6 @@ fn oracle_make_closure_instances_identity_slots_and_calls() {
 
 #[test]
 fn oracle_make_closure_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((proto (make-byte-code 0 "\300\207" [V0] 1)))
   (list (condition-case err (make-closure proto 1 2) (error err))

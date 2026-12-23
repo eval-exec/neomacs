@@ -52,8 +52,8 @@ impl crate::emacs_core::eval::protocol::DisplayHost for CountingDisplayHost {
     }
     fn focus_gui_frame(
         &mut self,
-        _frame_id: neovm_value::display_vocab::FrameId,
-        _no_activate: bool,
+        _target: crate::emacs_core::eval::GuiFrameFocusTarget,
+        _activation: crate::emacs_core::eval::GuiFrameFocusActivation,
     ) -> Result<(), String> {
         self.focus_count.fetch_add(1, Ordering::Relaxed);
         Ok(())
@@ -500,11 +500,11 @@ fn subr_b1_retire_alpha_and_destroy(ctx: &mut Context, arg: Value) -> EvalResult
 }
 
 fn subr_f8_focus_cancellable(ctx: &mut Context, arg: Value) -> EvalResult {
-    use crate::host_effect::contracts::FrameHostRequest;
+    use crate::host_effect::contracts::{FrameFocusActivation, FrameFocusTarget, FrameHostRequest};
     let frame = arg.as_fixnum().expect("frame fixnum") as u64;
     let _ = ctx.green_host_frame(FrameHostRequest::Focus {
-        frame,
-        no_activate: false,
+        target: FrameFocusTarget::TopLevel { frame },
+        activation: FrameFocusActivation::Activate,
     })?;
     Ok(Value::T)
 }
@@ -2463,8 +2463,8 @@ fn f8_pre_drained_reserved_service_suppressed_cleanly_by_target_signal() {
             .publish(
                 key_a,
                 OwnedNativeData::FrameHostRequest(FrameHostRequest::Focus {
-                    frame: 7,
-                    no_activate: false,
+                    target: crate::host_effect::contracts::FrameFocusTarget::TopLevel { frame: 7 },
+                    activation: crate::host_effect::contracts::FrameFocusActivation::Activate,
                 }),
                 slice_a,
             )
@@ -2508,8 +2508,8 @@ fn f8_pre_drained_reserved_service_suppressed_cleanly_by_target_signal() {
             .publish(
                 key_c,
                 OwnedNativeData::FrameHostRequest(FrameHostRequest::Focus {
-                    frame: 8,
-                    no_activate: false,
+                    target: crate::host_effect::contracts::FrameFocusTarget::TopLevel { frame: 8 },
+                    activation: crate::host_effect::contracts::FrameFocusActivation::Activate,
                 }),
                 slice_c,
             )
@@ -3916,8 +3916,10 @@ fn p3_between_commands_drains_queued_display_host_hop_without_16ms_stall() {
                 synthetic_owner,
                 OwnedNativeData::FrameHostRequest(
                     crate::host_effect::contracts::FrameHostRequest::Focus {
-                        frame: 7,
-                        no_activate: false,
+                        target: crate::host_effect::contracts::FrameFocusTarget::TopLevel {
+                            frame: 7,
+                        },
+                        activation: crate::host_effect::contracts::FrameFocusActivation::Activate,
                     },
                 ),
                 false,

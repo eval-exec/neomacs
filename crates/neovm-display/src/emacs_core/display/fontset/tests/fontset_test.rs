@@ -20,7 +20,7 @@ fn install_loadup_unicode_bmp() {
         Value::fixnum(255),
     ]);
     args[11] = Value::fixnum(0);
-    builtin_define_charset_internal(args).expect("define loadup Unicode BMP charset");
+    builtin_define_charset_internal(&args).expect("define loadup Unicode BMP charset");
 }
 
 fn registry_spec(name: &str) -> FontSpecEntry {
@@ -693,7 +693,7 @@ fn encoding_subset_charset_filters_informational_patterns() {
     parent_args[2] = Value::vector(vec![Value::fixnum(0), Value::fixnum(255)]);
     parent_args[8] = Value::T;
     parent_args[12] = Value::string("8859-2");
-    builtin_define_charset_internal(parent_args).unwrap();
+    builtin_define_charset_internal(&parent_args).unwrap();
 
     let mut subset_args = vec![Value::NIL; 17];
     subset_args[0] = Value::symbol("iso-8859-2-test");
@@ -705,7 +705,7 @@ fn encoding_subset_charset_filters_informational_patterns() {
         Value::fixnum(255),
         Value::fixnum(-128),
     ]);
-    builtin_define_charset_internal(subset_args).unwrap();
+    builtin_define_charset_internal(&subset_args).unwrap();
 
     let mut data = FontsetData::default();
     data.update_target(
@@ -770,7 +770,7 @@ fn repertory_target_ranges_support_subset_charsets() {
     parent_args[2] = Value::vector(vec![Value::fixnum(0), Value::fixnum(255)]);
     parent_args[8] = Value::T;
     parent_args[12] = Value::string("8859-2");
-    builtin_define_charset_internal(parent_args).unwrap();
+    builtin_define_charset_internal(&parent_args).unwrap();
 
     let mut subset_args = vec![Value::NIL; 17];
     subset_args[0] = Value::symbol("iso-8859-2-test");
@@ -782,7 +782,7 @@ fn repertory_target_ranges_support_subset_charsets() {
         Value::fixnum(255),
         Value::fixnum(-128),
     ]);
-    builtin_define_charset_internal(subset_args).unwrap();
+    builtin_define_charset_internal(&subset_args).unwrap();
 
     let ranges = neovm_text::emacs_core::charset::charset_target_ranges("iso-8859-2-test")
         .expect("subset charset ranges");

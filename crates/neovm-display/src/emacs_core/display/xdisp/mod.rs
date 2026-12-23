@@ -610,6 +610,30 @@ struct ResolvedDisplay {
     tty_fringe_direct_advance: bool,
 }
 
+enum DisplayResolution {
+    None,
+    MinWidth(neovm_eval::emacs_core::eval::data::display_spec::DisplayMinWidthSpec),
+    Replaced(ResolvedDisplay),
+}
+
+enum DisplayRunResolution {
+    None,
+    MinWidth(neovm_eval::emacs_core::eval::data::display_spec::DisplayMinWidthSpec),
+    Replaced(ResolvedDisplay, usize),
+}
+
+enum StringDisplayRunResolution {
+    None,
+    MinWidth(neovm_eval::emacs_core::eval::data::display_spec::DisplayMinWidthSpec),
+    Replaced(DisplayElement, usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ActiveMeasureMinWidth {
+    spec: neovm_eval::emacs_core::eval::data::display_spec::DisplayMinWidthSpec,
+    start_x: f32,
+}
+
 /// One display line's horizontal extent.
 ///
 /// Text is counted in EXACT columns and multiplied by the cell width once, at
@@ -970,6 +994,61 @@ fn fallback_space_element(
         });
     }
     None
+}
+
+/// Evaluate a GNU `(min-width (WIDTH))` expression into logical pixels for the
+/// fallback measurement scanner (`src/xdisp.c:5808-5826`).
+fn measure_min_width_target_px(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    frame: FrameId,
+    cell: TextCellPixels,
+    expr: Value,
+) -> Option<f32> {
+    if expr.is_nil() {
+        return Some(0.0);
+    }
+    if let Some(columns) = calc_space_columns(expr, false) {
+        return Some((columns as f32) * cell.width);
+    }
+    if expr.is_cons() && expr.cons_cdr().is_nil() {
+        let operand = expr.cons_car();
+        let pixels = operand
+            .as_fixnum()
+            .map(|n| n as f64)
+            .or_else(|| operand.as_float())
+            .filter(|v| v.is_finite())?;
+        let is_gui = eval
+            .frame_manager()
+            .get(frame)
+            .is_some_and(|f| f.effective_window_system().is_some());
+        return Some(if is_gui {
+            pixels as f32
+        } else {
+            (pixels as f32) * cell.width
+        });
+    }
+    None
+}
+
+/// Extract the non-evaluating `(min-width WIDTH-SPEC)` modifier from a `display`
+/// property value (used inside display replacement strings where nested
+/// replacements are ignored, matching GNU `xdisp.c:6338`).
+fn extract_display_min_width(
+    display: Value,
+) -> Option<neovm_eval::emacs_core::eval::data::display_spec::DisplayMinWidthSpec> {
+    use neovm_eval::emacs_core::eval::data::display_spec::{
+        DisplayPropertySpecs, display_min_width_spec,
+    };
+    use std::ops::ControlFlow;
+
+    let mut found = None;
+    DisplayPropertySpecs::of(display).for_each(|spec| {
+        if let Some(mw) = display_min_width_spec(spec) {
+            found = Some(mw);
+        }
+        ControlFlow::Continue(())
+    });
+    found
 }
 
 /// Where a measured region's pixel x-axis is anchored.
@@ -1470,6 +1549,9 @@ pub(crate) fn region_text_metrics_with_display(
                 if state.before_origin() && scan >= range.from.get() {
                     state.reach_origin();
                 }
+                if state.has_active_min_width() {
+                    state.flush_min_width(eval, frame);
+                }
                 let Some(buf) = eval.edit.buffers.get(buffer_id) else {
                     break;
                 };
@@ -1512,6 +1594,12 @@ pub(crate) fn region_text_metrics_with_display(
                     if state.before_origin() && scan >= range.from.get() {
                         state.reach_origin();
                     }
+                    if state.has_active_min_width() {
+                        state.flush_min_width(eval, frame);
+                    }
+                    let Some(buf) = eval.edit.buffers.get(buffer_id) else {
+                        break;
+                    };
                     let scan_pos = EmacsBytePos::new(scan);
                     let Some(code) = buf.char_code_after_emacs_byte_pos(scan_pos) else {
                         break;
@@ -1567,10 +1655,11 @@ pub(crate) fn region_text_metrics_with_display(
                 next_prop_check_byte = 0;
             }
 
-            if let Some((resolved, run_end)) = display_run
+            if let DisplayRunResolution::Replaced(resolved, run_end) = display_run
                 && run_end > scan
                 && resolved.tty_fringe_direct_advance
             {
+                state.flush_min_width(eval, frame);
                 let run_end = run_end.min(end);
                 if resolved.element == DisplayElement::Consumed {
                     state.last_code = None;
@@ -1598,7 +1687,7 @@ pub(crate) fn region_text_metrics_with_display(
                         break;
                     }
                 }
-                state.push_display_element(eval, buffer_id, resolved.element, &prop_env);
+                state.push_display_element(eval, frame, buffer_id, resolved.element, &prop_env);
                 scan = run_end;
                 continue;
             }
@@ -1611,13 +1700,13 @@ pub(crate) fn region_text_metrics_with_display(
             let ov_ran_lisp = if skip_overlay_strings_at_byte == Some(scan) {
                 false
             } else {
-                let text_root_scope = if let Some((
+                let text_root_scope = if let DisplayRunResolution::Replaced(
                     ResolvedDisplay {
                         element: DisplayElement::Text(text_val),
                         ..
                     },
                     _,
-                )) = display_run
+                ) = display_run
                     && text_val.is_heap_object()
                     && eval
                         .edit
@@ -1672,33 +1761,48 @@ pub(crate) fn region_text_metrics_with_display(
                 display_run = recomputed;
             }
 
-            if let Some((resolved, run_end)) = display_run
-                && run_end > scan
-            {
-                if at_origin_rewind {
-                    let is_text = matches!(resolved.element, DisplayElement::Text(_));
-                    if is_text {
-                        state.start_rewind_probe();
-                    }
-                    let breaks_before = state.rewind_break_count();
-                    state.push_display_element(eval, buffer_id, resolved.element, &prop_env);
-                    let broke = is_text && state.rewind_break_count() > breaks_before;
-                    let glyphs_after = state.rewind_glyphs_after_last_break();
-                    state.stop_rewind_probe();
-                    if broke {
-                        if !glyphs_after {
-                            state.reset_after_from_rewind(false);
-                            from_rewind = FromRewindState::None;
-                        } else {
-                            from_rewind = FromRewindState::MidDisplayString;
+            let incoming_min_width = match display_run {
+                DisplayRunResolution::Replaced(resolved, run_end) if run_end > scan => {
+                    state.flush_min_width(eval, frame);
+                    if at_origin_rewind {
+                        let is_text = matches!(resolved.element, DisplayElement::Text(_));
+                        if is_text {
+                            state.start_rewind_probe();
                         }
+                        let breaks_before = state.rewind_break_count();
+                        state.push_display_element(
+                            eval,
+                            frame,
+                            buffer_id,
+                            resolved.element,
+                            &prop_env,
+                        );
+                        let broke = is_text && state.rewind_break_count() > breaks_before;
+                        let glyphs_after = state.rewind_glyphs_after_last_break();
+                        state.stop_rewind_probe();
+                        if broke {
+                            if !glyphs_after {
+                                state.reset_after_from_rewind(false);
+                                from_rewind = FromRewindState::None;
+                            } else {
+                                from_rewind = FromRewindState::MidDisplayString;
+                            }
+                        }
+                    } else {
+                        state.push_display_element(
+                            eval,
+                            frame,
+                            buffer_id,
+                            resolved.element,
+                            &prop_env,
+                        );
                     }
-                } else {
-                    state.push_display_element(eval, buffer_id, resolved.element, &prop_env);
+                    scan = run_end.min(end);
+                    continue;
                 }
-                scan = run_end.min(end);
-                continue;
-            }
+                DisplayRunResolution::MinWidth(spec) => Some(spec),
+                DisplayRunResolution::None | DisplayRunResolution::Replaced(..) => None,
+            };
 
             // GNU's display iterator elides an `invisible` run
             // (`handle_invisible_prop`, xdisp.c): the covered characters take no
@@ -1745,6 +1849,7 @@ pub(crate) fn region_text_metrics_with_display(
                 from_rewind = FromRewindState::None;
             }
 
+            state.transition_min_width(eval, frame, incoming_min_width);
             let Some(buf) = eval.edit.buffers.get(buffer_id) else {
                 break;
             };
@@ -2048,6 +2153,9 @@ struct ScanState {
     /// `!IT_POS_VALID_AFTER_MOVE_P` (`IT_STRING_CHARPOS != 0`) after crossing a
     /// screen-line break inside a string at `FROM`.
     glyphs_after_last_break: bool,
+    /// Active GNU `(min-width WIDTH-SPEC)` run (`it->min_width_property` /
+    /// `it->min_width_start`, `src/dispextern.h:2920-2921`).
+    active_min_width: Option<ActiveMeasureMinWidth>,
 }
 
 impl ScanState {
@@ -2087,7 +2195,78 @@ impl ScanState {
             last_code: None,
             line_breaks: 0,
             glyphs_after_last_break: false,
+            active_min_width: None,
         }
+    }
+
+    fn has_active_min_width(&self) -> bool {
+        self.active_min_width.is_some()
+    }
+
+    fn transition_min_width(
+        &mut self,
+        eval: &neovm_eval::emacs_core::eval::Context,
+        frame: FrameId,
+        incoming: Option<neovm_eval::emacs_core::eval::data::display_spec::DisplayMinWidthSpec>,
+    ) {
+        if let Some(active) = self.active_min_width
+            && incoming != Some(active.spec)
+        {
+            self.active_min_width = None;
+            if let Some(target_px) =
+                measure_min_width_target_px(eval, frame, self.cell, active.spec.width_expr())
+            {
+                let consumed_px = self.line_width() - active.start_x;
+                let mut remaining_px = (target_px - consumed_px).trunc();
+                if remaining_px > 0.0
+                    && self.y_limit_stop.is_none()
+                    && self.line.truncated_at.is_none()
+                {
+                    let is_gui = eval
+                        .frame_manager()
+                        .get(frame)
+                        .is_some_and(|f| f.effective_window_system().is_some());
+                    let emit = match self.active_edge() {
+                        Some(RowEdge {
+                            x,
+                            wrap: LineWrap::Truncate,
+                        }) => self.line_width() + remaining_px <= x,
+                        Some(RowEdge {
+                            x,
+                            wrap: LineWrap::WindowWrap | LineWrap::WordWrap,
+                        }) => {
+                            if self.line_width() + remaining_px > x {
+                                let gui_adjust = if is_gui { 1.0 } else { 0.0 };
+                                remaining_px = (x - self.line_width() - gui_adjust).floor();
+                            }
+                            remaining_px >= 1.0
+                        }
+                        None => remaining_px >= 1.0,
+                    };
+                    if emit && remaining_px >= 1.0 {
+                        if let Some(probe) = self.rewind_probe.as_mut() {
+                            probe.push_pixels(remaining_px);
+                        }
+                        self.line.pixels += remaining_px;
+                        self.note_text_baseline();
+                        self.glyphs_after_last_break = true;
+                        self.last_code = None;
+                    }
+                }
+            }
+        }
+        if self.active_min_width.is_none()
+            && let Some(spec) = incoming
+        {
+            self.active_min_width = Some(ActiveMeasureMinWidth {
+                spec,
+                start_x: self.line_width(),
+            });
+        }
+    }
+
+    fn flush_min_width(&mut self, eval: &neovm_eval::emacs_core::eval::Context, frame: FrameId) {
+        self.transition_min_width(eval, frame, None);
     }
 
     /// The row edge currently governing wrapping/truncation: `rewind_edge`
@@ -2255,6 +2434,7 @@ impl ScanState {
     fn push_display_element(
         &mut self,
         eval: &neovm_eval::emacs_core::eval::Context,
+        frame: FrameId,
         buffer_id: BufferId,
         element: DisplayElement,
         prop_env: &MeasurePropEnv,
@@ -2321,7 +2501,7 @@ impl ScanState {
                 }
             }
             DisplayElement::Text(string) => {
-                self.push_display_string(eval, buffer_id, string, prop_env);
+                self.push_display_string(eval, frame, buffer_id, string, prop_env);
             }
             DisplayElement::MarginBaseline => {
                 if let Some(probe) = self.rewind_probe.as_mut() {
@@ -2352,6 +2532,7 @@ impl ScanState {
     fn push_display_string(
         &mut self,
         eval: &neovm_eval::emacs_core::eval::Context,
+        frame: FrameId,
         buffer_id: BufferId,
         string: Value,
         prop_env: &MeasurePropEnv,
@@ -2425,6 +2606,22 @@ impl ScanState {
                     next_invis_check_char = interval_end;
                 }
             }
+            let char_min_width = prop_table
+                .and_then(|_| {
+                    neovm_edit::emacs_core::textprop::builtin_get_text_property_in_state(
+                        eval.variables(),
+                        &eval.edit.buffers,
+                        &[
+                            Value::fixnum(char_index as i64),
+                            prop_env.display_sym,
+                            string,
+                        ],
+                    )
+                    .ok()
+                })
+                .filter(|v| !v.is_nil())
+                .and_then(extract_display_min_width);
+            self.transition_min_width(eval, frame, char_min_width);
             let (code, len) = if multibyte {
                 let (code, len) = neovm_value::emacs_char::string_char(&bytes[byte_off..]);
                 (code.code(), len.max(1))
@@ -2435,6 +2632,9 @@ impl ScanState {
             byte_off += len;
             char_index += 1;
         }
+        // GNU `src/xdisp.c:9216`: flush any still-active min-width run at the
+        // end of a pushed display string.
+        self.flush_min_width(eval, frame);
     }
 
     /// Fold an element's reach above and below the baseline into the line.
@@ -2895,11 +3095,12 @@ fn resolve_display_element(
     position: i64,
     buffer_position: i64,
     prop_env: &mut MeasurePropEnv,
-) -> Result<(Option<ResolvedDisplay>, bool), Flow> {
+) -> Result<(DisplayResolution, bool), Flow> {
     use crate::emacs_core::display_when::DisplayWhenContextExt;
     use neovm_eval::emacs_core::eval::data::display_spec::{
-        DisplayEval, DisplayMarginLocation, DisplayPropertySpecs, DisplaySpecKind,
-        display_margin_spec, display_spec_kind, display_spec_when_parts,
+        DisplayEval, DisplayMarginLocation, DisplayMinWidthSpec, DisplayPropertySpecs,
+        DisplaySpecKind, display_margin_spec, display_min_width_spec, display_spec_kind,
+        display_spec_when_parts,
     };
     use std::ops::ControlFlow;
 
@@ -2954,6 +3155,7 @@ fn resolve_display_element(
     let mut ran_lisp = false;
     let outcome = eval.routed_host_hop(hop_roots.as_slice(), |eval| {
         let mut resolved: Option<DisplayElement> = None;
+        let mut min_width: Option<DisplayMinWidthSpec> = None;
         let mut string_from_display_prop = false;
         let mut tty_fringe_direct_advance = false;
 
@@ -3130,6 +3332,11 @@ fn resolve_display_element(
                         resolved = Some(DisplayElement::Pixels(extent));
                     }
                 }
+                DisplaySpecKind::MinWidth => {
+                    if let Some(mw) = display_min_width_spec(spec) {
+                        min_width = Some(mw);
+                    }
+                }
                 _ => {}
             }
 
@@ -3140,10 +3347,16 @@ fn resolve_display_element(
                 break;
             }
         }
-        Ok(resolved.map(|element| ResolvedDisplay {
-            element,
-            tty_fringe_direct_advance,
-        }))
+        Ok(if let Some(element) = resolved {
+            DisplayResolution::Replaced(ResolvedDisplay {
+                element,
+                tty_fringe_direct_advance,
+            })
+        } else if let Some(mw) = min_width {
+            DisplayResolution::MinWidth(mw)
+        } else {
+            DisplayResolution::None
+        })
     });
 
     if may_hop_image && eval.host_route_tier().is_routed() {
@@ -3229,7 +3442,7 @@ fn display_element_run(
     pos: usize,
     prop_env: &mut MeasurePropEnv,
     region_end: usize,
-) -> Result<(Option<(ResolvedDisplay, usize)>, bool), Flow> {
+) -> Result<(DisplayRunResolution, bool), Flow> {
     let display_sym = prop_env.display_sym;
     let Some((charpos1, display, overlay)) = eval.edit.buffers.get(buffer_id).and_then(|buf| {
         let charpos0 = buf.emacs_byte_pos_to_char_pos_clamped(EmacsBytePos::new(pos));
@@ -3256,10 +3469,10 @@ fn display_element_run(
             })?;
         Some((charpos1, display, overlay))
     }) else {
-        return Ok((None, false));
+        return Ok((DisplayRunResolution::None, false));
     };
 
-    let (resolved, ran_lisp) = resolve_display_element(
+    let (resolution, ran_lisp) = resolve_display_element(
         eval,
         frame,
         buffer_id,
@@ -3269,12 +3482,16 @@ fn display_element_run(
         charpos1,
         prop_env,
     )?;
-    let Some(resolved) = resolved else {
-        return Ok((None, ran_lisp));
+    let resolved = match resolution {
+        DisplayResolution::None => return Ok((DisplayRunResolution::None, ran_lisp)),
+        DisplayResolution::MinWidth(mw) => {
+            return Ok((DisplayRunResolution::MinWidth(mw), ran_lisp));
+        }
+        DisplayResolution::Replaced(resolved) => resolved,
     };
 
     let Some(buf) = eval.edit.buffers.get(buffer_id) else {
-        return Ok((None, ran_lisp));
+        return Ok((DisplayRunResolution::None, ran_lisp));
     };
     // End of the run: overlay-end for an overlay `display`, else the
     // text-property range end (GNU `OVERLAY_END` vs `get_property_and_range`).
@@ -3300,7 +3517,10 @@ fn display_element_run(
             .get()
     };
 
-    Ok((Some((resolved, run_end.min(region_end))), ran_lisp))
+    Ok((
+        DisplayRunResolution::Replaced(resolved, run_end.min(region_end)),
+        ran_lisp,
+    ))
 }
 
 /// GNU's invisible-run boundary for the measurement walk.
@@ -3454,8 +3674,11 @@ fn image_element_extent(
             live_frame.char_height,
             live_frame.font_cell_ascent(),
         );
-        let environment =
-            super::image_catalog::image_scale_environment(live_frame, eval.variables());
+        let environment = super::image_catalog::image_scale_environment(
+            live_frame,
+            eval.variables(),
+            eval.edit.buffers.get(buffer_id),
+        );
         let face_view = super::xfaces::FrameFaceView::new(eval, frame, false);
         let default_face = face_view.resolve_default(&crate::face::FaceRemapping::new());
         // Frame colors stay independent of the displaying face across font host hops.
@@ -3945,6 +4168,7 @@ fn walk_overlay_string(
             }
         }
 
+        let mut incoming_min_width = None;
         if char_index >= next_prop_check_char {
             // GNU `it_props[]` (`src/xdisp.c:1018-1019`) runs `handle_display_prop`
             // BEFORE `handle_invisible_prop` on overlay strings too.  A replacing
@@ -3963,33 +4187,40 @@ fn walk_overlay_string(
             if ran_lisp {
                 next_prop_check_char = 0;
             }
-            if let Some((element, run_end_char)) = display_run
-                && run_end_char > char_index
-            {
-                let is_text = matches!(element, DisplayElement::Text(_));
-                let b_before = state.rewind_break_count();
-                state.push_display_element(eval, buffer_id, element, prop_env);
-                if state.rewind_break_count() > b_before {
-                    mid_display_break = is_text && state.rewind_glyphs_after_last_break();
-                }
-                let Some(bytes) = string.as_lisp_string().map(|s| s.as_bytes()) else {
-                    return Ok(mid_display_break);
-                };
-                // Skip the covered chars (advance both char and byte cursors).
-                let mut skip = run_end_char.min(schars) - char_index;
-                while skip > 0 && byte_off < bytes.len() {
-                    let len = if multibyte {
-                        neovm_value::emacs_char::string_char(&bytes[byte_off..])
-                            .1
-                            .max(1)
-                    } else {
-                        1
+            match display_run {
+                StringDisplayRunResolution::Replaced(element, run_end_char)
+                    if run_end_char > char_index =>
+                {
+                    state.flush_min_width(eval, frame);
+                    let is_text = matches!(element, DisplayElement::Text(_));
+                    let b_before = state.rewind_break_count();
+                    state.push_display_element(eval, frame, buffer_id, element, prop_env);
+                    if state.rewind_break_count() > b_before {
+                        mid_display_break = is_text && state.rewind_glyphs_after_last_break();
+                    }
+                    let Some(bytes) = string.as_lisp_string().map(|s| s.as_bytes()) else {
+                        return Ok(mid_display_break);
                     };
-                    byte_off += len;
-                    char_index += 1;
-                    skip -= 1;
+                    // Skip the covered chars (advance both char and byte cursors).
+                    let mut skip = run_end_char.min(schars) - char_index;
+                    while skip > 0 && byte_off < bytes.len() {
+                        let len = if multibyte {
+                            neovm_value::emacs_char::string_char(&bytes[byte_off..])
+                                .1
+                                .max(1)
+                        } else {
+                            1
+                        };
+                        byte_off += len;
+                        char_index += 1;
+                        skip -= 1;
+                    }
+                    continue;
                 }
-                continue;
+                StringDisplayRunResolution::MinWidth(mw) => {
+                    incoming_min_width = Some(mw);
+                }
+                StringDisplayRunResolution::None | StringDisplayRunResolution::Replaced(..) => {}
             }
 
             if prop_env.invis_active()
@@ -4032,6 +4263,7 @@ fn walk_overlay_string(
             }
         }
 
+        state.transition_min_width(eval, frame, incoming_min_width);
         let Some(bytes) = string.as_lisp_string().map(|s| s.as_bytes()) else {
             return Ok(mid_display_break);
         };
@@ -4052,6 +4284,8 @@ fn walk_overlay_string(
         byte_off += len;
         char_index += 1;
     }
+    // GNU `src/xdisp.c:9195`: flush any still-active min-width run at overlay string end.
+    state.flush_min_width(eval, frame);
     Ok(mid_display_break)
 }
 
@@ -4073,7 +4307,7 @@ fn string_display_element_run(
     char_index: usize,
     buf_charpos1: i64,
     prop_env: &mut MeasurePropEnv,
-) -> Result<(Option<(DisplayElement, usize)>, bool), Flow> {
+) -> Result<(StringDisplayRunResolution, bool), Flow> {
     let display_sym = prop_env.display_sym;
     // `get-text-property` on a string takes a 0-based char position.
     let Ok(display) = neovm_edit::emacs_core::textprop::builtin_get_text_property_in_state(
@@ -4081,13 +4315,13 @@ fn string_display_element_run(
         &eval.edit.buffers,
         &[Value::fixnum(char_index as i64), display_sym, string],
     ) else {
-        return Ok((None, false));
+        return Ok((StringDisplayRunResolution::None, false));
     };
     if display.is_nil() {
-        return Ok((None, false));
+        return Ok((StringDisplayRunResolution::None, false));
     }
 
-    let (resolved, ran_lisp) = resolve_display_element(
+    let (resolution, ran_lisp) = resolve_display_element(
         eval,
         frame,
         buffer_id,
@@ -4097,8 +4331,12 @@ fn string_display_element_run(
         buf_charpos1,
         prop_env,
     )?;
-    let Some(resolved) = resolved else {
-        return Ok((None, ran_lisp));
+    let resolved = match resolution {
+        DisplayResolution::None => return Ok((StringDisplayRunResolution::None, ran_lisp)),
+        DisplayResolution::MinWidth(mw) => {
+            return Ok((StringDisplayRunResolution::MinWidth(mw), ran_lisp));
+        }
+        DisplayResolution::Replaced(resolved) => resolved,
     };
 
     let schars = string.as_lisp_string().map(|s| s.schars()).unwrap_or(0);
@@ -4116,7 +4354,10 @@ fn string_display_element_run(
         .unwrap_or(schars)
         .min(schars);
 
-    Ok((Some((resolved.element, run_end_char)), ran_lisp))
+    Ok((
+        StringDisplayRunResolution::Replaced(resolved.element, run_end_char),
+        ran_lisp,
+    ))
 }
 
 fn trim_window_text_to_non_empty_line_end(bytes: &[u8]) -> &[u8] {
@@ -4218,7 +4459,7 @@ fn window_text_pixel_size_chrome_height(
         }
         let measured = match selected {
             WindowLineSelector::ModeLine => {
-                super::window_cmds::builtin_window_mode_line_height(eval, vec![window])?
+                super::window_cmds::builtin_window_mode_line_height(eval, &[window])?
             }
             WindowLineSelector::HeaderLine => {
                 super::window_cmds::builtin_window_header_line_height(eval, &[window])?
@@ -4255,7 +4496,7 @@ fn window_text_pixel_size_chrome_height(
 ///
 /// Batch-compatible behavior: accepts 1..4 args and returns an empty string.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_format_mode_line(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_format_mode_line(args: &[Value]) -> EvalResult {
     expect_args_range("format-mode-line", &args, 1, 4)?;
     if let Some(window) = args.get(2)
         && !window.is_nil()
@@ -4290,7 +4531,7 @@ pub(crate) fn format_mode_line_from_state(
     frames: &crate::window::FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     processes: &neovm_eval::emacs_core::eval::data::process_state::ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> Result<Option<Value>, Flow> {
     expect_args_range("format-mode-line", &args, 1, 4)?;
     validate_optional_window_designator_in_state(
@@ -5002,15 +5243,7 @@ fn mode_line_fixed_symbol_value_in_state(
     buffers: &neovm_edit::buffer::BufferManager,
     symbol: ModeLineSymbol,
 ) -> Option<Value> {
-    let obarray = vars.obarray();
-    let sym = symbol.id();
-    if let Some(buf) = buffers.current_buffer()
-        && let Some(value) = buf.get_buffer_local_by_sym_id_gated(sym, obarray.is_localized(sym))
-    {
-        return Some(value);
-    }
-
-    vars.value(sym)
+    vars.value_in_buffer(buffers.current_buffer(), symbol.id())
 }
 
 // Name-based baseline retained for fixed-key equivalence tests.
@@ -5021,15 +5254,7 @@ pub(crate) fn mode_line_symbol_value_in_state(
     buffers: &neovm_edit::buffer::BufferManager,
     name: &str,
 ) -> Option<Value> {
-    let obarray = vars.obarray();
-    let sym = neovm_value::intern::intern(name);
-    if let Some(buf) = buffers.current_buffer()
-        && let Some(value) = buf.get_buffer_local_by_sym_id_gated(sym, obarray.is_localized(sym))
-    {
-        return Some(value);
-    }
-
-    vars.value_by_name(name)
+    vars.value_in_buffer(buffers.current_buffer(), neovm_value::intern::intern(name))
 }
 
 fn mode_line_human_readable_size(mut quotient: usize) -> String {
@@ -6417,13 +6642,10 @@ fn mode_line_display_min_width(props: Value) -> Option<ModeLineMinWidthRun> {
 }
 
 fn mode_line_display_spec_min_width(value: Value) -> Option<ModeLineMinWidthRun> {
-    if !value.is_cons() || !value.cons_car().is_bare_symbol_named("min-width") {
-        return None;
-    }
-    let width_spec = value.cons_cdr().cons_car();
+    let spec = neovm_eval::emacs_core::eval::data::display_spec::display_min_width_spec(value)?;
     Some(ModeLineMinWidthRun {
-        width_spec,
-        columns: mode_line_display_width_chars(width_spec)?,
+        width_spec: spec.width_spec(),
+        columns: mode_line_display_width_chars(spec.width_spec())?,
         padding_properties: Vec::new(),
     })
 }
@@ -8099,53 +8321,140 @@ fn display_single_spec_replacing_p(
 // in `runtime/eval`. Threading: the id resolves once from the process-global
 // symbol registry via `OnceLock` and reads lock-free; no Lisp state is cached.
 
+/// GNU's staticpro'd `Qinvisible` symbol id.
+#[inline(always)]
+fn invisible_prop_sym_id() -> neovm_value::intern::SymId {
+    static SYMBOL: std::sync::OnceLock<neovm_value::intern::SymId> = std::sync::OnceLock::new();
+    *SYMBOL.get_or_init(|| intern("invisible"))
+}
+
 /// GNU's staticpro'd `Qinvisible`.
 #[inline(always)]
 fn invisible_prop_symbol() -> Value {
+    Value::symbol(invisible_prop_sym_id())
+}
+
+/// GNU's staticpro'd `Qcategory`.
+#[inline(always)]
+fn category_prop_symbol() -> Value {
     static SYMBOL: std::sync::OnceLock<neovm_value::intern::SymId> = std::sync::OnceLock::new();
-    Value::symbol(*SYMBOL.get_or_init(|| intern("invisible")))
+    Value::symbol(*SYMBOL.get_or_init(|| intern("category")))
 }
 
 /// `buffer-invisibility-spec` (DEFVAR_PER_BUFFER, src/buffer.c), read through
-/// `eval_symbol_by_id` so buffer-local bindings still apply.
+/// the always-local buffer slot when no Green owner binding overrides it.
 #[inline(always)]
 fn buffer_invisibility_spec_sym_id() -> neovm_value::intern::SymId {
     static SYMBOL: std::sync::OnceLock<neovm_value::intern::SymId> = std::sync::OnceLock::new();
     *SYMBOL.get_or_init(|| intern("buffer-invisibility-spec"))
 }
 
-/// Read a char property through the edit layer, with this display caller's
-/// window lookup (stage-5 C4; the Lisp entry wrapper stays in commands).
-fn char_property_at_position(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
+/// Read a char property through the edit layer for `object` (`nil` = current
+/// buffer, or an explicit `Buffer` value). Since callers never pass a window
+/// object here, no frame-manager lookup is needed.
+#[inline]
+fn char_property_in_buffer_object(
+    eval: &neovm_eval::emacs_core::eval::Context,
     position: Value,
     prop: Value,
+    object: Value,
 ) -> EvalResult {
-    let args = [position, prop, Value::NIL];
+    let args = [position, prop, object];
     neovm_edit::emacs_core::textprop::builtin_get_char_property_with_window_lookup(
         eval.variables(),
         &eval.edit.buffers,
-        neovm_eval::emacs_core::eval::data::window_state::char_property_window_lookup(Some(
-            &eval.frame_manager(),
-        )),
+        |_| neovm_edit::emacs_core::textprop::WindowBufferLookup::NotAvailable,
         &args,
     )
+}
+
+#[inline]
+fn read_invisibility_spec(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    buffer_id: Option<BufferId>,
+) -> Result<Value, Flow> {
+    let sym = buffer_invisibility_spec_sym_id();
+    let buf = match buffer_id {
+        Some(id) => eval.edit.buffers.get(id),
+        None => eval.edit.buffers.current_buffer(),
+    };
+    if let Some(buf) = buf {
+        // `buffer-invisibility-spec` is an always-local `BUFFER_OBJFWD` slot
+        // (`BUFFER_SLOT_INVISIBILITY_SPEC`); check only for an active Green
+        // owner override before reading the buffer slot directly in O(1).
+        let vars = eval.variables();
+        if let Some(override_val) = vars.owner_display_binding_in_buffer(Some(buf), sym) {
+            if let Some(val) = override_val {
+                return Ok(val);
+            }
+        } else {
+            let slot_val = buf.invisibility_spec_slot_value();
+            if !slot_val.is_unbound() {
+                return Ok(slot_val);
+            }
+        }
+    }
+    if let Some(val) = eval.variables().value_in_buffer(buf, sym) {
+        return Ok(val);
+    }
+    eval.eval_symbol_by_id(sym)
 }
 
 pub(crate) fn invisible_status_for_value(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     pos_or_prop: Value,
 ) -> Result<Invisibility, Flow> {
+    let invisibility_spec = read_invisibility_spec(eval, None)?;
     let prop = match pos_or_prop.kind() {
         ValueKind::Fixnum(v) if v >= 0 => {
-            char_property_at_position(eval, pos_or_prop, invisible_prop_symbol())?
+            if let Some(buf) = eval.edit.buffers.current_buffer() {
+                let point_min = buf.point_min_lisp_char_pos().as_i64();
+                let point_max = buf.point_max_lisp_char_pos().as_i64();
+                if !(point_min <= v && v <= point_max) {
+                    return Err(signal("args-out-of-range", vec![Value::fixnum(v)]));
+                }
+                if invisibility_spec.is_nil() {
+                    return Ok(Invisibility::Visible);
+                }
+                let inv_sym = invisible_prop_symbol();
+                if neovm_edit::emacs_core::textprop::buffer_has_direct_char_property_path(
+                    eval.variables(),
+                    buf,
+                    inv_sym,
+                ) {
+                    let char_idx = (v - 1) as usize;
+                    if point_min == point_max || char_idx >= buf.total_char_len().get() {
+                        return Ok(Invisibility::Visible);
+                    }
+                    let char_pos = neovm_edit::buffer::CharPos0::new(char_idx);
+                    let inv_sym_id = invisible_prop_sym_id();
+                    let cat_sym = category_prop_symbol();
+                    let obarray = eval.variables().obarray();
+                    let found = buf.with_interval_plist_run_at_char_pos(char_pos, |plist, _, _| {
+                        let plist = plist?;
+                        if let Some(val) = plist.get_eq(inv_sym) {
+                            return Some(val);
+                        }
+                        if let Some(cat) = plist.get_eq(cat_sym)
+                            && let Some(cat_id) = cat.as_bare_symbol_id()
+                        {
+                            return obarray.get_property_id(cat_id, inv_sym_id);
+                        }
+                        None
+                    });
+                    return Ok(text_prop_means_invisible(
+                        found.unwrap_or(Value::NIL),
+                        invisibility_spec,
+                    ));
+                }
+            }
+            char_property_in_buffer_object(eval, pos_or_prop, invisible_prop_symbol(), Value::NIL)?
         }
         _ if neovm_edit::emacs_core::marker::is_marker(&pos_or_prop) => {
-            char_property_at_position(eval, pos_or_prop, invisible_prop_symbol())?
+            char_property_in_buffer_object(eval, pos_or_prop, invisible_prop_symbol(), Value::NIL)?
         }
         _ => pos_or_prop,
     };
-    let invisibility_spec = eval.eval_symbol_by_id(buffer_invisibility_spec_sym_id())?;
     Ok(text_prop_means_invisible(prop, invisibility_spec))
 }
 
@@ -8156,50 +8465,132 @@ pub(crate) fn invisible_source_run_end_byte(
     context: InvisibleRunContext,
 ) -> Result<Option<usize>, Flow> {
     let byte_pos = EmacsBytePos::new(byte_pos);
-    let lisp_pos = {
+    let invisibility_spec = read_invisibility_spec(eval, Some(buffer_id))?;
+    if invisibility_spec.is_nil() {
+        return Ok(None);
+    }
+    let inv_sym = invisible_prop_symbol();
+
+    // Fast path when overlays, `char-property-alias-alist`, and
+    // `default-text-properties` cannot contribute an `'invisible` value: walk
+    // the buffer's interval tree directly in char-position space with a single
+    // cursor descent and zero Lisp-position round-trips.
+    if let Some(buf) = eval.edit.buffers.get(buffer_id) {
+        let zv = buf.accessible_emacs_byte_region().end();
+        if byte_pos >= zv {
+            return Ok(None);
+        }
+        if neovm_edit::emacs_core::textprop::buffer_has_direct_char_property_path(
+            eval.variables(),
+            buf,
+            inv_sym,
+        ) {
+            let start_char = buf.emacs_byte_pos_to_char_pos_clamped(byte_pos);
+            let limit_char = buf.emacs_byte_pos_to_char_pos_clamped(zv);
+            let inv_sym_id = invisible_prop_sym_id();
+            let cat_sym = category_prop_symbol();
+            let obarray = eval.variables().obarray();
+            let Some(end_char) = buf.run_end_while_property_char_pos(
+                start_char,
+                limit_char,
+                inv_sym,
+                cat_sym,
+                |cat| {
+                    cat.as_bare_symbol_id()
+                        .and_then(|cat_id| obarray.get_property_id(cat_id, inv_sym_id))
+                },
+                |prop| {
+                    invisibility_elides_source_for(
+                        context,
+                        text_prop_means_invisible(prop, invisibility_spec),
+                    )
+                },
+            ) else {
+                return Ok(None);
+            };
+            let end_byte = buf.char_pos_to_emacs_byte_pos_clamped(end_char).min(zv);
+            return Ok(Some(end_byte.get()));
+        }
+    } else {
+        return Ok(None);
+    }
+
+    let (mut cursor_lisp, zv_byte) = {
         let Some(buf) = eval.edit.buffers.get(buffer_id) else {
             return Ok(None);
         };
-        if byte_pos >= buf.accessible_emacs_byte_region().end() {
+        let zv = buf.accessible_emacs_byte_region().end();
+        if byte_pos >= zv {
             return Ok(None);
         }
-        neovm_edit::emacs_core::textprop::byte_to_elisp_pos(buf, byte_pos)
+        (
+            neovm_edit::emacs_core::textprop::byte_to_elisp_pos(buf, byte_pos),
+            zv,
+        )
     };
 
+    let buf_val = Value::make_buffer(buffer_id);
+    let initial_prop =
+        char_property_in_buffer_object(eval, Value::fixnum(cursor_lisp), inv_sym, buf_val)?;
     // This helper answers only the source boundary, never an estimated
     // ellipsis width. The typed context preserves GNU's deliberate distinction
     // between display motion and column scans.
     if !invisibility_elides_source_for(
         context,
-        invisible_status_for_value(eval, Value::fixnum(lisp_pos))?,
+        text_prop_means_invisible(initial_prop, invisibility_spec),
     ) {
         return Ok(None);
     }
 
-    let next = neovm_eval::emacs_core::builtins::builtin_next_char_property_change(
-        eval,
-        vec![Value::fixnum(lisp_pos)],
-    )?;
-    let next_byte = {
-        let Some(buf) = eval.edit.buffers.get(buffer_id) else {
-            return Ok(None);
+    // Advance across the entire contiguous elided `invisible` run using
+    // `next-single-char-property-change` for `'invisible` (ignoring unrelated
+    // properties such as `'face`), coalescing adjacent runs whose distinct
+    // `'invisible` values both elide source under `context`.
+    loop {
+        let next = neovm_edit::emacs_core::textprop::builtin_next_single_char_property_change_in_buffers_with_symbols(
+            eval.variables(),
+            |_| neovm_edit::emacs_core::textprop::WindowBufferLookup::NotAvailable,
+            &eval.edit.buffers,
+            &[Value::fixnum(cursor_lisp), inv_sym, buf_val],
+            neovm_value::tagged::SymbolMode::Bare,
+        )?;
+        let (next_lisp, next_byte) = {
+            let Some(buf) = eval.edit.buffers.get(buffer_id) else {
+                return Ok(None);
+            };
+            match next.as_fixnum() {
+                Some(pos) => (
+                    pos,
+                    EmacsBytePos::new(neovm_edit::emacs_core::textprop::validate_buffer_point(
+                        buf, pos,
+                    )?),
+                ),
+                None => (
+                    neovm_edit::emacs_core::textprop::byte_to_elisp_pos(buf, zv_byte),
+                    zv_byte,
+                ),
+            }
         };
-        match next.as_fixnum() {
-            Some(pos) => EmacsBytePos::new(
-                neovm_edit::emacs_core::textprop::validate_buffer_point(buf, pos)?,
-            ),
-            None => buf.accessible_emacs_byte_region().end(),
+        if next_byte >= zv_byte || next_lisp <= cursor_lisp {
+            return Ok(Some(next_byte.get()));
         }
-    };
-
-    Ok(Some(next_byte.get()))
+        let next_prop =
+            char_property_in_buffer_object(eval, Value::fixnum(next_lisp), inv_sym, buf_val)?;
+        if !invisibility_elides_source_for(
+            context,
+            text_prop_means_invisible(next_prop, invisibility_spec),
+        ) {
+            return Ok(Some(next_byte.get()));
+        }
+        cursor_lisp = next_lisp;
+    }
 }
 
 /// (invisible-p POS-OR-PROP) -> boolean
 #[doc(hidden)]
 pub fn builtin_invisible_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("invisible-p", &args, 1)?;
     Ok(invisible_status_for_value(eval, args[0])?.into_lisp())
@@ -8295,7 +8686,7 @@ fn selected_line_pixel_height(
 /// Batch-compatible behavior returns `(0 . 0)` and enforces argument
 /// validation for WINDOW / FROM / TO.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_window_text_pixel_size(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_window_text_pixel_size(args: &[Value]) -> EvalResult {
     expect_args_range("window-text-pixel-size", &args, 0, 7)?;
 
     if let Some(window) = args.first()
@@ -8429,7 +8820,13 @@ fn invalid_named_face_diagnostics_in_buffer_region(
     let Some(buf) = eval.edit.buffers.get(buffer_id) else {
         return Vec::new();
     };
-    let face = Value::symbol("face");
+    if from >= to || buf.text_props_is_empty() {
+        return Vec::new();
+    }
+    let face = Value::from_sym_id(neovm_value::intern::WellKnown::Face.id());
+    if !buf.text_props_has_property_anywhere(face) {
+        return Vec::new();
+    }
     let mut pos = buf.emacs_byte_pos_to_char_pos_clamped(from);
     let end = buf.emacs_byte_pos_to_char_pos_clamped(to);
     let mut diagnostics = Vec::new();
@@ -8625,7 +9022,7 @@ fn window_text_pixel_offset_target(
 #[doc(hidden)]
 pub fn builtin_window_text_pixel_size_ctx(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args_range("window-text-pixel-size", &args, 0, 7)?;
@@ -8993,7 +9390,7 @@ fn resolve_live_window_for_text_pixel_size(
 /// Batch-compatible behavior: no window visibility is reported, so this
 /// returns nil.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_pos_visible_in_window_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_pos_visible_in_window_p(args: &[Value]) -> EvalResult {
     expect_args_range("pos-visible-in-window-p", &args, 0, 3)?;
     if let Some(window) = args.get(1)
         && !window.is_nil()
@@ -9021,7 +9418,7 @@ pub(crate) fn builtin_pos_visible_in_window_p(args: Vec<Value>) -> EvalResult {
 #[doc(hidden)]
 pub fn builtin_pos_visible_in_window_p_ctx(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args_range("pos-visible-in-window-p", &args, 0, 3)?;
@@ -9064,9 +9461,9 @@ pub fn builtin_pos_visible_in_window_p_ctx(
 fn pos_visible_in_window_p_impl(
     frames: &mut crate::window::FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    expect_args_range("pos-visible-in-window-p", &args, 0, 3)?;
+    expect_args_range("pos-visible-in-window-p", args, 0, 3)?;
     validate_optional_window_designator_in_state(
         &*frames,
         args.get(1),
@@ -9114,7 +9511,7 @@ fn pos_visible_in_window_p_impl(
 #[doc(hidden)]
 pub fn builtin_fringe_bitmaps_at_pos(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("fringe-bitmaps-at-pos", &args, 0, 2)?;
     let window_arg = args.get(1).copied().unwrap_or(Value::NIL);
@@ -9377,7 +9774,7 @@ fn window_line_height_impl(
 /// Batch semantics: direction is validated as a fixnum and the command
 /// signals `args-out-of-range` in non-window contexts.
 #[doc(hidden)]
-pub fn builtin_move_point_visually(args: Vec<Value>) -> EvalResult {
+pub fn builtin_move_point_visually(args: &[Value]) -> EvalResult {
     expect_args("move-point-visually", &args, 1)?;
     match args[0].kind() {
         ValueKind::Fixnum(v) => Err(signal(
@@ -9396,7 +9793,7 @@ pub fn builtin_move_point_visually(args: Vec<Value>) -> EvalResult {
 /// Lookup an image map at coordinates. Stub implementation
 /// returns nil while preserving arity validation.
 #[doc(hidden)]
-pub fn builtin_lookup_image_map(args: Vec<Value>) -> EvalResult {
+pub fn builtin_lookup_image_map(args: &[Value]) -> EvalResult {
     expect_args("lookup-image-map", &args, 3)?;
     if !args[0].is_nil() {
         expect_fixnum_arg("fixnump", &args[1])?;
@@ -9511,7 +9908,7 @@ fn bidi_buffer_var(
 #[doc(hidden)]
 pub fn builtin_current_bidi_paragraph_direction(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = ctx.symbol_mode();
     expect_args_range("current-bidi-paragraph-direction", &args, 0, 1)?;
@@ -9620,7 +10017,7 @@ pub fn builtin_current_bidi_paragraph_direction(
 /// Batch compatibility: this currently returns nil and only enforces the
 /// `fixnump` argument contract when PARAGRAPH-DIRECTION is non-nil.
 #[doc(hidden)]
-pub fn builtin_bidi_resolved_levels(args: Vec<Value>) -> EvalResult {
+pub fn builtin_bidi_resolved_levels(args: &[Value]) -> EvalResult {
     expect_args_range("bidi-resolved-levels", &args, 0, 1)?;
     if let Some(direction) = args.first()
         && !direction.is_nil()
@@ -9638,7 +10035,7 @@ pub fn builtin_bidi_resolved_levels(args: Vec<Value>) -> EvalResult {
 ///   type checks and returns nil;
 /// - when arg3 is nil, arg1 and arg2 must satisfy `integer-or-marker-p`.
 #[doc(hidden)]
-pub fn builtin_bidi_find_overridden_directionality(args: Vec<Value>) -> EvalResult {
+pub fn builtin_bidi_find_overridden_directionality(args: &[Value]) -> EvalResult {
     expect_args_range("bidi-find-overridden-directionality", &args, 3, 4)?;
     let third = &args[2];
     if third.is_nil() {
@@ -9693,7 +10090,7 @@ pub fn builtin_bidi_find_overridden_directionality(args: Vec<Value>) -> EvalResu
 #[doc(hidden)]
 pub fn builtin_move_to_window_line(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("move-to-window-line", &args, 1)?;
 
@@ -9759,9 +10156,7 @@ pub fn builtin_move_to_window_line(
         lines / 2
     } else {
         let numeric =
-            neovm_eval::emacs_core::builtins::misc_pure::builtin_prefix_numeric_value(vec![
-                args[0],
-            ])?;
+            neovm_eval::emacs_core::builtins::misc_pure::builtin_prefix_numeric_value(&[args[0]])?;
         let value = numeric.as_fixnum().unwrap_or(0);
         if value < 0 { value + lines } else { value }
     };
@@ -9785,7 +10180,7 @@ pub fn builtin_move_to_window_line(
             if let Some(point) = point {
                 super::window_cmds::builtin_set_window_start(
                     eval,
-                    vec![window_value, Value::fixnum(point.as_i64())],
+                    &[window_value, Value::fixnum(point.as_i64())],
                 )?;
             }
         }
@@ -9803,7 +10198,7 @@ pub fn builtin_move_to_window_line(
 ///
 /// Get the height of the tool bar. Returns 0 (no tool bar).
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_tool_bar_height(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_tool_bar_height(args: &[Value]) -> EvalResult {
     expect_args_range("tool-bar-height", &args, 0, 2)?;
     // Return 0 (no tool bar)
     Ok(Value::fixnum(0))
@@ -9815,7 +10210,7 @@ pub(crate) fn builtin_tool_bar_height(args: Vec<Value>) -> EvalResult {
 #[doc(hidden)]
 pub fn builtin_tool_bar_height_ctx(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("tool-bar-height", &args, 0, 2)?;
     let resolved = {
@@ -9844,7 +10239,7 @@ pub fn builtin_tool_bar_height_ctx(
 ///
 /// Get the height of the tab bar. Returns 0 (no tab bar).
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_tab_bar_height(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_tab_bar_height(args: &[Value]) -> EvalResult {
     expect_args_range("tab-bar-height", &args, 0, 2)?;
     // Return 0 (no tab bar)
     Ok(Value::fixnum(0))
@@ -9856,7 +10251,7 @@ pub(crate) fn builtin_tab_bar_height(args: Vec<Value>) -> EvalResult {
 #[doc(hidden)]
 pub fn builtin_tab_bar_height_ctx(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("tab-bar-height", &args, 0, 2)?;
     let resolved = {
@@ -9890,7 +10285,7 @@ pub fn builtin_tab_bar_height_ctx(
 #[doc(hidden)]
 pub fn builtin_long_line_optimizations_p(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("long-line-optimizations-p", &args, 0)?;
     let present = ctx
@@ -11050,7 +11445,7 @@ fn display_table_p(table: Value) -> bool {
 
 struct ResolvedPositionVisibility {
     visibility: PositionVisibility,
-    computed: Option<WindowDisplaySnapshot>,
+    computed: Option<std::sync::Arc<WindowDisplaySnapshot>>,
     source: PositionGeometrySource,
 }
 
@@ -11333,7 +11728,11 @@ fn live_position_visibility_with_snapshot(
             })
         }
     };
-    let retained_valid = retained_rows_answer_for_live_window(eval, window)?;
+    let fontification_span = pos.map_or(
+        crate::window::display::FontificationSpan::EntireSnapshot,
+        crate::window::display::FontificationSpan::PrefixThrough,
+    );
+    let retained_valid = retained_rows_answer_for_live_window(eval, window, fontification_span)?;
     if retained_valid
         && let Some(frame) = eval.frame_manager().get(fid)
         && let Some(snapshot) = frame.redisplay_snapshot(wid)
@@ -11361,17 +11760,19 @@ fn live_position_visibility_with_snapshot(
         crate::window::WindowLayoutQueryScope::Position { target }
     });
     match eval.query_window_layout_scope(fid, wid, scope)? {
-        crate::window::WindowLayoutQueryOutcome::Ready(query) => match query.into_geometry() {
-            Some(geometry) => {
-                let visibility = measure(&geometry, None)?;
-                Ok(Some(ResolvedPositionVisibility {
-                    visibility,
-                    computed: Some(geometry),
-                    source: PositionGeometrySource::Redisplay,
-                }))
+        crate::window::WindowLayoutQueryOutcome::Ready(query) => {
+            match query.into_geometry_shared() {
+                Some(geometry) => {
+                    let visibility = measure(&geometry, None)?;
+                    Ok(Some(ResolvedPositionVisibility {
+                        visibility,
+                        computed: Some(geometry),
+                        source: PositionGeometrySource::Redisplay,
+                    }))
+                }
+                None => Ok(None),
             }
-            None => Ok(None),
-        },
+        }
         crate::window::WindowLayoutQueryOutcome::Unavailable => {
             if !retained_valid
                 && let Some(frame) = eval.frame_manager().get(fid)
@@ -11712,6 +12113,7 @@ fn resolve_presented_buffer_position(
 fn retained_rows_answer_for_live_window(
     eval: &neovm_eval::emacs_core::eval::Context,
     window: Option<&Value>,
+    fontification_span: crate::window::display::FontificationSpan,
 ) -> Result<bool, Flow> {
     let Some((fid, wid)) = resolve_live_window_identity(&eval.frame_manager(), window)? else {
         return Ok(true);
@@ -11727,7 +12129,7 @@ fn retained_rows_answer_for_live_window(
         return Ok(false);
     };
     if eval
-        .fresh_window_display_snapshot_for(fid, wid, &current)
+        .fresh_window_display_snapshot_for_span(fid, wid, &current, fontification_span)
         .is_some()
     {
         return Ok(true);
@@ -11740,7 +12142,13 @@ fn retained_rows_answer_for_live_window(
     {
         return Ok(false);
     }
-    Ok(eval.retained_position_rows_fresh_ignoring_point(fid, wid, buffer_id, &current))
+    Ok(eval.retained_position_rows_fresh_ignoring_point_for_span(
+        fid,
+        wid,
+        buffer_id,
+        &current,
+        fontification_span,
+    ))
 }
 
 /// Whether line numbering is proven not to change geometry when point moves.
@@ -12228,14 +12636,25 @@ fn call_fontification_functions_at<O: FontificationDemandObserver>(
     // function with `dsafe_call1`, which binds `inhibit-redisplay`, mutes
     // ordinary signals so later hooks still run, and propagates non-local exits
     // (including `throw` and `top-level` after a nested redisplay) immediately.
-    let mut call_result: EvalResult = Ok(Value::NIL);
-    for function in functions {
-        observer.callback();
-        if let Err(flow) = ctx.dsafe_call(false, function, vec![arg]) {
-            call_result = Err(flow);
-            break;
-        }
-    }
+    //
+    // Pause any enclosing `CollectionReadScope` while running arbitrary
+    // `fontification-functions` Lisp (issue #1167): transient cons cells,
+    // vectors, and strings created/walked by font-lock or major-mode fontifiers
+    // are not layout-query cache dependencies (marked spans trigger a fresh
+    // layout retry, and declining spans miss via
+    // `snapshot_fontification_status_for_span`), while write journaling stays
+    // active so mutations to previously observed collections still invalidate
+    // enclosing captures and retained certificates.
+    let call_result: EvalResult =
+        neovm_value::tagged::collection_reads::with_paused_capture_observations(|| {
+            for function in functions {
+                observer.callback();
+                if let Err(flow) = ctx.dsafe_call(false, function, vec![arg]) {
+                    return Err(flow);
+                }
+            }
+            Ok(Value::NIL)
+        });
 
     if let Some(narrowing) = narrowed {
         ctx.exit_long_line_narrowing(narrowing);
@@ -12799,7 +13218,7 @@ fn resolve_posn_at_xy_window(
 #[doc(hidden)]
 pub fn builtin_posn_at_point(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("posn-at-point", &args, 0, 2)?;
     validate_optional_window_designator_in_state(
@@ -12846,9 +13265,9 @@ pub fn builtin_posn_at_point(
     let window = args.get(1).copied().unwrap_or(Value::NIL);
     posn_at_x_y_impl(
         eval,
-        resolved.computed.as_ref(),
+        resolved.computed.as_deref(),
         resolved.source,
-        vec![Value::fixnum(x), Value::fixnum(y), window, Value::NIL],
+        &[Value::fixnum(x), Value::fixnum(y), window, Value::NIL],
     )
 }
 
@@ -12856,7 +13275,7 @@ pub fn builtin_posn_at_point(
 #[doc(hidden)]
 pub fn builtin_posn_at_x_y(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     // GNU's `make_lispy_position` reaches `buffer_posn_from_coords`, which runs
     // the same on-demand walk from `w->start` that `pos_visible_p` does. Give
@@ -12867,8 +13286,11 @@ pub fn builtin_posn_at_x_y(
     let (computed, source) = match resolve_posn_at_xy_window(&eval.frame_manager(), args.get(2))? {
         Some((fid, wid, _)) => {
             let computed = compute_live_window_geometry(eval, fid, wid)?;
-            let fresh =
-                retained_rows_answer_for_live_window(eval, Some(&Value::make_window(wid.0)))?;
+            let fresh = retained_rows_answer_for_live_window(
+                eval,
+                Some(&Value::make_window(wid.0)),
+                crate::window::display::FontificationSpan::EntireSnapshot,
+            )?;
             let source = if computed.is_some() || fresh {
                 PositionGeometrySource::Redisplay
             } else {
@@ -13338,9 +13760,9 @@ fn posn_at_x_y_impl(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     computed: Option<&WindowDisplaySnapshot>,
     source: PositionGeometrySource,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    expect_args_range("posn-at-x-y", &args, 2, 4)?;
+    expect_args_range("posn-at-x-y", args, 2, 4)?;
     let x = validate_posn_pixel_coordinate(*args.first().unwrap())?;
     let y = validate_posn_pixel_coordinate(*args.get(1).unwrap())?;
     let whole = args.get(3).is_some_and(|v| v.is_truthy());
@@ -13816,7 +14238,7 @@ fn run_frame_snapshot(
 #[doc(hidden)]
 pub fn builtin_neomacs_frame_snapshot(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let request = snapshot_request_from_args(eval, &args)?;
     let snapshot = run_frame_snapshot(eval, &request)?;
@@ -13829,7 +14251,7 @@ pub fn builtin_neomacs_frame_snapshot(
 
 pub fn builtin_neomacs_write_frame_snapshot(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let Some(path) = args
         .first()
@@ -13869,7 +14291,7 @@ pub fn builtin_neomacs_write_frame_snapshot(
 #[doc(hidden)]
 pub fn builtin_neomacs_debug_lose_device(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    _args: Vec<Value>,
+    _args: &[Value],
 ) -> EvalResult {
     let Some(host) = eval.local_display_host_ref() else {
         return Ok(Value::NIL);
@@ -13884,7 +14306,7 @@ pub fn builtin_neomacs_debug_lose_device(
 #[doc(hidden)]
 pub fn builtin_buffer_text_pixel_size(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("buffer-text-pixel-size", &args, 0, 4)?;
 

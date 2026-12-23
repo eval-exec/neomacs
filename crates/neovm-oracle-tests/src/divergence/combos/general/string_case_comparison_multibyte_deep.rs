@@ -2,12 +2,9 @@
 //! Tests string operations with case folding, locale, and Unicode.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_upcase_downcase_buffer_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (\"HELLO WORLD\" \"hello world\" \"Hello World Foo\" \"Hello World Foo\")""#]];
 crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -19,8 +16,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn deficiency_string_equal_case_fold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (nil t t -1)""#]];
 crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -32,8 +27,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn deficiency_string_collation_lessp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (t nil t nil)""#]];
 crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -45,8 +38,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn deficiency_string_pad_truncate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (\"hi        \" \"hi--------\" \"hello\" \"hello wo\" \"hello w…\")""#]];
 crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -59,8 +50,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn deficiency_string_replace_in_region_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (\"FOO bar FOO baz FOO\" \" bar  baz \" \"X bar X baz X\")""#]];
 crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -72,8 +61,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn deficiency_string_split_trim_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK ((\"a\" \"b\" \"c\") (\"a\" \"b\" \"\" \"c\") (\"a\" \"b\" \"c\") \"hello\" \"hello\" \"hello\")""#]];
 crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -87,8 +74,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn deficiency_string_multibyte_case_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (\"CAFÉ\" \"café\" \"Hello Café World\" \"Hello Café World\")""#]];
 crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -100,8 +85,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn deficiency_string_search_from_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (0 3 3 6 nil nil)""#]];
 crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -116,8 +99,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn deficiency_string_reverse_and_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (\"olleh\" \"abc\" \"abc\" 4 \"ABC\")""#]];
 crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -130,8 +111,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn deficiency_string_format_with_all_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (\"symbol (a b c)\" \"3.140\" \"1010\" \"2305843009213693951\" \"%d=42\")""#]];
 crate::common::assert_oracle_parity_expect(
         "(progn\n\

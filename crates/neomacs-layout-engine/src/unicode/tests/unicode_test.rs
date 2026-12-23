@@ -1,146 +1,118 @@
 use super::*;
 
 // ---------------------------------------------------------------
-// decode_utf8 tests
+// EmacsTextSlice tests (multibyte and unibyte decoding)
 // ---------------------------------------------------------------
 
 #[test]
-fn decode_utf8_empty_slice() {
-    let (ch, len) = decode_utf8(&[]);
-    assert_eq!(ch, '\0');
-    assert_eq!(len, 0);
+fn emacs_text_slice_empty() {
+    assert_eq!(EmacsTextSlice::multibyte(&[]).decode_first(), None);
+    assert_eq!(EmacsTextSlice::unibyte(&[]).decode_first(), None);
 }
 
 #[test]
-fn decode_utf8_ascii_a() {
-    let (ch, len) = decode_utf8(b"A");
-    assert_eq!(ch, 'A');
-    assert_eq!(len, 1);
+fn emacs_text_slice_ascii() {
+    assert_eq!(
+        EmacsTextSlice::multibyte(b"A").decode_first(),
+        Some((EmacsChar::from_char('A'), 1))
+    );
+    assert_eq!(
+        EmacsTextSlice::unibyte(&[0x00]).decode_first(),
+        Some((EmacsChar::from_char('\0'), 1))
+    );
+    assert_eq!(
+        EmacsTextSlice::multibyte(&[0x7F]).decode_first(),
+        Some((EmacsChar::from_char('\x7F'), 1))
+    );
 }
 
 #[test]
-fn decode_utf8_ascii_nul() {
-    let (ch, len) = decode_utf8(&[0x00]);
-    assert_eq!(ch, '\0');
-    assert_eq!(len, 1);
+fn emacs_text_slice_multibyte_utf8_lengths() {
+    assert_eq!(
+        EmacsTextSlice::multibyte("é".as_bytes()).decode_first(),
+        Some((EmacsChar::from_char('é'), 2))
+    );
+    assert_eq!(
+        EmacsTextSlice::multibyte("\u{0080}".as_bytes()).decode_first(),
+        Some((EmacsChar::from_char('\u{0080}'), 2))
+    );
+    assert_eq!(
+        EmacsTextSlice::multibyte("中".as_bytes()).decode_first(),
+        Some((EmacsChar::from_char('中'), 3))
+    );
+    assert_eq!(
+        EmacsTextSlice::multibyte("€".as_bytes()).decode_first(),
+        Some((EmacsChar::from_char('€'), 3))
+    );
+    assert_eq!(
+        EmacsTextSlice::multibyte("\u{1F600}".as_bytes()).decode_first(),
+        Some((EmacsChar::from_char('\u{1F600}'), 4))
+    );
+    assert_eq!(
+        EmacsTextSlice::multibyte("\u{10FFFF}".as_bytes()).decode_first(),
+        Some((EmacsChar::from_char('\u{10FFFF}'), 4))
+    );
 }
 
 #[test]
-fn decode_utf8_ascii_del() {
-    // 0x7F is the highest single-byte value (DEL)
-    let (ch, len) = decode_utf8(&[0x7F]);
-    assert_eq!(ch, '\x7F');
-    assert_eq!(len, 1);
+fn emacs_text_slice_multibyte_invalid_and_truncated_become_byte8() {
+    for raw in [
+        &[0x80][..],
+        &[0xBF][..],
+        &[0xC3][..],
+        &[0xE4, 0xB8][..],
+        &[0xF0, 0x9F, 0x98][..],
+    ] {
+        let (ec, len) = EmacsTextSlice::multibyte(raw)
+            .decode_first()
+            .expect("raw byte");
+        assert!(ec.is_byte8(), "expected byte8 for {raw:02x?}");
+        assert_eq!(len, 1);
+        assert_eq!(
+            EmacsTextSlice::multibyte(raw).decode_routable_char_at(0),
+            None
+        );
+    }
 }
 
 #[test]
-fn decode_utf8_two_byte_latin() {
-    // U+00E9 LATIN SMALL LETTER E WITH ACUTE = 0xC3 0xA9
-    let bytes = "é".as_bytes();
-    let (ch, len) = decode_utf8(bytes);
-    assert_eq!(ch, 'é');
-    assert_eq!(len, 2);
-}
+fn emacs_text_slice_unibyte_preserves_raw_bytes_over_valid_utf8() {
+    // Valid 3-byte UTF-8 for '中' stored literally in unibyte text must decode
+    // as three separate BYTE8 characters, never as U+4E2D.
+    let slice = EmacsTextSlice::unibyte("中A".as_bytes());
+    assert_eq!(
+        slice.decode_at(0),
+        Some((EmacsChar::from_unibyte_byte(0xE4), 1))
+    );
+    assert_eq!(
+        slice.decode_at(1),
+        Some((EmacsChar::from_unibyte_byte(0xB8), 1))
+    );
+    assert_eq!(
+        slice.decode_at(2),
+        Some((EmacsChar::from_unibyte_byte(0xAD), 1))
+    );
+    assert_eq!(slice.decode_at(3), Some((EmacsChar::from_char('A'), 1)));
+    assert_eq!(slice.decode_routable_char_at(0), None);
+    assert_eq!(slice.decode_routable_char_at(3), Some(('A', 1)));
+    assert_eq!(slice.scan_line_prefix(0, 10), (4, 4));
+    assert_eq!(
+        slice.first_and_last_char(),
+        Some((
+            EmacsChar::from_unibyte_byte(0xE4),
+            EmacsChar::from_char('A')
+        ))
+    );
 
-#[test]
-fn decode_utf8_two_byte_boundary() {
-    // U+0080 is the first 2-byte code point = 0xC2 0x80
-    let bytes = "\u{0080}".as_bytes();
-    let (ch, len) = decode_utf8(bytes);
-    assert_eq!(ch, '\u{0080}');
-    assert_eq!(len, 2);
-}
-
-#[test]
-fn decode_utf8_three_byte_cjk() {
-    // U+4E2D (中) = 0xE4 0xB8 0xAD
-    let bytes = "中".as_bytes();
-    let (ch, len) = decode_utf8(bytes);
-    assert_eq!(ch, '中');
-    assert_eq!(len, 3);
-}
-
-#[test]
-fn decode_utf8_three_byte_euro_sign() {
-    // U+20AC EURO SIGN = 0xE2 0x82 0xAC
-    let bytes = "€".as_bytes();
-    let (ch, len) = decode_utf8(bytes);
-    assert_eq!(ch, '€');
-    assert_eq!(len, 3);
-}
-
-#[test]
-fn decode_utf8_four_byte_emoji() {
-    // U+1F600 GRINNING FACE = 0xF0 0x9F 0x98 0x80
-    let bytes = "\u{1F600}".as_bytes();
-    let (ch, len) = decode_utf8(bytes);
-    assert_eq!(ch, '\u{1F600}');
-    assert_eq!(len, 4);
-}
-
-#[test]
-fn decode_utf8_four_byte_max_codepoint() {
-    // U+10FFFF is the maximum Unicode code point
-    let bytes = "\u{10FFFF}".as_bytes();
-    let (ch, len) = decode_utf8(bytes);
-    assert_eq!(ch, '\u{10FFFF}');
-    assert_eq!(len, 4);
-}
-
-#[test]
-fn decode_utf8_invalid_continuation_byte() {
-    // 0x80 is a bare continuation byte — invalid as a start byte
-    let (ch, len) = decode_utf8(&[0x80]);
-    assert_eq!(ch, '\u{FFFD}');
-    assert_eq!(len, 1);
-}
-
-#[test]
-fn decode_utf8_invalid_continuation_0x_bf() {
-    let (ch, len) = decode_utf8(&[0xBF]);
-    assert_eq!(ch, '\u{FFFD}');
-    assert_eq!(len, 1);
-}
-
-#[test]
-fn decode_utf8_truncated_two_byte() {
-    // 0xC3 expects a second byte but slice is too short
-    let (ch, len) = decode_utf8(&[0xC3]);
-    assert_eq!(ch, '\u{FFFD}');
-    assert_eq!(len, 1);
-}
-
-#[test]
-fn decode_utf8_truncated_three_byte() {
-    // 0xE4 expects two more bytes but only one provided
-    let (ch, len) = decode_utf8(&[0xE4, 0xB8]);
-    assert_eq!(ch, '\u{FFFD}');
-    assert_eq!(len, 1);
-}
-
-#[test]
-fn decode_utf8_truncated_four_byte() {
-    // 0xF0 expects three more bytes but only two provided
-    let (ch, len) = decode_utf8(&[0xF0, 0x9F, 0x98]);
-    assert_eq!(ch, '\u{FFFD}');
-    assert_eq!(len, 1);
-}
-
-#[test]
-fn decode_utf8_consumes_only_first_char() {
-    // "AB" — should decode only 'A' and report 1 byte consumed
-    let (ch, len) = decode_utf8(b"AB");
-    assert_eq!(ch, 'A');
-    assert_eq!(len, 1);
-}
-
-#[test]
-fn decode_utf8_multibyte_followed_by_ascii() {
-    // "中A" — should decode only '中' (3 bytes)
-    let bytes = "中A".as_bytes();
-    let (ch, len) = decode_utf8(bytes);
-    assert_eq!(ch, '中');
-    assert_eq!(len, 3);
+    // Same bytes in multibyte storage decode as 2 chars ('中' + 'A').
+    let multi = EmacsTextSlice::multibyte("中A".as_bytes());
+    assert_eq!(multi.decode_first(), Some((EmacsChar::from_char('中'), 3)));
+    assert_eq!(multi.decode_routable_char_at(0), Some(('中', 3)));
+    assert_eq!(multi.scan_line_prefix(0, 10), (4, 2));
+    assert_eq!(
+        multi.first_and_last_char(),
+        Some((EmacsChar::from_char('中'), EmacsChar::from_char('A')))
+    );
 }
 
 // ---------------------------------------------------------------
@@ -752,17 +724,17 @@ fn glyphless_just_outside_c1_range() {
 // ---------------------------------------------------------------
 
 #[test]
-fn decode_utf8_sequential_walk() {
+fn emacs_text_slice_sequential_walk() {
     // Decode an entire multi-byte string character by character
     let input = "Aé中\u{1F600}";
-    let bytes = input.as_bytes();
+    let slice = EmacsTextSlice::multibyte(input.as_bytes());
     let mut pos = 0;
     let mut chars = Vec::new();
 
-    while pos < bytes.len() {
-        let (ch, len) = decode_utf8(&bytes[pos..]);
+    while pos < slice.len() {
+        let (ec, len) = slice.decode_at(pos).expect("multibyte char");
         assert!(len > 0, "must advance at least 1 byte");
-        chars.push(ch);
+        chars.push(ec.as_rust_char().expect("unicode char"));
         pos += len;
     }
 

@@ -1,12 +1,9 @@
 //! Divergence tests: misc buffer operations, goto-char, search edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_goto_char_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -23,8 +20,6 @@ fn divergence_goto_char_bounds() {
 
 #[test]
 fn divergence_forward_char_backward_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -42,8 +37,6 @@ fn divergence_forward_char_backward_char() {
 
 #[test]
 fn divergence_forward_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (7)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -63,8 +56,6 @@ fn divergence_forward_line() {
 
 #[test]
 fn divergence_search_forward_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 4 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -82,8 +73,6 @@ fn divergence_search_forward_backward() {
 
 #[test]
 fn divergence_search_no_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (12 nil 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -98,8 +87,6 @@ fn divergence_search_no_error() {
 
 #[test]
 fn divergence_re_search_forward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"456\" 13)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -115,8 +102,6 @@ fn divergence_re_search_forward() {
 
 #[test]
 fn oracle_prop_regex_search_leaves_the_gap_in_place() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU `regex-emacs.c` `re_search_2` walks the two gap segments through
     // BYTE_POS_ADDR and never calls move_gap, so `gap-position` after a regexp
     // search is what the last edit left. A match may cross the gap.
@@ -167,8 +152,6 @@ fn oracle_prop_regex_search_leaves_the_gap_in_place() {
 
 #[test]
 fn divergence_skip_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (8)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -184,8 +167,6 @@ fn divergence_skip_chars() {
 
 #[test]
 fn divergence_thing_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function word-at-point)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -200,8 +181,6 @@ fn divergence_thing_at_point() {
 
 #[test]
 fn divergence_bounds_of_thing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 . 6) 1 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -216,8 +195,6 @@ fn divergence_bounds_of_thing() {
 
 #[test]
 fn divergence_forward_word_backward_word() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function word-at-point)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -233,8 +210,6 @@ fn divergence_forward_word_backward_word() {
 
 #[test]
 fn oracle_prop_literal_search_leaves_the_gap_in_place() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // search.c:1298 `search_buffer_non_re`, 1556 `simple_search`, 1762
     // `boyer_moore`. Both read through BYTE_POS_ADDR and stop a fast scan
     // at BUFFER_CEILING_OF (search.c:1942/1956). Neither calls move_gap.

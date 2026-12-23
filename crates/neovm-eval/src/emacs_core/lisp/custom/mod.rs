@@ -66,7 +66,7 @@ fn keyboard_variable_may_not_be_buffer_local(
 #[doc(hidden)]
 pub fn builtin_make_variable_buffer_local(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let custom = &mut eval.custom;
     // SAFETY: alias/constant validation and localization preserve the existing
@@ -90,7 +90,7 @@ pub fn builtin_make_variable_buffer_local(
 pub(crate) fn builtin_make_variable_buffer_local_with_state(
     obarray: &mut neovm_value::symbol::Obarray,
     _custom: &mut CustomManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> Result<(Value, SymId), Flow> {
     expect_args("make-variable-buffer-local", &args, 1)?;
     let symbol = match args[0].kind() {
@@ -142,7 +142,7 @@ pub(crate) fn builtin_make_variable_buffer_local_with_state(
 fn make_projected_variable_buffer_local(
     obarray: &mut neovm_value::symbol::Obarray,
     custom: &mut CustomManager,
-    args: Vec<Value>,
+    args: &[Value],
     resolved: SymId,
 ) -> Result<(Value, SymId), Flow> {
     obarray.with_revealed_projection(resolved, |obarray| {
@@ -292,7 +292,7 @@ fn make_projected_variable_local(
 
 /// `(local-variable-p VARIABLE &optional BUFFER)` -- test if variable is local.
 #[doc(hidden)]
-pub fn builtin_local_variable_p(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_local_variable_p(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("local-variable-p", &args, 1)?;
     expect_max_args("local-variable-p", &args, 2)?;
     let sym_id = match args[0].kind() {
@@ -357,7 +357,7 @@ pub fn builtin_local_variable_p(ctx: &mut super::eval::Context, args: Vec<Value>
 #[doc(hidden)]
 pub fn builtin_buffer_local_variables(
     ctx: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("buffer-local-variables", &args, 1)?;
 
@@ -516,7 +516,7 @@ fn set_local_toplevel_binding_value(
 #[doc(hidden)]
 pub fn builtin_buffer_local_toplevel_value(
     ctx: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("buffer-local-toplevel-value", &args, 1)?;
     expect_max_args("buffer-local-toplevel-value", &args, 2)?;
@@ -527,7 +527,7 @@ pub fn builtin_buffer_local_toplevel_value(
         buffer_arg_or_current(ctx, "buffer-local-toplevel-value", args.get(1).copied())?;
     let buffer_value = Value::make_buffer(buffer_id);
 
-    let is_local = builtin_local_variable_p(ctx, vec![args[0], buffer_value])?;
+    let is_local = builtin_local_variable_p(ctx, &[args[0], buffer_value])?;
     if is_local.is_nil() {
         return Err(signal(LispCondition::VoidVariable, vec![args[0]]));
     }
@@ -539,7 +539,7 @@ pub fn builtin_buffer_local_toplevel_value(
         return Ok(value);
     }
 
-    crate::emacs_core::eval::builtin_buffer_local_value(ctx, vec![args[0], buffer_value])
+    crate::emacs_core::eval::builtin_buffer_local_value(ctx, &[args[0], buffer_value])
 }
 
 /// `(set-buffer-local-toplevel-value SYMBOL VALUE &optional BUFFER)`.
@@ -550,7 +550,7 @@ pub fn builtin_buffer_local_toplevel_value(
 #[doc(hidden)]
 pub fn builtin_set_buffer_local_toplevel_value(
     ctx: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-buffer-local-toplevel-value", &args, 2)?;
     expect_max_args("set-buffer-local-toplevel-value", &args, 3)?;
@@ -602,7 +602,7 @@ pub fn builtin_set_buffer_local_toplevel_value(
 
 /// `(kill-local-variable VARIABLE)` -- remove local binding in current buffer.
 #[doc(hidden)]
-pub fn builtin_kill_local_variable(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_kill_local_variable(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let outcome = builtin_kill_local_variable_impl(ctx, &args)?;
     // GNU swaps in the global binding (`src/data.c:2349-2378`), so the
     // current buffer now sees the default: a variable a host mirror shows

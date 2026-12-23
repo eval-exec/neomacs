@@ -5,11 +5,8 @@
 //! place. The reader uses them for its own `#N=`, and edebug's reader
 //! (`edebug-read-special`, lisp/emacs-lisp/edebug.el) calls the subr.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_prop_lread_substitute_object_in_subtree_char_table_skips() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU lread.c starts sub-char-table traversal at raw vector slot 2,
     // skipping contents[0] at each depth on the pinned 64-bit oracle.
     let form = r#"(list
@@ -23,8 +20,6 @@ fn oracle_prop_lread_substitute_object_in_subtree_char_table_skips() {
 
 #[test]
 fn oracle_prop_lread_substitute_object_in_subtree_walks_containers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Conses, vectors, records, byte-code constants, interpreted-closure
     // environments and string text properties are substituted in place;
     // hash tables and bool-vectors are left alone. Atoms, an OBJECT that is
@@ -66,8 +61,6 @@ fn oracle_prop_lread_substitute_object_in_subtree_walks_containers() {
 
 #[test]
 fn oracle_prop_lread_substitute_object_in_subtree_signals_sequencep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Any other pseudovector signals `(wrong-type-argument sequencep X)`
     // after the slots walked before it were substituted. A symbol with
     // position is such a pseudovector unless `symbols-with-pos-enabled`.
@@ -93,8 +86,6 @@ fn oracle_prop_lread_substitute_object_in_subtree_signals_sequencep() {
 
 #[test]
 fn oracle_prop_read_circle_substitutes_like_the_subr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The reader's own `#N=` goes through the same walk: it reaches a
     // byte-code literal's constants, and a positioned symbol in a non-cons
     // `#N=` object signals `sequencep` unless `symbols-with-pos-enabled`.
@@ -110,8 +101,6 @@ fn oracle_prop_read_circle_substitutes_like_the_subr() {
 
 #[test]
 fn oracle_prop_edebug_eval_top_level_form_keeps_circular_literals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `edebug-eval-top-level-form` reads `#N=` through `edebug-read-special`,
     // which calls the subr. Its `eval-expression` prints each value to
     // stdout, hence the transcript prefix.
@@ -141,8 +130,6 @@ fn oracle_prop_edebug_eval_top_level_form_keeps_circular_literals() {
 
 #[test]
 fn oracle_prop_lread_substitute_object_in_subtree_terminates_on_cycles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The walk must stop at nodes it has already entered (GNU's `seen` list
     // in `substitute_object_recurse`, src/lread.c). These shapes revisit a
     // node: GNU's own ERT case (test/src/lread-tests.el), a nested `#N=`
@@ -167,7 +154,6 @@ fn oracle_prop_lread_substitute_object_in_subtree_terminates_on_cycles() {
 
 #[test]
 fn oracle_prop_lread_substitute_object_in_subtree_char_table_raw_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // fillarray leaves the independent ASCII slot intact in GNU.
     let form = r#"(let* ((ph (cons nil nil)) (ct (make-char-table 'test)))
   (aset ct ?a 'ascii-value)
@@ -183,7 +169,6 @@ fn oracle_prop_lread_substitute_object_in_subtree_char_table_raw_ascii() {
 
 #[test]
 fn oracle_prop_lread_substitute_object_in_subtree_char_table_extras() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((ph (cons nil nil)) (purpose (make-symbol "extra-test")))
   (put purpose 'char-table-extra-slots 2)
   (let ((ct (make-char-table purpose)))
@@ -197,7 +182,6 @@ fn oracle_prop_lread_substitute_object_in_subtree_char_table_extras() {
 
 #[test]
 fn oracle_prop_lread_substitute_object_in_subtree_char_table_purpose_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Raw slot stores permit a non-symbol purpose and a self-parent.
     let form = r#"(list
   (let* ((ph (make-symbol "purpose")) (ct (make-char-table ph)))
@@ -212,7 +196,6 @@ fn oracle_prop_lread_substitute_object_in_subtree_char_table_purpose_parent() {
 
 #[test]
 fn oracle_prop_lread_substitute_object_in_subtree_char_table_depth_skips() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((ph (cons nil nil)) (ct (make-char-table 'test)))
   (set-char-table-range ct '(#x10000 . #x10fff) ph)
   (set-char-table-range ct '(#x11000 . #x1107f) ph)
@@ -229,7 +212,6 @@ fn oracle_prop_lread_substitute_object_in_subtree_char_table_depth_skips() {
 
 #[test]
 fn oracle_prop_lread_substitute_object_in_subtree_char_table_partial_failure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((ph (cons nil nil)) (purpose (make-symbol "failure-test")))
   (put purpose 'char-table-extra-slots 3)
   (let ((ct (make-char-table purpose ph)))
@@ -250,8 +232,6 @@ fn oracle_prop_lread_substitute_object_in_subtree_char_table_partial_failure() {
 
 #[test]
 fn oracle_prop_lread_substitute_writes_back_every_bytecode_slot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU's CLOSURE branch of `substitute_object_recurse` takes `PVSIZE` and
     // `ASET`s every closure slot back (src/lread.c), so the substitution is
     // observable through `aref` at slots outside the constants vector -- the
@@ -275,8 +255,6 @@ fn oracle_prop_lread_substitute_writes_back_every_bytecode_slot() {
 
 #[test]
 fn oracle_prop_lread_substitute_bytecode_readers_share_the_slot_store() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Every non-execution reader of a substituted byte-code closure sees the same
     // stored slot: `aref`, `documentation` (slot 4, nil because the slot holds
     // the closure, not a string), `interactive-form` (slot 5, `(interactive

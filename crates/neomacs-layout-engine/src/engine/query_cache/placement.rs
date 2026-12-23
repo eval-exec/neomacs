@@ -2,39 +2,84 @@
 //! unchanged. This neither publishes a frame nor updates live window markers.
 use neovm_core::{
     buffer::LispCharPos1,
-    window::{WindowDisplaySnapshotFreshness, WindowLayoutQuery},
+    window::{
+        FontificationHookMatch, WindowDisplaySnapshotFreshness, WindowLayoutQuery,
+        display::{FontificationClearedProof, FontificationSpan},
+    },
 };
 
-pub(super) fn reposition(
-    query: &WindowLayoutQuery,
+pub(super) fn reposition<'snap>(
+    query: &'snap WindowLayoutQuery,
     current: &WindowDisplaySnapshotFreshness,
     source_point: LispCharPos1,
+    fontification_cleared: FontificationClearedProof<'snap>,
 ) -> Option<WindowLayoutQuery> {
-    reposition_complete_rows(query, current, source_point, None)
+    reposition_complete_rows(
+        query,
+        current,
+        source_point,
+        None,
+        FontificationSpan::EntireSnapshot,
+        fontification_cleared,
+    )
+}
+
+pub(super) fn reposition_for_position<'snap>(
+    query: &'snap WindowLayoutQuery,
+    current: &WindowDisplaySnapshotFreshness,
+    source_point: LispCharPos1,
+    required_span: FontificationSpan,
+    fontification_cleared: FontificationClearedProof<'snap>,
+) -> Option<WindowLayoutQuery> {
+    reposition_complete_rows(
+        query,
+        current,
+        source_point,
+        None,
+        required_span,
+        fontification_cleared,
+    )
 }
 
 /// A complete target prefix can retain its rows while unrelated rows enter or
 /// leave the viewport below it. Start, point and source inputs still match.
-pub(super) fn reposition_position(
-    query: &WindowLayoutQuery,
+pub(super) fn reposition_position<'snap>(
+    query: &'snap WindowLayoutQuery,
     current: &WindowDisplaySnapshotFreshness,
     source_point: LispCharPos1,
     target: LispCharPos1,
+    required_span: FontificationSpan,
+    fontification_cleared: FontificationClearedProof<'snap>,
 ) -> Option<WindowLayoutQuery> {
-    reposition_complete_rows(query, current, source_point, Some(target))
+    reposition_complete_rows(
+        query,
+        current,
+        source_point,
+        Some(target),
+        required_span,
+        fontification_cleared,
+    )
 }
 
-fn reposition_complete_rows(
-    query: &WindowLayoutQuery,
+fn reposition_complete_rows<'snap>(
+    query: &'snap WindowLayoutQuery,
     current: &WindowDisplaySnapshotFreshness,
     source_point: LispCharPos1,
     target: Option<LispCharPos1>,
+    required_span: FontificationSpan,
+    fontification_cleared: FontificationClearedProof<'snap>,
 ) -> Option<WindowLayoutQuery> {
     let snapshot = query.geometry()?;
+    if !fontification_cleared.matches_snapshot_for_span(snapshot, required_span) {
+        return None;
+    }
     let dy = snapshot
         .layout_freshness
         .as_ref()?
-        .query_vscroll_delta(current)?;
+        .query_vscroll_delta_with_fontification(
+            current,
+            FontificationHookMatch::DeferredToPendingFontificationCheck,
+        )?;
     snapshot.window_end_record?;
     if !snapshot.chrome_strings.is_empty() || !snapshot.regions_materialized {
         return None;
@@ -131,16 +176,44 @@ fn reposition_complete_rows(
 
 /// An explicit row/pixel query already chooses its own start and zero vscroll.
 /// Moving the live viewport cannot move these pixels; point and every source
-/// dependency still have to match. The owner rejects fontification callbacks.
+/// dependency still have to match.
 pub(in crate::engine) fn absolute_rows(
     query: &WindowLayoutQuery,
     current: &WindowDisplaySnapshotFreshness,
+) -> Option<WindowLayoutQuery> {
+    absolute_rows_with_policy(query, current, FontificationHookMatch::RequireSameIdentity)
+}
+
+/// Like [`absolute_rows`], accepting a [`FontificationClearedProof`] so
+/// `buffer.fontification_functions` identity changes on an already-fontified
+/// span do not spuriously reject row reuse.
+pub(super) fn absolute_rows_with_cleared_fontification<'snap>(
+    query: &'snap WindowLayoutQuery,
+    current: &WindowDisplaySnapshotFreshness,
+    fontification_cleared: FontificationClearedProof<'snap>,
+) -> Option<WindowLayoutQuery> {
+    let snapshot = query.geometry()?;
+    if !fontification_cleared.matches_snapshot_for_span(snapshot, FontificationSpan::EntireSnapshot)
+    {
+        return None;
+    }
+    absolute_rows_with_policy(
+        query,
+        current,
+        FontificationHookMatch::DeferredToPendingFontificationCheck,
+    )
+}
+
+fn absolute_rows_with_policy(
+    query: &WindowLayoutQuery,
+    current: &WindowDisplaySnapshotFreshness,
+    fontification: FontificationHookMatch,
 ) -> Option<WindowLayoutQuery> {
     let snapshot = query.geometry()?;
     if !snapshot
         .layout_freshness
         .as_ref()?
-        .same_query_row_content(current)
+        .same_query_row_content_with_fontification(current, fontification)
         || !snapshot.chrome_strings.is_empty()
     {
         return None;

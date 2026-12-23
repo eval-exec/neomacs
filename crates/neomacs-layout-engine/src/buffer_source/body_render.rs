@@ -41,7 +41,7 @@ use crate::display_status_line::ChromeRowRenderServices;
 use crate::display_text_window_row_lifecycle::{
     TextWindowAppendSurfaceRequest, TextWindowBeginRequest, TextWindowBodyInstallState,
 };
-use crate::font::metrics::FontMetricsService;
+use crate::font::frame_fonts::FrameFonts;
 use crate::frame_face_arena::FrameFaceAttempt;
 #[cfg(test)]
 use crate::neovm_bridge::FaceResolver;
@@ -118,6 +118,7 @@ pub(crate) struct BufferSourceWalkSetup {
     pub(crate) trailing_whitespace: TrailingWhitespaceRenderState,
     pub(crate) row_extend: DisplayRowExtendState,
     pub(crate) box_face: BoxFaceRowState,
+    pub(crate) min_width: crate::display_min_width::DisplayMinWidthTracker,
     pub(crate) cursor_info: CursorCaptureState,
     pub(crate) row_source_start: DisplayRowSourceStart,
     pub(crate) beyond_accessible_end_line_prefix:
@@ -367,6 +368,7 @@ impl BufferSourceWalkSetupRequest {
             ),
             row_extend: DisplayRowExtendState::inactive(),
             box_face: BoxFaceRowState::inactive(),
+            min_width: crate::display_min_width::DisplayMinWidthTracker::default(),
             cursor_info: CursorCaptureState::new(),
             row_source_start: DisplayRowSourceStart::new(self.window_start),
             beyond_accessible_end_line_prefix: None,
@@ -445,6 +447,7 @@ impl BufferSourceWalkSetup {
                 &mut self.row_flags,
                 &mut self.row_extend,
                 &mut self.box_face,
+                &mut self.min_width,
             ),
             &mut self.row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -622,7 +625,7 @@ impl BufferSourceWalkSetup {
         begin_request: TextWindowBeginRequest,
         sync: Option<crate::incremental_layout::edit_sync::PreparedEditSuffix>,
         output: &mut BufferSourceOutputState<'_>,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
         face_resolver: &FS,
         face_ids: &mut FrameFaceAttempt,
         line_numbers: &mut LineNumberRenderState,
@@ -648,7 +651,10 @@ impl BufferSourceWalkSetup {
             row_prelude_context.line_number_field().row_capacity() as i64,
         );
         output_emitter.set_collect_query_restarts(
-            params.measurement_pixels.is_some(),
+            params.measurement_pixels.is_some()
+                || params.measurement_end_charpos.is_some()
+                || (params.measurement_rows.is_some()
+                    && params.measurement_stop_after_charpos.is_none()),
             self.row_geometry_defaults,
         );
         let source_render = output

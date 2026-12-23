@@ -73,14 +73,25 @@ impl RenderApp {
         ) {
             Ok((active, (device, queue), choice)) => {
                 self.startup_adapter_choice = choice;
-                self.install_wgpu(super::gpu_startup::PreparedGpu {
-                    window,
-                    instance: active.instance,
-                    surface: active.surface,
-                    adapter: active.adapter,
-                    device,
-                    queue,
-                });
+                let format = super::gpu_startup::surface_format(
+                    &active.surface.get_capabilities(&active.adapter),
+                );
+                let pipelines = super::gpu_startup::compile_pipeline_set(
+                    &device,
+                    format,
+                    neomacs_renderer_wgpu::CompileUrgency::Blocking,
+                );
+                self.install_wgpu(
+                    super::gpu_startup::PreparedGpu {
+                        window,
+                        instance: active.instance,
+                        surface: active.surface,
+                        adapter: active.adapter,
+                        device,
+                        queue,
+                    },
+                    pipelines,
+                );
             }
             Err(failure) => {
                 self.startup_adapter_choice = failure.choice;
@@ -95,7 +106,13 @@ impl RenderApp {
         }
     }
 
-    pub(super) fn install_wgpu(&mut self, prepared: super::gpu_startup::PreparedGpu) {
+    /// Install a device and the renderer assembled from PIPELINES, compiled
+    /// for that device and the surface's format.
+    pub(super) fn install_wgpu(
+        &mut self,
+        prepared: super::gpu_startup::PreparedGpu,
+        pipelines: neomacs_renderer_wgpu::RenderPipelineSet,
+    ) {
         let super::gpu_startup::PreparedGpu {
             window,
             instance,
@@ -137,16 +154,12 @@ impl RenderApp {
         });
 
         let phys = window.surface_size();
-        let raw_scale_factor = window.scale_factor();
+        let raw_scale_factor =
+            super::surface_resize::observe_live_window_scale(window.as_ref()).raw_scale;
         let effective_scale = super::state::effective_window_scale_factor(raw_scale_factor);
 
         let caps = surface.get_capabilities(&adapter);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| f.is_srgb())
-            .unwrap_or(caps.formats[0]);
+        let format = pipelines.surface_format();
 
         let alpha_mode = if caps
             .alpha_modes
@@ -201,7 +214,6 @@ impl RenderApp {
             view_formats: vec![],
             desired_maximum_frame_latency: crate::presentation::pacing::MAXIMUM_FRAME_LATENCY,
         };
-        #[cfg(target_os = "linux")]
         // SAFETY: this surface and device share the renderer instance; configure follows immediately.
         unsafe {
             neomacs_renderer_wgpu::native_presentation::prepare_surface(&device, &surface);
@@ -210,24 +222,24 @@ impl RenderApp {
 
         let image_decoder = self.comms.image_decoder.take().unwrap_or_default();
         #[cfg(feature = "video")]
-        let renderer = WgpuRenderer::with_device_and_video_runtime_and_image_decoder(
+        let renderer = WgpuRenderer::with_pipelines_and_video_runtime_and_image_decoder(
             device.clone(),
             queue.clone(),
+            pipelines,
             pending_width,
             pending_height,
-            format,
             pending_scale_factor as f32,
             self.video_gpu_generation,
             self.video_wake.clone(),
             image_decoder,
         );
         #[cfg(not(feature = "video"))]
-        let renderer = WgpuRenderer::with_device_and_image_decoder(
+        let renderer = WgpuRenderer::with_pipelines_and_image_decoder(
             device.clone(),
             queue.clone(),
+            pipelines,
             pending_width,
             pending_height,
-            format,
             pending_scale_factor as f32,
             image_decoder,
         );
@@ -237,6 +249,9 @@ impl RenderApp {
             pending_width,
             pending_height,
             format
+        );
+        neomacs_display_protocol::startup_timeline::record(
+            neomacs_display_protocol::startup_timeline::StartupMilestone::RendererReady,
         );
 
         self.gpu = Some(RenderGpuContext {
@@ -268,6 +283,7 @@ impl RenderApp {
                 surface_generation: super::frame_windows::next_surface_generation(),
                 surface_backend: adapter_info.backend,
                 surface_config: config,
+                surface_config_sync: super::frame_windows::SurfaceConfigSync::Configured,
                 width: pending_width,
                 height: pending_height,
                 scale_factor: pending_scale_factor,
@@ -278,6 +294,7 @@ impl RenderApp {
                 last_reported_outer_position: None,
                 last_reported_fullscreen: None,
                 last_reported_frame_insets: None,
+                last_swapchain_background: None,
                 resize_tracker: super::frame_windows::NativeResizeTracker::default(),
                 move_gate: super::frame_windows::ProgrammaticMoveGate::host_default(),
                 #[cfg(target_os = "macos")]
@@ -715,9 +732,17 @@ pub(crate) fn build_render_event_loop_with_display(
     build_render_event_loop_impl(false, explicit_display).map(super::RenderEventLoop)
 }
 
-/// Build a render event loop for the legacy render-thread helper.
+/// Build a render event loop for a thread that is not the process main thread.
 pub(crate) fn build_render_event_loop_any_thread() -> Result<super::RenderEventLoop, String> {
     build_render_event_loop_impl(true, None).map(super::RenderEventLoop)
+}
+
+/// Build a render event loop for a non-main thread with an optional explicit
+/// display target.
+pub(crate) fn build_render_event_loop_any_thread_with_display(
+    explicit_display: Option<&crate::display_identity::ExplicitDisplayRequest>,
+) -> Result<super::RenderEventLoop, String> {
+    build_render_event_loop_impl(true, explicit_display).map(super::RenderEventLoop)
 }
 
 /// Run the render loop with an already-created event loop.
@@ -740,6 +765,7 @@ pub(crate) fn run_render_loop_with_event_loop(
                 size: InitialWindowSize { width, height },
                 visibility: crate::thread_comm::WindowVisibility::Visible,
                 decorated: true,
+                override_redirect: false,
                 window_identity: crate::window_identity::WindowIdentity::default(),
             },
             evaluator: None,
@@ -827,6 +853,8 @@ fn run_render_loop_with_startup(
         image_metadata: Arc::clone(&image_metadata),
         commands: command_rx.clone(),
     };
+    #[cfg(target_os = "macos")]
+    super::macos_quit_redirect::install_delegate(&comms.input_tx, event_loop.create_proxy());
     let result = startup::run(
         event_loop,
         initial,
@@ -881,9 +909,46 @@ fn run_render_loop_with_startup(
     result
 }
 
-/// Run the render loop on the current OS thread. Product GUI startup uses
-/// this path so winit/AppKit/Windows ownership stays on the process main
-/// thread; evaluator-to-render traffic must wake it via EventLoopProxy.
+/// Opaque terminal registry shared between the GUI display host and the render
+/// loop.
+///
+/// Always a distinct `Clone` (non-`Copy`) type whether or not `neo-term` is
+/// enabled, so callers cannot pass arbitrary unit values and host/render-loop
+/// cloning works identically across feature configurations.
+#[derive(Clone)]
+pub struct RenderLoopTerminals {
+    #[cfg(feature = "neo-term")]
+    inner: crate::terminal::SharedTerminals,
+}
+
+impl RenderLoopTerminals {
+    /// Create a fresh terminal registry to share between the evaluator host
+    /// and the render loop.
+    pub fn new() -> Self {
+        Self {
+            #[cfg(feature = "neo-term")]
+            inner: crate::terminal::new_shared_terminals(),
+        }
+    }
+
+    /// Extract the underlying [`SharedTerminals`](crate::terminal::SharedTerminals)
+    /// handle when `neo-term` is enabled.
+    #[cfg(feature = "neo-term")]
+    pub fn into_shared(self) -> crate::terminal::SharedTerminals {
+        self.inner
+    }
+}
+
+impl Default for RenderLoopTerminals {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Run the render loop on the current OS thread. Product GUI startup and late
+/// daemon GUI hosting both use this path; the caller supplies
+/// `shared_terminals` from the same connection state handed to the evaluator so
+/// host and renderer cannot diverge onto separate terminal registries.
 pub fn run_render_loop_current_thread(
     event_loop: super::RenderEventLoop,
     comms: RenderComms,
@@ -891,20 +956,10 @@ pub fn run_render_loop_current_thread(
     title: String,
     image_metadata: SharedImageRenderState,
     shared_monitors: SharedMonitorInfo,
+    shared_terminals: RenderLoopTerminals,
 ) -> Result<super::RenderLoopExit, RenderLoopError> {
-    #[cfg(feature = "neo-term")]
-    let shared_terminals = crate::terminal::new_shared_terminals();
-    #[cfg(feature = "neo-term")]
-    return run_render_loop_current_thread_with_terminals(
-        event_loop,
-        comms,
-        initial,
-        title,
-        image_metadata,
-        shared_monitors,
-        shared_terminals,
-    );
     #[cfg(not(feature = "neo-term"))]
+    let _ = shared_terminals;
     run_render_loop_with_startup(
         event_loop.0,
         comms,
@@ -914,32 +969,7 @@ pub fn run_render_loop_current_thread(
         shared_monitors,
         false,
         #[cfg(feature = "neo-term")]
-        shared_terminals,
-    )
-}
-
-/// Run the product render loop with a caller-owned terminal registry so the
-/// evaluator can synchronously inspect terminal text while the renderer owns
-/// PTYs and VT state.
-#[cfg(feature = "neo-term")]
-pub fn run_render_loop_current_thread_with_terminals(
-    event_loop: super::RenderEventLoop,
-    comms: RenderComms,
-    initial: InitialWindowReceiver,
-    title: String,
-    image_metadata: SharedImageRenderState,
-    shared_monitors: SharedMonitorInfo,
-    shared_terminals: crate::terminal::SharedTerminals,
-) -> Result<super::RenderLoopExit, RenderLoopError> {
-    run_render_loop_with_startup(
-        event_loop.0,
-        comms,
-        InitialWindow::Waiting(initial),
-        title,
-        image_metadata,
-        shared_monitors,
-        false,
-        shared_terminals,
+        shared_terminals.into_shared(),
     )
 }
 

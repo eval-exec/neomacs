@@ -273,7 +273,7 @@ pub(crate) struct TextWindowTailFinalizeRequest<'a> {
 #[derive(Clone, Copy)]
 pub(crate) struct TextWindowTailFinalizeContext<'a> {
     params: &'a WindowParams,
-    text: &'a [u8],
+    text: crate::unicode::EmacsTextSlice<'a>,
     display_text_row_base: usize,
     text_area_left: f32,
     window_top: f32,
@@ -697,7 +697,7 @@ impl<'a> TextWindowTailFinalizeContext<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         params: &'a WindowParams,
-        text: &'a [u8],
+        text: crate::unicode::EmacsTextSlice<'a>,
         display_text_row_base: usize,
         text_area_left: f32,
         window_top: f32,

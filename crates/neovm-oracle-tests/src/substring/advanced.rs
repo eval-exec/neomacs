@@ -4,8 +4,6 @@
 //! single argument, and complex string manipulation patterns built
 //! on top of substring.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_substring_positive_from_and_to() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test various positive FROM/TO combinations on different string lengths
     let form = r#"(list
   ;; Basic extraction from middle
@@ -48,8 +44,6 @@ fn oracle_prop_substring_positive_from_and_to() {
 
 #[test]
 fn oracle_prop_substring_nil_to() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When TO is nil (or omitted), substring goes to the end
     let form = r#"(list
   ;; FROM=0, TO=nil => entire string
@@ -81,8 +75,6 @@ fn oracle_prop_substring_nil_to() {
 
 #[test]
 fn oracle_prop_substring_negative_indices() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Negative indices count from the end of the string
     let form = r#"(list
   ;; Negative FROM only, TO=nil
@@ -118,8 +110,6 @@ fn oracle_prop_substring_negative_indices() {
 
 #[test]
 fn oracle_prop_substring_from_equals_to() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When FROM=TO, result is always the empty string
     let form = r#"(list
   ;; Various positions where FROM=TO
@@ -146,8 +136,6 @@ fn oracle_prop_substring_from_equals_to() {
 
 #[test]
 fn oracle_prop_substring_empty_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Substring on empty string: only (substring "" 0) and (substring "" 0 0) are valid
     let form = r#"(list
   ;; Valid operations on empty string
@@ -175,8 +163,6 @@ fn oracle_prop_substring_empty_string() {
 
 #[test]
 fn oracle_prop_substring_single_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When called with just FROM, TO defaults to nil (end of string)
     let form = r#"(list
   ;; Positive FROM
@@ -205,8 +191,6 @@ fn oracle_prop_substring_single_arg() {
 
 #[test]
 fn oracle_prop_substring_string_splitting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a simple string split-at-char using substring
     let form = r#"(progn
   (fset 'neovm--split-at-pos
@@ -269,8 +253,6 @@ fn oracle_prop_substring_string_splitting() {
 
 #[test]
 fn oracle_prop_substring_rotation_and_permutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // String rotation: move first N chars to end
     // String reversal using substring (char by char)
     // Check if one string is a rotation of another
@@ -357,8 +339,6 @@ fn oracle_prop_substring_rotation_and_permutation() {
 
 #[test]
 fn oracle_prop_substring_sliding_window_and_chunks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract all substrings of a given length (sliding window),
     // chunk a string into fixed-size pieces, and find repeated substrings
     let form = r#"(progn
@@ -429,8 +409,6 @@ fn oracle_prop_substring_sliding_window_and_chunks() {
 
 #[test]
 fn oracle_prop_substring_on_vectors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // substring can also extract sub-sequences from vectors
     let form = r#"(list
   ;; Basic vector substring

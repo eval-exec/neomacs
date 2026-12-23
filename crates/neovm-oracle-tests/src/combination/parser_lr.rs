@@ -3,8 +3,6 @@
 //! GOTO function, parse table construction (shift/reduce/accept),
 //! shift-reduce parsing, and expression parsing with precedence.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_lr_closure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // LR(0) items: (rule-index . dot-position)
     // Grammar augmented: S' -> S, S -> "a" S "b" | "a" "b"
     // Compute closure of initial item set {[S' -> . S]}
@@ -96,8 +92,6 @@ fn oracle_prop_lr_closure() {
 
 #[test]
 fn oracle_prop_lr_goto() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--lr2-next-sym
     (lambda (grammar item)
@@ -179,8 +173,6 @@ fn oracle_prop_lr_goto() {
 
 #[test]
 fn oracle_prop_lr_automaton() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--lr3-next-sym
     (lambda (g item) (nth (cdr item) (cdr (nth (car item) g)))))
@@ -287,8 +279,6 @@ fn oracle_prop_lr_automaton() {
 
 #[test]
 fn oracle_prop_lr_slr_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Shared helpers
   (fset 'neovm--lr4-next-sym
@@ -467,8 +457,6 @@ fn oracle_prop_lr_slr_table() {
 
 #[test]
 fn oracle_prop_lr_shift_reduce_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement the actual shift-reduce parsing algorithm
     let form = r#"(progn
   ;; Minimal grammar for balanced a/b pairs:
@@ -593,8 +581,6 @@ fn oracle_prop_lr_shift_reduce_parse() {
 
 #[test]
 fn oracle_prop_lr_expression_precedence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Operator-precedence parsing using a simplified scheme:
     // Build an AST from tokens using precedence climbing.
     // Grammar: E -> E "+" T | T, T -> T "*" F | F, F -> "(" E ")" | NUM
@@ -713,8 +699,6 @@ fn oracle_prop_lr_expression_precedence() {
 
 #[test]
 fn oracle_prop_lr_conflict_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Analyze a grammar for SLR conflicts by building the item sets
     // and checking for overlapping actions.
     let form = r#"(progn

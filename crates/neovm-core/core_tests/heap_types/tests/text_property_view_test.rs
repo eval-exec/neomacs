@@ -119,31 +119,21 @@ fn buffer_read_view_roots_shared_plist_after_string_sweep() {
     assert_eq!(buffer_plist.bits(), string_plist.bits());
 
     // Weak values expose actual sweep results without reading freed objects.
-    let witnesses = Value::hash_table_with_options(
-        HashTableTest::Eq,
-        4,
-        Some(HashTableWeakness::Value),
-        1.5,
-        0.8125,
-    );
+    let witnesses =
+        Value::hash_table_with_options(HashTableTest::Eq, 4, Some(HashTableWeakness::Value));
     let _witness_root = eval.retain_gc_roots([witnesses]);
     let slots = [1, 2, 3, 4].map(Value::fixnum);
     let values = [published, buffer_plist, buffer_plist.cons_cdr(), payload];
     witnesses
         .with_hash_table_mut(|table| {
             for (slot, value) in slots.into_iter().zip(values) {
-                table.insert(slot.to_hash_key(&HashTableTest::Eq), slot, value);
+                table.insert_value_unchecked(slot, value);
             }
         })
         .unwrap();
     let surviving = || {
         let table = witnesses.as_hash_table().unwrap();
-        slots.map(|slot| {
-            table
-                .data
-                .get(&slot.to_hash_key(&HashTableTest::Eq))
-                .map(|value| value.bits())
-        })
+        slots.map(|slot| table.get_value(slot).map(|value| value.bits()))
     };
     let all_live = values.map(|value| Some(value.bits()));
     eval.gc_collect_exact();

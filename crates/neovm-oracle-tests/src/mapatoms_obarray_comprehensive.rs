@@ -5,8 +5,6 @@
 //! nested mapatoms calls, obarray interactions with intern-soft, and mapatoms
 //! with condition-case for error symbols.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_mapatoms_collect_by_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Intern symbols with different prefixes into a custom obarray,
     // then use mapatoms to collect only those matching a given prefix.
     let form = r#"(let ((ob (make-vector 31 0)))
@@ -53,8 +49,6 @@ fn oracle_prop_mapatoms_collect_by_prefix() {
 
 #[test]
 fn oracle_prop_mapatoms_set_plist_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use mapatoms to set a property on each symbol based on its name length,
     // then read properties back with a second mapatoms pass.
     let form = r#"(let ((ob (make-vector 13 0)))
@@ -92,8 +86,6 @@ fn oracle_prop_mapatoms_set_plist_properties() {
 
 #[test]
 fn oracle_prop_mapatoms_count_filter_accumulate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count symbols, filter by name length, accumulate a hash of names.
     let form = r#"(let ((ob (make-vector 7 0)))
   ;; Intern symbols of varying name lengths
@@ -132,8 +124,6 @@ fn oracle_prop_mapatoms_count_filter_accumulate() {
 
 #[test]
 fn oracle_prop_mapatoms_intern_unintern_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Intern, unintern some, re-intern, verify final state with mapatoms.
     let form = r#"(let ((ob (make-vector 11 0)))
   ;; Phase 1: intern 5 symbols
@@ -175,8 +165,6 @@ fn oracle_prop_mapatoms_intern_unintern_cycle() {
 
 #[test]
 fn oracle_prop_mapatoms_nested_obarrays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create multiple obarrays, collect from each using nested mapatoms style.
     let form = r#"(let ((ob1 (make-vector 7 0))
       (ob2 (make-vector 7 0))
@@ -208,8 +196,6 @@ fn oracle_prop_mapatoms_nested_obarrays() {
 
 #[test]
 fn oracle_prop_mapatoms_intern_soft_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Comprehensive intern-soft tests: before intern, after intern,
     // after unintern, with symbol objects, re-intern identity.
     let form = r#"(let ((ob (make-vector 17 0)))
@@ -246,8 +232,6 @@ fn oracle_prop_mapatoms_intern_soft_edge_cases() {
 
 #[test]
 fn oracle_prop_mapatoms_obarray_size_collision_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use a tiny obarray (size 1) to force all symbols into same bucket.
     // Verify all operations still work correctly with heavy collisions.
     let form = r#"(let ((ob (make-vector 1 0))
@@ -292,8 +276,6 @@ fn oracle_prop_mapatoms_obarray_size_collision_stress() {
 
 #[test]
 fn oracle_prop_mapatoms_with_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set some symbols to have values, some void. Use mapatoms to
     // safely access values via condition-case, collecting successes and errors.
     let form = r#"(let ((ob (make-vector 11 0)))
@@ -331,8 +313,6 @@ fn oracle_prop_mapatoms_with_condition_case() {
 
 #[test]
 fn oracle_prop_mapatoms_build_dependency_graph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Symbols store a "depends-on" property pointing to other symbol names.
     // Use mapatoms to build a dependency adjacency list.
     let form = r#"(let ((ob (make-vector 13 0)))
@@ -378,8 +358,6 @@ fn oracle_prop_mapatoms_build_dependency_graph() {
 
 #[test]
 fn oracle_prop_mapatoms_collect_callable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set some symbols to have function bindings, collect only those that
     // are fboundp via mapatoms.
     let form = r#"(let ((ob (make-vector 11 0)))
@@ -421,8 +399,6 @@ fn oracle_prop_mapatoms_collect_callable() {
 
 #[test]
 fn oracle_prop_mapatoms_name_statistics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute min/max/average name length and most common first character
     // after the common prefix.
     let form = r#"(let ((ob (make-vector 7 0)))
@@ -468,8 +444,6 @@ fn oracle_prop_mapatoms_name_statistics() {
 
 #[test]
 fn oracle_prop_mapatoms_value_transform_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set initial numeric values, then apply a series of transformations
     // via mapatoms passes: double, add 10, square if < 1000.
     let form = r#"(let ((ob (make-vector 7 0)))
@@ -524,8 +498,6 @@ fn oracle_prop_mapatoms_value_transform_pipeline() {
 
 #[test]
 fn oracle_prop_mapatoms_cross_obarray_movement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Move symbols from one obarray to another based on a predicate.
     let form = r#"(let ((source (make-vector 11 0))
       (dest (make-vector 11 0)))
@@ -572,8 +544,6 @@ fn oracle_prop_mapatoms_cross_obarray_movement() {
 
 #[test]
 fn oracle_prop_mapatoms_empty_and_singleton() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Edge cases: empty obarray, single symbol, intern then immediately unintern.
     let form = r#"(let ((empty-ob (make-vector 7 0))
       (single-ob (make-vector 7 0))
@@ -611,8 +581,6 @@ fn oracle_prop_mapatoms_empty_and_singleton() {
 
 #[test]
 fn oracle_prop_mapatoms_reverse_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple symbols share the same value. Build a reverse index
     // mapping values to lists of symbol names.
     let form = r#"(let ((ob (make-vector 11 0)))
@@ -657,8 +625,6 @@ fn oracle_prop_mapatoms_reverse_index() {
 
 #[test]
 fn oracle_prop_mapatoms_chain_computation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each symbol holds a computation instruction. Process instructions
     // in sorted order, accumulating a running total.
     let form = r#"(let ((ob (make-vector 7 0)))
@@ -698,7 +664,6 @@ fn oracle_prop_mapatoms_chain_computation() {
 // Issue #382: centaur-tabs passes nil to unintern during Vertico redisplay.
 #[test]
 fn oracle_prop_unintern_constant_symbols_and_namesakes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(mapcar
       (lambda (symbol)
         (let* ((name (symbol-name symbol))

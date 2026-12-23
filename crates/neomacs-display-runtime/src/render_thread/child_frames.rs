@@ -68,6 +68,7 @@ impl EntryAnimation {
 pub(crate) struct ChildFrameEntry {
     pub frame_id: u64,
     pub frame: FrameGlyphBuffer,
+    pub media: neomacs_display_protocol::FrameMediaInventory,
     /// Last applied native opacity; GNU nil retains this across payloads.
     pub applied_frame_alpha: f32,
     /// Computed absolute position on screen (from parent_x/parent_y)
@@ -127,6 +128,34 @@ pub(crate) struct EntryDrift {
 pub(crate) struct DyingChildFrame {
     pub entry: ChildFrameEntry,
     pub animation: EntryAnimation,
+}
+
+/// Strongly-typed result of hit-testing a root-surface pointer coordinate
+/// against presented child frames.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ChildFrameHit {
+    frame_id: neomacs_display_protocol::DisplayFrameId,
+    local: neomacs_display_protocol::GeometryPoint<
+        neomacs_display_protocol::FrameSpace,
+        neomacs_display_protocol::LogicalPixels,
+    >,
+}
+
+impl ChildFrameHit {
+    #[must_use]
+    pub(crate) const fn frame_id(self) -> neomacs_display_protocol::DisplayFrameId {
+        self.frame_id
+    }
+
+    #[must_use]
+    pub(crate) const fn local_x(self) -> f32 {
+        self.local.x()
+    }
+
+    #[must_use]
+    pub(crate) const fn local_y(self) -> f32 {
+        self.local.y()
+    }
 }
 
 /// Manages all child frames for the render thread.
@@ -577,11 +606,13 @@ impl ChildFrameManager {
             .frames
             .get(&frame_id.get())
             .map_or(1.0, |entry| entry.applied_frame_alpha);
+        let media = buf.media_inventory();
         self.frames.insert(
             frame_id.get(),
             ChildFrameEntry {
                 frame_id: frame_id.get(),
                 frame: buf,
+                media,
                 applied_frame_alpha,
                 abs_x: placed.root_relative().x(),
                 abs_y: placed.root_relative().y(),
@@ -712,10 +743,9 @@ impl ChildFrameManager {
             .collect()
     }
 
-    /// Hit test: find the topmost child frame at the given point.
-    /// Returns (frame_id: frame_id.get(), local_x, local_y) if hit, None otherwise.
-    /// Iterates in reverse render order (topmost first).
-    pub fn hit_test(&self, x: f32, y: f32) -> Option<(u64, f32, f32)> {
+    /// Hit test: find the topmost child frame at the given point in root-surface
+    /// coordinates. Iterates in reverse render order (topmost first).
+    pub fn hit_test(&self, x: f32, y: f32) -> Option<ChildFrameHit> {
         for &frame_id in self.render_order.iter().rev() {
             if let Some(entry) = self.frames.get(&frame_id) {
                 let local_x = x - entry.abs_x;
@@ -733,8 +763,15 @@ impl ChildFrameManager {
                                 && y < clip.y() + clip.height()
                         }
                     }
+                    && let Ok(local) = neomacs_display_protocol::GeometryPoint::<
+                        neomacs_display_protocol::FrameSpace,
+                        neomacs_display_protocol::LogicalPixels,
+                    >::from_px(local_x, local_y)
                 {
-                    return Some((frame_id, local_x, local_y));
+                    return Some(ChildFrameHit {
+                        frame_id: neomacs_display_protocol::DisplayFrameId::new(frame_id),
+                        local,
+                    });
                 }
             }
         }

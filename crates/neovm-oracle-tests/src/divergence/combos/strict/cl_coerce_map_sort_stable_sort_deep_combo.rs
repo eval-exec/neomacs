@@ -3,11 +3,8 @@
 //! cl-find-if.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_map_stable_sort_merge_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-map 'list (lambda (x) (* x x)) [1 2 3])
@@ -26,7 +23,6 @@ fn div_v8_cl_map_stable_sort_merge_deep() {
 
 #[test]
 fn div_v8_cl_position_if_find_if_count_if() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-position-if #'cl-evenp '(1 3 5 6 7))
@@ -44,7 +40,6 @@ fn div_v8_cl_position_if_find_if_count_if() {
 
 #[test]
 fn div_v8_cl_loop_for_in_across_hash_collect_sum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (let ((h (make-hash-table :test 'equal)))

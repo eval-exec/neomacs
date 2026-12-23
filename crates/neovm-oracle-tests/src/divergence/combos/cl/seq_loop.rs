@@ -1,12 +1,9 @@
 //! Divergence tests: cl-seq + cl-loop + sort + reverse + mapcar deep combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_cl_sort_stable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-sort)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -26,8 +23,6 @@ fn deficiency_cl_sort_stable() {
 
 #[test]
 fn deficiency_cl_loop_accumulate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -45,8 +40,6 @@ fn deficiency_cl_loop_accumulate() {
 
 #[test]
 fn deficiency_cl_remove_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-remove)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -64,8 +57,6 @@ fn deficiency_cl_remove_delete() {
 
 #[test]
 fn deficiency_cl_subseq_reverse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-subseq)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -84,8 +75,6 @@ fn deficiency_cl_subseq_reverse() {
 
 #[test]
 fn deficiency_cl_assoc_rassoc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((a . 1) t (c . 3) t nil t (b . 2) t (e . 5) t nil t (d . 4) t 3 t 42 t)""#
     ]];
@@ -107,8 +96,6 @@ fn deficiency_cl_assoc_rassoc() {
 
 #[test]
 fn deficiency_mapcar_mapconcat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((2 3 4 5 6) t (1 4 9 16 25) t \"1-2-3-4-5\" t (\"1\" \"2\" \"3\" \"4\" \"5\") t (1 2 3 4 5) t)""#
     ]];
@@ -127,8 +114,6 @@ fn deficiency_mapcar_mapconcat() {
 
 #[test]
 fn deficiency_cl_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-merge)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -146,8 +131,6 @@ fn deficiency_cl_merge() {
 
 #[test]
 fn deficiency_cl_reduce() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-reduce)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -164,8 +147,6 @@ fn deficiency_cl_reduce() {
 
 #[test]
 fn deficiency_cl_tree_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function tree-copy)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -180,8 +161,6 @@ fn deficiency_cl_tree_operations() {
 
 #[test]
 fn deficiency_cl_loop_for_vectors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

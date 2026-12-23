@@ -3,8 +3,6 @@
 //! parent inheritance chains, extra-slot get/set, predicates, and complex
 //! char-table usage patterns (Unicode category classifier, case conversion).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_char_table_advanced_range_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test single char, cons range, and t (default) for set-char-table-range
     let form = r#"(let ((ct (make-char-table 'generic nil)))
   ;; Set default via t
@@ -46,8 +42,6 @@ fn oracle_prop_char_table_advanced_range_types() {
 
 #[test]
 fn oracle_prop_char_table_advanced_parent_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three-level inheritance: grandparent -> parent -> child
     let form = r#"(let ((gp (make-char-table 'generic nil))
       (p  (make-char-table 'generic nil))
@@ -82,8 +76,6 @@ fn oracle_prop_char_table_advanced_parent_chain() {
 
 #[test]
 fn oracle_prop_char_table_advanced_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (char-table-p (make-char-table 'generic))
   (char-table-p (make-char-table 'syntax-table))
@@ -106,8 +98,6 @@ fn oracle_prop_char_table_advanced_predicates() {
 
 #[test]
 fn oracle_prop_char_table_advanced_range_overwrite() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Overlapping ranges: later set-char-table-range overrides earlier
     let form = r#"(let ((ct (make-char-table 'generic nil)))
   ;; First set a broad range
@@ -135,8 +125,6 @@ fn oracle_prop_char_table_advanced_range_overwrite() {
 
 #[test]
 fn oracle_prop_char_table_advanced_parent_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Child overrides parent's default; nil in child does NOT mask parent
     let form = r#"(let ((parent (make-char-table 'generic nil))
       (child (make-char-table 'generic nil)))
@@ -162,8 +150,6 @@ fn oracle_prop_char_table_advanced_parent_override() {
 
 #[test]
 fn oracle_prop_char_table_advanced_unicode_classifier() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a char-table that classifies characters into Unicode blocks
     let form = r#"(let ((ct (make-char-table 'generic 'other)))
   ;; Basic Latin (U+0000-U+007F)
@@ -201,8 +187,6 @@ fn oracle_prop_char_table_advanced_unicode_classifier() {
 
 #[test]
 fn oracle_prop_char_table_advanced_case_mapping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a ROT13 mapping char-table, then use it to transform a string
     let form = r#"(let ((rot13 (make-char-table 'generic nil)))
   ;; Map a-m -> n-z, n-z -> a-m
@@ -245,8 +229,6 @@ fn oracle_prop_char_table_advanced_case_mapping() {
 
 #[test]
 fn oracle_prop_char_table_advanced_frequency_counter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use a char-table to count character frequencies, then extract top chars
     let form = r#"(let ((freq (make-char-table 'generic 0))
       (input "abracadabra"))

@@ -4,7 +4,7 @@
 use super::*;
 use crate::emacs_core::eval::{Context, SpecBinding, VarCacheTier, set_var_cache_tiers_for_test};
 #[doc(hidden)]
-pub use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+pub use crate::emacs_core::subr::{FixedMin4, SubrSpec};
 
 fn leaf_context() -> Context {
     crate::test_utils::init_test_tracing();
@@ -200,7 +200,7 @@ fn prin1_string_circle_fallback_saves_before_cached_let() {
 
 #[test]
 fn prin1_string_watched_bind_refusal_keeps_unlet_in_watchers_buffer() {
-    fn watch_escape(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn watch_escape(ctx: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("let")) {
             let origin = ctx.edit.buffers.current_buffer_id().unwrap();
             ctx.obarray
@@ -231,14 +231,14 @@ fn prin1_string_watched_bind_refusal_keeps_unlet_in_watchers_buffer() {
         intern("leaf-watcher-other-buffer"),
         Value::make_buffer(other),
     );
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed4(
         "leaf-escape-watcher",
-        NativeFn::ContextVec(watch_escape),
-        SubrArity::new(4, Some(4)),
+        |ctx, a0, a1, a2, a3| watch_escape(ctx, &[a0, a1, a2, a3]),
+        FixedMin4::Four,
     ));
     crate::emacs_core::advice::builtin_add_variable_watcher(
         &mut ctx,
-        vec![
+        &[
             Value::from_sym_id(escape),
             Value::symbol("leaf-escape-watcher"),
         ],
@@ -300,7 +300,7 @@ fn prin1_string_leaf_panic_keeps_native_restore_without_saved_buffer() {
 
 #[test]
 fn prin1_to_string_roots_value_and_overrides_across_watcher_gc() {
-    fn gc_watcher(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn gc_watcher(ctx: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("let")) {
             ctx.gc_collect_exact();
             for i in 0..128 {
@@ -313,14 +313,14 @@ fn prin1_to_string_roots_value_and_overrides_across_watcher_gc() {
 
     let mut ctx = leaf_context();
     let escape = intern("print-escape-nonascii");
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed4(
         "leaf-gc-watcher",
-        NativeFn::ContextVec(gc_watcher),
-        SubrArity::new(4, Some(4)),
+        |ctx, a0, a1, a2, a3| gc_watcher(ctx, &[a0, a1, a2, a3]),
+        FixedMin4::Four,
     ));
     crate::emacs_core::advice::builtin_add_variable_watcher(
         &mut ctx,
-        vec![Value::from_sym_id(escape), Value::symbol("leaf-gc-watcher")],
+        &[Value::from_sym_id(escape), Value::symbol("leaf-gc-watcher")],
     )
     .unwrap();
 

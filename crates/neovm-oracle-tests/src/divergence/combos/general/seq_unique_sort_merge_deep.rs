@@ -2,12 +2,9 @@
 //! Tests list deduplication, sorting, and merge operations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_delete_dups_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 2 3 4 5) (a b c d))""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -19,8 +16,6 @@ fn deficiency_delete_dups_basic() {
 
 #[test]
 fn deficiency_seq_unique_preserves_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function seq-unique)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -32,8 +27,6 @@ fn deficiency_seq_unique_preserves_order() {
 
 #[test]
 fn deficiency_sort_with_custom_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((a . 1) (b . 2) (c . 3) (d . 4) (e . 5)) ((a . 1) (b . 2) (c . 3) (d . 4) (e . 5)))""#
     ]];
@@ -52,8 +45,6 @@ fn deficiency_sort_with_custom_predicate() {
 
 #[test]
 fn deficiency_seq_group_by() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-evenp)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -65,8 +56,6 @@ fn deficiency_seq_group_by() {
 
 #[test]
 fn deficiency_seq_partition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (wrong-type-argument number-or-marker-p (a b 1 c 2 d 3 e 4))""#
     ]];
@@ -80,8 +69,6 @@ fn deficiency_seq_partition() {
 
 #[test]
 fn deficiency_merge_two_sorted_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function merge)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -94,8 +81,6 @@ fn deficiency_merge_two_sorted_lists() {
 
 #[test]
 fn deficiency_seq_mapcat_with_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 1 2 4 3 9 4 16 5 25)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -107,8 +92,6 @@ fn deficiency_seq_mapcat_with_index() {
 
 #[test]
 fn deficiency_seq_reduce_with_initial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (15 120 (d c b a))""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -122,8 +105,6 @@ fn deficiency_seq_reduce_with_initial() {
 
 #[test]
 fn deficiency_seq_filter_remove_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-evenp)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -138,8 +119,6 @@ fn deficiency_seq_filter_remove_combined() {
 
 #[test]
 fn deficiency_sort_stability_with_equal_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((b . 1) (d . 1) (a . 2) (c . 2) (e . 3))""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n(let ((items '((a . 2) (b . 1) (c . 2) (d . 1) (e . 3))))\n(sort (copy-sequence items)\n(lambda (a b) (< (cdr a) (cdr b))))))",

@@ -3,11 +3,9 @@
 //! guards and `or`/`and` patterns, rx construction, and `pcase-let`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx80_backquote_complex_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((simple 10) (a b c 10) ((nested 10) a b c (deeply (10))) (2 3 4) (:big :ok))""#
     ]];
@@ -27,7 +25,6 @@ fn div_cx80_backquote_complex_nesting() {
 
 #[test]
 fn div_cx80_macroexpand_vs_macroexpand_one() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((list :wrapped (+ 1 2)) (list :wrapped (neo-cx80-wrap (+ 1 2))) (neo-cx80-wrap (neo-cx80-wrap (+ 1 2))))""#
     ]];
@@ -48,7 +45,6 @@ fn div_cx80_macroexpand_vs_macroexpand_one() {
 
 #[test]
 fn div_cx80_defmacro_with_body_and_rest_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-dolist)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -68,7 +64,6 @@ fn div_cx80_defmacro_with_body_and_rest_args() {
 
 #[test]
 fn div_cx80_gensym_uniqueness_in_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (g0 g1 prefix-2 t nil nil \"prefix-2\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -88,7 +83,6 @@ fn div_cx80_gensym_uniqueness_in_macro() {
 
 #[test]
 fn div_cx80_pcase_basic_with_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:int 42) (:str \"hello\") (:list (1 2 3)) (:vec [1 2 3]) :unknown)""#
     ]];
@@ -109,7 +103,6 @@ fn div_cx80_pcase_basic_with_predicates() {
 
 #[test]
 fn div_cx80_pcase_app_and_quote_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:start 1) (:mid 1 2) (:end (1 2 3)) :all :has-first-car :no-match)""#
     ]];
@@ -131,7 +124,6 @@ fn div_cx80_pcase_app_and_quote_patterns() {
 
 #[test]
 fn div_cx80_pcase_with_or_and_and_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:yes :yes :yes :no :positive-int :no :no (:string-of-len 5) (:string-of-len 1))""#
     ]];
@@ -151,7 +143,6 @@ fn div_cx80_pcase_with_or_and_and_patterns() {
 
 #[test]
 fn div_cx80_pcase_let_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (name \"alpha\" value 42 ((name . \"alpha\") (value . 42) (tags a b c)))""#
     ]];
@@ -168,7 +159,6 @@ fn div_cx80_pcase_let_destructuring() {
 
 #[test]
 fn div_cx80_pcase_lambda_and_macros() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (invalid-function (pred integerp))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -188,7 +178,6 @@ fn div_cx80_pcase_lambda_and_macros() {
 
 #[test]
 fn div_cx80_rx_regexp_macros_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function rx-or)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -211,7 +200,6 @@ fn div_cx80_rx_regexp_macros_complex() {
 
 #[test]
 fn div_cx80_defmacro_recursive_lexical_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -232,7 +220,6 @@ fn div_cx80_defmacro_recursive_lexical_capture() {
 
 #[test]
 fn div_cx80_declared_macro_with_debug_and_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t (list 1 2) (:a :b))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -249,7 +236,6 @@ fn div_cx80_declared_macro_with_debug_and_indent() {
 
 #[test]
 fn div_cx80_pcase_macro_pcase_dolist_with_marker_overlay_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((1 . a) (2 . b) (3 . c)) 4 3 8 #(\"0123456789\" 0 4 (face bold)) (face bold))""#
     ]];

@@ -11,12 +11,9 @@
 //! should catch it.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn mega_combo_all_subsystems_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 74 78)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -144,8 +141,6 @@ fn mega_combo_all_subsystems_stress() {
 
 #[test]
 fn mega_combo_marker_overlay_undo_regex_narrow_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -238,8 +233,6 @@ fn mega_combo_marker_overlay_undo_regex_narrow_textprop() {
 
 #[test]
 fn mega_combo_cl_letf_pcase_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -298,8 +291,6 @@ fn mega_combo_cl_letf_pcase_marker_overlay_undo() {
 
 #[test]
 fn mega_combo_register_window_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 6 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -355,8 +346,6 @@ fn mega_combo_register_window_marker_overlay_undo() {
 
 #[test]
 fn mega_combo_coding_fontlock_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 37 46)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

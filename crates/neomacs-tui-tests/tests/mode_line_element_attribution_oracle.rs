@@ -743,7 +743,7 @@ fn run_probe(
 fn mode_line_element_attribution_all_22_default_w100_outputs_equal_gnu_properties() {
     // The workspace's one resolver attests GNU, and the canonical-build
     // probe refuses a same-version rebuild with a non-canonical Lisp tree.
-    // There is deliberately no `ORACLE_EMACS`/PATH fallback here.
+    // There is deliberately no legacy env or PATH fallback here.
     let gnu_program = neomacs_tui_tests::gnu_oracle_program();
     let gnu = run_probe("GNU", gnu_program, None, ProbeKind::DefaultW100);
     assert_eq!(gnu.result["emacs_version"], "31.1", "pinned GNU authority");
@@ -790,7 +790,7 @@ fn mode_line_element_attribution_all_22_default_w100_outputs_equal_gnu_propertie
 fn mode_line_coding_fields_read_live_values_after_callbacks_equal_gnu_properties() {
     // The workspace's one resolver attests GNU, and the canonical-build
     // probe refuses a same-version rebuild with a non-canonical Lisp tree.
-    // There is deliberately no `ORACLE_EMACS`/PATH fallback here.
+    // There is deliberately no legacy env or PATH fallback here.
     let gnu_program = neomacs_tui_tests::gnu_oracle_program();
     let gnu = run_probe("GNU coding", gnu_program, None, ProbeKind::CodingMutations);
     assert_eq!(gnu.result["emacs_version"], "31.1", "pinned GNU authority");

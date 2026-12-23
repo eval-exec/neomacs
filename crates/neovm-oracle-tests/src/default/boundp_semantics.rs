@@ -3,14 +3,10 @@
 //! GNU implements `default-boundp` in `src/data.c` via `Fdefault_boundp`,
 //! which calls `default_value(symbol)` and checks whether it's `Qunbound`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_err_kind, assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_default_boundp_nil_for_unbound_variable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         "(default-boundp 'neovm--test-void-unbound-xyz789)",
@@ -21,8 +17,6 @@ fn oracle_default_boundp_nil_for_unbound_variable() {
 
 #[test]
 fn oracle_default_boundp_t_for_global_variable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -35,8 +29,6 @@ fn oracle_default_boundp_t_for_global_variable() {
 
 #[test]
 fn oracle_default_boundp_t_for_buffer_local_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -52,8 +44,6 @@ fn oracle_default_boundp_t_for_buffer_local_default() {
 
 #[test]
 fn oracle_default_boundp_with_symbol_arg_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     let (oracle, neovm) =
         crate::common::eval_oracle_and_neovm_expect("(default-boundp 'emacs-version)", expect);
@@ -62,8 +52,6 @@ fn oracle_default_boundp_with_symbol_arg_only() {
 
 #[test]
 fn oracle_default_boundp_wrong_type_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument symbolp 123)""#]];
     let (oracle, neovm) =
         crate::common::eval_oracle_and_neovm_expect("(default-boundp 123)", expect);
@@ -72,8 +60,6 @@ fn oracle_default_boundp_wrong_type_arg() {
 
 #[test]
 fn oracle_default_boundp_wrong_number_of_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments default-boundp 0)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect("(default-boundp)", expect);
     assert_err_kind(&oracle, &neovm, "wrong-number-of-arguments");
@@ -86,8 +72,6 @@ fn oracle_default_boundp_wrong_number_of_args() {
 
 #[test]
 fn oracle_default_boundp_constants_are_bound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(list

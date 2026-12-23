@@ -1,10 +1,8 @@
 /// Batch 455: thing-at-point, word-search, char-*, Unicode, narrow-defun.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx455_thing_at_point_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"foo\" \"foo\" \"foo\" \"(defun foo (x) (* x 2))\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -19,7 +17,6 @@ fn div_cx455_thing_at_point_various() {
 
 #[test]
 fn div_cx455_bounds_of_thing_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 . 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -32,7 +29,6 @@ fn div_cx455_bounds_of_thing_at_point() {
 
 #[test]
 fn div_cx455_word_search_forward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 18""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -46,7 +42,6 @@ fn div_cx455_word_search_forward() {
 
 #[test]
 fn div_cx455_word_search_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -60,14 +55,12 @@ fn div_cx455_word_search_backward() {
 
 #[test]
 fn div_cx455_word_search_regexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\\\\<hello\\\\W+world\\\\>\"""#]];
     crate::common::assert_oracle_parity_expect(r##"(word-search-regexp "hello world")"##, expect);
 }
 
 #[test]
 fn div_cx455_count_words_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 5""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -79,7 +72,6 @@ fn div_cx455_count_words_buffer() {
 
 #[test]
 fn div_cx455_sexp_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK a""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -92,7 +84,6 @@ fn div_cx455_sexp_at_point() {
 
 #[test]
 fn div_cx455_narrow_to_defun_regexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (17 33 \"(defun b (y) y)\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -107,7 +98,6 @@ fn div_cx455_narrow_to_defun_regexp() {
 
 #[test]
 fn div_cx455_beginning_of_defun_regexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -122,7 +112,6 @@ fn div_cx455_beginning_of_defun_regexp() {
 
 #[test]
 fn div_cx455_unicode_category() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (Lu Nd Po)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (get-char-code-property ?A 'general-category)
@@ -134,7 +123,6 @@ fn div_cx455_unicode_category() {
 
 #[test]
 fn div_cx455_unicode_uppercase_lowercase() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (get-char-code-property ?A 'uppercase)
@@ -146,7 +134,6 @@ fn div_cx455_unicode_uppercase_lowercase() {
 
 #[test]
 fn div_cx455_char_after_char_before_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (99 99 97 99)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -159,7 +146,6 @@ fn div_cx455_char_after_char_before_multibyte() {
 
 #[test]
 fn div_cx455_insert_char_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"aaa 😀\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -173,7 +159,6 @@ fn div_cx455_insert_char_multibyte() {
 
 #[test]
 fn div_cx455_write_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""helloOK \"\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -189,7 +174,6 @@ fn div_cx455_write_char() {
 
 #[test]
 fn div_cx455_preceding_char_following_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (98 99)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

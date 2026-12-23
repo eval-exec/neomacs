@@ -3295,8 +3295,7 @@ fn baseline_switch_back_edge_polls_store_their_own_roots() {
     let table = Value::hash_table(HashTableTest::Eq);
     let _ = table.with_hash_table_mut(|ht| {
         for (name, target) in [("jit-sw-carry-a", 0), ("jit-sw-carry-b", 2)] {
-            let key = Value::from_sym_id(intern(name)).to_hash_key(&ht.test);
-            ht.insert(key, Value::from_sym_id(intern(name)), Value::fixnum(target));
+            ht.insert_value_unchecked(Value::from_sym_id(intern(name)), Value::fixnum(target));
         }
     });
     let ops = [
@@ -4360,8 +4359,10 @@ fn cbsym_classifier_selects_shipset_by_name() {
     );
     assert_eq!(
         sites.get(&4).map(|s| s.kind),
-        Some(SpecCalleeKind::CbsymTierB),
-        "goto-char -> Tier-B"
+        Some(SpecCalleeKind::CbsymFastMove {
+            op: CbsymMoveOp::GotoChar
+        }),
+        "goto-char -> CbsymFastMove"
     );
     assert_eq!(
         sites.get(&5).map(|s| s.kind),
@@ -4369,6 +4370,32 @@ fn cbsym_classifier_selects_shipset_by_name() {
             which: CBSYM_A_MATCH_BEGINNING
         }),
         "match-beginning -> Tier-A (does a byte->char conversion; must delegate)"
+    );
+    // 1-arg `char-after` (GNU's `Bchar_after` bytecode always has arity 1)
+    // must classify as Tier-A, and `forward-char` / `backward-char` as CbsymFastMove.
+    assert_eq!(
+        cbsym_spec_kind(intern("char-after"), 0),
+        Some(SpecCalleeKind::CbsymTierA {
+            which: CBSYM_A_CHAR_AFTER
+        })
+    );
+    assert_eq!(
+        cbsym_spec_kind(intern("char-after"), 1),
+        Some(SpecCalleeKind::CbsymTierA {
+            which: CBSYM_A_CHAR_AFTER
+        })
+    );
+    assert_eq!(
+        cbsym_spec_kind(intern("forward-char"), 1),
+        Some(SpecCalleeKind::CbsymFastMove {
+            op: CbsymMoveOp::ForwardChar
+        })
+    );
+    assert_eq!(
+        cbsym_spec_kind(intern("backward-char"), 1),
+        Some(SpecCalleeKind::CbsymFastMove {
+            op: CbsymMoveOp::BackwardChar
+        })
     );
     // Every classified CBSym site reports `is_cbsym`; none report `is_round1_subr`.
     for idx in [0u32, 1, 2, 4, 5] {
@@ -4800,8 +4827,7 @@ fn a_switch_carries_known_fixnum_slots_to_its_arms() {
     let ctx_ptr = &mut ev as *mut crate::emacs_core::eval::Context as *mut u8;
     let table = Value::hash_table(HashTableTest::Eq);
     let _ = table.with_hash_table_mut(|ht| {
-        let key = Value::symbol("jit-sw2-foo").to_hash_key(&ht.test);
-        ht.insert(key, Value::symbol("jit-sw2-foo"), Value::fixnum(16));
+        ht.insert_value_unchecked(Value::symbol("jit-sw2-foo"), Value::fixnum(16));
     });
     // (let ((k (1+ x))) (pcase 'foo (...)) (1+ k)) in both arms: only the
     // first `1+` needs a fixnum guard.
@@ -4877,8 +4903,7 @@ fn switch_jump_table_dispatches_natively() {
     let ctx_ptr = &mut ev as *mut crate::emacs_core::eval::Context as *mut u8;
     let table = Value::hash_table(HashTableTest::Eq);
     let _ = table.with_hash_table_mut(|ht| {
-        let key = Value::symbol("jit-sw-foo").to_hash_key(&ht.test);
-        ht.insert(key, Value::symbol("jit-sw-foo"), Value::fixnum(8));
+        ht.insert_value_unchecked(Value::symbol("jit-sw-foo"), Value::fixnum(8));
     });
     let map = vec![GnuByteOffsetMapEntry::new(8, 5)];
     let leaf = lower_leaf_with_map(
@@ -4948,7 +4973,7 @@ fn switch_equal_cons_table_dispatches_natively() {
     let table = Value::hash_table(HashTableTest::Equal);
     let _ = table.with_hash_table_mut(|ht| {
         for (key, offset) in [(Value::list(vec![a, b]), 8), (Value::list(vec![a]), 12)] {
-            ht.insert(key.to_hash_key(&ht.test), key, Value::fixnum(offset));
+            ht.insert_value_unchecked(key, Value::fixnum(offset));
         }
     });
     let leaf = lower_switch_on_arg(table);
@@ -4993,13 +5018,13 @@ fn switch_follows_mutation_after_compile() {
     let table = Value::hash_table(HashTableTest::Eq);
     let _ = table.with_hash_table_mut(|ht| {
         for (key, offset) in [(a, 8), (b, 12)] {
-            ht.insert(key.to_hash_key(&ht.test), key, Value::fixnum(offset));
+            ht.insert_value_unchecked(key, Value::fixnum(offset));
         }
     });
     let leaf = lower_switch_on_arg(table);
     let put = |key: Value, target: Value| {
         let _ = table.with_hash_table_mut(|ht| {
-            ht.insert(key.to_hash_key(&ht.test), key, target);
+            ht.insert_value_unchecked(key, target);
         });
     };
     for _ in 0..3 {
@@ -5467,6 +5492,80 @@ fn cleanup_flow_does_not_pop_an_outer_callers_handler() {
         flow => {
             panic!("expected cleanup throw, got {flow:?}");
         }
+    };
+    assert_eq!(thrown.tag, outer_tag);
+    assert_eq!(thrown.value, Value::make_int(42));
+}
+
+#[test]
+fn cleanup_error_after_an_inner_leaf_pop_preserves_remaining_leaf_handlers() {
+    use crate::emacs_core::eval::{ConditionFrame, ResumeTarget, SpecBinding};
+
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let outer_tag = Value::symbol("jit-test-nested-outer-caller-tag");
+    let local_tag = Value::symbol("jit-test-nested-local-tag");
+    let inner_tag = Value::symbol("jit-test-nested-inner-tag");
+
+    ctx.push_condition_frame(ConditionFrame::Catch {
+        tag: outer_tag,
+        resume: ResumeTarget::InterpreterCatch,
+    });
+    // The leaf owns these two local catches. The local catch's cleanup is
+    // pushed before the inner catch, so its pdlcount is lower than the inner
+    // catch's pdlcount. During unwind the inner cleanup succeeds and pops the
+    // inner handler; the local cleanup then throws to the caller.
+    ctx.push_condition_frame(ConditionFrame::Catch {
+        tag: local_tag,
+        resume: ResumeTarget::VmCatch {
+            resume_id: 1,
+            target: 10,
+            stack_len: 0,
+            spec_depth: 0,
+            bind_stack_len: 0,
+        },
+    });
+    let quoted_outer = Value::list(vec![Value::symbol("quote"), outer_tag]);
+    let outer_cleanup = Value::list(vec![
+        Value::symbol("throw"),
+        quoted_outer,
+        Value::make_int(42),
+    ]);
+    ctx.specpdl.push(SpecBinding::UnwindProtect {
+        forms: Value::list(vec![outer_cleanup]),
+        lexenv: ctx.lexenv,
+        eval_depth: None,
+    });
+    ctx.push_condition_frame(ConditionFrame::Catch {
+        tag: inner_tag,
+        resume: ResumeTarget::VmCatch {
+            resume_id: 2,
+            target: 20,
+            stack_len: 0,
+            spec_depth: 1,
+            bind_stack_len: 0,
+        },
+    });
+    ctx.specpdl.push(SpecBinding::UnwindProtect {
+        forms: Value::NIL,
+        lexenv: ctx.lexenv,
+        eval_depth: None,
+    });
+
+    stash_pending_flow(Flow::throw(local_tag, Value::make_int(1)));
+    let mut out = 0i64;
+    let ctx_ptr = &mut ctx as *mut crate::emacs_core::eval::Context as *mut u8;
+    // SAFETY: the test frame supplies the live `ctx` and argument words; the shim contract holds.
+    assert_eq!(unsafe { neovm_jit_match_handler(ctx_ptr, 2, &mut out) }, -1);
+    assert_eq!(
+        ctx.condition_stack.len(),
+        1,
+        "only the caller handler remains after the leaf unwind"
+    );
+    assert_eq!(ctx.specpdl.len(), 0, "both cleanup extents fully unwound");
+    let flow = take_pending_flow().expect("cleanup throw propagated to caller");
+    let thrown = match flow.into_kind() {
+        FlowKind::Throw(thrown) => thrown,
+        flow => panic!("expected cleanup throw, got {flow:?}"),
     };
     assert_eq!(thrown.tag, outer_tag);
     assert_eq!(thrown.value, Value::make_int(42));

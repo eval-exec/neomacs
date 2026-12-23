@@ -3,8 +3,6 @@
 //! triangle inequality across many strings, sorting by distance, fuzzy
 //! matching with scoring, and spell-checker simulation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_string_distance_single_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that identical strings have distance 0, single insert/delete/sub
     // always yields distance 1, and boundary cases (empty, single char) work.
     let form = r#"
@@ -66,8 +62,6 @@ fn oracle_prop_string_distance_single_operations() {
 
 #[test]
 fn oracle_prop_string_distance_symmetry_exhaustive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify symmetry across many pairs including mixed-length, repeated chars,
     // common prefixes/suffixes, and completely disjoint strings.
     let form = r#"
@@ -107,8 +101,6 @@ fn oracle_prop_string_distance_symmetry_exhaustive() {
 
 #[test]
 fn oracle_prop_string_distance_triangle_inequality_broad() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Exhaustively verify the metric triangle inequality across many triples,
     // including edge cases with empty strings and repeated characters.
     let form = r#"
@@ -145,8 +137,6 @@ fn oracle_prop_string_distance_triangle_inequality_broad() {
 
 #[test]
 fn oracle_prop_string_distance_sort_by_distance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sort a list of words by their Levenshtein distance to a target word,
     // breaking ties alphabetically. Test with multiple target words.
     let form = r#"
@@ -190,8 +180,6 @@ fn oracle_prop_string_distance_sort_by_distance() {
 
 #[test]
 fn oracle_prop_string_distance_fuzzy_match_scoring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multi-criteria fuzzy match scoring: combines edit distance, prefix bonus,
     // length penalty, and substring bonus. Returns top-N ranked results.
     let form = r#"
@@ -277,8 +265,6 @@ fn oracle_prop_string_distance_fuzzy_match_scoring() {
 
 #[test]
 fn oracle_prop_string_distance_spell_checker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a spell checker that suggests corrections from a dictionary.
     // For each misspelled word, find all dictionary words within distance 2,
     // rank them, and return the best suggestion. Also handle already-correct words.
@@ -361,8 +347,6 @@ fn oracle_prop_string_distance_spell_checker() {
 
 #[test]
 fn oracle_prop_string_distance_byte_vs_char_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // For pure ASCII strings, byte mode (3rd arg t) should match char mode.
     // Verify this property and also test that distances combine correctly
     // in a pipeline that computes edit distance matrices.

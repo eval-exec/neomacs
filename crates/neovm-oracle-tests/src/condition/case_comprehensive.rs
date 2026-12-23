@@ -3,8 +3,6 @@
 //! nested condition-case, interaction with unwind-protect, error data
 //! extraction, custom error types, signal with complex data.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_condition_case_comprehensive_multiple_handlers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple handlers: most specific first, then general
     let form = r#"(list
   ;; arith-error handler catches division by zero
@@ -50,8 +46,6 @@ fn oracle_prop_condition_case_comprehensive_multiple_handlers() {
 
 #[test]
 fn oracle_prop_condition_case_comprehensive_handler_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When multiple handlers could match, the first one wins
     let form = r#"(list
   ;; error is parent of arith-error; if error handler comes first, it wins
@@ -80,8 +74,6 @@ fn oracle_prop_condition_case_comprehensive_handler_ordering() {
 
 #[test]
 fn oracle_prop_condition_case_comprehensive_error_catchall() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The `error` condition type is a catch-all for all error signals
     let form = r#"(list
   ;; Catches arith-error via generic error
@@ -108,8 +100,6 @@ fn oracle_prop_condition_case_comprehensive_error_catchall() {
 
 #[test]
 fn oracle_prop_condition_case_comprehensive_resignal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Catch an error, then re-signal it (or a different error) from the handler
     let form = r#"(condition-case outer-err
   (condition-case inner-err
@@ -124,8 +114,6 @@ fn oracle_prop_condition_case_comprehensive_resignal() {
 
 #[test]
 fn oracle_prop_condition_case_comprehensive_resignal_different_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Catch one error type and re-signal as a completely different type
     let form = r#"(condition-case outer-err
   (condition-case inner-err
@@ -144,8 +132,6 @@ fn oracle_prop_condition_case_comprehensive_resignal_different_type() {
 
 #[test]
 fn oracle_prop_condition_case_comprehensive_nested_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three levels of nesting with different error types at each level
     let form = r#"(condition-case e1
   (progn
@@ -165,8 +151,6 @@ fn oracle_prop_condition_case_comprehensive_nested_deep() {
 
 #[test]
 fn oracle_prop_condition_case_comprehensive_nested_independent_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple nested condition-case each handling independent errors
     let form = r#"(list
   (condition-case e1
@@ -195,8 +179,6 @@ fn oracle_prop_condition_case_comprehensive_nested_independent_errors() {
 
 #[test]
 fn oracle_prop_condition_case_comprehensive_with_unwind_protect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify unwind-protect cleanup runs even when condition-case catches
     let form = r#"(let ((cleanup-ran nil)
                         (result nil))
@@ -213,8 +195,6 @@ fn oracle_prop_condition_case_comprehensive_with_unwind_protect() {
 
 #[test]
 fn oracle_prop_condition_case_comprehensive_unwind_protect_inside_handler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // unwind-protect inside a condition-case handler body
     let form = r#"(let ((trace nil))
   (condition-case err
@@ -236,8 +216,6 @@ fn oracle_prop_condition_case_comprehensive_unwind_protect_inside_handler() {
 
 #[test]
 fn oracle_prop_condition_case_comprehensive_error_data_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract all parts of error data from various error types
     let form = r#"(list
   ;; arith-error data
@@ -269,8 +247,6 @@ fn oracle_prop_condition_case_comprehensive_error_data_extraction() {
 
 #[test]
 fn oracle_prop_condition_case_comprehensive_custom_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define custom error hierarchy and test handler matching
     let form = r#"(progn
   (define-error 'neovm--cctest-base-error "Base error")
@@ -321,8 +297,6 @@ fn oracle_prop_condition_case_comprehensive_custom_errors() {
 
 #[test]
 fn oracle_prop_condition_case_comprehensive_signal_complex_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Signal errors with various data structures as error data
     let form = r#"(list
   ;; Signal with nested list data
@@ -357,8 +331,6 @@ fn oracle_prop_condition_case_comprehensive_signal_complex_data() {
 
 #[test]
 fn oracle_prop_condition_case_comprehensive_no_error_passthrough() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When no error occurs, body result is returned, handlers are ignored
     let form = r#"(list
   ;; Simple passthrough
@@ -392,8 +364,6 @@ fn oracle_prop_condition_case_comprehensive_no_error_passthrough() {
 
 #[test]
 fn oracle_prop_condition_case_comprehensive_handler_multi_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Handler body can have multiple forms (implicit progn)
     let form = r#"(let ((side-effect nil))
   (let ((result
@@ -414,8 +384,6 @@ fn oracle_prop_condition_case_comprehensive_handler_multi_forms() {
 
 #[test]
 fn oracle_prop_condition_case_comprehensive_var_binding_vs_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare behavior with bound vs unbound error variable
     let form = r#"(list
   ;; With variable binding: err is bound to error data

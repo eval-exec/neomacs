@@ -3,11 +3,8 @@
 //! compiled function, and compiled-function-p + funcall identity.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_byte_compile_conditional_dispatch_apply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((classify (byte-compile
                  (lambda (x)
@@ -27,7 +24,6 @@ fn div_v8_byte_compile_conditional_dispatch_apply() {
 
 #[test]
 fn div_v8_byte_compile_recursive_closure_lexical_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((counter 0)
        (inc (byte-compile (lambda () (setq counter (1+ counter))))))
@@ -44,7 +40,6 @@ fn div_v8_byte_compile_recursive_closure_lexical_capture() {
 
 #[test]
 fn div_v8_byte_compile_loop_mapcar_let_dynamic_lexical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((f (byte-compile (lambda (lst)
                          (let ((total 0))

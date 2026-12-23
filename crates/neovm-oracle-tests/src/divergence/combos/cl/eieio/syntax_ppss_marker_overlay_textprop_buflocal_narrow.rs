@@ -2,12 +2,9 @@
 //! Tests sexp parsing with EIEIO objects tracking parse state, overlays, and editing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_parse_partial_sexp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -58,8 +55,6 @@ fn combo_eieio_parse_partial_sexp_basic() {
 
 #[test]
 fn combo_eieio_parse_sexp_edit_reparse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 19 29)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -124,8 +119,6 @@ fn combo_eieio_parse_sexp_edit_reparse() {
 
 #[test]
 fn combo_eieio_parse_narrow_restricted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -184,8 +177,6 @@ fn combo_eieio_parse_narrow_restricted() {
 
 #[test]
 fn combo_eieio_parse_syntax_table_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -245,8 +236,6 @@ fn combo_eieio_parse_syntax_table_overlay() {
 
 #[test]
 fn combo_eieio_parse_forward_sexps_with_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

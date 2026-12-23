@@ -20,7 +20,8 @@ pub(crate) use super::types::{
 const BUFFER_MAGIC: [u8; 16] = *b"NEOBUFFER\0\0\0\0\0\0\0";
 // v9 appends GNU `auto_save_failure_time` (`pdumper.c:2855`) after `modtime_size`.
 // v10 appends `long_line_optimizations_p` (`pdumper.c:2866`).
-const BUFFER_FORMAT_VERSION: u32 = 10;
+// v11 appends `gap_pos_chars` and `gap_size_bytes` to `DumpBufferText` (`pdumper.c:2803-2807`).
+const BUFFER_FORMAT_VERSION: u32 = 11;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -260,14 +261,21 @@ fn read_buffer(cursor: &mut Cursor<'_>) -> Result<DumpBuffer, DumpError> {
 
 fn write_buffer_text(out: &mut Vec<u8>, buffer: &DumpBufferText) -> Result<(), DumpError> {
     write_u8(out, buffer.backend_kind.into());
-    write_bytes(out, &buffer.text)
+    write_bytes(out, &buffer.text)?;
+    write_usize(out, buffer.gap_pos_chars)?;
+    write_usize(out, buffer.gap_size_bytes)
 }
 
 fn read_buffer_text(cursor: &mut Cursor<'_>) -> Result<DumpBufferText, DumpError> {
     let backend_kind = read_buffer_text_backend_kind(cursor)?;
+    let text = read_bytes(cursor)?;
+    let gap_pos_chars = cursor.read_usize("buffer gap char position")?;
+    let gap_size_bytes = cursor.read_usize("buffer gap size bytes")?;
     Ok(DumpBufferText {
         backend_kind,
-        text: read_bytes(cursor)?,
+        text,
+        gap_pos_chars,
+        gap_size_bytes,
     })
 }
 

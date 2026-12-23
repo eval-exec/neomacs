@@ -2,12 +2,9 @@
 //! Tests auto-fill interaction with EIEIO objects, text properties, and editing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_auto_fill_insert_long_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -64,8 +61,6 @@ fn combo_eieio_auto_fill_insert_long_line() {
 
 #[test]
 fn combo_eieio_auto_fill_with_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -121,8 +116,6 @@ fn combo_eieio_auto_fill_with_props() {
 
 #[test]
 fn combo_eieio_auto_fill_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -183,8 +176,6 @@ fn combo_eieio_auto_fill_narrow() {
 
 #[test]
 fn combo_eieio_auto_fill_marker_relocation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -248,8 +239,6 @@ fn combo_eieio_auto_fill_marker_relocation() {
 
 #[test]
 fn combo_eieio_auto_fill_undo_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -6,7 +6,7 @@ use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan,
     ProcessGuiCommandRunner,
 };
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, time::Duration};
 
 #[test]
 fn line_pixel_height_keeps_the_metrics_of_hscrolled_text_like_gnu() {
@@ -122,7 +122,7 @@ fn produced_glyph_row_heights_match_gnu_on_x11() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let mut case_scratch = Vec::new();
     let results = paired_case("produced-row", &mut case_scratch);
@@ -234,9 +234,7 @@ fn paired_case(
         .start_session(&artifacts)
         .expect("owned X11 display");
     let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/line-pixel-height-hscroll.el");
     let mut results = Vec::new();
     for (editor, program) in [("gnu", gnu), ("neomacs", neo)] {

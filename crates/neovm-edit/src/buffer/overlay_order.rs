@@ -116,6 +116,11 @@ where
         }
     }
 
+    #[inline]
+    pub(super) fn is_empty(&self) -> bool {
+        self.root.is_none()
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(super) fn len(&self) -> usize {

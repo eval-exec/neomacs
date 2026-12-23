@@ -6,12 +6,9 @@
 //! `condition-case`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_read_from_string_start_end_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (read-from-string "  αβ 42 tail" 2)
@@ -31,8 +28,6 @@ fn oracle_read_from_string_start_end_positions() {
 
 #[test]
 fn oracle_read_from_string_malformed_error_payloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r###"
 (let ((cases
        '("(1 2 3"
@@ -58,8 +53,6 @@ fn oracle_read_from_string_malformed_error_payloads() {
 
 #[test]
 fn oracle_read_symbols_intern_into_the_current_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU's reader interns every symbol token into the current `Vobarray`
     // while reading (`lread.c:4217-4249`), so a `let`-bound custom `obarray`
     // receives the symbols the read returns: the object that obarray already
@@ -140,8 +133,6 @@ fn oracle_read_symbols_intern_into_the_current_obarray() {
 
 #[test]
 fn oracle_read_from_string_hash_skip_lazy_string_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r###"
 (let ((inputs '("#@"
                 "#@x"
@@ -168,8 +159,6 @@ fn oracle_read_from_string_hash_skip_lazy_string_semantics() {
 
 #[test]
 fn oracle_read_from_string_read_circle_and_radix_precedence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r###"
 (let ((read-circle nil)
       (inputs '("#1=(a)"
@@ -193,8 +182,6 @@ fn oracle_read_from_string_read_circle_and_radix_precedence() {
 
 #[test]
 fn oracle_read_from_string_empty_and_whitespace_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((cases '("" "   " "\n\t ")))
   (mapcar
@@ -213,8 +200,6 @@ fn oracle_read_from_string_empty_and_whitespace_errors() {
 
 #[test]
 fn oracle_read_from_string_reader_macro_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r###"
 (list
  (read-from-string "'foo rest")
@@ -233,8 +218,6 @@ fn oracle_read_from_string_reader_macro_positions() {
 
 #[test]
 fn oracle_read_from_string_preserves_text_properties_on_read_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((src (copy-sequence "\"abc\" tail")))
   (put-text-property 1 4 'face 'bold src)
@@ -251,8 +234,6 @@ fn oracle_read_from_string_preserves_text_properties_on_read_strings() {
 
 #[test]
 fn oracle_unibyte_reader_sources_do_not_decode_valid_utf8_byte_runs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU lread.c source_string_get/source_buffer_get turn each high byte into
     // BYTE8_TO_CHAR before parsing.  A byte sequence that happens to be valid
     // UTF-8 therefore remains raw bytes; only file sources decode encodings.

@@ -1,7 +1,5 @@
 //! Oracle parity tests for cross-feature combinations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
@@ -10,8 +8,6 @@ const COMBINATION_ORACLE_PROP_CASES: u32 = 4;
 
 #[test]
 fn oracle_prop_combination_macro_advice_apply_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((target 'neovm--combo-target)
                       (around 'neovm--combo-around))
                   (progn
@@ -35,8 +31,6 @@ fn oracle_prop_combination_macro_advice_apply_roundtrip() {
 
 #[test]
 fn oracle_prop_combination_throw_from_advised_function_keeps_log_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((target 'neovm--combo-throw-target)
                       (before 'neovm--combo-throw-before)
                       (log nil))
@@ -59,8 +53,6 @@ fn oracle_prop_combination_throw_from_advised_function_keeps_log_order() {
 
 #[test]
 fn oracle_prop_combination_cleanup_error_overrides_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(condition-case err
                   (catch 'neovm--combo-tag
                     (unwind-protect
@@ -74,8 +66,6 @@ fn oracle_prop_combination_cleanup_error_overrides_throw() {
 
 #[test]
 fn oracle_prop_combination_macro_expansion_side_effect_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((expands 0))
                   (defmacro neovm--combo-expander (x)
                     (setq expands (1+ expands))
@@ -91,8 +81,6 @@ fn oracle_prop_combination_macro_expansion_side_effect_count() {
 
 #[test]
 fn oracle_prop_combination_eval_defmacro_then_expand_and_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (eval '(defmacro neovm--combo-eval-m (op x y) (list op x y)))
                   (unwind-protect
@@ -107,8 +95,6 @@ fn oracle_prop_combination_eval_defmacro_then_expand_and_eval() {
 
 #[test]
 fn oracle_prop_combination_nested_condition_case_throw_and_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((state nil))
                   (list
                     (condition-case err
@@ -131,8 +117,6 @@ fn oracle_prop_combination_nested_condition_case_throw_and_cleanup() {
 
 #[test]
 fn oracle_prop_combination_macroexpand_env_override_then_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-mx (x) (list '+ x 1))
                   (unwind-protect
@@ -148,8 +132,6 @@ fn oracle_prop_combination_macroexpand_env_override_then_eval() {
 
 #[test]
 fn oracle_prop_combination_apply_with_symbol_function_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((sym 'neovm--combo-fn))
                   (fset sym (lambda (x) (+ x 1)))
                   (unwind-protect
@@ -167,8 +149,6 @@ fn oracle_prop_combination_apply_with_symbol_function_mutation() {
 
 #[test]
 fn oracle_prop_combination_nested_unwind_cleanup_stack_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((log nil))
                   (list
                     (catch 'neovm--combo-tag
@@ -186,8 +166,6 @@ fn oracle_prop_combination_nested_unwind_cleanup_stack_order() {
 
 #[test]
 fn oracle_prop_combination_macro_guards_apply_with_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-guarded-call (fn args)
                     `(condition-case err
@@ -205,8 +183,6 @@ fn oracle_prop_combination_macro_guards_apply_with_condition_case() {
 
 #[test]
 fn oracle_prop_combination_macroexpand_and_filter_return_advice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-call-target (x) `(neovm--combo-target ,x))
                   (fset 'neovm--combo-target (lambda (x) (+ x 1)))
@@ -229,8 +205,6 @@ fn oracle_prop_combination_macroexpand_and_filter_return_advice() {
 
 #[test]
 fn oracle_prop_combination_eval_macro_with_lexenv_shadowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-eval-env (sym) sym)
                   (unwind-protect
@@ -245,8 +219,6 @@ fn oracle_prop_combination_eval_macro_with_lexenv_shadowing() {
 
 #[test]
 fn oracle_prop_combination_apply_with_filter_chain_and_log() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((target 'neovm--combo-chain-target)
                       (fargs 'neovm--combo-chain-fargs)
                       (fret 'neovm--combo-chain-fret)
@@ -274,8 +246,6 @@ fn oracle_prop_combination_apply_with_filter_chain_and_log() {
 
 #[test]
 fn oracle_prop_combination_macro_generated_unwind_with_nonlocal_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-wrap (body cleanup)
                     `(unwind-protect ,body ,cleanup))
@@ -298,8 +268,6 @@ fn oracle_prop_combination_macro_generated_unwind_with_nonlocal_exit() {
 
 #[test]
 fn oracle_prop_combination_filter_return_advice_call_path_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--combo-path-target (lambda (x) (+ x 1)))
                   (fset 'neovm--combo-path-filter (lambda (ret) (* ret 3)))
@@ -322,8 +290,6 @@ fn oracle_prop_combination_filter_return_advice_call_path_matrix() {
 
 #[test]
 fn oracle_prop_combination_before_advice_call_path_logging_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((log nil))
                   (fset 'neovm--combo-before-path-target
                         (lambda (x) (setq log (cons (list 'orig x) log)) x))
@@ -352,8 +318,6 @@ fn oracle_prop_combination_before_advice_call_path_logging_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_direct_vs_funcall_under_advice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-call-direct (x) `(neovm--combo-macro-path-target ,x))
                   (defmacro neovm--combo-call-funcall (x) `(funcall 'neovm--combo-macro-path-target ,x))
@@ -382,8 +346,6 @@ fn oracle_prop_combination_macro_direct_vs_funcall_under_advice() {
 
 #[test]
 fn oracle_prop_combination_filter_args_advice_call_path_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--combo-fargs-path-target (lambda (a b) (+ a b)))
                   (fset 'neovm--combo-fargs-path
@@ -409,8 +371,6 @@ fn oracle_prop_combination_filter_args_advice_call_path_matrix() {
 
 #[test]
 fn oracle_prop_combination_override_advice_call_path_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--combo-override-path-target (lambda (x) (+ x 1)))
                   (fset 'neovm--combo-override-path (lambda (&rest _args) 99))
@@ -433,8 +393,6 @@ fn oracle_prop_combination_override_advice_call_path_matrix() {
 
 #[test]
 fn oracle_prop_combination_after_advice_call_path_matrix_logging() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((log nil))
                   (fset 'neovm--combo-after-path-target
                         (lambda (x) (setq log (cons (list 'orig x) log)) x))
@@ -463,8 +421,6 @@ fn oracle_prop_combination_after_advice_call_path_matrix_logging() {
 
 #[test]
 fn oracle_prop_combination_eval_macroexpand_error_recovery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-bad-macro (x) (list 'car x))
                   (unwind-protect
@@ -482,8 +438,6 @@ fn oracle_prop_combination_eval_macroexpand_error_recovery() {
 
 #[test]
 fn oracle_prop_combination_unwind_cleanup_with_mutating_closure_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((x 0)
                       (f (let ((cell 0))
                            (lambda (delta)
@@ -503,8 +457,6 @@ fn oracle_prop_combination_unwind_cleanup_with_mutating_closure_state() {
 
 #[test]
 fn oracle_prop_combination_macro_generated_tags_and_nonlocal_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-with-tag (tag value)
                     `(catch ,tag
@@ -522,8 +474,6 @@ fn oracle_prop_combination_macro_generated_tags_and_nonlocal_exit() {
 
 #[test]
 fn oracle_prop_combination_runtime_macro_definition_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (eval '(defmacro neovm--combo-runtime (x) (list 'list x x)))
                   (unwind-protect
@@ -537,8 +487,6 @@ fn oracle_prop_combination_runtime_macro_definition_lifecycle() {
 
 #[test]
 fn oracle_prop_combination_direct_dynamic_tag_catch_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((tag 'neovm--combo-dyn-tag))
                   (list
                     (catch 'neovm--combo-lit-tag (throw 'neovm--combo-lit-tag 10))
@@ -552,8 +500,6 @@ fn oracle_prop_combination_direct_dynamic_tag_catch_throw() {
 
 #[test]
 fn oracle_prop_combination_macro_parameterized_tag_simple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-catch-throw-param (tag value)
                     `(catch ,tag (throw ,tag ,value)))
@@ -569,8 +515,6 @@ fn oracle_prop_combination_macro_parameterized_tag_simple() {
 
 #[test]
 fn oracle_prop_combination_macroexpanded_tag_form_eval_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-catch-throw-param (tag value)
                     `(catch ,tag (throw ,tag ,value)))
@@ -587,8 +531,6 @@ fn oracle_prop_combination_macroexpanded_tag_form_eval_roundtrip() {
 
 #[test]
 fn oracle_prop_combination_eval_constructed_catch_throw_runtime_tag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let* ((tag 'neovm--combo-rt-tag)
                        (form (list 'catch
                                    (list 'quote tag)
@@ -600,8 +542,6 @@ fn oracle_prop_combination_eval_constructed_catch_throw_runtime_tag() {
 
 #[test]
 fn oracle_prop_combination_apply_eval_macro_generated_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-build-throw (tag val)
                     `(throw ,tag ,val))
@@ -619,8 +559,6 @@ fn oracle_prop_combination_apply_eval_macro_generated_throw() {
 
 #[test]
 fn oracle_prop_combination_dynamic_tag_with_condition_case_without_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((tag 'neovm--combo-cond-tag))
                   (catch tag
                     (condition-case err
@@ -632,8 +570,6 @@ fn oracle_prop_combination_dynamic_tag_with_condition_case_without_macro() {
 
 #[test]
 fn oracle_prop_combination_macro_tag_with_condition_case_expansion_and_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-with-tag-cc (tag value)
                     `(catch ,tag
@@ -653,8 +589,6 @@ fn oracle_prop_combination_macro_tag_with_condition_case_expansion_and_eval() {
 
 #[test]
 fn oracle_prop_combination_eval_macroexpanded_lambda_with_lexenv() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-make-adder (x)
                     `(lambda (y) (+ ,x y)))
@@ -668,8 +602,6 @@ fn oracle_prop_combination_eval_macroexpanded_lambda_with_lexenv() {
 
 #[test]
 fn oracle_prop_combination_unwind_cleanup_rebinds_function_seen_by_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((sym 'neovm--combo-rebind))
                   (fset sym (lambda (x) (+ x 1)))
                   (unwind-protect
@@ -688,8 +620,6 @@ fn oracle_prop_combination_unwind_cleanup_rebinds_function_seen_by_eval() {
 
 #[test]
 fn oracle_prop_combination_macro_runtime_redefinition_changes_future_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-rdef (x) (list '+ x 1))
                   (unwind-protect
@@ -706,8 +636,6 @@ fn oracle_prop_combination_macro_runtime_redefinition_changes_future_expansion()
 
 #[test]
 fn oracle_prop_combination_dynamic_tag_throw_inside_unwind_protect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((tag 'neovm--combo-tag-u))
                   (catch tag
                     (unwind-protect
@@ -719,8 +647,6 @@ fn oracle_prop_combination_dynamic_tag_throw_inside_unwind_protect() {
 
 #[test]
 fn oracle_prop_combination_dynamic_tag_throw_in_condition_case_inside_unwind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((tag 'neovm--combo-tag-uc))
                   (catch tag
                     (unwind-protect
@@ -734,8 +660,6 @@ fn oracle_prop_combination_dynamic_tag_throw_in_condition_case_inside_unwind() {
 
 #[test]
 fn oracle_prop_combination_no_catch_handler_rethrows_to_outer_catch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((tag 'neovm--combo-tag-r))
                   (catch tag
                     (condition-case err
@@ -748,8 +672,6 @@ fn oracle_prop_combination_no_catch_handler_rethrows_to_outer_catch() {
 
 #[test]
 fn oracle_prop_combination_macro_wrapped_condition_case_throw_with_dynamic_tag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-cc-throw (tag v)
                     `(condition-case err
@@ -766,8 +688,6 @@ fn oracle_prop_combination_macro_wrapped_condition_case_throw_with_dynamic_tag()
 
 #[test]
 fn oracle_prop_combination_apply_throw_with_dynamic_tag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((tag 'neovm--combo-apply-tag))
                   (catch tag
                     (apply #'throw (list tag 88))))";
@@ -777,8 +697,6 @@ fn oracle_prop_combination_apply_throw_with_dynamic_tag() {
 
 #[test]
 fn oracle_prop_combination_throw_through_condition_case_unrelated_error_handlers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((tag 'neovm--combo-cc-pass-tag))
                   (catch tag
                     (condition-case nil
@@ -791,8 +709,6 @@ fn oracle_prop_combination_throw_through_condition_case_unrelated_error_handlers
 
 #[test]
 fn oracle_prop_combination_throw_through_multiple_condition_case_layers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((tag 'neovm--combo-cc-nest-tag))
                   (catch tag
                     (condition-case nil
@@ -806,8 +722,6 @@ fn oracle_prop_combination_throw_through_multiple_condition_case_layers() {
 
 #[test]
 fn oracle_prop_combination_throw_through_condition_case_and_unwind_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((tag 'neovm--combo-cc-unwind-tag)
                       (x 0))
                   (list
@@ -824,8 +738,6 @@ fn oracle_prop_combination_throw_through_condition_case_and_unwind_cleanup() {
 
 #[test]
 fn oracle_prop_combination_apply_throw_inside_condition_case_to_outer_catch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((tag 'neovm--combo-cc-apply-tag))
                   (catch tag
                     (condition-case nil
@@ -837,8 +749,6 @@ fn oracle_prop_combination_apply_throw_inside_condition_case_to_outer_catch() {
 
 #[test]
 fn oracle_prop_combination_throw_not_caught_by_condition_case_error_clause() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(catch 'neovm--combo-cc-basic-tag
                   (condition-case nil
                       (throw 'neovm--combo-cc-basic-tag 95)
@@ -849,8 +759,6 @@ fn oracle_prop_combination_throw_not_caught_by_condition_case_error_clause() {
 
 #[test]
 fn oracle_prop_combination_symbol_function_after_advice_call_paths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--combo-sf-target (lambda (x) (+ x 1)))
                   (fset 'neovm--combo-sf-filter (lambda (ret) (* ret 3)))
@@ -874,8 +782,6 @@ fn oracle_prop_combination_symbol_function_after_advice_call_paths() {
 
 #[test]
 fn oracle_prop_combination_fset_after_advice_add_keeps_wrapping_behavior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--combo-fset-target (lambda (x) (+ x 1)))
                   (fset 'neovm--combo-fset-filter (lambda (ret) (* ret 2)))
@@ -897,8 +803,6 @@ fn oracle_prop_combination_fset_after_advice_add_keeps_wrapping_behavior() {
 
 #[test]
 fn oracle_prop_combination_defalias_to_advised_symbol_call_paths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--combo-alias-target (lambda (x) (+ x 1)))
                   (defalias 'neovm--combo-alias 'neovm--combo-alias-target)
@@ -923,8 +827,6 @@ fn oracle_prop_combination_defalias_to_advised_symbol_call_paths() {
 
 #[test]
 fn oracle_prop_combination_catch_throw_non_symbol_tag_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(list
                   (catch 1 (throw 1 'int-tag))
                   (let ((tag (list 'a)))
@@ -935,8 +837,6 @@ fn oracle_prop_combination_catch_throw_non_symbol_tag_basics() {
 
 #[test]
 fn oracle_prop_combination_catch_throw_tag_identity_uses_eq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(condition-case err
                   (let ((tag (list 'a)))
                     (catch tag (throw (list 'a) 'mismatch)))
@@ -947,8 +847,6 @@ fn oracle_prop_combination_catch_throw_tag_identity_uses_eq() {
 
 #[test]
 fn oracle_prop_combination_catch_tag_expression_evaluated_once() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((n 0))
                   (list
                     (catch (progn (setq n (1+ n)) 'neovm--combo-once-tag)
@@ -960,8 +858,6 @@ fn oracle_prop_combination_catch_tag_expression_evaluated_once() {
 
 #[test]
 fn oracle_prop_combination_non_symbol_tag_throw_through_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((tag (list 'neovm--combo-nsym)))
                   (catch tag
                     (condition-case nil
@@ -973,8 +869,6 @@ fn oracle_prop_combination_non_symbol_tag_throw_through_condition_case() {
 
 #[test]
 fn oracle_prop_combination_throw_through_condition_case_with_no_catch_clause() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(catch 'neovm--combo-nc-tag
                   (condition-case err
                       (throw 'neovm--combo-nc-tag 97)
@@ -986,8 +880,6 @@ fn oracle_prop_combination_throw_through_condition_case_with_no_catch_clause() {
 
 #[test]
 fn oracle_prop_combination_non_symbol_throw_with_no_catch_clause() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((tag (list 'neovm--combo-nc-nsym)))
                   (catch tag
                     (condition-case err
@@ -1000,8 +892,6 @@ fn oracle_prop_combination_non_symbol_throw_with_no_catch_clause() {
 
 #[test]
 fn oracle_prop_combination_throw_from_funcall_inside_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(catch 'neovm--combo-funcall-tag
                   (condition-case nil
                       (funcall (lambda () (throw 'neovm--combo-funcall-tag 99)))
@@ -1012,8 +902,6 @@ fn oracle_prop_combination_throw_from_funcall_inside_condition_case() {
 
 #[test]
 fn oracle_prop_combination_throw_from_while_inside_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((i 0))
                   (catch 'neovm--combo-while-tag
                     (condition-case nil
@@ -1029,8 +917,6 @@ fn oracle_prop_combination_throw_from_while_inside_condition_case() {
 
 #[test]
 fn oracle_prop_combination_throw_from_condition_case_handler_to_outer_catch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((log nil))
                   (list
                     (catch 'neovm--combo-handler-tag
@@ -1049,8 +935,6 @@ fn oracle_prop_combination_throw_from_condition_case_handler_to_outer_catch() {
 
 #[test]
 fn oracle_prop_combination_no_catch_payload_shape_outside_catch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(condition-case err
                     (throw 'neovm--combo-no-catch-tag 77)
                   (no-catch
@@ -1065,8 +949,6 @@ fn oracle_prop_combination_no_catch_payload_shape_outside_catch() {
 
 #[test]
 fn oracle_prop_combination_prog1_unwind_throw_cleanup_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((x 1) (log nil))
                   (list
                     (catch 'neovm--combo-prog1-tag
@@ -1086,8 +968,6 @@ fn oracle_prop_combination_prog1_unwind_throw_cleanup_order() {
 
 #[test]
 fn oracle_prop_combination_throw_from_error_handler_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(catch 'neovm--combo-handler-lambda-tag
                   (condition-case nil
                       (progn
@@ -1103,8 +983,6 @@ fn oracle_prop_combination_throw_from_error_handler_lambda() {
 
 #[test]
 fn oracle_prop_combination_around_advice_throw_call_path_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((target 'neovm--combo-around-throw-target)
                       (around 'neovm--combo-around-throw)
                       (log nil))
@@ -1134,8 +1012,6 @@ fn oracle_prop_combination_around_advice_throw_call_path_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_advice_condition_case_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-call-cc (f x)
                     `(condition-case err
@@ -1167,8 +1043,6 @@ fn oracle_prop_combination_macro_advice_condition_case_lifecycle() {
 
 #[test]
 fn oracle_prop_combination_macro_filter_return_call_path_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-fr-call (x)
                     `(neovm--combo-m-fr-target ,x))
@@ -1194,8 +1068,6 @@ fn oracle_prop_combination_macro_filter_return_call_path_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_filter_args_call_path_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-fa-call (x y)
                     `(neovm--combo-m-fa-target ,x ,y))
@@ -1224,8 +1096,6 @@ fn oracle_prop_combination_macro_filter_args_call_path_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_before_advice_throw_call_path_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-before-throw-call (x)
                     `(neovm--combo-m-before-throw-target ,x))
@@ -1258,8 +1128,6 @@ fn oracle_prop_combination_macro_before_advice_throw_call_path_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_override_advice_call_path_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-override-call (x)
                     `(neovm--combo-m-override-target ,x))
@@ -1286,8 +1154,6 @@ fn oracle_prop_combination_macro_override_advice_call_path_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_after_advice_side_effect_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-after-call (x)
                     `(neovm--combo-m-after-target ,x))
@@ -1318,8 +1184,6 @@ fn oracle_prop_combination_macro_after_advice_side_effect_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_condition_case_throw_before_advice_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-cc-throw-call (x)
                     `(condition-case err
@@ -1361,8 +1225,6 @@ fn oracle_prop_combination_macro_condition_case_throw_before_advice_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_symbol_function_under_advice_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-sf-call (sym x)
                     `((symbol-function ',sym) ,x))
@@ -1393,8 +1255,6 @@ fn oracle_prop_combination_macro_symbol_function_under_advice_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_stacked_around_and_filter_return_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-stack-call (x)
                     `(neovm--combo-m-stack-target ,x))
@@ -1429,8 +1289,6 @@ fn oracle_prop_combination_macro_stacked_around_and_filter_return_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_fset_after_advice_call_path_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-fset-call (x)
                     `(neovm--combo-m-fset-target ,x))
@@ -1458,8 +1316,6 @@ fn oracle_prop_combination_macro_fset_after_advice_call_path_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_non_symbol_throw_from_around_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((tag (list 'neovm--combo-m-nsym-tag)))
                   (progn
                     (defmacro neovm--combo-m-nsym-call (x)
@@ -1488,8 +1344,6 @@ fn oracle_prop_combination_macro_non_symbol_throw_from_around_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_defalias_under_advice_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-alias-call (x)
                     `(neovm--combo-m-alias ,x))
@@ -1520,8 +1374,6 @@ fn oracle_prop_combination_macro_defalias_under_advice_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_after_advice_throw_call_path_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((log nil))
                   (progn
                     (defmacro neovm--combo-m-after-throw-call (x)
@@ -1561,8 +1413,6 @@ fn oracle_prop_combination_macro_after_advice_throw_call_path_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_filter_return_advice_toggle_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-toggle-call (x)
                     `(neovm--combo-m-toggle-target ,x))
@@ -1598,8 +1448,6 @@ fn oracle_prop_combination_macro_filter_return_advice_toggle_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_around_translates_error_to_throw_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-err-throw-call (x)
                     `(neovm--combo-m-err-throw-target ,x))
@@ -1643,8 +1491,6 @@ fn oracle_prop_combination_macro_around_translates_error_to_throw_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_advice_member_state_and_paths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-member-call (x)
                     `(neovm--combo-m-member-target ,x))
@@ -1681,8 +1527,6 @@ fn oracle_prop_combination_macro_advice_member_state_and_paths() {
 
 #[test]
 fn oracle_prop_combination_macro_expansion_shape_under_around_advice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-shape-direct (x)
                     `(neovm--combo-m-shape-target ,x))
@@ -1724,8 +1568,6 @@ fn oracle_prop_combination_macro_expansion_shape_under_around_advice() {
 
 #[test]
 fn oracle_prop_combination_macro_float_eq_call_shape_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-float-eq (a b)
                     `(eq ,a ,b))
@@ -1752,8 +1594,6 @@ fn oracle_prop_combination_macro_float_eq_call_shape_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_float_eq_funcall_apply_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-feq-funcall (a b)
                     `(funcall 'eq ,a ,b))
@@ -1779,8 +1619,6 @@ fn oracle_prop_combination_macro_float_eq_funcall_apply_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_float_eq_hash_table_key_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-ht-put (k v ht)
                     `(puthash ,k ,v ,ht))
@@ -1809,8 +1647,6 @@ fn oracle_prop_combination_macro_float_eq_hash_table_key_identity() {
 
 #[test]
 fn oracle_prop_combination_macro_generated_lambda_call_shape_under_advice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-make-caller (mode)
                     (cond
@@ -1844,8 +1680,6 @@ fn oracle_prop_combination_macro_generated_lambda_call_shape_under_advice() {
 
 #[test]
 fn oracle_prop_combination_macro_eval_quoted_symbol_arg_lambda_call() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((n 4))
                   (progn
                     (defmacro neovm--combo-m-min-caller (mode)
@@ -1865,8 +1699,6 @@ fn oracle_prop_combination_macro_eval_quoted_symbol_arg_lambda_call() {
 
 #[test]
 fn oracle_prop_combination_macro_generated_lambda_advice_toggle_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-toggle-make-caller (mode)
                     (cond
@@ -1898,8 +1730,6 @@ fn oracle_prop_combination_macro_generated_lambda_advice_toggle_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_advice_member_alias_visibility_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--combo-m-member-alias-target (lambda (x) x))
                   (defalias 'neovm--combo-m-member-alias 'neovm--combo-m-member-alias-target)
@@ -1924,8 +1754,6 @@ fn oracle_prop_combination_macro_advice_member_alias_visibility_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_stacked_advice_order_call_path_logs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((log nil))
                   (fset 'neovm--combo-m-order-target
                         (lambda (x)
@@ -1982,8 +1810,6 @@ fn oracle_prop_combination_macro_stacked_advice_order_call_path_logs() {
 
 #[test]
 fn oracle_prop_combination_macro_stacked_advice_throw_order_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((log nil))
                   (fset 'neovm--combo-m-order-throw-target
                         (lambda (x)
@@ -2052,8 +1878,6 @@ fn oracle_prop_combination_macro_stacked_advice_throw_order_matrix() {
 
 #[test]
 fn oracle_prop_combination_alias_stacked_advice_order_visibility_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((log nil))
                   (fset 'neovm--combo-alias-order-target
                         (lambda (x)
@@ -2097,8 +1921,6 @@ fn oracle_prop_combination_alias_stacked_advice_order_visibility_matrix() {
 
 #[test]
 fn oracle_prop_combination_advice_mapc_order_and_path_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((seen nil))
                   (fset 'neovm--combo-mapc-target (lambda (x) x))
                   (fset 'neovm--combo-mapc-before (lambda (&rest _args) nil))
@@ -2134,8 +1956,6 @@ fn oracle_prop_combination_advice_mapc_order_and_path_matrix() {
 
 #[test]
 fn oracle_prop_combination_symbol_function_identity_during_advice_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((orig nil))
                   (fset 'neovm--combo-sf-toggle-target (lambda (x) x))
                   (setq orig (symbol-function 'neovm--combo-sf-toggle-target))
@@ -2166,8 +1986,6 @@ fn oracle_prop_combination_symbol_function_identity_during_advice_toggle() {
 
 #[test]
 fn oracle_prop_combination_defalias_rebind_under_active_advice_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--combo-alias-rebind-target-a (lambda (x) (+ x 1)))
                   (fset 'neovm--combo-alias-rebind-target-b (lambda (x) (* 2 x)))
@@ -2204,8 +2022,6 @@ fn oracle_prop_combination_defalias_rebind_under_active_advice_matrix() {
 
 #[test]
 fn oracle_prop_combination_throw_caught_by_around_toggle_call_paths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-throw-around-call (x)
                     `(neovm--combo-m-throw-around-target ,x))
@@ -2253,8 +2069,6 @@ fn oracle_prop_combination_throw_caught_by_around_toggle_call_paths() {
 
 #[test]
 fn oracle_prop_combination_defalias_rebind_filter_args_lifecycle_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--combo-alias-fargs-target-a (lambda (x y) (+ x y)))
                   (fset 'neovm--combo-alias-fargs-target-b (lambda (x y) (* x y)))
@@ -2296,8 +2110,6 @@ fn oracle_prop_combination_defalias_rebind_filter_args_lifecycle_matrix() {
 
 #[test]
 fn oracle_prop_combination_before_advice_error_call_path_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-before-err-call (x)
                     `(neovm--combo-m-before-err-target ,x))
@@ -2332,8 +2144,6 @@ fn oracle_prop_combination_before_advice_error_call_path_matrix() {
 
 #[test]
 fn oracle_prop_combination_multi_stage_advice_removal_call_path_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-stage-call (x)
                     `(neovm--combo-m-stage-target ,x))
@@ -2387,8 +2197,6 @@ fn oracle_prop_combination_multi_stage_advice_removal_call_path_matrix() {
 
 #[test]
 fn oracle_prop_combination_symbol_function_capture_across_advice_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--combo-sf-cap-target (lambda (x) x))
                   (fset 'neovm--combo-sf-cap-filter (lambda (ret) (+ ret 7)))
@@ -2425,8 +2233,6 @@ fn oracle_prop_combination_symbol_function_capture_across_advice_lifecycle() {
 
 #[test]
 fn oracle_prop_combination_recursive_around_advice_call_path_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-rec-around-call (x)
                     `(neovm--combo-m-rec-around-target ,x))
@@ -2458,8 +2264,6 @@ fn oracle_prop_combination_recursive_around_advice_call_path_matrix() {
 
 #[test]
 fn oracle_prop_combination_advice_added_on_alias_removed_on_target_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--combo-alias-cross-target (lambda (x) x))
                   (defalias 'neovm--combo-alias-cross 'neovm--combo-alias-cross-target)
@@ -2499,8 +2303,6 @@ fn oracle_prop_combination_advice_added_on_alias_removed_on_target_matrix() {
 
 #[test]
 fn oracle_prop_combination_alias_symbol_function_snapshot_across_rebind_and_advice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--combo-alias-snap-target-a (lambda (x) (+ x 1)))
                   (fset 'neovm--combo-alias-snap-target-b (lambda (x) (* 2 x)))
@@ -2542,8 +2344,6 @@ fn oracle_prop_combination_alias_symbol_function_snapshot_across_rebind_and_advi
 
 #[test]
 fn oracle_prop_combination_advice_added_on_target_removed_on_alias_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--combo-target-cross-target (lambda (x) x))
                   (defalias 'neovm--combo-target-cross 'neovm--combo-target-cross-target)
@@ -2583,8 +2383,6 @@ fn oracle_prop_combination_advice_added_on_target_removed_on_alias_matrix() {
 
 #[test]
 fn oracle_prop_combination_duplicate_advice_add_remove_lifecycle_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--combo-dup-target (lambda (x) x))
                   (fset 'neovm--combo-dup-filter (lambda (ret) (+ ret 1)))
@@ -2621,8 +2419,6 @@ fn oracle_prop_combination_duplicate_advice_add_remove_lifecycle_matrix() {
 
 #[test]
 fn oracle_prop_combination_captured_advised_function_after_remove_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--combo-cap-remove-target (lambda (x) x))
                   (fset 'neovm--combo-cap-remove-filter (lambda (ret) (+ ret 7)))
@@ -2652,8 +2448,6 @@ fn oracle_prop_combination_captured_advised_function_after_remove_matrix() {
 
 #[test]
 fn oracle_prop_combination_macro_eval_advice_toggle_call_path_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-m-eval-toggle-call (x)
                     `(neovm--combo-m-eval-toggle-target ,x))
@@ -2688,8 +2482,6 @@ fn oracle_prop_combination_macro_eval_advice_toggle_call_path_matrix() {
 
 #[test]
 fn oracle_prop_combination_two_aliases_cross_advice_remove_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--combo-two-alias-target (lambda (x) x))
                   (defalias 'neovm--combo-two-alias-a 'neovm--combo-two-alias-target)
@@ -2734,8 +2526,6 @@ fn oracle_prop_combination_two_aliases_cross_advice_remove_matrix() {
 
 #[test]
 fn oracle_prop_combination_throwing_before_advice_cleanup_removal_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--combo-clean-target (lambda (x) x))
                   (fset 'neovm--combo-clean-before
@@ -2797,8 +2587,6 @@ fn oracle_prop_combination_throwing_before_advice_cleanup_removal_matrix() {
 
 #[test]
 fn oracle_prop_combination_advice_depth_order_call_path_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-depth-call (x)
                     `(neovm--combo-depth-target ,x))
@@ -2888,8 +2676,6 @@ fn oracle_prop_combination_advice_depth_order_call_path_matrix() {
 
 #[test]
 fn oracle_prop_combination_anonymous_around_advice_alias_remove_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--combo-anon-call (x)
                     `(neovm--combo-anon-target ,x))
@@ -2944,8 +2730,6 @@ fn oracle_prop_combination_anonymous_around_advice_alias_remove_matrix() {
 
 #[test]
 fn oracle_prop_combination_anonymous_advice_symbol_function_capture_rebind_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (defmacro neovm--combo-anon-rebind-call (x)
@@ -3006,8 +2790,6 @@ fn oracle_prop_combination_anonymous_advice_symbol_function_capture_rebind_matri
 
 #[test]
 fn oracle_prop_combination_distinct_anonymous_around_chain_remove_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (defmacro neovm--combo-anon-chain-call (x)
@@ -3074,8 +2856,6 @@ fn oracle_prop_combination_distinct_anonymous_around_chain_remove_matrix() {
 
 #[test]
 fn oracle_prop_combination_fmakunbound_rebind_under_anonymous_advice_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (defmacro neovm--combo-fm-call (x)
@@ -3147,8 +2927,6 @@ fn oracle_prop_combination_fmakunbound_rebind_under_anonymous_advice_matrix() {
 
 #[test]
 fn oracle_prop_combination_duplicate_same_anonymous_advice_lifecycle_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (defmacro neovm--combo-dup-anon-call (x)
@@ -3197,8 +2975,6 @@ fn oracle_prop_combination_duplicate_same_anonymous_advice_lifecycle_matrix() {
 
 #[test]
 fn oracle_prop_combination_around_filter_return_rebind_lifecycle_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (defmacro neovm--combo-arf-call (x)
@@ -3270,8 +3046,6 @@ fn oracle_prop_combination_around_filter_return_rebind_lifecycle_matrix() {
 
 #[test]
 fn oracle_prop_combination_capture_combined_advice_then_rebind_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (defmacro neovm--combo-cap-combined-call (x)
@@ -3338,8 +3112,6 @@ fn oracle_prop_combination_capture_combined_advice_then_rebind_matrix() {
 
 #[test]
 fn oracle_prop_combination_alias_rebind_with_split_advice_and_captured_cells_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (defmacro neovm--combo-split-call-target (x)
@@ -3416,8 +3188,6 @@ fn oracle_prop_combination_alias_rebind_with_split_advice_and_captured_cells_mat
 
 #[test]
 fn oracle_prop_combination_fset_alias_unlink_under_stacked_advice_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (defmacro neovm--combo-fset-alias-call-a (x)
@@ -3510,8 +3280,6 @@ fn oracle_prop_combination_fset_alias_unlink_under_stacked_advice_matrix() {
 
 #[test]
 fn oracle_prop_combination_before_while_after_until_alias_rebind_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
            (defmacro neovm--combo-bwau-call-a (x)
              `(neovm--combo-bwau-a ,x))
@@ -3608,8 +3376,6 @@ fn oracle_prop_combination_before_while_after_until_alias_rebind_matrix() {
 
 #[test]
 fn oracle_prop_combination_before_until_after_while_alias_switch_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
            (defmacro neovm--combo-buaw-call-a (x)
              `(neovm--combo-buaw-a ,x))
@@ -3712,8 +3478,6 @@ fn oracle_prop_combination_before_until_after_while_alias_switch_matrix() {
 
 #[test]
 fn oracle_prop_combination_add_function_rebind_lifecycle_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (defmacro neovm--combo-addf-call (x)
@@ -3782,8 +3546,6 @@ fn oracle_prop_combination_add_function_rebind_lifecycle_matrix() {
 
 #[test]
 fn oracle_prop_combination_same_name_around_replacement_lifecycle_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (defmacro neovm--combo-name-repl-call (x)
@@ -3858,8 +3620,6 @@ fn oracle_prop_combination_same_name_around_replacement_lifecycle_matrix() {
 
 #[test]
 fn oracle_prop_combination_same_name_filter_return_replacement_lifecycle_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (defmacro neovm--combo-name-fr-call (x)
@@ -3934,8 +3694,6 @@ fn oracle_prop_combination_same_name_filter_return_replacement_lifecycle_matrix(
 
 #[test]
 fn oracle_prop_combination_distinct_equal_lambda_remove_semantics_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (defmacro neovm--combo-lid-call (x)
@@ -3990,8 +3748,6 @@ fn oracle_prop_combination_distinct_equal_lambda_remove_semantics_matrix() {
 
 #[test]
 fn oracle_prop_combination_lambda_before_and_filter_return_lifecycle_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (defmacro neovm--combo-lbf-call (x)
@@ -4061,8 +3817,6 @@ fn oracle_prop_combination_lambda_before_and_filter_return_lifecycle_matrix() {
 
 #[test]
 fn oracle_prop_combination_same_name_override_replacement_lifecycle_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (defmacro neovm--combo-name-ov-call (x)
@@ -4133,8 +3887,6 @@ fn oracle_prop_combination_same_name_override_replacement_lifecycle_matrix() {
 
 #[test]
 fn oracle_prop_combination_lambda_override_lifecycle_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (defmacro neovm--combo-lov-call (x)
@@ -4186,8 +3938,6 @@ fn oracle_prop_combination_lambda_override_lifecycle_matrix() {
 
 #[test]
 fn oracle_prop_combination_same_name_cross_location_replacement_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (let ((log nil))
@@ -4251,8 +4001,6 @@ fn oracle_prop_combination_same_name_cross_location_replacement_matrix() {
 
 #[test]
 fn oracle_prop_combination_subr_plus_before_advice_lifecycle_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (let ((log nil))
@@ -4291,8 +4039,6 @@ fn oracle_prop_combination_subr_plus_before_advice_lifecycle_matrix() {
 
 #[test]
 fn oracle_prop_combination_subr_plus_same_name_before_replacement_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (let ((log nil))
@@ -4352,8 +4098,6 @@ fn oracle_prop_combination_subr_plus_same_name_before_replacement_matrix() {
 
 #[test]
 fn oracle_prop_combination_subr_plus_same_name_after_replacement_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (let ((log nil))
@@ -4413,8 +4157,6 @@ fn oracle_prop_combination_subr_plus_same_name_after_replacement_matrix() {
 
 #[test]
 fn oracle_prop_combination_subr_plus_same_name_around_replacement_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (fset 'neovm--combo-plus-name-ar1 (lambda (orig x y) x))
@@ -4469,8 +4211,6 @@ fn oracle_prop_combination_subr_plus_same_name_around_replacement_matrix() {
 
 #[test]
 fn oracle_prop_combination_subr_plus_same_name_around_depth_replacement_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (fset 'neovm--combo-plus-name-ard1 (lambda (orig x y) x))
@@ -4525,8 +4265,6 @@ fn oracle_prop_combination_subr_plus_same_name_around_depth_replacement_matrix()
 
 #[test]
 fn oracle_prop_combination_subr_plus_same_name_filter_return_replacement_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (fset 'neovm--combo-plus-name-fr1 (lambda (ret) ret))
@@ -4581,8 +4319,6 @@ fn oracle_prop_combination_subr_plus_same_name_filter_return_replacement_matrix(
 
 #[test]
 fn oracle_prop_combination_subr_plus_same_name_filter_args_replacement_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (fset 'neovm--combo-plus-name-fa1 (lambda (args) args))
@@ -4637,8 +4373,6 @@ fn oracle_prop_combination_subr_plus_same_name_filter_args_replacement_matrix() 
 
 #[test]
 fn oracle_prop_combination_subr_plus_same_name_around_to_filter_return_replacement_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (fset 'neovm--combo-plus-name-arfr-around (lambda (orig x y) x))
@@ -4693,8 +4427,6 @@ fn oracle_prop_combination_subr_plus_same_name_around_to_filter_return_replaceme
 
 #[test]
 fn oracle_prop_combination_subr_plus_same_name_override_to_after_replacement_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (let ((log nil))
@@ -4760,8 +4492,6 @@ fn oracle_prop_combination_subr_plus_same_name_override_to_after_replacement_mat
 
 #[test]
 fn oracle_prop_combination_subr_plus_same_name_before_to_after_replacement_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (let ((log nil))
@@ -4829,8 +4559,6 @@ fn oracle_prop_combination_subr_plus_same_name_before_to_after_replacement_matri
 
 #[test]
 fn oracle_prop_combination_subr_plus_alias_same_name_override_replacement_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (defalias 'neovm--combo-plus-alias '+)
@@ -4905,8 +4633,6 @@ fn oracle_prop_combination_subr_plus_alias_same_name_override_replacement_matrix
 
 #[test]
 fn oracle_prop_combination_subr_plus_alias_same_name_override_to_after_replacement_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (let ((log nil))
@@ -4984,8 +4710,6 @@ fn oracle_prop_combination_subr_plus_alias_same_name_override_to_after_replaceme
 
 #[test]
 fn oracle_prop_combination_subr_plus_alias_same_name_before_to_after_replacement_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (let ((log nil))
@@ -5065,8 +4789,6 @@ fn oracle_prop_combination_subr_plus_alias_same_name_before_to_after_replacement
 
 #[test]
 fn oracle_prop_combination_subr_plus_anonymous_same_name_override_replacement_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (let ((ov1 (lambda (x y) x))
@@ -5119,8 +4841,6 @@ fn oracle_prop_combination_subr_plus_anonymous_same_name_override_replacement_ma
 
 #[test]
 fn oracle_prop_combination_subr_plus_anonymous_before_lifecycle_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (let ((log nil)
@@ -5157,8 +4877,6 @@ fn oracle_prop_combination_subr_plus_anonymous_before_lifecycle_matrix() {
 
 #[test]
 fn oracle_prop_combination_subr_plus_anonymous_around_lifecycle_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (let ((adv (lambda (orig x y)
@@ -5190,8 +4908,6 @@ fn oracle_prop_combination_subr_plus_anonymous_around_lifecycle_matrix() {
 
 #[test]
 fn oracle_prop_combination_subr_cross_target_same_name_override_isolation_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (fset 'neovm--combo-ct-name-ov-plus (lambda (x y) x))
@@ -5272,8 +4988,6 @@ fn oracle_prop_combination_subr_cross_target_same_name_override_isolation_matrix
 
 #[test]
 fn oracle_prop_combination_subr_plus_same_name_override_replacement_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         "(progn
            (fset 'neovm--combo-plus-name-ov1 (lambda (x y) x))
@@ -5344,8 +5058,6 @@ proptest! {
         b in -10_000i64..10_000i64,
         c in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop (x y z)
@@ -5367,8 +5079,6 @@ proptest! {
         c in -10_000i64..10_000i64,
         throw_now in any::<bool>(),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let flow = if throw_now {
             "(throw 'neovm--combo-tag x)"
         } else {
@@ -5403,8 +5113,6 @@ proptest! {
         c in -10_000i64..10_000i64,
         d in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(let ((x {a}) (y {b}))
                (list
@@ -5434,8 +5142,6 @@ proptest! {
     fn oracle_prop_combination_around_advice_call_path_matrix_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-around-path-target (lambda (x) (* 2 x)))
@@ -5467,8 +5173,6 @@ proptest! {
     fn oracle_prop_combination_macro_around_advice_call_path_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-mcall (x)
@@ -5509,8 +5213,6 @@ proptest! {
         after_a in -100i32..100i32,
         after_b in -100i32..100i32,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-depth-call (x)
@@ -5611,8 +5313,6 @@ proptest! {
         n in -1_000i64..1_000i64,
         delta in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-anon-call (x)
@@ -5665,8 +5365,6 @@ proptest! {
         delta in -1_000i64..1_000i64,
         mul in -20i64..20i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-anon-rebind-call (x)
@@ -5731,8 +5429,6 @@ proptest! {
         d1 in -100i64..100i64,
         m2 in -20i64..20i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-anon-chain-call (x)
@@ -5803,8 +5499,6 @@ proptest! {
         delta in -1_000i64..1_000i64,
         mul in -20i64..20i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-fm-call (x)
@@ -5879,8 +5573,6 @@ proptest! {
         n in -1_000i64..1_000i64,
         delta in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-dup-anon-call (x)
@@ -5934,8 +5626,6 @@ proptest! {
         add_filter_first in any::<bool>(),
         remove_on_alias in any::<bool>(),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let add_order = if add_filter_first {
             "(progn
                (advice-add 'neovm--combo-prop-arf-target :filter-return 'neovm--combo-prop-arf-filter-ret)
@@ -6028,8 +5718,6 @@ proptest! {
         mul in -20i64..20i64,
         add_filter_first in any::<bool>(),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let add_order = if add_filter_first {
             "(progn
                (advice-add 'neovm--combo-prop-cap-combined-target :filter-return 'neovm--combo-prop-cap-combined-ret)
@@ -6110,8 +5798,6 @@ proptest! {
         mul in -20i64..20i64,
         add_ret_first in any::<bool>(),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let add_order = if add_ret_first {
             "(progn
                (advice-add 'neovm--combo-prop-split-target :filter-return 'neovm--combo-prop-split-ret)
@@ -6202,8 +5888,6 @@ proptest! {
         mul in -20i64..20i64,
         add_filter_first in any::<bool>(),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let add_order = if add_filter_first {
             "(progn
                (advice-add 'neovm--combo-prop-fset-alias-a :filter-return 'neovm--combo-prop-fset-alias-ret)
@@ -6310,8 +5994,6 @@ proptest! {
         mul in -20i64..20i64,
         add_after_first in any::<bool>(),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let add_order = if add_after_first {
             "(progn
                (advice-add 'neovm--combo-prop-bwau-a :after-until 'neovm--combo-prop-bwau-fallback)
@@ -6428,8 +6110,6 @@ proptest! {
         n in -100i64..100i64,
         add_after_first in any::<bool>(),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let add_order = if add_after_first {
             "(progn
                (advice-add 'neovm--combo-prop-buaw-a :after-while 'neovm--combo-prop-buaw-after-while)
@@ -6552,8 +6232,6 @@ proptest! {
         mul in -20i64..20i64,
         add_filter_first in any::<bool>(),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let add_order = if add_filter_first {
             "(progn
                (add-function :filter-return (symbol-function 'neovm--combo-prop-addf-target) 'neovm--combo-prop-addf-filter-ret)
@@ -6635,8 +6313,6 @@ proptest! {
         n in -1_000i64..1_000i64,
         remove_on_alias in any::<bool>(),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let remove_sym = if remove_on_alias {
             "neovm--combo-prop-name-repl-alias"
         } else {
@@ -6721,8 +6397,6 @@ proptest! {
         n in -1_000i64..1_000i64,
         remove_on_alias in any::<bool>(),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let remove_sym = if remove_on_alias {
             "neovm--combo-prop-name-fr-alias"
         } else {
@@ -6806,8 +6480,6 @@ proptest! {
     fn oracle_prop_combination_distinct_equal_lambda_remove_semantics_consistency(
         n in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-lid-call (x)
@@ -6864,8 +6536,6 @@ proptest! {
     fn oracle_prop_combination_lambda_before_and_filter_return_lifecycle_consistency(
         n in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-lbf-call (x)
@@ -6938,8 +6608,6 @@ proptest! {
         n in -1_000i64..1_000i64,
         remove_on_alias in any::<bool>(),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let remove_sym = if remove_on_alias {
             "neovm--combo-prop-name-ov-alias"
         } else {
@@ -7019,8 +6687,6 @@ proptest! {
     fn oracle_prop_combination_lambda_override_lifecycle_consistency(
         n in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-lov-call (x)
@@ -7074,8 +6740,6 @@ proptest! {
     fn oracle_prop_combination_same_name_cross_location_replacement_consistency(
         n in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (let ((log nil))
@@ -7142,8 +6806,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (let ((log nil))
@@ -7185,8 +6847,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (let ((log nil))
@@ -7249,8 +6909,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (let ((log nil))
@@ -7313,8 +6971,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-prop-plus-name-ar1 (lambda (orig x y) x))
@@ -7372,8 +7028,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-prop-plus-name-ard1 (lambda (orig x y) x))
@@ -7431,8 +7085,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-prop-plus-name-fr1 (lambda (ret) ret))
@@ -7490,8 +7142,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-prop-plus-name-fa1 (lambda (args) args))
@@ -7549,8 +7199,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-prop-plus-name-arfr-around (lambda (orig x y) x))
@@ -7608,8 +7256,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (let ((log nil))
@@ -7678,8 +7324,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (let ((log nil))
@@ -7750,8 +7394,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defalias 'neovm--combo-prop-plus-alias '+)
@@ -7829,8 +7471,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (let ((log nil))
@@ -7911,8 +7551,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (let ((log nil))
@@ -7995,8 +7633,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (let ((ov1 (lambda (x y) x))
@@ -8052,8 +7688,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (let ((log nil)
@@ -8093,8 +7727,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (let ((adv (lambda (orig x y)
@@ -8129,8 +7761,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-prop-ct-name-ov-plus (lambda (x y) x))
@@ -8214,8 +7844,6 @@ proptest! {
         a in -1_000i64..1_000i64,
         b in -1_000i64..1_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-prop-plus-name-ov1 (lambda (x y) x))
@@ -8272,8 +7900,6 @@ proptest! {
     fn oracle_prop_combination_macro_filter_return_call_path_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-fr-call (x)
@@ -8307,8 +7933,6 @@ proptest! {
     fn oracle_prop_combination_macro_before_throw_call_path_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-before-call (x)
@@ -8348,8 +7972,6 @@ proptest! {
     fn oracle_prop_combination_macro_override_call_path_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-ov-call (x)
@@ -8383,8 +8005,6 @@ proptest! {
     fn oracle_prop_combination_macro_after_side_effect_call_path_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-after-call (x)
@@ -8422,8 +8042,6 @@ proptest! {
     fn oracle_prop_combination_macro_condition_case_throw_before_advice_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-cc-throw-call (x)
@@ -8473,8 +8091,6 @@ proptest! {
         a in -10_000i64..10_000i64,
         b in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-fa-call (x y)
@@ -8512,8 +8128,6 @@ proptest! {
     fn oracle_prop_combination_macro_stacked_around_filter_return_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-stack-call (x)
@@ -8555,8 +8169,6 @@ proptest! {
     fn oracle_prop_combination_macro_fset_after_advice_call_path_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-fset-call (x)
@@ -8590,8 +8202,6 @@ proptest! {
     fn oracle_prop_combination_macro_non_symbol_throw_from_around_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(let ((tag (list 'neovm--combo-prop-nsym-tag)))
                (progn
@@ -8626,8 +8236,6 @@ proptest! {
     fn oracle_prop_combination_macro_defalias_under_advice_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-alias-call (x)
@@ -8666,8 +8274,6 @@ proptest! {
     fn oracle_prop_combination_macro_after_throw_call_path_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(let ((log nil))
                (progn
@@ -8711,8 +8317,6 @@ proptest! {
     fn oracle_prop_combination_macro_filter_return_advice_toggle_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-toggle-call (x)
@@ -8754,8 +8358,6 @@ proptest! {
     fn oracle_prop_combination_macro_around_error_to_throw_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-err-throw-call (x)
@@ -8805,8 +8407,6 @@ proptest! {
     fn oracle_prop_combination_macro_advice_member_state_and_paths_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-member-call (x)
@@ -8849,8 +8449,6 @@ proptest! {
     fn oracle_prop_combination_macro_expansion_shape_under_around_advice_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-shape-direct (x)
@@ -8893,8 +8491,6 @@ proptest! {
     fn oracle_prop_combination_float_eq_hash_table_identity_consistency(
         n in -1000i64..1000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let float_src = format!("{}.0", n);
         let form = format!(
             "(let* ((k1 (car (read-from-string \"{src}\")))
@@ -8924,8 +8520,6 @@ proptest! {
     fn oracle_prop_combination_macro_generated_lambda_call_shape_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-make-caller (mode)
@@ -8968,8 +8562,6 @@ proptest! {
     fn oracle_prop_combination_macro_eval_quoted_symbol_arg_lambda_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-min-caller (mode)
@@ -8996,8 +8588,6 @@ proptest! {
     fn oracle_prop_combination_macro_generated_lambda_advice_toggle_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(let ((n {n}))
                (progn
@@ -9036,8 +8626,6 @@ proptest! {
     fn oracle_prop_combination_advice_member_alias_visibility_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-prop-member-alias-target (lambda (x) x))
@@ -9068,8 +8656,6 @@ proptest! {
     fn oracle_prop_combination_stacked_advice_order_call_path_logs_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(let ((log nil))
                (fset 'neovm--combo-prop-order-target
@@ -9130,8 +8716,6 @@ proptest! {
     fn oracle_prop_combination_stacked_advice_throw_order_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(let ((log nil))
                (fset 'neovm--combo-prop-order-throw-target
@@ -9204,8 +8788,6 @@ proptest! {
     fn oracle_prop_combination_alias_stacked_advice_order_visibility_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(let ((log nil))
                (fset 'neovm--combo-prop-alias-order-target
@@ -9254,8 +8836,6 @@ proptest! {
     fn oracle_prop_combination_symbol_function_identity_advice_toggle_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(let ((orig nil))
                (fset 'neovm--combo-prop-sf-toggle-target (lambda (x) x))
@@ -9292,8 +8872,6 @@ proptest! {
     fn oracle_prop_combination_defalias_rebind_under_active_advice_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-prop-alias-rebind-target-a (lambda (x) (+ x 1)))
@@ -9337,8 +8915,6 @@ proptest! {
         a in -10_000i64..10_000i64,
         b in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-prop-alias-fargs-target-a (lambda (x y) (+ x y)))
@@ -9387,8 +8963,6 @@ proptest! {
     fn oracle_prop_combination_before_advice_error_call_path_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-before-err-call (x)
@@ -9430,8 +9004,6 @@ proptest! {
     fn oracle_prop_combination_multi_stage_advice_removal_call_path_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-stage-call (x)
@@ -9500,8 +9072,6 @@ proptest! {
     fn oracle_prop_combination_symbol_function_capture_advice_lifecycle_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-prop-sf-cap-target (lambda (x) x))
@@ -9544,8 +9114,6 @@ proptest! {
     fn oracle_prop_combination_recursive_around_advice_call_path_consistency(
         n in 0i64..20i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-rec-around-call (x)
@@ -9583,8 +9151,6 @@ proptest! {
     fn oracle_prop_combination_advice_added_on_alias_removed_on_target_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-prop-alias-cross-target (lambda (x) x))
@@ -9630,8 +9196,6 @@ proptest! {
     fn oracle_prop_combination_advice_added_on_target_removed_on_alias_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-prop-target-cross-target (lambda (x) x))
@@ -9677,8 +9241,6 @@ proptest! {
     fn oracle_prop_combination_two_aliases_cross_advice_remove_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-prop-two-alias-target (lambda (x) x))
@@ -9729,8 +9291,6 @@ proptest! {
     fn oracle_prop_combination_duplicate_advice_add_remove_lifecycle_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-prop-dup-target (lambda (x) x))
@@ -9773,8 +9333,6 @@ proptest! {
     fn oracle_prop_combination_captured_advised_function_after_remove_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-prop-cap-remove-target (lambda (x) x))
@@ -9810,8 +9368,6 @@ proptest! {
     fn oracle_prop_combination_macro_eval_advice_toggle_call_path_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-eval-toggle-call (x)
@@ -9857,8 +9413,6 @@ proptest! {
     fn oracle_prop_combination_alias_symbol_function_snapshot_rebind_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-prop-alias-snap-target-a (lambda (x) (+ x 1)))
@@ -9906,8 +9460,6 @@ proptest! {
     fn oracle_prop_combination_throw_caught_by_around_toggle_consistency(
         n in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-prop-throw-around-call (x)
@@ -9962,8 +9514,6 @@ proptest! {
         a in -10_000i64..10_000i64,
         b in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--combo-fargs-prop-target (lambda (x y) (+ x y)))
@@ -10002,8 +9552,6 @@ proptest! {
         d in -10_000i64..10_000i64,
         signal_arith in any::<bool>(),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let flow = if signal_arith {
             "(/ 1 0)"
         } else {
@@ -10042,8 +9590,6 @@ proptest! {
     fn oracle_prop_combination_macro_parameterized_tag_value_roundtrip(
         v in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-catch-throw-param (tag value)
@@ -10062,8 +9608,6 @@ proptest! {
     fn oracle_prop_combination_macro_tag_condition_case_roundtrip(
         v in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-with-tag-cc (tag value)
@@ -10085,8 +9629,6 @@ proptest! {
     fn oracle_prop_combination_macro_wrapped_condition_case_throw_roundtrip(
         v in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (defmacro neovm--combo-cc-throw (tag value)
@@ -10109,8 +9651,6 @@ proptest! {
     fn oracle_prop_combination_throw_through_condition_case_roundtrip(
         v in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(let ((tag 'neovm--combo-prop-cc-pass-tag))
                (catch tag
@@ -10129,8 +9669,6 @@ proptest! {
     fn oracle_prop_combination_throw_not_caught_by_condition_case_roundtrip(
         v in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(catch 'neovm--combo-cc-prop-tag
                (condition-case nil
@@ -10148,8 +9686,6 @@ proptest! {
         tag in -1000i64..1000i64,
         value in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(catch {} (throw {} {}))", tag, tag, value);
         let expected = value.to_string();
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
@@ -10161,8 +9697,6 @@ proptest! {
         tag in -1000i64..1000i64,
         value in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(catch {}
                (condition-case nil
@@ -10179,8 +9713,6 @@ proptest! {
     fn oracle_prop_combination_throw_from_funcall_through_condition_case_roundtrip(
         value in -10_000i64..10_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(catch 'neovm--combo-funcall-prop-tag
                (condition-case nil

@@ -1,12 +1,9 @@
 //! Divergence tests: real data structure behavioral differences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_hash_table_equality() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t 42 nil 1 2)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((h1 (make-hash-table :test 'equal))
@@ -29,8 +26,6 @@ fn divergence_hash_table_equality() {
 
 #[test]
 fn divergence_alist_operations_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 20 3 40 nil missing (b . 20) 4)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((alist '((a . 1) (b . 2) (c . 3))))
@@ -50,8 +45,6 @@ fn divergence_alist_operations_real() {
 
 #[test]
 fn divergence_plist_operations_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 20 30 nil (y 20 z 30) 6 99)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((pl nil))
@@ -71,8 +64,6 @@ fn divergence_plist_operations_real() {
 
 #[test]
 fn divergence_vector_operations_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (10 20 99 40 50 5 [10 20 99 40 50 60 70] (10 20 99 40 50) [20 99])""#
     ]];
@@ -90,8 +81,6 @@ fn divergence_vector_operations_real() {
 
 #[test]
 fn divergence_bool_vector_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function bool-vector-count-matches)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((bv (make-bool-vector 8 nil)))
@@ -108,8 +97,6 @@ fn divergence_bool_vector_real() {
 
 #[test]
 fn divergence_char_table_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (letter letter digit nil letter t syntax-table)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((ct (make-char-table 'syntax-table nil)))
@@ -129,8 +116,6 @@ fn divergence_char_table_real() {
 
 #[test]
 fn divergence_record_vs_vector_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp #s(point 10 20))""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((r (record 'point 10 20))
@@ -150,8 +135,6 @@ fn divergence_record_vs_vector_real() {
 
 #[test]
 fn divergence_sequence_ops_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-evenp)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -169,8 +152,6 @@ fn divergence_sequence_ops_real() {
 
 #[test]
 fn divergence_weak_hash_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (key equal 42 1 t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((ht (make-hash-table :test 'equal :weakness 'key)))
@@ -186,8 +167,6 @@ fn divergence_weak_hash_real() {
 
 #[test]
 fn divergence_sort_stable_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 1 2 3) (\"a\" \"a2\" \"b\" \"c\"))""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((data '((3 . \"c\") (1 . \"a\") (2 . \"b\") (1 . \"a2\"))))

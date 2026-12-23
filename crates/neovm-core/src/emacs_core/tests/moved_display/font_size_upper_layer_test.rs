@@ -68,7 +68,7 @@ fn frame_after_default_font_change(
     ));
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             integer_font_spec(),
@@ -101,7 +101,7 @@ fn live_font_spec_keeps_integer_size_in_pixels_until_frame_realization() {
 
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             spec,
@@ -117,7 +117,7 @@ fn live_font_spec_keeps_integer_size_in_pixels_until_frame_realization() {
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol("default"),
                 Value::keyword(":height"),
                 Value::make_frame(frame_id.0),
@@ -159,7 +159,7 @@ fn frame_zero_realizes_integer_font_size_for_each_live_frame() {
 
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             integer_font_spec(),
@@ -172,7 +172,7 @@ fn frame_zero_realizes_integer_font_size_for_each_live_frame() {
         assert_eq!(
             builtin_internal_get_lisp_face_attribute(
                 &mut eval,
-                vec![
+                &[
                     Value::symbol("default"),
                     Value::keyword(":height"),
                     Value::make_frame(frame_id.0),
@@ -228,7 +228,7 @@ fn default_face_font_change_resizes_mini_window_to_one_line_of_the_new_font() {
 
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             integer_font_spec(),

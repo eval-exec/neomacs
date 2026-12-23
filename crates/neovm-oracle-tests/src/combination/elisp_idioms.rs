@@ -5,8 +5,6 @@
 //! while+accumulator iteration, push/pop stack ops,
 //! and string building with mapconcat+format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_idiom_or_default_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((config '((name . "Alice") (theme . nil) (indent . 4))))
   ;; (or val default) idiom: use nil-valued entries' defaults
   (let ((name   (or (cdr (assq 'name config))   "Unknown"))
@@ -37,8 +33,6 @@ fn oracle_prop_idiom_or_default_value() {
 
 #[test]
 fn oracle_prop_idiom_and_short_circuit_guard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((data '((user . ((name . "Alice") (age . 30) (active . t)))
                        (user . ((name . "Bob") (age . 17) (active . t)))
                        (user . ((name . "Carol") (age . 25) (active . nil)))
@@ -63,8 +57,6 @@ fn oracle_prop_idiom_and_short_circuit_guard() {
 
 #[test]
 fn oracle_prop_idiom_alist_crud() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((db nil)
                         (log nil))
   ;; CREATE: add entries
@@ -103,8 +95,6 @@ fn oracle_prop_idiom_alist_crud() {
 
 #[test]
 fn oracle_prop_idiom_plist_manipulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((props '(:name "widget" :width 100 :height 50 :visible t)))
   ;; Read properties
   (let ((name (plist-get props :name))
@@ -138,8 +128,6 @@ fn oracle_prop_idiom_plist_manipulation() {
 
 #[test]
 fn oracle_prop_idiom_mapcar_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((data '(1 2 3 4 5 6 7 8 9 10)))
   ;; Pipeline: square -> filter evens -> format as strings -> join
   (let* ((squared (mapcar (lambda (x) (* x x)) data))
@@ -166,8 +154,6 @@ fn oracle_prop_idiom_mapcar_pipeline() {
 
 #[test]
 fn oracle_prop_idiom_buffer_local_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((global-defaults '((indent-width . 4) (tab-mode . nil) (line-wrap . t)))
                         (buffer-locals (make-hash-table :test 'equal)))
   ;; Simulate buffer-local variables: per-buffer alists override globals
@@ -214,8 +200,6 @@ fn oracle_prop_idiom_buffer_local_simulation() {
 
 #[test]
 fn oracle_prop_idiom_while_multiple_accumulators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((numbers '(3 -1 4 -1 5 -9 2 -6 5 3 -5 8 9 -7 9))
                         (pos-sum 0) (neg-sum 0)
                         (pos-count 0) (neg-count 0)
@@ -257,8 +241,6 @@ fn oracle_prop_idiom_while_multiple_accumulators() {
 
 #[test]
 fn oracle_prop_idiom_stack_push_pop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((stack nil)
                         (trace nil))
   ;; Simulate RPN calculator: "3 4 + 2 * 5 -"
@@ -302,8 +284,6 @@ fn oracle_prop_idiom_stack_push_pop() {
 
 #[test]
 fn oracle_prop_idiom_mapconcat_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((people '(("Alice" 30 "engineer")
                                    ("Bob" 25 "designer")
                                    ("Carol" 35 "manager")
@@ -338,8 +318,6 @@ fn oracle_prop_idiom_mapconcat_format() {
 
 #[test]
 fn oracle_prop_idiom_full_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((raw-data '(("math" 85) ("math" 92) ("science" 78)
                                      ("math" 70) ("science" 95) ("science" 88)
                                      ("art" 100) ("art" 65) ("art" 90))))

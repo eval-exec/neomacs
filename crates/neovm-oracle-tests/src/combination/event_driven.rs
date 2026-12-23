@@ -3,8 +3,6 @@
 //! event filtering, once-only handlers, event queues with deferred
 //! processing, and middleware chains.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_event_emitter_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-evem-registry nil)
   (defvar neovm--test-evem-log nil)
@@ -84,8 +80,6 @@ fn oracle_prop_event_emitter_basic() {
 
 #[test]
 fn oracle_prop_event_bubbling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tree of nodes. Events bubble from leaf to root unless stopped.
     let form = r#"(let ((make-node
            (lambda (name parent handler)
@@ -145,8 +139,6 @@ fn oracle_prop_event_bubbling() {
 
 #[test]
 fn oracle_prop_event_filtering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make-filtered-handler
            (lambda (name accepted-types action)
              (list :name name :accepts accepted-types :action action)))
@@ -212,8 +204,6 @@ fn oracle_prop_event_filtering() {
 
 #[test]
 fn oracle_prop_event_once_only_handlers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-once-handlers nil)
   (defvar neovm--test-once-log nil)
@@ -273,8 +263,6 @@ fn oracle_prop_event_once_only_handlers() {
 
 #[test]
 fn oracle_prop_event_queue_deferred() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Events are enqueued and processed in batch. Processing can
     // enqueue new events (cascading). A max-depth limit prevents
     // infinite cascading.
@@ -361,8 +349,6 @@ fn oracle_prop_event_queue_deferred() {
 
 #[test]
 fn oracle_prop_event_middleware_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each middleware receives the event, can modify it, and passes
     // to next. Like Express.js middleware or Rack middleware.
     let form = r#"(let ((make-middleware

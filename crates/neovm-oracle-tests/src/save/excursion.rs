@@ -1,8 +1,6 @@
 //! Oracle parity tests for `save-excursion`, `save-restriction`,
 //! `narrow-to-region`, `widen`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,8 +9,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_save_excursion_restores_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world")
                     (goto-char 3)
@@ -26,8 +22,6 @@ fn oracle_prop_save_excursion_restores_point() {
 
 #[test]
 fn oracle_prop_save_excursion_point_restored_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world")
                     (goto-char 3)
@@ -42,8 +36,6 @@ fn oracle_prop_save_excursion_point_restored_after() {
 
 #[test]
 fn oracle_prop_save_excursion_restores_on_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world")
                     (goto-char 3)
@@ -60,8 +52,6 @@ fn oracle_prop_save_excursion_restores_on_error() {
 
 #[test]
 fn oracle_prop_save_excursion_restores_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // save-excursion also restores the current buffer
     let form = r#"(with-temp-buffer
                     (rename-buffer "neovm--test-buf-A" t)
@@ -76,8 +66,6 @@ fn oracle_prop_save_excursion_restores_buffer() {
 
 #[test]
 fn oracle_prop_save_excursion_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "abcdefghij")
                     (goto-char 2)
@@ -97,8 +85,6 @@ fn oracle_prop_save_excursion_nested() {
 
 #[test]
 fn oracle_prop_narrow_to_region_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world")
                     (narrow-to-region 1 6)
@@ -109,8 +95,6 @@ fn oracle_prop_narrow_to_region_basic() {
 
 #[test]
 fn oracle_prop_narrow_restricts_movement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world")
                     (narrow-to-region 1 6)
@@ -122,8 +106,6 @@ fn oracle_prop_narrow_restricts_movement() {
 
 #[test]
 fn oracle_prop_widen_restores() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world")
                     (narrow-to-region 1 6)
@@ -136,8 +118,6 @@ fn oracle_prop_widen_restores() {
 
 #[test]
 fn oracle_prop_save_restriction_restores_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world")
                     (narrow-to-region 1 6)
@@ -151,8 +131,6 @@ fn oracle_prop_save_restriction_restores_narrowing() {
 
 #[test]
 fn oracle_prop_save_restriction_restores_on_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world")
                     (narrow-to-region 1 6)
@@ -169,8 +147,6 @@ fn oracle_prop_save_restriction_restores_on_error() {
 
 #[test]
 fn oracle_prop_save_restriction_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "abcdefghij")
                     (save-restriction
@@ -185,8 +161,6 @@ fn oracle_prop_save_restriction_nested() {
 
 #[test]
 fn oracle_prop_narrow_search_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Common pattern: narrow then search
     let form = r#"(with-temp-buffer
                     (insert "aaa-bbb-ccc-ddd")
@@ -207,8 +181,6 @@ fn oracle_prop_narrow_search_pattern() {
 
 #[test]
 fn oracle_prop_save_excursion_restriction_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "line1\nline2\nline3\nline4\nline5")
                     (goto-char 3)

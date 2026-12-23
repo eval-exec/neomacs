@@ -240,6 +240,157 @@ fn reverse_endpoint_stream_is_the_exact_inverse_across_tree_levels() {
     assert_eq!(reverse, forward.into_iter().rev().collect::<Vec<_>>());
 }
 
+fn overlay_with_plist(start: usize, end: usize, plist: Value) -> Value {
+    Value::make_overlay(OverlayDataInit {
+        serial: neovm_value::heap_types::OverlaySerialSource::Mint,
+        plist,
+        buffer: Some(BufferId(1)),
+        start,
+        end,
+        front_advance: false,
+        rear_advance: false,
+    })
+}
+
+#[test]
+fn category_summary_tracks_attach_mutate_evaporate_overflow_and_clear() {
+    crate::test_utils::init_test_tracing();
+    let mut index = OverlayIndex::new();
+    let cat_key = Value::symbol("category");
+    let evap_key = Value::symbol("evaporate");
+    let c0 = neovm_value::intern::intern("cat-summary-0");
+    let c1 = neovm_value::intern::intern("cat-summary-1");
+
+    // Empty index: no categories.
+    assert!(!index.any_category_symbol(|_| true));
+    assert_eq!(index.category_summary, OverlayCategorySummary::EMPTY);
+
+    // Attach overlay with category c0 and evaporate = t.
+    let ov0 = overlay_with_plist(
+        2,
+        6,
+        Value::list(vec![cat_key, Value::from_sym_id(c0), evap_key, Value::T]),
+    );
+    assert!(index.attach(ov0, range(2, 6)));
+    assert!(index.any_category_symbol(|s| s == c0));
+    assert!(!index.any_category_symbol(|s| s == c1));
+    index.assert_invariants();
+
+    // Mutate category from c0 -> c1 via plist update + overlay_category_changed.
+    ov0.with_overlay_data_mut(|d| {
+        d.plist = Value::list(vec![cat_key, Value::from_sym_id(c1), evap_key, Value::T]);
+    });
+    index.overlay_category_changed(Some(c0), Some(c1));
+    assert!(!index.any_category_symbol(|s| s == c0));
+    assert!(index.any_category_symbol(|s| s == c1));
+    index.assert_invariants();
+
+    // Overflow (> 8 distinct categories) and shrink back via detach.
+    let mut extra_overlays = Vec::new();
+    let mut extra_syms = Vec::new();
+    for i in 2..12 {
+        let sym = neovm_value::intern::intern(&format!("cat-summary-{i}"));
+        let ov = overlay_with_plist(
+            10 + i,
+            12 + i,
+            Value::list(vec![cat_key, Value::from_sym_id(sym)]),
+        );
+        assert!(index.attach(ov, range(10 + i, 12 + i)));
+        extra_overlays.push(ov);
+        extra_syms.push(sym);
+    }
+    assert_eq!(index.category_summary, OverlayCategorySummary::Overflow);
+    for &sym in &extra_syms {
+        assert!(index.any_category_symbol(|s| s == sym));
+    }
+    index.assert_invariants();
+
+    // Detach extras so distinct count drops back below inline cap (only c1 remains).
+    for ov in extra_overlays {
+        assert!(index.detach(ov).is_some());
+    }
+    assert!(matches!(
+        index.category_summary,
+        OverlayCategorySummary::Exact { len: 1, .. }
+    ));
+    assert!(index.any_category_symbol(|s| s == c1));
+    index.assert_invariants();
+
+    // Evaporate ov0 via deletion covering [2, 6): category summary becomes empty.
+    let _ = index.adjust_for_delete(range(1, 8));
+    assert!(!index.any_category_symbol(|_| true));
+    assert_eq!(index.category_summary, OverlayCategorySummary::EMPTY);
+    index.assert_invariants();
+
+    // Attach batch with `nil`, `t`, and a non-symbol as category values, then clear.
+    let ov_nil = overlay_with_plist(1, 3, Value::list(vec![cat_key, Value::NIL]));
+    let ov_t = overlay_with_plist(3, 5, Value::list(vec![cat_key, Value::T]));
+    let ov_non_sym = overlay_with_plist(5, 7, Value::list(vec![cat_key, Value::fixnum(42)]));
+    assert!(index.attach_batch(
+        &[
+            (ov_nil, range(1, 3)),
+            (ov_t, range(3, 5)),
+            (ov_non_sym, range(5, 7)),
+        ],
+        OverlayBatchOrder::AttachmentSequence,
+    ));
+    assert!(index.any_category_symbol(|s| s == NIL_SYM_ID));
+    assert!(index.any_category_symbol(|s| s == T_SYM_ID));
+    index.assert_invariants();
+
+    index.clear();
+    assert!(!index.any_category_symbol(|_| true));
+    assert_eq!(index.category_summary, OverlayCategorySummary::EMPTY);
+    index.assert_invariants();
+}
+
+#[test]
+fn guard_free_endpoint_records_streams_across_chunk_boundaries_same_position() {
+    crate::test_utils::init_test_tracing();
+    let mut index = OverlayIndex::new();
+    // Place 80 overlays all sharing the exact same start/end (10, 20) so a
+    // single byte position spans more than one ENDPOINT_CHUNK_SIZE (64) chunk.
+    for _ in 0..80 {
+        let ov = overlay(10, 20);
+        assert!(index.attach(ov, range(10, 20)));
+    }
+    let bounds = range(0, 30);
+    let forward: Vec<_> = index
+        .endpoint_records_chunked_strictly_within(
+            bounds,
+            OverlayPropertyFilter::unfiltered(),
+            EndpointScanDirection::Forward,
+        )
+        .map(|ep| {
+            // Prove `core.read()` is NOT held while yielding: acquiring
+            // `intervals.read()` and even `core.try_write()` must succeed.
+            let _ = index.intervals.read();
+            assert!(
+                index.core.try_write().is_some(),
+                "GuardFreeEndpointRecords must drop core.read() before yielding"
+            );
+            (ep.position, ep.overlay.bits(), ep.kind)
+        })
+        .collect();
+    let reverse: Vec<_> = index
+        .endpoint_records_chunked_strictly_within(
+            bounds,
+            OverlayPropertyFilter::unfiltered(),
+            EndpointScanDirection::Reverse,
+        )
+        .map(|ep| {
+            assert!(
+                index.core.try_write().is_some(),
+                "GuardFreeEndpointRecords must drop core.read() before yielding in reverse"
+            );
+            (ep.position, ep.overlay.bits(), ep.kind)
+        })
+        .collect();
+
+    assert_eq!(forward.len(), 160);
+    assert_eq!(reverse, forward.into_iter().rev().collect::<Vec<_>>());
+}
+
 #[cfg(test)]
 mod deletion_single_restore;
 

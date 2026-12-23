@@ -2,11 +2,9 @@
 //! combination with `:around`, multiple dispatch, EQL specializer.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx127_eieio_cl_defgeneric_with_method_combination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -29,7 +27,6 @@ fn div_cx127_eieio_cl_defgeneric_with_method_combination() {
 
 #[test]
 fn div_cx127_eieio_cl_defgeneric_argument_precedence_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :ab""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -52,7 +49,6 @@ fn div_cx127_eieio_cl_defgeneric_argument_precedence_order() {
 
 #[test]
 fn div_cx127_eieio_cl_defgeneric_declares_generic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t \"\\n\\n(fn &rest ARGS)\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -77,7 +73,6 @@ fn div_cx127_eieio_cl_defgeneric_declares_generic() {
 
 #[test]
 fn div_cx127_eieio_eql_specializer_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:eql-special :default)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -98,7 +93,6 @@ fn div_cx127_eieio_eql_specializer_dispatch() {
 
 #[test]
 fn div_cx127_eieio_around_method_with_call_next_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:primary-result (:around-begin :primary :around-end))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -128,7 +122,6 @@ fn div_cx127_eieio_around_method_with_call_next_method() {
 
 #[test]
 fn div_cx127_eieio_method_dispatch_priority_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:root :mid :leaf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -153,7 +146,6 @@ fn div_cx127_eieio_method_dispatch_priority_inheritance() {
 
 #[test]
 fn div_cx127_eieio_call_next_method_chain_through_methods() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -176,7 +168,6 @@ fn div_cx127_eieio_call_next_method_chain_through_methods() {
 
 #[test]
 fn div_cx127_eieio_find_method_via_cl_method_qualifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -201,7 +192,6 @@ fn div_cx127_eieio_find_method_via_cl_method_qualifiers() {
 
 #[test]
 fn div_cx127_eieio_class_definition_inherits_slots_and_accessors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"alpha\" 30 \"alpha\" 30)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -227,7 +217,6 @@ fn div_cx127_eieio_class_definition_inherits_slots_and_accessors() {
 
 #[test]
 fn div_cx127_eieio_dispatch_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

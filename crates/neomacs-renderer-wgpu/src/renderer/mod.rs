@@ -8,7 +8,7 @@ use neomacs_display_protocol::scene::{Scene, SceneCursorStyle};
 use neomacs_display_protocol::types::Color;
 
 use super::image_cache::ImageCache;
-use super::vertex::{CoverageGlyphVertex, GlyphVertex, RectVertex, RoundedRectVertex};
+use super::vertex::{GlyphVertex, RectVertex, RoundedRectVertex};
 #[cfg(feature = "video")]
 use super::video_cache::VideoCache;
 #[cfg(all(feature = "webview", target_os = "linux"))]
@@ -27,6 +27,9 @@ mod draw;
 mod dynamic_buffer;
 pub use draw::{DeviceLost, DrawContext};
 mod paint;
+mod pipeline_set;
+mod styled_borders;
+pub use pipeline_set::{CompileUrgency, RenderPipelineSet};
 mod target;
 pub use target::{NativeContentPlacement, NativePlacementError, RenderTarget, SnapshotRegion};
 mod effect_common;
@@ -191,6 +194,9 @@ pub struct WgpuRenderer {
     pub(super) surface_format: wgpu::TextureFormat,
     /// Render pipelines (base + stencil-clipped variants)
     pub(super) pipelines: Pipelines,
+    /// Box-border pipelines for the styles other than solid, compiled on
+    /// first use.
+    pub(super) styled_borders: styled_borders::StyledBorders,
     /// Stencil texture/view for child frame rounded-corner clipping
     pub(super) stencil: StencilTargets,
     pub(super) glyph_bind_group_layout: wgpu::BindGroupLayout,
@@ -254,6 +260,38 @@ pub struct WgpuRenderer {
 }
 
 impl WgpuRenderer {
+    /// Block until every pipeline compile started on demand has finished.
+    ///
+    /// A frame drawn while one runs uses a stand-in: a box border in a style
+    /// other than solid draws solid until its styled pipeline exists. An
+    /// offscreen render that reads back final pixels calls this between the
+    /// frame that requested the pipelines and the frame it reads.
+    pub fn wait_for_pending_pipelines(&mut self) {
+        self.styled_borders.wait();
+    }
+
+    /// Prepare a box-border batch's draw, and decide whether it asks for
+    /// another frame. This is the only place a box border sets
+    /// `has_animated_borders`.
+    ///
+    /// STYLED says whether the batch has a border style other than solid.
+    /// Such a batch animates once the styled pipelines are compiled, so it
+    /// asks for the next frame. Before they exist it starts their compile,
+    /// draws solid, and asks for the frame that will draw its style. When
+    /// they can never exist it draws solid for good and asks for nothing.
+    pub(super) fn prepare_box_border_batch(&mut self, styled: bool) {
+        if !styled {
+            return;
+        }
+        match self.styled_borders.request() {
+            styled_borders::StyledAvailability::Ready
+            | styled_borders::StyledAvailability::Pending => self.fx.has_animated_borders = true,
+            styled_borders::StyledAvailability::Unavailable => {}
+        }
+    }
+}
+
+impl WgpuRenderer {
     /// Create a new WgpuRenderer with its own GPU device.
     ///
     /// Returns an error if GPU initialization fails.
@@ -281,11 +319,12 @@ impl WgpuRenderer {
         surface_format: wgpu::TextureFormat,
         scale_factor: f32,
     ) -> Self {
+        let pipelines = RenderPipelineSet::compile(&device, surface_format);
         Self::create_renderer_internal(
             device,
             queue,
             None,
-            Some(surface_format),
+            pipelines,
             width,
             height,
             scale_factor,
@@ -311,11 +350,12 @@ impl WgpuRenderer {
         generation: neomacs_video::GpuGeneration,
         wake: neomacs_video::VideoWake,
     ) -> Self {
+        let pipelines = RenderPipelineSet::compile(&device, surface_format);
         Self::create_renderer_internal(
             device,
             queue,
             None,
-            Some(surface_format),
+            pipelines,
             width,
             height,
             scale_factor,
@@ -325,13 +365,14 @@ impl WgpuRenderer {
         )
     }
 
-    /// Attach an existing CPU image decoder without replacing its jobs or pixels.
-    pub fn with_device_and_image_decoder(
+    /// Assemble a renderer from PIPELINES, compiled for this device, and an
+    /// existing CPU image decoder whose jobs and pixels it keeps.
+    pub fn with_pipelines_and_image_decoder(
         device: Arc<wgpu::Device>,
         queue: Arc<wgpu::Queue>,
+        pipelines: RenderPipelineSet,
         width: u32,
         height: u32,
-        surface_format: wgpu::TextureFormat,
         scale_factor: f32,
         image_decoder: crate::ImageDecoder,
     ) -> Self {
@@ -339,7 +380,7 @@ impl WgpuRenderer {
             device,
             queue,
             None,
-            Some(surface_format),
+            pipelines,
             width,
             height,
             scale_factor,
@@ -351,14 +392,16 @@ impl WgpuRenderer {
         )
     }
 
-    /// Attach the CPU image decoder alongside the native video runtime.
+    /// [`Self::with_pipelines_and_image_decoder`] alongside the native
+    /// video runtime.
     #[cfg(feature = "video")]
-    pub fn with_device_and_video_runtime_and_image_decoder(
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_pipelines_and_video_runtime_and_image_decoder(
         device: Arc<wgpu::Device>,
         queue: Arc<wgpu::Queue>,
+        pipelines: RenderPipelineSet,
         width: u32,
         height: u32,
-        surface_format: wgpu::TextureFormat,
         scale_factor: f32,
         generation: neomacs_video::GpuGeneration,
         wake: neomacs_video::VideoWake,
@@ -368,7 +411,7 @@ impl WgpuRenderer {
             device,
             queue,
             None,
-            Some(surface_format),
+            pipelines,
             width,
             height,
             scale_factor,
@@ -401,13 +444,12 @@ impl WgpuRenderer {
     /// This handles pipeline and buffer creation, and is used by both `new_async`
     /// and `with_device`.
     ///
-    /// The `surface_format` parameter specifies the texture format for render pipelines.
-    /// If None, defaults to Bgra8UnormSrgb.
+    /// PIPELINES fixes the surface format; the caches bind with its layouts.
     fn create_renderer_internal(
         device: Arc<wgpu::Device>,
         queue: Arc<wgpu::Queue>,
         surface: Option<wgpu::Surface<'static>>,
-        surface_format: Option<wgpu::TextureFormat>,
+        pipelines: RenderPipelineSet,
         width: u32,
         height: u32,
         scale_factor: f32,
@@ -415,791 +457,41 @@ impl WgpuRenderer {
         #[cfg(feature = "video")] video_generation: neomacs_video::GpuGeneration,
         #[cfg(feature = "video")] video_wake: neomacs_video::VideoWake,
     ) -> Self {
-        // Create bind group layout
-        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Uniform Bind Group Layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
+        let RenderPipelineSet {
+            surface_format: target_format,
+            uniform_layout,
+            glyph_bind_group_layout,
+            image_bind_group_layout,
+            #[cfg(feature = "video")]
+            bi_planar_bind_group_layout,
+            pipelines,
+            styled_borders,
+        } = pipelines;
 
-        // Load rect shader
-        let rect_shader_source = include_str!("../shaders/rect.wgsl");
-        let rect_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Rect Shader"),
-            source: wgpu::ShaderSource::Wgsl(rect_shader_source.into()),
-        });
+        let image_cache =
+            ImageCache::with_layout_and_decoder(&device, image_bind_group_layout, image_decoder);
 
-        // Create pipeline layout
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Rect Pipeline Layout"),
-            bind_group_layouts: &[Some(&bind_group_layout)],
-            immediate_size: 0,
-        });
-
-        // Determine the target format
-        let target_format = surface_format.unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
-
-        // Create rect pipeline
-        let make_rect_pipeline = |label, blend, depth_stencil| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &rect_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(RectVertex::desc())],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &rect_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: target_format,
-                        blend: Some(blend),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    unclipped_depth: false,
-                    conservative: false,
-                },
-                depth_stencil,
-                multisample: wgpu::MultisampleState {
-                    count: 1,
-                    mask: !0,
-                    alpha_to_coverage_enabled: false,
-                },
-                cache: None,
-                multiview_mask: None,
-            })
-        };
-        let rect_pipeline = make_rect_pipeline("rect", wgpu::BlendState::ALPHA_BLENDING, None);
-        let background_rect_pipeline =
-            make_rect_pipeline("background_rect", background_blend(false), None);
-
-        // Load rounded rect shader (SDF-based rounded borders)
-        let rounded_rect_shader_source = include_str!("../shaders/rounded_rect.wgsl");
-        let rounded_rect_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Rounded Rect Shader"),
-            source: wgpu::ShaderSource::Wgsl(rounded_rect_shader_source.into()),
-        });
-
-        let make_rounded_pipeline = |label, blend, depth_stencil| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &rounded_rect_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(RoundedRectVertex::desc())],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &rounded_rect_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: target_format,
-                        blend: Some(blend),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    unclipped_depth: false,
-                    conservative: false,
-                },
-                depth_stencil,
-                multisample: wgpu::MultisampleState {
-                    count: 1,
-                    mask: !0,
-                    alpha_to_coverage_enabled: false,
-                },
-                cache: None,
-                multiview_mask: None,
-            })
-        };
-        let rounded_rect_pipeline =
-            make_rounded_pipeline("rounded_rect", wgpu::BlendState::ALPHA_BLENDING, None);
-        // SDF fills emit premultiplied RGB; leave border blending unchanged.
-        let rounded_fill_pipeline = make_rounded_pipeline(
-            "rounded_fill",
-            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-            None,
-        );
-        let background_rounded_rect_pipeline =
-            make_rounded_pipeline("background_rounded_rect", background_blend(true), None);
-
-        // Corner mask pipeline: uses the same SDF rounded rect shader but with
-        // a blend mode that multiplies the destination by the source alpha.
-        // This clips window corners to a rounded shape.
-        let corner_mask_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Corner Mask Pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &rounded_rect_shader,
-                entry_point: Some("vs_main"),
-                buffers: &[Some(RoundedRectVertex::desc())],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &rounded_rect_shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: target_format,
-                    blend: Some(wgpu::BlendState {
-                        // dst = dst * src_alpha (mask mode)
-                        color: wgpu::BlendComponent {
-                            src_factor: wgpu::BlendFactor::Zero,
-                            dst_factor: wgpu::BlendFactor::SrcAlpha,
-                            operation: wgpu::BlendOperation::Add,
-                        },
-                        alpha: wgpu::BlendComponent {
-                            src_factor: wgpu::BlendFactor::Zero,
-                            dst_factor: wgpu::BlendFactor::SrcAlpha,
-                            operation: wgpu::BlendOperation::Add,
-                        },
-                    }),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                unclipped_depth: false,
-                conservative: false,
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState {
-                count: 1,
-                mask: !0,
-                alpha_to_coverage_enabled: false,
-            },
-            cache: None,
-            multiview_mask: None,
-        });
-
-        // Load glyph shader
-        let glyph_shader_source = include_str!("../shaders/glyph.wgsl");
-        let glyph_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Glyph Shader"),
-            source: wgpu::ShaderSource::Wgsl(glyph_shader_source.into()),
-        });
-        let coverage_glyph_shader_source = include_str!("../shaders/glyph_coverage.wgsl");
-        let coverage_glyph_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Coverage Glyph Shader"),
-            source: wgpu::ShaderSource::Wgsl(coverage_glyph_shader_source.into()),
-        });
-
-        // Glyph bind group layout (for per-glyph texture)
-        let glyph_bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Glyph Bind Group Layout"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
-                ],
-            });
-
-        // Glyph pipeline layout (uniform + glyph texture)
-        let glyph_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("Glyph Pipeline Layout"),
-                bind_group_layouts: &[Some(&bind_group_layout), Some(&glyph_bind_group_layout)],
-                immediate_size: 0,
-            });
-
-        // Create glyph pipeline
-        let glyph_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Glyph Pipeline"),
-            layout: Some(&glyph_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &glyph_shader,
-                entry_point: Some("vs_main"),
-                buffers: &[Some(GlyphVertex::desc())],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &glyph_shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: target_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                unclipped_depth: false,
-                conservative: false,
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState {
-                count: 1,
-                mask: !0,
-                alpha_to_coverage_enabled: false,
-            },
-            cache: None,
-            multiview_mask: None,
-        });
-
-        let coverage_pipeline = |mask: GlyphCoverageMask,
-                                 stencil: Option<wgpu::DepthStencilState>,
-                                 transparent: bool| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Coverage Glyph Pipeline"),
-                layout: Some(&glyph_pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &coverage_glyph_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(CoverageGlyphVertex::desc())],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &coverage_glyph_shader,
-                    entry_point: Some(if transparent {
-                        "fs_transparent"
-                    } else {
-                        mask.fragment_entry_point()
-                    }),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: target_format,
-                        blend: transparent.then_some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    unclipped_depth: false,
-                    conservative: false,
-                },
-                depth_stencil: stencil,
-                multisample: wgpu::MultisampleState {
-                    count: 1,
-                    mask: !0,
-                    alpha_to_coverage_enabled: false,
-                },
-                cache: None,
-                multiview_mask: None,
-            })
-        };
-        let grayscale_glyph_pipeline = coverage_pipeline(GlyphCoverageMask::Grayscale, None, false);
-        let transparent_glyph_pipeline =
-            coverage_pipeline(GlyphCoverageMask::Grayscale, None, true);
-        let subpixel_glyph_pipeline = coverage_pipeline(GlyphCoverageMask::Subpixel, None, false);
-
-        // Create image cache (also creates its bind group layout)
-        let image_cache = ImageCache::with_decoder(&device, image_decoder);
-
-        // Create video cache
         #[cfg(feature = "video")]
         let gpu_frame_timer = crate::gpu_frame_timing::GpuFrameTimer::new(&device, &queue);
         #[cfg(feature = "video")]
         let mut video_cache = VideoCache::new(
             &device,
             &queue,
-            image_cache.bind_group_layout(),
-            image_cache.sampler(),
+            neomacs_video::VideoSamplingResources::with_layouts(
+                image_cache.bind_group_layout(),
+                bi_planar_bind_group_layout,
+                image_cache.sampler(),
+            ),
             video_generation,
             video_wake,
         );
         #[cfg(feature = "video")]
         video_cache.set_gpu_timing_status(gpu_frame_timer.status());
 
-        // Create the WebView texture cache.
         #[cfg(all(feature = "webview", target_os = "linux"))]
         let webview_cache = WgpuWebViewCache::new(&device, &queue);
 
-        // Create shader-surface cache
         let shader_surface_cache = crate::shader_surface_cache::ShaderSurfaceCache::new(&device);
-
-        // Load image shader
-        let image_shader_source = include_str!("../shaders/image.wgsl");
-        let image_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Image Shader"),
-            source: wgpu::ShaderSource::Wgsl(image_shader_source.into()),
-        });
-
-        // Image pipeline layout (uniform + image texture)
-        let image_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("Image Pipeline Layout"),
-                bind_group_layouts: &[
-                    Some(&bind_group_layout),
-                    Some(image_cache.bind_group_layout()),
-                ],
-                immediate_size: 0,
-            });
-
-        // Create image pipeline (similar to glyph but for RGBA textures)
-        let make_image_pipeline_with = |blend, entry_point, depth_stencil| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Image Pipeline"),
-                layout: Some(&image_pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &image_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(GlyphVertex::desc())], // Reuse glyph vertex format
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &image_shader,
-                    entry_point: Some(entry_point),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: target_format,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    unclipped_depth: false,
-                    conservative: false,
-                },
-                depth_stencil,
-                multisample: wgpu::MultisampleState {
-                    count: 1,
-                    mask: !0,
-                    alpha_to_coverage_enabled: false,
-                },
-                cache: None,
-                multiview_mask: None,
-            })
-        };
-        let make_image_pipeline =
-            |blend, entry_point| make_image_pipeline_with(blend, entry_point, None);
-
-        let image_pipeline = make_image_pipeline(Some(wgpu::BlendState::ALPHA_BLENDING), "fs_main");
-        let surface_copy_pipeline = make_image_pipeline(None, "fs_copy");
-        let native_copy_pipeline = make_image_pipeline(
-            None,
-            if target_format.is_srgb() {
-                "fs_native"
-            } else {
-                "fs_copy"
-            },
-        );
-
-        let composition_pipeline = make_image_pipeline(
-            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-            "fs_copy",
-        );
-        // Crossfades are a weighted sum of two complete premultiplied pictures,
-        // not source-over layers (which would change their background opacity).
-        let additive_component = wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::One,
-            operation: wgpu::BlendOperation::Add,
-        };
-        let transition_background_add_pipeline = make_rect_pipeline(
-            "Transition Background Complement",
-            wgpu::BlendState {
-                color: additive_component,
-                alpha: additive_component,
-            },
-            None,
-        );
-        let crossfade_add_pipeline = make_image_pipeline(
-            Some(wgpu::BlendState {
-                color: additive_component,
-                alpha: additive_component,
-            }),
-            "fs_copy",
-        );
-
-        // A pane patch replaces a fraction of the already placed destination
-        // with the same fraction of its old picture. The destination weight
-        // comes from the pane's fade, never from the old texture's pixel alpha.
-        let interpolate_component = wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::OneMinusConstant,
-            operation: wgpu::BlendOperation::Add,
-        };
-        let picture_interpolate_pipeline = make_image_pipeline(
-            Some(wgpu::BlendState {
-                color: interpolate_component,
-                alpha: interpolate_component,
-            }),
-            "fs_copy",
-        );
-
-        #[cfg(feature = "video")]
-        let bi_planar_video_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Bi-planar Video Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/video_biplanar.wgsl").into()),
-        });
-        #[cfg(feature = "video")]
-        let bi_planar_video_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("Bi-planar Video Pipeline Layout"),
-                bind_group_layouts: &[
-                    Some(&bind_group_layout),
-                    Some(video_cache.bi_planar_bind_group_layout()),
-                ],
-                immediate_size: 0,
-            });
-        #[cfg(feature = "video")]
-        let bi_planar_video_pipeline = create_bi_planar_video_pipeline(
-            &device,
-            &bi_planar_video_shader,
-            &bi_planar_video_pipeline_layout,
-            target_format,
-            None,
-            "Bi-planar Video Pipeline",
-        );
-        #[cfg(feature = "video")]
-        let packed_video_copy_pipeline = create_video_copy_pipeline(
-            &device,
-            &image_shader,
-            &image_pipeline_layout,
-            crate::video_cache::VIDEO_CHANNEL_FORMAT,
-            "Packed Video Shader-channel Copy Pipeline",
-        );
-        #[cfg(feature = "video")]
-        let bi_planar_video_copy_pipeline = create_video_copy_pipeline(
-            &device,
-            &bi_planar_video_shader,
-            &bi_planar_video_pipeline_layout,
-            crate::video_cache::VIDEO_CHANNEL_FORMAT,
-            "Bi-planar Video Shader-channel Copy Pipeline",
-        );
-
-        // Opaque image pipeline — for XRGB/BGRX DMA-BUF textures where alpha=0x00.
-        // Uses fs_main_opaque which ignores texture alpha and uses vertex alpha instead.
-        let opaque_image_pipeline =
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Opaque Image Pipeline"),
-                layout: Some(&image_pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &image_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(GlyphVertex::desc())],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &image_shader,
-                    entry_point: Some("fs_main_opaque"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: target_format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    unclipped_depth: false,
-                    conservative: false,
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState {
-                    count: 1,
-                    mask: !0,
-                    alpha_to_coverage_enabled: false,
-                },
-                cache: None,
-                multiview_mask: None,
-            });
-
-        // Stencil state for content pipelines: pass only where stencil==reference
-        let stencil_read_state = wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Stencil8,
-            depth_write_enabled: Some(false),
-            depth_compare: Some(wgpu::CompareFunction::Always),
-            stencil: wgpu::StencilState {
-                front: wgpu::StencilFaceState {
-                    compare: wgpu::CompareFunction::Equal,
-                    fail_op: wgpu::StencilOperation::Keep,
-                    depth_fail_op: wgpu::StencilOperation::Keep,
-                    pass_op: wgpu::StencilOperation::Keep,
-                },
-                back: wgpu::StencilFaceState {
-                    compare: wgpu::CompareFunction::Equal,
-                    fail_op: wgpu::StencilOperation::Keep,
-                    depth_fail_op: wgpu::StencilOperation::Keep,
-                    pass_op: wgpu::StencilOperation::Keep,
-                },
-                read_mask: 0xFF,
-                write_mask: 0x00,
-            },
-            bias: wgpu::DepthBiasState::default(),
-        };
-
-        // Transition coverage: every rasterized picture fragment marks its
-        // pixel, then the frame background fills only unmarked pixels.
-        let transition_mark_face = wgpu::StencilFaceState {
-            compare: wgpu::CompareFunction::Always,
-            fail_op: wgpu::StencilOperation::Keep,
-            depth_fail_op: wgpu::StencilOperation::Keep,
-            pass_op: wgpu::StencilOperation::Replace,
-        };
-        let transition_composition_marked_pipeline = make_image_pipeline_with(
-            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-            "fs_copy",
-            Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Stencil8,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Always),
-                stencil: wgpu::StencilState {
-                    front: transition_mark_face,
-                    back: transition_mark_face,
-                    read_mask: 0xFF,
-                    write_mask: 0xFF,
-                },
-                bias: wgpu::DepthBiasState::default(),
-            }),
-        );
-        let transition_uncovered_background_pipeline = make_rect_pipeline(
-            "Transition Uncovered Background",
-            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-            Some(stencil_read_state.clone()),
-        );
-
-        let stencil_background_rect_pipeline = make_rect_pipeline(
-            "Stencil background_rect",
-            background_blend(false),
-            Some(stencil_read_state.clone()),
-        );
-        let stencil_background_rounded_rect_pipeline = make_rounded_pipeline(
-            "Stencil background_rounded_rect",
-            background_blend(true),
-            Some(stencil_read_state.clone()),
-        );
-        let stencil_transparent_glyph_pipeline = coverage_pipeline(
-            GlyphCoverageMask::Grayscale,
-            Some(stencil_read_state.clone()),
-            true,
-        );
-        // Stencil-read rect pipeline
-        let stencil_rect_pipeline = make_rect_pipeline(
-            "Stencil rect",
-            wgpu::BlendState::ALPHA_BLENDING,
-            Some(stencil_read_state.clone()),
-        );
-
-        // Stencil-read rounded rect pipeline
-        let stencil_rounded_rect_pipeline = make_rounded_pipeline(
-            "Stencil rounded_rect",
-            wgpu::BlendState::ALPHA_BLENDING,
-            Some(stencil_read_state.clone()),
-        );
-
-        // Stencil-read glyph pipeline
-        let stencil_grayscale_glyph_pipeline = coverage_pipeline(
-            GlyphCoverageMask::Grayscale,
-            Some(stencil_read_state.clone()),
-            false,
-        );
-        let stencil_subpixel_glyph_pipeline = coverage_pipeline(
-            GlyphCoverageMask::Subpixel,
-            Some(stencil_read_state.clone()),
-            false,
-        );
-
-        let stencil_image_pipeline =
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Stencil Image Pipeline"),
-                layout: Some(&image_pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &image_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(GlyphVertex::desc())],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &image_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: target_format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    unclipped_depth: false,
-                    conservative: false,
-                },
-                depth_stencil: Some(stencil_read_state.clone()),
-                multisample: wgpu::MultisampleState {
-                    count: 1,
-                    mask: !0,
-                    alpha_to_coverage_enabled: false,
-                },
-                cache: None,
-                multiview_mask: None,
-            });
-
-        #[cfg(feature = "video")]
-        let stencil_bi_planar_video_pipeline = create_bi_planar_video_pipeline(
-            &device,
-            &bi_planar_video_shader,
-            &bi_planar_video_pipeline_layout,
-            target_format,
-            Some(stencil_read_state.clone()),
-            "Stencil Bi-planar Video Pipeline",
-        );
-
-        // Stencil-read opaque image pipeline
-        let stencil_opaque_image_pipeline =
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Stencil Opaque Image Pipeline"),
-                layout: Some(&image_pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &image_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(GlyphVertex::desc())],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &image_shader,
-                    entry_point: Some("fs_main_opaque"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: target_format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    unclipped_depth: false,
-                    conservative: false,
-                },
-                depth_stencil: Some(stencil_read_state),
-                multisample: wgpu::MultisampleState {
-                    count: 1,
-                    mask: !0,
-                    alpha_to_coverage_enabled: false,
-                },
-                cache: None,
-                multiview_mask: None,
-            });
-
-        // Stencil-write pipeline: writes shape to stencil, no color output
-        let stencil_write_pipeline =
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Stencil Write Pipeline"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &rounded_rect_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(RoundedRectVertex::desc())],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &rounded_rect_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: target_format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::empty(),
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    unclipped_depth: false,
-                    conservative: false,
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Stencil8,
-                    depth_write_enabled: Some(false),
-                    depth_compare: Some(wgpu::CompareFunction::Always),
-                    stencil: wgpu::StencilState {
-                        front: wgpu::StencilFaceState {
-                            compare: wgpu::CompareFunction::Always,
-                            fail_op: wgpu::StencilOperation::Keep,
-                            depth_fail_op: wgpu::StencilOperation::Keep,
-                            pass_op: wgpu::StencilOperation::Replace,
-                        },
-                        back: wgpu::StencilFaceState {
-                            compare: wgpu::CompareFunction::Always,
-                            fail_op: wgpu::StencilOperation::Keep,
-                            depth_fail_op: wgpu::StencilOperation::Keep,
-                            pass_op: wgpu::StencilOperation::Replace,
-                        },
-                        read_mask: 0xFF,
-                        write_mask: 0xFF,
-                    },
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState {
-                    count: 1,
-                    mask: !0,
-                    alpha_to_coverage_enabled: false,
-                },
-                cache: None,
-                multiview_mask: None,
-            });
 
         // Create surface_config from format if we have a surface
         let surface_config = if let Some(ref s) = surface {
@@ -1227,49 +519,11 @@ impl WgpuRenderer {
             surface,
             surface_config,
             surface_format: target_format,
-            pipelines: Pipelines {
-                rect: rect_pipeline,
-                background_rect: background_rect_pipeline,
-                transition_background_add: transition_background_add_pipeline,
-                transition_composition_marked: transition_composition_marked_pipeline,
-                transition_uncovered_background: transition_uncovered_background_pipeline,
-                background_rounded_rect: background_rounded_rect_pipeline,
-                rounded_rect: rounded_rect_pipeline,
-                rounded_fill: rounded_fill_pipeline,
-                corner_mask: corner_mask_pipeline,
-                glyph: glyph_pipeline,
-                grayscale_glyph: grayscale_glyph_pipeline,
-                transparent_glyph: transparent_glyph_pipeline,
-                subpixel_glyph: subpixel_glyph_pipeline,
-                image: image_pipeline,
-                surface_copy: surface_copy_pipeline,
-                native_copy: native_copy_pipeline,
-                composition: composition_pipeline,
-                crossfade_add: crossfade_add_pipeline,
-                picture_interpolate: picture_interpolate_pipeline,
-                #[cfg(feature = "video")]
-                bi_planar_video: bi_planar_video_pipeline,
-                #[cfg(feature = "video")]
-                packed_video_copy: packed_video_copy_pipeline,
-                #[cfg(feature = "video")]
-                bi_planar_video_copy: bi_planar_video_copy_pipeline,
-                opaque_image: opaque_image_pipeline,
-                stencil_background_rect: stencil_background_rect_pipeline,
-                stencil_background_rounded_rect: stencil_background_rounded_rect_pipeline,
-                stencil_transparent_glyph: stencil_transparent_glyph_pipeline,
-                stencil_rect: stencil_rect_pipeline,
-                stencil_rounded_rect: stencil_rounded_rect_pipeline,
-                stencil_subpixel_glyph: stencil_subpixel_glyph_pipeline,
-                stencil_grayscale_glyph: stencil_grayscale_glyph_pipeline,
-                stencil_image: stencil_image_pipeline,
-                #[cfg(feature = "video")]
-                stencil_bi_planar_video: stencil_bi_planar_video_pipeline,
-                stencil_opaque_image: stencil_opaque_image_pipeline,
-                stencil_write: stencil_write_pipeline,
-            },
+            pipelines,
+            styled_borders: styled_borders::StyledBorders::new(styled_borders),
             stencil,
             glyph_bind_group_layout,
-            draw_parameters: draw::DrawParameterCache::new(bind_group_layout),
+            draw_parameters: draw::DrawParameterCache::new(uniform_layout),
             caches: RenderCaches {
                 image: image_cache,
                 #[cfg(feature = "video")]
@@ -1332,21 +586,25 @@ impl WgpuRenderer {
         let queue = Arc::new(queue);
 
         // Configure surface if provided and extract format
-        let surface_format = surface.as_ref().map(|s| {
-            let caps = s.get_capabilities(&adapter);
-            caps.formats
-                .iter()
-                .copied()
-                .find(|f| f.is_srgb())
-                .unwrap_or(caps.formats[0])
-        });
+        let surface_format = surface
+            .as_ref()
+            .map(|s| {
+                let caps = s.get_capabilities(&adapter);
+                caps.formats
+                    .iter()
+                    .copied()
+                    .find(|f| f.is_srgb())
+                    .unwrap_or(caps.formats[0])
+            })
+            .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
+        let pipelines = RenderPipelineSet::compile(&device, surface_format);
 
         // Use the internal helper for pipeline/buffer creation (1.0 scale for standalone usage)
         Ok(Self::create_renderer_internal(
             device,
             queue,
             surface,
-            surface_format,
+            pipelines,
             width,
             height,
             1.0,

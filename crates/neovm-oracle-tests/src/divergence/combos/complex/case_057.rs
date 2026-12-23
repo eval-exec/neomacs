@@ -3,11 +3,9 @@
 //! savehist, recentf, desktop, enriched text.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx57_diff_mode_parse_hunks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t diff-header nil 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_cx57_diff_mode_parse_hunks() {
 
 #[test]
 fn div_cx57_smerge_mode_parse_conflict() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil :no-conflict)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -46,7 +43,6 @@ fn div_cx57_smerge_mode_parse_conflict() {
 
 #[test]
 fn div_cx57_electric_quote_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"It's a 'test' string\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -63,7 +59,6 @@ fn div_cx57_electric_quote_mode() {
 
 #[test]
 fn div_cx57_org_table_formula() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"| 1 | 2 |\\n| 3 | 4 |\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -83,7 +78,6 @@ fn div_cx57_org_table_formula() {
 
 #[test]
 fn div_cx57_project_current() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -100,7 +94,6 @@ fn div_cx57_project_current() {
 
 #[test]
 fn div_cx57_xref_backend_api() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -117,7 +110,6 @@ fn div_cx57_xref_backend_api() {
 
 #[test]
 fn div_cx57_saveplace_save_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -133,8 +125,6 @@ fn div_cx57_saveplace_save_restore() {
 
 #[test]
 fn div_cx57_savehist_save_minibuffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t (\"alpha\" \"beta\" \"gamma\") \"(setq minibuffer-history '(\\\"alpha\\\" \\\"beta\\\" \\\"gamma\\\"))\")""#
     ]];
@@ -174,8 +164,6 @@ fn div_cx57_savehist_save_minibuffer() {
 
 #[test]
 fn div_cx57_recentf_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -191,7 +179,6 @@ fn div_cx57_recentf_basic() {
 
 #[test]
 fn div_cx57_desktop_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -208,7 +195,6 @@ fn div_cx57_desktop_basic() {
 
 #[test]
 fn div_cx57_enriched_text_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -226,7 +212,6 @@ fn div_cx57_enriched_text_mode() {
 
 #[test]
 fn div_cx57_treesit_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -240,7 +225,6 @@ fn div_cx57_treesit_availability() {
 
 #[test]
 fn div_cx57_eglot_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -253,7 +237,6 @@ fn div_cx57_eglot_availability() {
 
 #[test]
 fn div_cx57_org_src_block_execute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"
 (condition-case e
@@ -269,7 +252,6 @@ fn div_cx57_org_src_block_execute() {
 
 #[test]
 fn div_cx57_org_export_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"Table of Contents\\n_________________\\n\\n1. Heading\\n.. 1. Sub\\n\\n\\n1 Heading\\n=========\\n\\n1.1 Sub\\n~~~~~~~\\n\\n  Text here\\n\"""#
     ]];
@@ -294,7 +276,6 @@ fn div_cx57_org_export_ascii() {
 
 #[test]
 fn div_cx57_glasses_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 18""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -313,7 +294,6 @@ fn div_cx57_glasses_mode() {
 
 #[test]
 fn div_cx57_so_long_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :completed""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -331,7 +311,6 @@ fn div_cx57_so_long_mode() {
 
 #[test]
 fn div_cx57_longlines_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:not-available)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -349,7 +328,6 @@ fn div_cx57_longlines_mode() {
 #[test]
 fn div_cx57_subword_superword_kill_undo_marker_overlay_narrow_display_textprop_evaporate_env_exitcode_coding_timer_weak_hash_mega()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"v\" 3 :t :errored)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

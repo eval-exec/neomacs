@@ -79,9 +79,7 @@ fn folded_cloud_variation_selector_redisplay_survives_against_gnu() {
         GuiBackend::LinuxX11 | GuiBackend::LinuxWayland
     ));
     let root = neomacs_infra::workspace_root();
-    let neo = PathBuf::from(
-        std::env::var_os("NEOMACS_GUI_TEST_BINARY").expect("set NEOMACS_GUI_TEST_BINARY"),
-    );
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     assert!(
         neo.is_file(),
         "Neomacs executable must already exist: {neo:?}"

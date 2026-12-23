@@ -9,7 +9,9 @@ use super::magit_repository::{
     MAGIT_FIXTURE_GIT_ENV, MAGIT_FIXTURE_GIT_ENV_LEAKS, configure_magit_fixture_git_command,
     magit_fixture_git_command,
 };
-use super::{ScenarioId, prepare_magit_repository};
+use crate::catalog::MagitScenario;
+
+use super::prepare_magit_repository;
 
 fn git_output(repository: &Path, arguments: &[&str]) -> String {
     let output = magit_fixture_git_command(repository)
@@ -43,7 +45,7 @@ fn object_identity(repository: &Path) -> String {
 
 #[test]
 fn magit_fixture_repositories_are_identical_across_builds() {
-    for scenario in [ScenarioId::MagitStatus, ScenarioId::MagitStatusHeavy] {
+    for scenario in [MagitScenario::StatusSource, MagitScenario::StatusHeavy] {
         let first = tempfile::tempdir().expect("first run directory");
         let second = tempfile::tempdir().expect("second run directory");
         let a = prepare_magit_repository(first.path(), scenario).expect("first fixture");
@@ -61,7 +63,7 @@ fn magit_fixture_repositories_are_identical_across_builds() {
 #[test]
 fn magit_fixture_disables_auto_maintenance_and_leaves_no_background_packs() {
     let run_dir = tempfile::tempdir().expect("run directory");
-    let repo = prepare_magit_repository(run_dir.path(), ScenarioId::MagitStatusHeavy)
+    let repo = prepare_magit_repository(run_dir.path(), MagitScenario::StatusHeavy)
         .expect("prepare heavy magit fixture");
 
     for (key, expected) in [
@@ -116,7 +118,7 @@ fn magit_fixture_disables_auto_maintenance_and_leaves_no_background_packs() {
 #[test]
 fn magit_fixture_git_command_strips_leaked_git_redirect_and_config_env() {
     let run_dir = tempfile::tempdir().expect("run directory");
-    let repo = prepare_magit_repository(run_dir.path(), ScenarioId::MagitStatus)
+    let repo = prepare_magit_repository(run_dir.path(), MagitScenario::StatusSource)
         .expect("prepare minimal magit fixture");
 
     let configured = magit_fixture_git_command(&repo);

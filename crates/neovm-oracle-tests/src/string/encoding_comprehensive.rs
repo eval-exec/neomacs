@@ -5,8 +5,6 @@
 //! access via `aref` on unibyte strings, `concat` mixing unibyte/multibyte,
 //! `string-as-multibyte`/`string-as-unibyte`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_encode_decode_multiple_systems() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; UTF-8 encoding of ASCII
   (encode-coding-string "hello" 'utf-8)
@@ -56,8 +52,6 @@ fn oracle_prop_encode_decode_multiple_systems() {
 
 #[test]
 fn oracle_prop_string_bytes_vs_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; ASCII: bytes = chars
   (let ((s "hello"))
@@ -95,8 +89,6 @@ fn oracle_prop_string_bytes_vs_length() {
 
 #[test]
 fn oracle_prop_multibyte_unibyte_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Regular string literals are multibyte
   (multibyte-string-p "hello")
@@ -133,8 +125,6 @@ fn oracle_prop_multibyte_unibyte_predicates() {
 
 #[test]
 fn oracle_prop_string_to_multibyte_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Convert unibyte to multibyte (ASCII stays same)
   (let* ((uni (encode-coding-string "hello" 'raw-text))
@@ -173,8 +163,6 @@ fn oracle_prop_string_to_multibyte_unibyte() {
 
 #[test]
 fn oracle_prop_aref_unibyte_string_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; aref on ASCII string returns character code
   (aref "hello" 0)
@@ -218,8 +206,6 @@ fn oracle_prop_aref_unibyte_string_bytes() {
 
 #[test]
 fn oracle_prop_concat_mixing_unibyte_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; concat two multibyte strings
   (let ((r (concat "hello" " world")))
@@ -263,8 +249,6 @@ fn oracle_prop_concat_mixing_unibyte_multibyte() {
 
 #[test]
 fn oracle_prop_string_as_multibyte_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; string-as-multibyte on ASCII unibyte: reinterprets bytes as multibyte
   (let* ((uni (encode-coding-string "hello" 'raw-text))
@@ -307,8 +291,6 @@ fn oracle_prop_string_as_multibyte_unibyte() {
 
 #[test]
 fn oracle_prop_encode_decode_nocopy_param() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; NOCOPY=nil: always copies
   (let* ((s "hello")
@@ -344,8 +326,6 @@ fn oracle_prop_encode_decode_nocopy_param() {
 
 #[test]
 fn oracle_prop_encoding_pipeline_statistics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((test-strings '("ASCII only"
                                          "\u00e9\u00e8\u00ea\u00eb"
                                          "\u4e16\u754c\u4f60\u597d"
@@ -378,8 +358,6 @@ fn oracle_prop_encoding_pipeline_statistics() {
 
 #[test]
 fn oracle_prop_cross_coding_system_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; ASCII: all coding systems produce same result
   (let ((s "hello world"))
@@ -419,8 +397,6 @@ fn oracle_prop_cross_coding_system_comparison() {
 
 #[test]
 fn oracle_prop_string_bytes_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Pure ASCII
   (string-bytes "")
@@ -462,8 +438,6 @@ fn oracle_prop_string_bytes_comprehensive() {
 
 #[test]
 fn oracle_prop_encode_concat_decode_segments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((s1 "Hello")
                           (s2 " \u4e16\u754c")
                           (s3 "!")
@@ -496,8 +470,6 @@ fn oracle_prop_encode_concat_decode_segments() {
 
 #[test]
 fn oracle_prop_make_string_multibyte_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Default make-string: multibyte for ASCII range
   (multibyte-string-p (make-string 5 ?a))
@@ -525,8 +497,6 @@ fn oracle_prop_make_string_multibyte_unibyte() {
 
 #[test]
 fn oracle_prop_encoding_lookup_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((chars '(?a ?\u00e9 ?\u4e16 ?z ?\u00f1))
                         (systems '(utf-8 latin-1)))
                     ;; Build table: for each char, for each system, record byte length
@@ -553,8 +523,6 @@ fn oracle_prop_encoding_lookup_table() {
 
 #[test]
 fn oracle_prop_substring_multibyte_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; substring on multibyte: char-based indexing
   (substring "hello\u4e16world" 5 6)

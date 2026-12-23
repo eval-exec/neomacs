@@ -4,12 +4,9 @@
 //! bindat pack/unpack, and pcase map pattern.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn map_elt_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 9 default)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'map)
@@ -22,8 +19,6 @@ fn map_elt_put() {
 
 #[test]
 fn map_filter_apply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (((a . 1)) ((1 . a) (2 . b)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'map)
@@ -35,8 +30,6 @@ fn map_filter_apply() {
 
 #[test]
 fn map_merge_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((a b) (1 2) ((a . 1) (b . 2)) 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'map)
@@ -48,8 +41,6 @@ fn map_merge_keys() {
 
 #[test]
 fn rx_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"[[:digit:]]+\" \"^\\\\([a-z]\\\\)$\" \"\\\\(?:bar\\\\|foo\\\\)\" \"\\\\(?:ab\\\\)\\\\{3\\\\}\")""#
     ]];
@@ -63,8 +54,6 @@ fn rx_basic() {
 
 #[test]
 fn rx_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 0 \"a_b_c\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'rx)
@@ -76,8 +65,6 @@ fn rx_match() {
 
 #[test]
 fn rx_pcase() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"2024\" \"01\" \"15\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'rx)
@@ -90,8 +77,6 @@ fn rx_pcase() {
 
 #[test]
 fn seq_advanced() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-evenp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'seq)
@@ -105,8 +90,6 @@ fn seq_advanced() {
 
 #[test]
 fn seq_into_concat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ([1 2 3] (1 2 3) (97 98 99) (1 2 3 4) [3 2 1])""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'seq)
@@ -119,8 +102,6 @@ fn seq_into_concat() {
 
 #[test]
 fn seq_let_destructure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 (3 4 5))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'seq)
@@ -131,8 +112,6 @@ fn seq_let_destructure() {
 
 #[test]
 fn seq_more() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-evenp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'seq)
@@ -145,8 +124,6 @@ fn seq_more() {
 
 #[test]
 fn bindat_pack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 2 5) (258 5))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'bindat)
@@ -160,8 +137,6 @@ fn bindat_pack() {
 
 #[test]
 fn cl_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"(1 2 3)\" \"\\\"str\\\"\" \"[1 2 3]\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-print)
@@ -174,8 +149,6 @@ fn cl_print() {
 
 #[test]
 fn generator_iter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 1 4 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'generator)
@@ -189,8 +162,6 @@ fn generator_iter() {
 
 #[test]
 fn pcase_rx_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"x\" 30)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'map)
@@ -202,8 +173,6 @@ fn pcase_rx_map() {
 
 #[test]
 fn ring_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 d c (d c b))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'ring)

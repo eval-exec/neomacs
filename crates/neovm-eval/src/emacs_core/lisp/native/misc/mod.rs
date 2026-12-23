@@ -99,17 +99,15 @@ pub fn expect_character_code(val: &Value) -> Result<i64, Flow> {
 /// `(copy-alist ALIST)` -- shallow copy an association list.
 /// Each top-level cons is copied; the car/cdr of each entry are shared.
 #[doc(hidden)]
-pub fn builtin_copy_alist(args: Vec<Value>) -> EvalResult {
-    expect_args("copy-alist", &args, 1)?;
-    let alist = &args[0];
+pub fn builtin_copy_alist_1(alist: Value) -> EvalResult {
     if !alist.is_nil() && !alist.is_cons() {
         return Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("listp"), *alist],
+            vec![Value::symbol("listp"), alist],
         ));
     }
 
-    let copy = super::builtins::builtin_copy_sequence(vec![*alist])?;
+    let copy = super::builtins::copy_sequence_value(alist)?;
     let mut cursor = copy;
     while cursor.is_cons() {
         let element = cursor.cons_car();
@@ -121,19 +119,25 @@ pub fn builtin_copy_alist(args: Vec<Value>) -> EvalResult {
     Ok(copy)
 }
 
+#[doc(hidden)]
+pub fn builtin_copy_alist(args: &[Value]) -> EvalResult {
+    expect_args("copy-alist", &args, 1)?;
+    builtin_copy_alist_1(args[0])
+}
+
 /// `(rassoc KEY ALIST)` -- find the first entry in ALIST whose cdr equals KEY
 /// (using `equal`).
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_rassoc(args: Vec<Value>) -> EvalResult {
-    builtin_rassoc_with_symbols(args, false)
+pub(crate) fn builtin_rassoc(args: &[Value]) -> EvalResult {
+    builtin_rassoc_with_symbols(&args, false)
 }
 
 #[doc(hidden)]
-pub fn builtin_rassoc_with_ctx(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_rassoc_with_ctx(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     builtin_rassoc_with_symbols(args, eval.symbols_with_pos_enabled)
 }
 
-fn builtin_rassoc_with_symbols(args: Vec<Value>, symbols_with_pos_enabled: bool) -> EvalResult {
+fn builtin_rassoc_with_symbols(args: &[Value], symbols_with_pos_enabled: bool) -> EvalResult {
     expect_args("rassoc", &args, 2)?;
     let key = args[0];
     let alist = args[1];
@@ -195,12 +199,12 @@ fn rassq_cdr<const OBSERVED: bool>(value: Value) -> Value {
 
 /// `(rassq KEY ALIST)` -- like rassoc but uses `eq` for comparison.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_rassq(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_rassq(args: &[Value]) -> EvalResult {
     builtin_rassq_with_symbols(args, false)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-fn builtin_rassq_with_symbols(args: Vec<Value>, symbols_with_pos_enabled: bool) -> EvalResult {
+fn builtin_rassq_with_symbols(args: &[Value], symbols_with_pos_enabled: bool) -> EvalResult {
     expect_args("rassq", &args, 2)?;
     builtin_rassq_values(args[0], args[1], symbols_with_pos_enabled)
 }
@@ -363,7 +367,7 @@ pub(crate) fn rassq_exact_for_test(key: Value, alist: Value, swp: bool) -> EvalR
 
 /// `(make-list LENGTH INIT)` -- create a list of LENGTH elements, each INIT.
 #[doc(hidden)]
-pub fn builtin_make_list(args: Vec<Value>) -> EvalResult {
+pub fn builtin_make_list(args: &[Value]) -> EvalResult {
     expect_args("make-list", &args, 2)?;
     let length = expect_wholenump(&args[0])?;
     let init = &args[1];
@@ -373,7 +377,7 @@ pub fn builtin_make_list(args: Vec<Value>) -> EvalResult {
 
 /// `(string-repeat STRING COUNT)` -- repeat STRING COUNT times.
 #[cfg(test)]
-pub(crate) fn builtin_string_repeat(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_string_repeat(args: &[Value]) -> EvalResult {
     expect_args("string-repeat", &args, 2)?;
     let ls = args[0].as_lisp_string().ok_or_else(|| {
         signal(
@@ -398,9 +402,14 @@ pub(crate) fn builtin_string_repeat(args: Vec<Value>) -> EvalResult {
 
 /// `(safe-length LIST)` -- return the length of LIST without signaling.
 #[doc(hidden)]
-pub fn builtin_safe_length(args: Vec<Value>) -> EvalResult {
+pub fn builtin_safe_length(args: &[Value]) -> EvalResult {
     expect_args("safe-length", &args, 1)?;
-    let mut tail = args[0];
+    builtin_safe_length_1(args[0])
+}
+
+#[doc(hidden)]
+pub fn builtin_safe_length_1(list: Value) -> EvalResult {
+    let mut tail = list;
     let mut length: i64 = 0;
     let mut tortoise = tail;
     let mut max: i64 = 2;
@@ -439,7 +448,7 @@ pub fn builtin_safe_length(args: Vec<Value>) -> EvalResult {
 /// replace all occurrences of FROMCHAR with TOCHAR in STRING.
 /// INPLACE is ignored (we always return a new string).
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_subst_char_in_string(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_subst_char_in_string(args: &[Value]) -> EvalResult {
     expect_min_args("subst-char-in-string", &args, 3)?;
     expect_max_args("subst-char-in-string", &args, 4)?;
     let from_code = expect_character_code(&args[0])? as u32;
@@ -508,7 +517,7 @@ pub(crate) fn builtin_subst_char_in_string(args: Vec<Value>) -> EvalResult {
 
 /// `(string-to-unibyte STRING)` -- convert to unibyte storage.
 #[doc(hidden)]
-pub fn builtin_string_to_unibyte(args: Vec<Value>) -> EvalResult {
+pub fn builtin_string_to_unibyte(args: &[Value]) -> EvalResult {
     use neovm_value::emacs_char;
     expect_args("string-to-unibyte", &args, 1)?;
     let ls = args[0].as_lisp_string().ok_or_else(|| {
@@ -548,7 +557,7 @@ pub fn builtin_string_to_unibyte(args: Vec<Value>) -> EvalResult {
 
 /// `(unibyte-char-to-multibyte CHAR)` -- map 0..255 to multibyte/raw-byte char code.
 #[doc(hidden)]
-pub fn builtin_unibyte_char_to_multibyte(args: Vec<Value>) -> EvalResult {
+pub fn builtin_unibyte_char_to_multibyte(args: &[Value]) -> EvalResult {
     expect_args("unibyte-char-to-multibyte", &args, 1)?;
     let code = expect_character_code(&args[0])?;
     if code > 0xFF {
@@ -571,7 +580,7 @@ pub fn builtin_unibyte_char_to_multibyte(args: Vec<Value>) -> EvalResult {
 /// raw-byte chars decode to their byte via `CHAR_TO_BYTE_SAFE`, and
 /// anything else returns -1.
 #[doc(hidden)]
-pub fn builtin_multibyte_char_to_unibyte(args: Vec<Value>) -> EvalResult {
+pub fn builtin_multibyte_char_to_unibyte(args: &[Value]) -> EvalResult {
     expect_args("multibyte-char-to-unibyte", &args, 1)?;
     let code = expect_character_code(&args[0])?;
     if code < 256 {
@@ -590,7 +599,7 @@ pub fn builtin_multibyte_char_to_unibyte(args: Vec<Value>) -> EvalResult {
 /// `(locale-info ITEM)` -- minimal locale info.
 /// Returns a small oracle-aligned subset in batch mode.
 #[doc(hidden)]
-pub fn builtin_locale_info(args: Vec<Value>) -> EvalResult {
+pub fn builtin_locale_info(args: &[Value]) -> EvalResult {
     expect_args("locale-info", &args, 1)?;
     match LocaleInfoItem::from_value(args[0]) {
         Some(LocaleInfoItem::Codeset) => Ok(Value::string("UTF-8")),
@@ -617,16 +626,42 @@ pub fn builtin_locale_info(args: Vec<Value>) -> EvalResult {
             Value::string("November"),
             Value::string("December"),
         ])),
-        Some(LocaleInfoItem::Paper) => {
-            Ok(Value::list(vec![Value::fixnum(210), Value::fixnum(297)]))
-        }
+        Some(LocaleInfoItem::Paper) => Ok(locale_info_paper()),
         None => Ok(Value::NIL),
+    }
+}
+
+/// Query the C locale paper dimensions `(WIDTH HEIGHT)` in millimeters,
+/// matching GNU `src/fns.c:3960-3972` (`_NL_PAPER_WIDTH` / `_NL_PAPER_HEIGHT`).
+fn locale_info_paper() -> Value {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        // glibc `<langinfo.h>`: `_NL_ITEM(category, index) = (category << 16) | index`,
+        // with `_NL_PAPER_HEIGHT = _NL_ITEM(LC_PAPER, 0)` and
+        // `_NL_PAPER_WIDTH = _NL_ITEM(LC_PAPER, 1)`.
+        const NL_PAPER_HEIGHT: libc::nl_item = (libc::LC_PAPER << 16) | 0;
+        const NL_PAPER_WIDTH: libc::nl_item = (libc::LC_PAPER << 16) | 1;
+        // Double cast matches GNU `src/fns.c:3968-3969`:
+        // `(int) (intptr_t) nl_langinfo (_NL_PAPER_WIDTH)` because glibc
+        // returns an integer packed into `char *` for `_NL_PAPER_{WIDTH,HEIGHT}`.
+        // SAFETY: `NL_PAPER_WIDTH` and `NL_PAPER_HEIGHT` are valid glibc
+        // `nl_item` constants and `nl_langinfo` is safe to invoke with them.
+        let width = unsafe { libc::nl_langinfo(NL_PAPER_WIDTH) as isize as i32 };
+        let height = unsafe { libc::nl_langinfo(NL_PAPER_HEIGHT) as isize as i32 };
+        Value::list(vec![
+            Value::fixnum(i64::from(width)),
+            Value::fixnum(i64::from(height)),
+        ])
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    {
+        Value::NIL
     }
 }
 
 /// `(display-line-numbers-update-width)` -- compatibility no-op in batch mode.
 #[cfg(test)]
-pub(crate) fn builtin_display_line_numbers_update_width(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_display_line_numbers_update_width(args: &[Value]) -> EvalResult {
     expect_args("display-line-numbers-update-width", &args, 0)?;
     Ok(Value::NIL)
 }
@@ -659,7 +694,7 @@ fn expect_threadp_in_state(
 #[doc(hidden)]
 pub fn builtin_backtrace_frames_from_thread(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("backtrace--frames-from-thread", &args, 1)?;
     expect_threadp_in_state(&eval.threads, &args[0])?;
@@ -674,7 +709,7 @@ pub fn builtin_backtrace_frames_from_thread(
 /// binding's saved side contains its bound value, inspect one activation,
 /// then restore the exchange through the normal unwind machinery.
 #[doc(hidden)]
-pub fn builtin_backtrace_locals(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_backtrace_locals(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("backtrace--locals", &args, 1)?;
     expect_max_args("backtrace--locals", &args, 2)?;
     let nframes = expect_wholenump(&args[0])? as usize;
@@ -810,7 +845,7 @@ pub fn builtin_backtrace_locals(eval: &mut super::eval::Context, args: Vec<Value
 ///
 /// GNU checks LEVEL twice with two different predicates -- see [`expect_fixnum`].
 #[doc(hidden)]
-pub fn builtin_backtrace_debug(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_backtrace_debug(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("backtrace-debug", &args, 2)?;
     expect_max_args("backtrace-debug", &args, 3)?;
     // eval.c:4022 `CHECK_FIXNUM (level)`.
@@ -860,7 +895,7 @@ pub fn builtin_backtrace_debug(eval: &mut super::eval::Context, args: Vec<Value>
 /// native unwind. This is what lets the debugger read and set the lexical
 /// variables of the frame it inspects.
 #[doc(hidden)]
-pub fn builtin_backtrace_eval(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_backtrace_eval(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("backtrace-eval", &args, 2)?;
     expect_max_args("backtrace-eval", &args, 3)?;
     let nframes = expect_wholenump(&args[1])? as usize;
@@ -1234,7 +1269,7 @@ fn apply_backtrace_callback_at_loc(
 #[doc(hidden)]
 pub fn builtin_backtrace_frame_internal(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("backtrace-frame--internal", &args, 3)?;
     let nframes = expect_wholenump(&args[1])? as usize;
@@ -1248,7 +1283,7 @@ pub fn builtin_backtrace_frame_internal(
 /// `(mapbacktrace FUNCTION &optional BASE)` -- iterate runtime backtrace
 /// frames in GNU order, newest first.
 #[doc(hidden)]
-pub fn builtin_mapbacktrace(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_mapbacktrace(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("mapbacktrace", &args, 1)?;
     expect_max_args("mapbacktrace", &args, 2)?;
     let base = args.get(1).copied().unwrap_or(Value::NIL);
@@ -1261,7 +1296,7 @@ pub fn builtin_mapbacktrace(eval: &mut super::eval::Context, args: Vec<Value>) -
 
 /// `(recursion-depth)` -- return the current depth in recursive edits.
 #[doc(hidden)]
-pub fn builtin_recursion_depth(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_recursion_depth(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("recursion-depth", &args, 0)?;
     Ok(Value::fixnum(eval.recursion_depth() as i64))
 }

@@ -5,15 +5,14 @@ use super::super::{TaggedHeap, clear_tagged_heap_if_installed, knobs, set_tagged
 use super::*;
 use crate::intern::make_uninterned_symbol;
 use crate::tagged::header::ImageResident;
-use crate::value::{HashKey, HashTableTest, HashTableWeakness, LispHashTable};
+use crate::value::{HashTableTest, HashTableWeakness, LispHashTable};
 use std::cell::UnsafeCell;
 use std::sync::{Arc, Barrier};
 
 fn table_with_entries(count: usize) -> LispHashTable {
     let mut table = LispHashTable::new(HashTableTest::Eq);
     for i in 0..count {
-        table.insert(
-            HashKey::Int(i as i64),
+        table.insert_value_unchecked(
             TaggedValue::fixnum(i as i64),
             TaggedValue::fixnum(100 + i as i64),
         );
@@ -50,7 +49,7 @@ fn expected_children(table: &LispHashTable) -> Vec<usize> {
         values.extend([entry.key.bits(), entry.value.bits()]);
     }
     values.extend(
-        [table.user_cmp_function, table.user_hash_function]
+        [table.user_cmp_function(), table.user_hash_function()]
             .into_iter()
             .flatten()
             .map(TaggedValue::bits),
@@ -61,10 +60,20 @@ fn expected_children(table: &LispHashTable) -> Vec<usize> {
 #[test]
 fn tier_h_lease_reads_only_initialized_some_fields_and_copied_callbacks() {
     let mut object = boxed_table(table_with_entries(4));
-    object.table.data.remove(&HashKey::Int(1));
-    object.table.data.remove(&HashKey::Int(3));
-    object.table.user_cmp_function = Some(TaggedValue::fixnum(701));
-    object.table.user_hash_function = Some(TaggedValue::fixnum(702));
+    object
+        .table
+        .data
+        .remove_by_value(TaggedValue::fixnum(1), object.table.test, false);
+    object
+        .table
+        .data
+        .remove_by_value(TaggedValue::fixnum(3), object.table.test, false);
+    object
+        .table
+        .set_user_cmp_function(Some(TaggedValue::fixnum(701)));
+    object
+        .table
+        .set_user_hash_function(Some(TaggedValue::fixnum(702)));
     let owner = address(&object);
     let mut snapshot = HashTableScanSnapshot::new();
     // SAFETY: this Box is complete, exclusively owned and remains live.
@@ -94,11 +103,9 @@ fn tier_h_start_eligibility_excludes_weak_pending_and_generation_black() {
     let mut weak = boxed_table(table_with_entries(1));
     weak.table.weakness = Some(HashTableWeakness::Key);
     let mut pending = boxed_table(LispHashTable::new(HashTableTest::Eq));
-    pending.table.set_pending_dump_entries(vec![(
-        HashKey::Int(1),
-        TaggedValue::fixnum(2),
-        Some(TaggedValue::fixnum(1)),
-    )]);
+    pending
+        .table
+        .set_pending_dump_entries(vec![(TaggedValue::fixnum(1), TaggedValue::fixnum(2))]);
     let mut old = boxed_table(table_with_entries(1));
     old.header.gc.tenured = true;
     let mut permanent = boxed_table(table_with_entries(1));
@@ -125,8 +132,12 @@ fn tier_h_start_eligibility_excludes_weak_pending_and_generation_black() {
 #[test]
 fn tier_h_first_write_retires_once_through_resize_clear_and_whole_replacement() {
     let mut object = boxed_table(table_with_entries(3));
-    object.table.user_cmp_function = Some(TaggedValue::fixnum(801));
-    object.table.user_hash_function = Some(TaggedValue::fixnum(802));
+    object
+        .table
+        .set_user_cmp_function(Some(TaggedValue::fixnum(801)));
+    object
+        .table
+        .set_user_hash_function(Some(TaggedValue::fixnum(802)));
     let owner = address(&object);
     let original = object.table.data.concurrent_slots_snapshot();
     let mut snapshot = HashTableScanSnapshot::new();
@@ -148,12 +159,13 @@ fn tier_h_first_write_retires_once_through_resize_clear_and_whole_replacement() 
         }
         assert!(!guard.claim_dirty());
         object.table.data.reserve(1000);
-        object.table.data.remove(&HashKey::Int(1));
-        object.table.insert(
-            HashKey::Int(9),
-            TaggedValue::fixnum(9),
-            TaggedValue::fixnum(109),
-        );
+        object
+            .table
+            .data
+            .remove_by_value(TaggedValue::fixnum(1), object.table.test, false);
+        object
+            .table
+            .insert_value_unchecked(TaggedValue::fixnum(9), TaggedValue::fixnum(109));
     }
     {
         let mut guard = snapshot.lock_mutation(owner).unwrap();
@@ -162,7 +174,9 @@ fn tier_h_first_write_retires_once_through_resize_clear_and_whole_replacement() 
         );
         object.table.data.clear();
         object.table = table_with_entries(200);
-        object.table.user_cmp_function = Some(TaggedValue::fixnum(901));
+        object
+            .table
+            .set_user_cmp_function(Some(TaggedValue::fixnum(901)));
     }
     assert_eq!(mutator.retired_hash_buffers.len(), 1);
     assert_eq!(mutator.retired_hash_buffers[0].as_ptr(), original.0);
@@ -276,8 +290,7 @@ fn tier_h_n_writers_retire_once_while_atomic_reader_keeps_original_words() {
                             .push(unsafe { TaggedValue::from_veclike_ptr(&object.header) });
                     }
                     let key = (writer * 200 + iteration) as i64;
-                    object.table.insert(
-                        HashKey::Int(key),
+                    object.table.insert_value_unchecked(
                         TaggedValue::fixnum(key),
                         TaggedValue::fixnum(key + 5000),
                     );
@@ -455,7 +468,7 @@ fn tier_h_first_writer_defers_before_reader_admission_without_retirement() {
         object.table.data.reserve(2048);
         let mut replacement = table_with_entries(2);
         replacement.weakness = Some(HashTableWeakness::Key);
-        replacement.user_cmp_function = Some(TaggedValue::fixnum(901));
+        replacement.set_user_cmp_function(Some(TaggedValue::fixnum(901)));
         object.table = replacement;
     }
     let entry = snapshot.get(owner).unwrap();
@@ -507,8 +520,7 @@ fn tier_h_n_deferred_writers_admit_one_dirty_owner_and_no_retirement() {
                     }
                     let key = (index * 32 + iteration) as i64;
                     object.table.data.reserve(32);
-                    object.table.insert(
-                        HashKey::Int(key),
+                    object.table.insert_value_unchecked(
                         TaggedValue::fixnum(key),
                         TaggedValue::fixnum(key + 5000),
                     );
@@ -541,8 +553,12 @@ fn tier_h_reader_lease_blocks_writers_until_every_word_and_callback_is_routed() 
         HashTableScanPolicy::DeferWrites,
     ] {
         let mut object = boxed_table(table_with_entries(16));
-        object.table.user_cmp_function = Some(TaggedValue::fixnum(910));
-        object.table.user_hash_function = Some(TaggedValue::fixnum(911));
+        object
+            .table
+            .set_user_cmp_function(Some(TaggedValue::fixnum(910)));
+        object
+            .table
+            .set_user_hash_function(Some(TaggedValue::fixnum(911)));
         let owner = address(&object);
         let expected = expected_children(&object.table);
         let table = Arc::new(GuardedTable(UnsafeCell::new(object)));
@@ -683,7 +699,7 @@ fn real_heap(_generational: bool) -> Box<TaggedHeap> {
 fn insert(owner: TaggedValue, key: TaggedValue, value: TaggedValue) {
     assert!(
         crate::tagged::mutate::with_hash_table_mut(owner, |table| {
-            table.insert(key.to_hash_key(&HashTableTest::Eq), key, value);
+            table.insert_value_unchecked(key, value);
         })
         .is_some()
     );
@@ -734,11 +750,7 @@ fn tier_h_real_wrapper_retraces_done_table_and_releases_any_legacy_retirement_at
         insert(owner, TaggedValue::fixnum(1), removed);
         let mut weak = LispHashTable::new(HashTableTest::Eq);
         weak.weakness = Some(HashTableWeakness::Key);
-        weak.insert(
-            inserted.to_hash_key(&HashTableTest::Eq),
-            inserted,
-            TaggedValue::T,
-        );
+        weak.insert_value_unchecked(inserted, TaggedValue::T);
         let weak = heap.alloc_hash_table(weak);
         let roots = [owner, weak];
         let original = owner
@@ -762,17 +774,21 @@ fn tier_h_real_wrapper_retraces_done_table_and_releases_any_legacy_retirement_at
             usize::from(knobs::concurrent_hash_scan_policy() == HashTableScanPolicy::AlwaysClone);
         assert!(
             crate::tagged::mutate::with_hash_table_mut(owner, |table| {
-                table.data.remove(&HashKey::Int(1));
+                table
+                    .data
+                    .remove_by_value(TaggedValue::fixnum(1), table.test, false);
                 table.data.reserve(2048);
-                table.insert(HashKey::Int(2), TaggedValue::fixnum(2), inserted);
+                table.insert_value_unchecked(TaggedValue::fixnum(2), inserted);
             })
             .is_some()
         );
         assert!(
             crate::tagged::mutate::with_hash_table_mut(owner, |table| {
-                table.data.remove(&HashKey::Int(2));
+                table
+                    .data
+                    .remove_by_value(TaggedValue::fixnum(2), table.test, false);
                 table.data.clear();
-                table.insert(HashKey::Int(3), TaggedValue::fixnum(3), inserted);
+                table.insert_value_unchecked(TaggedValue::fixnum(3), inserted);
             })
             .is_some()
         );
@@ -888,15 +904,11 @@ fn tier_h_real_weak_and_pending_tables_defer_before_header_claim() {
             let value = heap.alloc_record(vec![TaggedValue::fixnum(1202)]);
             let mut table = LispHashTable::new(HashTableTest::Eq);
             table.weakness = Some(weakness);
-            table.insert(key.to_hash_key(&HashTableTest::Eq), key, value);
+            table.insert_value_unchecked(key, value);
             let weak = heap.alloc_hash_table(table);
             let pending_child = heap.alloc_record(vec![TaggedValue::fixnum(1203)]);
             let mut table = LispHashTable::new(HashTableTest::Eq);
-            table.set_pending_dump_entries(vec![(
-                HashKey::Int(1),
-                pending_child,
-                Some(TaggedValue::fixnum(1)),
-            )]);
+            table.set_pending_dump_entries(vec![(TaggedValue::fixnum(1), pending_child)]);
             let pending = heap.alloc_hash_table(table);
             let roots = [weak, pending];
             start_cycle(&mut heap, &roots);
@@ -942,15 +954,15 @@ fn tier_h_real_whole_replacement_preserves_old_and_new_callback_children() {
         let new_cmp = heap.alloc_lambda(vec![TaggedValue::fixnum(1303)]);
         let new_hash = heap.alloc_lambda(vec![TaggedValue::fixnum(1304)]);
         let mut table = table_with_entries(3);
-        table.user_cmp_function = Some(old_cmp);
-        table.user_hash_function = Some(old_hash);
+        table.set_user_cmp_function(Some(old_cmp));
+        table.set_user_hash_function(Some(old_hash));
         let owner = heap.alloc_hash_table(table);
         start_cycle(&mut heap, &[owner]);
         assert!(!heap.is_value_marked(new_cmp));
         assert!(!heap.is_value_marked(new_hash));
         let mut replacement = table_with_entries(200);
-        replacement.user_cmp_function = Some(new_cmp);
-        replacement.user_hash_function = Some(new_hash);
+        replacement.set_user_cmp_function(Some(new_cmp));
+        replacement.set_user_hash_function(Some(new_hash));
         assert!(owner.replace_hash_table(replacement));
         finish_cycle(&mut heap, &[owner]);
         for callback in [old_cmp, old_hash, new_cmp, new_hash] {
@@ -983,7 +995,11 @@ fn tier_h_old_table_remembers_young_child_for_next_minor() {
     heap.finish_incremental_sweep_now_for_test();
     assert!(heap.owns_heap_value_for_test(child));
     assert!(heap.value_is_old_for_test(child));
-    crate::tagged::mutate::with_hash_table_mut(owner, |table| table.data.remove(&HashKey::Int(2)));
+    crate::tagged::mutate::with_hash_table_mut(owner, |table| {
+        table
+            .data
+            .remove_by_value(TaggedValue::fixnum(2), table.test, false)
+    });
     start_cycle(&mut heap, &[owner]);
     finish_cycle(&mut heap, &[owner]);
     assert!(!heap.owns_heap_value_for_test(child));
@@ -1001,11 +1017,7 @@ fn tier_h_snapshot_symbol_handoff_keeps_only_strongly_held_weak_keys() {
         insert(strong, TaggedValue::fixnum(1), symbol);
         let mut weak = LispHashTable::new(HashTableTest::Eq);
         weak.weakness = Some(HashTableWeakness::Key);
-        weak.insert(
-            symbol.to_hash_key(&HashTableTest::Eq),
-            symbol,
-            TaggedValue::fixnum(1501),
-        );
+        weak.insert_value_unchecked(symbol, TaggedValue::fixnum(1501));
         let weak = heap.alloc_hash_table(weak);
         let roots = [strong, weak];
         start_cycle(&mut heap, &roots);
@@ -1039,8 +1051,8 @@ fn tier_h_strong_to_weak_replacement_registers_current_weakness_and_callbacks() 
         }
         let mut replacement = LispHashTable::new(HashTableTest::Eq);
         replacement.weakness = Some(HashTableWeakness::Key);
-        replacement.user_cmp_function = Some(callback);
-        replacement.insert(new_key.to_hash_key(&HashTableTest::Eq), new_key, new_value);
+        replacement.set_user_cmp_function(Some(callback));
+        replacement.insert_value_unchecked(new_key, new_value);
         assert!(owner.replace_hash_table(replacement));
         finish_cycle(&mut heap, &[owner]);
         assert_eq!(owner.as_hash_table().unwrap().data.len(), 0);
@@ -1207,10 +1219,10 @@ fn abandoned_marker_retains_retired_tier_h_original() {
     let mut heap = TaggedHeap::new_for_concurrent_hash_test();
     let heap_id = heap.heap_identity();
     let tx = stalled_claims_mark(&mut heap);
-    let original = vec![Some(HashTableEntry {
-        key: TaggedValue::fixnum(41),
-        value: TaggedValue::fixnum(42),
-    })];
+    let original = vec![HashTableSlot::occupied(
+        TaggedValue::fixnum(41),
+        TaggedValue::fixnum(42),
+    )];
     let retired = original.clone();
     let retired_address = retired.as_ptr();
     heap.current_concurrent_hash_mutator()
@@ -1223,8 +1235,8 @@ fn abandoned_marker_retains_retired_tier_h_original() {
     // the claims state; this reader runs after owner destruction.
     let retained = unsafe { std::slice::from_raw_parts(retired_address, original.len()) };
     assert_eq!(
-        retained[0].map(|e| (e.key, e.value)),
-        original[0].map(|e| (e.key, e.value))
+        retained[0].as_entry().map(|e| (e.key, e.value)),
+        original[0].as_entry().map(|e| (e.key, e.value))
     );
     assert!(
         tx.send(super::super::ConcurrentMarkResult::empty_for_heap(heap_id))

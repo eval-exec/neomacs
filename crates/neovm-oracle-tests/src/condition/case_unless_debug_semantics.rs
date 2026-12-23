@@ -5,12 +5,9 @@
 //! structurally unchanged.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_condition_case_unless_debug_macroexpansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (macroexpand
  '(condition-case-unless-debug err
@@ -28,8 +25,6 @@ fn oracle_condition_case_unless_debug_macroexpansion() {
 
 #[test]
 fn oracle_condition_case_unless_debug_runtime_handler_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case-unless-debug err
@@ -50,8 +45,6 @@ fn oracle_condition_case_unless_debug_runtime_handler_binding() {
 
 #[test]
 fn oracle_condition_case_unless_debug_respects_debug_on_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (let ((debug-on-error nil)

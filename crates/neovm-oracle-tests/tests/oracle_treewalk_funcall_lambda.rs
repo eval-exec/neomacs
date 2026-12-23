@@ -10,7 +10,6 @@ use crate::common;
 
 #[test]
 fn empty_formal_list_and_dotted_tail_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((f (lambda ()))
       (g (lambda (a . b) a))
       (h (lambda (&optional a) a))
@@ -38,7 +37,6 @@ fn empty_formal_list_and_dotted_tail_oracle() {
 
 #[test]
 fn one_atom_lambda_body_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list (funcall (lambda () 1 2))
              (funcall (lambda () 'a))
              (funcall (lambda () 42))
@@ -56,7 +54,6 @@ fn one_atom_lambda_body_oracle() {
 /// afterwards. This row does reach the atom body.
 #[test]
 fn quit_at_a_one_atom_lambda_body_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defmacro rv-aq-once (tag mkfn)
     `(let ((box (list 'unset)) (n 0))
@@ -85,7 +82,6 @@ fn quit_at_a_one_atom_lambda_body_oracle() {
 /// a first-cell binding does not.
 #[test]
 fn lexenv_fassq_quit_cadence_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar rv-sv 'global)
   (defmacro rv-aq (tag mkfn)
@@ -124,7 +120,6 @@ fn lexenv_fassq_quit_cadence_oracle() {
 /// which dispatches at that poll for the same reason.
 #[test]
 fn let_body_fassq_quit_dispatches_inside_the_binding_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar rv-dyn 'outer)
   (mapcar
@@ -148,7 +143,6 @@ fn let_body_fassq_quit_dispatches_inside_the_binding_oracle() {
 /// fires before `specbind`, so the watcher records nothing.
 #[test]
 fn formal_quit_cadence_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defmacro rv-qf (tag f &rest args)
     `(let ((fn ,f) (n 0) (rec nil) (out nil))
@@ -184,7 +178,6 @@ fn formal_quit_cadence_oracle() {
 /// row.
 #[test]
 fn dyn_formal_quit_dispatches_while_formal_1_is_bound_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar rv-dyn 'outer)
   (defvar rv-fdyn 'outer)
@@ -231,7 +224,6 @@ fn dyn_formal_quit_dispatches_while_formal_1_is_bound_oracle() {
 /// form would not call the debugger.
 #[test]
 fn atom_error_signal_dispatch_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar rv-dyn 'outer)
   (list
@@ -260,7 +252,6 @@ fn atom_error_signal_dispatch_oracle() {
 /// unwind, would push `outer`.
 #[test]
 fn atom_error_signal_dispatch_debugger_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar rv-dyn 'outer)
   (let ((seen nil))

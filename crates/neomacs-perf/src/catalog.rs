@@ -7,6 +7,9 @@ use strum::{Display, EnumCount, EnumIter, IntoEnumIterator, IntoStaticStr, Varia
 
 use crate::MetricName;
 
+mod target;
+pub(crate) use target::*;
+
 /// A semantic count that must agree exactly between editors before their
 /// timings may be compared.
 ///
@@ -100,9 +103,16 @@ pub enum ScenarioId {
     BuiltinCallStringBytes,
     BuiltinCallStringLessp,
     BuiltinCallGetTextProperty,
+    BuiltinCallGetTextPropertyHit,
     BuiltinCallMultibyteStringP,
     BuiltinCallCharOrStringP,
     BuiltinCallMaxChar,
+    BuiltinCallLookupKey,
+    BuiltinCallOverlayStart,
+    BuiltinCallCharTableRange,
+    BuiltinCallBoolVectorCountPopulation,
+    BuiltinCallBufferLiveP,
+    BuiltinCallFaceAttributeRelativeP,
     /// Individual warmed searches, excluded from the whole-editor score.
     SearchLiteralForward,
     SearchLiteralBackward,
@@ -110,6 +120,15 @@ pub enum ScenarioId {
     SearchRegexpBackward,
     SearchPosixForward,
     SearchPosixBackward,
+    /// Regexp work over a whole buffer: many patterns, long scans and a gap in
+    /// the text, where the rows above time one search of a seven-character
+    /// buffer. Excluded from the whole-editor score; gated via
+    /// `SuiteId::RegexBufferGuard`.
+    RegexBufferForward,
+    RegexBufferForwardCasefold,
+    RegexBufferNumbers,
+    RegexBufferBackward,
+    RegexBufferLookingAt,
 
     EditingSimulation,
     Startup,
@@ -153,6 +172,35 @@ pub enum ScenarioId {
     /// diagnostic row for overlay/property-query typing latency, not part of
     /// the calibrated board.
     OrgJournalTyping,
+    /// GUI scaled-image preview over generated multi-megapixel PNG/JPEG files.
+    ///
+    /// Models `dired-preview-mode` / `image-mode`: each operation clears the
+    /// image cache, loads one image constrained by the selected window's
+    /// `:max-width`/`:max-height`, waits for the decoder to resolve the scaled
+    /// extent, and records wall and process CPU time (decoder and renderer
+    /// threads included). The 8K and 4K files take the streamed row-wise
+    /// decode and fixed-point `RasterTarget` scale; the 1080p files take the
+    /// whole-image resize path. Images are synthesized by `neomacs-infra`
+    /// during preparation — no binary image fixtures are checked into git.
+    ///
+    /// Deliberately absent from `STANDARD_SCENARIOS` until it has a measured
+    /// baseline; an unmeasured row would move the board's geometric mean.
+    ImagePreview,
+    /// GUI startup from `exec` to the first presented frame, with every
+    /// phase on one clock.
+    ///
+    /// `startup` runs `--batch`, so it never opens a window and never touches
+    /// the renderer; this row is the path a user waits on. The harness stamps
+    /// the launch instant, the fixture records `before-init-time`,
+    /// `after-init-time`, `window-setup-hook` and the first command-loop
+    /// `(redisplay t)`, and Neomacs adds its renderer milestones (native
+    /// window, GPU adapters, device, renderer, first presentation) through
+    /// `NEOMACS_STARTUP_TIMELINE`. GNU Emacs draws synchronously, so its
+    /// first frame is its first forced redisplay.
+    ///
+    /// Deliberately absent from `STANDARD_SCENARIOS` until it has a measured
+    /// baseline; an unmeasured row would move the board's geometric mean.
+    GuiStartup,
     /// GNU ELPA's own Elisp benchmark suite, pinned.
     ///
     /// Every other fixture here was written in this repository, and auditing
@@ -240,6 +288,20 @@ pub enum ScenarioId {
     /// standard board's geometric mean; gated via `SuiteId::ScrollingLongLinesGuard`
     /// on retired user-space instructions (+2.0% budget, `CounterScope::EditLoop`).
     ScrollingLongLines,
+    /// Issue #702 long-line truncated scrolling with live byte-compiled
+    /// `jit-lock` fontification over 10,000 lines and 10,000 right-margin
+    /// `before-string` overlays on a 200x50 TUI.
+    ///
+    /// Complements `ScrollingLongLines` (pre-propertized `fundamental-mode`)
+    /// by exercising `put-text-property` bursts under dense overlays
+    /// (`signal_after_change_with_reported_chars`, `IntervalTree`,
+    /// `RowsFontificationDemand`, and `LineOverlayWindow` boundary scans).
+    ///
+    /// Deliberately absent from `STANDARD_SCENARIOS` so it does not shift the
+    /// standard board's geometric mean; gated via
+    /// `SuiteId::ScrollingLongLinesJitlockGuard` on retired user-space
+    /// instructions (+2.0% budget, `CounterScope::EditLoop`).
+    ScrollingLongLinesJitlock,
     /// Font-locked CJK buffer on a GUI frame, then one pulse of face writes.
     ///
     /// Each step writes `pulse-highlight-face`'s background and calls
@@ -251,6 +313,21 @@ pub enum ScenarioId {
     /// Deliberately absent from `STANDARD_SCENARIOS`. It has no measured
     /// baseline, and an unmeasured row would move the board's geometric mean.
     CjkFontLockPulse,
+    /// GUI position/viewport queries (`pos-visible-in-window-p` / `posn-at-point`)
+    /// during copy-mode point motion over a 1,500-line face-propertized buffer
+    /// with a dynamic `:eval` mode-line, preserved non-zero `vscroll`, and an
+    /// `after-string` overlay at EOB (e.g. `ghostel-copy-mode`).
+    ///
+    /// Deliberately absent from `STANDARD_SCENARIOS` until it has a measured
+    /// baseline so it does not move the board's geometric mean.
+    CopyModePositionQueries,
+    /// GUI pixel-scroll (`set-window-vscroll` + `set-window-start` + `redisplay`)
+    /// over a 1,500-line face-propertized buffer with a dynamic `:eval`
+    /// mode-line and EOB `after-string` overlay.
+    ///
+    /// Deliberately absent from `STANDARD_SCENARIOS` until it has a measured
+    /// baseline so it does not move the board's geometric mean.
+    PixelScrollVscroll,
     /// Asynchronous subprocess output through a Lisp filter with deterministic
     /// partial-run carryover across every chunk boundary.
     ///
@@ -270,118 +347,75 @@ pub enum ScenarioId {
     GreenThreadYieldPingPong,
     /// The same per-worker turn count, using one mutex and condition variable.
     GreenThreadMutexHandoffPingPong,
-}
+    /// Repeated `get-file-buffer` over 800 visiting buffers.
+    ///
+    /// Each lookup currently walks every live buffer and canonicalizes that
+    /// buffer's file name. Deliberately absent from `STANDARD_SCENARIOS`.
+    GetFileBufferManyBuffers,
+    /// Repeated buffer `find-composition` on a displayed 3,200-byte ASCII line
+    /// with `auto-composition-mode` enabled.
+    ///
+    /// Deliberately absent from `STANDARD_SCENARIOS`.
+    FindCompositionLongAsciiLine,
+    /// Repeated string `find-composition` of one combining sequence.
+    ///
+    /// The row records GC deltas and how often the returned gstring is `eq` to
+    /// the previous result. Deliberately absent from `STANDARD_SCENARIOS`.
+    FindCompositionCombiningRepeat,
 
-/// Scenario implementation family under `harness::scenarios`.
-///
-/// Maps each committed `ScenarioId` once to the family module that owns its
-/// preparation, wire schema, invariants, and measurements, keeping dispatch in
-/// `harness` from duplicating the 60-variant `ScenarioId` match.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Display,
-    EnumCount,
-    EnumIter,
-    Eq,
-    IntoStaticStr,
-    Ord,
-    PartialEq,
-    PartialOrd,
-    VariantArray,
-)]
-#[strum(serialize_all = "snake_case")]
-pub(crate) enum ScenarioFamily {
-    BoundedSearch,
-    BuiltinCall,
-    Bytecode,
-    EditorWorkload,
-    ElispBenchmarks,
-    GreenPingPong,
-    MxTab,
-    OrgJournalOpen,
-    RustLsp,
-    Scrolling,
-    SearchShape,
-    SustainedNativeVideo,
-    VmLoop,
-}
-
-impl ScenarioFamily {
-    #[cfg(test)]
-    pub(crate) fn module_name(self) -> &'static str {
-        self.into()
-    }
+    /// The `scale-*` rows: ordinary editing primitives at extreme input sizes,
+    /// ported from the batch workloads Romacs published in its
+    /// `doc/benchmarks.md` (December 2026).  Like `ElispBenchmarks`, this
+    /// repository did not design them, and they sit exactly where that
+    /// comparison found Neomacs slowest while no row here could see it.
+    ///
+    /// All are deliberately absent from `STANDARD_SCENARIOS`: they have no
+    /// calibrated baseline, and their pathological inputs predict nothing
+    /// about a typical session's geometric mean.  Every answer is checked in
+    /// the fixture and its SHA-256 reported, so two editors' runs can be
+    /// compared for agreement as well as speed.
+    ///
+    /// `next-line` 48 times over two 250,000-line `invisible` folds whose
+    /// lines alternate bold and italic faces.
+    ScaleFoldMotion,
+    /// The same fold without faces: separates fold motion from face churn.
+    ScaleFoldMotionPlain,
+    /// The styled fold with `previous-line`.  Not on the Romacs page; added
+    /// because its on-screen fold measured a 33x down/up asymmetry here.
+    ScaleFoldMotionBackward,
+    /// 64 `forward-button`/`backward-button` jumps across a 100,000-line log
+    /// whose every line carries its own direct-`face` overlay.
+    ScaleOverlayButtons,
+    /// The same jumps over 10,000 overlays that set `category` instead.
+    ScaleOverlayButtonsCategory,
+    /// 256 `next-single-char-property-change` queries for `invisible` under
+    /// 10,000 overlapping bold overlays.
+    ScaleOverlayPropertyChange,
+    /// 16 `next-single-char-property-change` queries for `face` over the same
+    /// buffer. Every overlay carries `face`, so the scan cannot be skipped.
+    ScaleOverlayPropertyChangeFace,
+    /// `eglot-range-region` on ten UTF-16 ranges near the end of a
+    /// 10,007,192-character line in a 19,108,949-character ASCII buffer.
+    ScaleEglotRangeRegion,
+    /// `eglot--imenu-DocumentSymbol` over the same ten symbols.
+    ScaleEglotImenu,
+    /// Three summary edits, each followed by `org-element-at-point` deep in
+    /// 180,000 heading-less paragraphs.
+    ScaleOrgElementNotes,
+    /// Three comment insertions in `etc/ORG-NEWS`, each followed by
+    /// `org-up-heading-safe` to an Agenda section, with undo enabled.
+    ScaleOrgNewsUpHeading,
+    /// `org-up-heading-safe` and `org-end-of-subtree` from 200 starts in
+    /// `etc/ORG-NEWS`, without edits.
+    ScaleOrgNewsNavigation,
+    /// `goto-char` and `current-column` at 64 bookmarks in four ASCII JSON
+    /// Lines records of just under 16 MiB each.
+    ScaleJsonLines,
+    /// `dired-noselect` and a line count over 5,000 files.
+    ScaleDired,
 }
 
 impl ScenarioId {
-    /// The scenario family that owns this workload's preparation and result
-    /// evaluation.
-    pub(crate) const fn family(self) -> ScenarioFamily {
-        match self {
-            Self::BoundedSearchEditSmall
-            | Self::BoundedSearchEditLarge
-            | Self::BoundedSearchEditOnly
-            | Self::BoundedSearchNoEdit => ScenarioFamily::BoundedSearch,
-            Self::BuiltinCallPoint
-            | Self::BuiltinCallStringBytes
-            | Self::BuiltinCallStringLessp
-            | Self::BuiltinCallGetTextProperty
-            | Self::BuiltinCallMultibyteStringP
-            | Self::BuiltinCallCharOrStringP
-            | Self::BuiltinCallMaxChar => ScenarioFamily::BuiltinCall,
-            Self::BytecodeCallLoop => ScenarioFamily::Bytecode,
-            Self::EditingSimulation
-            | Self::Startup
-            | Self::SustainedEditing
-            | Self::GuiInputLatency
-            | Self::OrgEditing
-            | Self::OrgEditingHeavy
-            | Self::MagitStatus
-            | Self::MagitStatusCompiled
-            | Self::MagitStatusHeavy
-            | Self::MagitLogDoubling
-            | Self::FileOpen
-            | Self::ProcessOutput
-            | Self::ProcessOutputCarryover
-            | Self::LargeFileEditing
-            | Self::Indentation
-            | Self::LspJsonRpc
-            | Self::RegexSearch
-            | Self::CjkFontLockPulse => ScenarioFamily::EditorWorkload,
-            Self::ElispBenchmarks => ScenarioFamily::ElispBenchmarks,
-            Self::GreenThreadYieldPingPong | Self::GreenThreadMutexHandoffPingPong => {
-                ScenarioFamily::GreenPingPong
-            }
-            Self::MxTabCompletion | Self::MxTabCompletionSteady => ScenarioFamily::MxTab,
-            Self::OrgJournalOpen | Self::OrgJournalOpenCompiled | Self::OrgJournalTyping => {
-                ScenarioFamily::OrgJournalOpen
-            }
-            Self::RustLspTyping | Self::RustLspTypingHeavy => ScenarioFamily::RustLsp,
-            Self::Scrolling | Self::ScrollingLongLines => ScenarioFamily::Scrolling,
-            Self::SearchLiteralForward
-            | Self::SearchLiteralBackward
-            | Self::SearchRegexpForward
-            | Self::SearchRegexpBackward
-            | Self::SearchPosixForward
-            | Self::SearchPosixBackward => ScenarioFamily::SearchShape,
-            Self::SustainedNativeVideo => ScenarioFamily::SustainedNativeVideo,
-            Self::LexicalLoop
-            | Self::DynamicBindingLoop
-            | Self::DynamicVariableReadLoop
-            | Self::DynamicRebindingLoop
-            | Self::DynamicAliasReadLoop
-            | Self::BufferLocalReadLoop
-            | Self::FirstHotLoop
-            | Self::FirstHotLoop8K
-            | Self::FirstHotLoop16K
-            | Self::FirstHotLoop32K
-            | Self::FirstBranchLoop64
-            | Self::FirstBranchLoop256 => ScenarioFamily::VmLoop,
-        }
-    }
-
     /// The workload this scenario runs, which is not always its own name.
     ///
     /// The `-compiled` rows differ from the rows they mirror only in which of
@@ -394,28 +428,6 @@ impl ScenarioId {
             Self::MagitStatusCompiled | Self::MagitStatusHeavy => Self::MagitStatus.as_str(),
             Self::OrgJournalOpenCompiled => Self::OrgJournalOpen.as_str(),
             other => other.as_str(),
-        }
-    }
-
-    /// Number of inner iterations in a fresh function's first call.
-    /// Other scenarios have a different operation contract.
-    pub(crate) const fn first_hot_loop_iterations(self) -> Option<u32> {
-        match self {
-            Self::FirstHotLoop => Some(65_536),
-            Self::FirstHotLoop8K => Some(8_192),
-            Self::FirstHotLoop16K => Some(16_384),
-            Self::FirstHotLoop32K => Some(32_768),
-            Self::FirstBranchLoop64 | Self::FirstBranchLoop256 => Some(4_096),
-            _ => None,
-        }
-    }
-
-    /// Conditional updates per inner iteration of a branch-heavy first call.
-    pub(crate) const fn first_call_branches(self) -> Option<u32> {
-        match self {
-            Self::FirstBranchLoop64 => Some(64),
-            Self::FirstBranchLoop256 => Some(256),
-            _ => None,
         }
     }
 
@@ -484,7 +496,10 @@ impl ScenarioId {
     /// refusal gate (`loadavg_1m >= LOCAL_HIGH_LOAD_THRESHOLD` refuses unless
     /// `--allow-local` is passed, stamping `provenance = local-UNTRUSTED`).
     pub const fn enforces_cohort_load_gate(self) -> bool {
-        matches!(self, Self::ScrollingLongLines)
+        matches!(
+            self,
+            Self::ScrollingLongLines | Self::ScrollingLongLinesJitlock
+        )
     }
 }
 
@@ -763,6 +778,17 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                 )
             }
         }
+        ScenarioId::BuiltinCallGetTextPropertyHit => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallGetTextPropertyHit,
+                    "Warmed get-text-property hit calls on a propertized string through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
         ScenarioId::BuiltinCallMultibyteStringP => {
             &const {
                 spec(
@@ -790,6 +816,72 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                 spec(
                     ScenarioId::BuiltinCallMaxChar,
                     "Warmed max-char calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallLookupKey => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallLookupKey,
+                    "Warmed lookup-key calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallOverlayStart => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallOverlayStart,
+                    "Warmed overlay-start calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallCharTableRange => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallCharTableRange,
+                    "Warmed char-table-range calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallBoolVectorCountPopulation => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallBoolVectorCountPopulation,
+                    "Warmed bool-vector-count-population calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallBufferLiveP => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallBufferLiveP,
+                    "Warmed buffer-live-p calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallFaceAttributeRelativeP => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallFaceAttributeRelativeP,
+                    "Warmed face-attribute-relative-p calls through a bytecode alias under the editor default tier policy, including loop overhead",
                     Frontend::Batch,
                     500_000,
                     MetricName::PerOperationWallTime,
@@ -858,6 +950,61 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                     "Warmed backward POSIX regexp searches over multibyte text, including point repositioning and bytecode loop overhead",
                     Frontend::Batch,
                     2_000_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::RegexBufferForward => {
+            &const {
+                spec(
+                    ScenarioId::RegexBufferForward,
+                    "Every match of eleven common Emacs Lisp regexps over a 100 KB buffer with the gap in the middle",
+                    Frontend::Batch,
+                    50,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::RegexBufferForwardCasefold => {
+            &const {
+                spec(
+                    ScenarioId::RegexBufferForwardCasefold,
+                    "The regex-buffer-forward walk under case-fold-search",
+                    Frontend::Batch,
+                    50,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::RegexBufferNumbers => {
+            &const {
+                spec(
+                    ScenarioId::RegexBufferNumbers,
+                    "Every match of four number regexps over a 100 KB buffer with as few digits as real source",
+                    Frontend::Batch,
+                    1000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::RegexBufferBackward => {
+            &const {
+                spec(
+                    ScenarioId::RegexBufferBackward,
+                    "The regex-buffer-forward regexps searched backward from the end of the buffer",
+                    Frontend::Batch,
+                    50,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::RegexBufferLookingAt => {
+            &const {
+                spec(
+                    ScenarioId::RegexBufferLookingAt,
+                    "Five looking-at calls, mostly misses, at every line start of the regex-buffer-forward text",
+                    Frontend::Batch,
+                    200,
                     MetricName::PerOperationWallTime,
                 )
             }
@@ -1028,6 +1175,28 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                 )
             }
         }
+        ScenarioId::ImagePreview => {
+            &const {
+                spec(
+                    ScenarioId::ImagePreview,
+                    "GUI cold preview of generated 8K, 4K and 1080p PNG/JPEG images scaled to fit the window, covering banded and whole-image scaling",
+                    GUI_DEFAULT,
+                    6,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::GuiStartup => {
+            &const {
+                spec(
+                    ScenarioId::GuiStartup,
+                    "GUI startup from exec to the first presented frame, with init, window-setup, first-redisplay and renderer phases on one clock",
+                    GUI_DEFAULT,
+                    1,
+                    MetricName::LaunchToFirstFrame,
+                )
+            }
+        }
         ScenarioId::LargeFileEditing => {
             &const {
                 spec(
@@ -1132,6 +1301,160 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                 )
             }
         }
+        ScenarioId::ScaleFoldMotion => {
+            &const {
+                spec(
+                    ScenarioId::ScaleFoldMotion,
+                    "next-line 48 times over two 250,000-line invisible folds with alternating bold/italic lines",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleFoldMotionPlain => {
+            &const {
+                spec(
+                    ScenarioId::ScaleFoldMotionPlain,
+                    "next-line 48 times over two 250,000-line invisible folds without faces",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleFoldMotionBackward => {
+            &const {
+                spec(
+                    ScenarioId::ScaleFoldMotionBackward,
+                    "previous-line 48 times over two 250,000-line invisible folds with alternating bold/italic lines",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleOverlayButtons => {
+            &const {
+                spec(
+                    ScenarioId::ScaleOverlayButtons,
+                    "64 forward-button/backward-button jumps across 100,000 per-line direct-face overlays",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleOverlayButtonsCategory => {
+            &const {
+                spec(
+                    ScenarioId::ScaleOverlayButtonsCategory,
+                    "64 forward-button/backward-button jumps across 10,000 per-line category overlays",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleOverlayPropertyChange => {
+            &const {
+                spec(
+                    ScenarioId::ScaleOverlayPropertyChange,
+                    "256 next-single-char-property-change queries under 10,000 overlapping overlays",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleOverlayPropertyChangeFace => {
+            &const {
+                spec(
+                    ScenarioId::ScaleOverlayPropertyChangeFace,
+                    "16 next-single-char-property-change queries for a property every overlay carries",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleEglotRangeRegion => {
+            &const {
+                spec(
+                    ScenarioId::ScaleEglotRangeRegion,
+                    "eglot-range-region on ten UTF-16 ranges near the end of a 10,007,192-character line",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleEglotImenu => {
+            &const {
+                spec(
+                    ScenarioId::ScaleEglotImenu,
+                    "eglot--imenu-DocumentSymbol over ten symbols near the end of a 10,007,192-character line",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleOrgElementNotes => {
+            &const {
+                spec(
+                    ScenarioId::ScaleOrgElementNotes,
+                    "Three summary edits, each followed by org-element-at-point deep in 180,000 paragraphs",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleOrgNewsUpHeading => {
+            &const {
+                spec(
+                    ScenarioId::ScaleOrgNewsUpHeading,
+                    "Three comment edits in etc/ORG-NEWS, each followed by org-up-heading-safe, undo enabled",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleOrgNewsNavigation => {
+            &const {
+                spec(
+                    ScenarioId::ScaleOrgNewsNavigation,
+                    "org-up-heading-safe and org-end-of-subtree from 200 starts in etc/ORG-NEWS",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleJsonLines => {
+            &const {
+                spec(
+                    ScenarioId::ScaleJsonLines,
+                    "goto-char and current-column at 64 bookmarks in four 16 MiB ASCII JSON Lines records",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleDired => {
+            &const {
+                spec(
+                    ScenarioId::ScaleDired,
+                    "dired-noselect and a line count over 5,000 files",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
         ScenarioId::ProcessOutput => {
             &const {
                 spec(
@@ -1204,11 +1527,47 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                 )
             }
         }
+        ScenarioId::ScrollingLongLinesJitlock => {
+            &const {
+                spec(
+                    ScenarioId::ScrollingLongLinesJitlock,
+                    "Truncated page scrolling with live byte-compiled jit-lock fontification over a 10,000-line deterministic Issue #702 long-line band (mean 179.3 chars, 55% > 200 cols, max 319) with 10,000 30-col right-margin overlays and hl-line-mode",
+                    Frontend::Tui {
+                        rows: 50,
+                        columns: 200,
+                    },
+                    1,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
         ScenarioId::CjkFontLockPulse => {
             &const {
                 spec(
                     ScenarioId::CjkFontLockPulse,
                     "GUI redisplay of a font-locked CJK buffer after each pulse face-background write",
+                    GUI_DEFAULT,
+                    5,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::CopyModePositionQueries => {
+            &const {
+                spec(
+                    ScenarioId::CopyModePositionQueries,
+                    "GUI pos-visible-in-window-p and posn-at-point queries across visible lines in revision-pinned ghostel-copy-mode with preserved vscroll and fake-cursor overlay",
+                    GUI_DEFAULT,
+                    20,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::PixelScrollVscroll => {
+            &const {
+                spec(
+                    ScenarioId::PixelScrollVscroll,
+                    "GUI pixel-scroll redisplay across changing vscroll and window-start with :eval mode-line and EOB after-string overlay",
                     GUI_DEFAULT,
                     5,
                     MetricName::PerOperationWallTime,
@@ -1234,6 +1593,39 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                     Frontend::Batch,
                     200_000,
                     MetricName::ProcessWallTime,
+                )
+            }
+        }
+        ScenarioId::GetFileBufferManyBuffers => {
+            &const {
+                spec(
+                    ScenarioId::GetFileBufferManyBuffers,
+                    "Repeated get-file-buffer lookups across 800 visiting buffers",
+                    Frontend::Batch,
+                    200,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::FindCompositionLongAsciiLine => {
+            &const {
+                spec(
+                    ScenarioId::FindCompositionLongAsciiLine,
+                    "Repeated buffer find-composition on a displayed 3200-byte ASCII line",
+                    Frontend::Batch,
+                    2_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::FindCompositionCombiningRepeat => {
+            &const {
+                spec(
+                    ScenarioId::FindCompositionCombiningRepeat,
+                    "Repeated find-composition of one combining-character string",
+                    Frontend::Batch,
+                    5_000,
+                    MetricName::PerOperationWallTime,
                 )
             }
         }

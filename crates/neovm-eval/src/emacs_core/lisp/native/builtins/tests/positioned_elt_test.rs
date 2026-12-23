@@ -29,7 +29,7 @@ fn positioned_elt_public_and_bytecode_access_use_context_policy() {
         context.symbols_with_pos_enabled = enabled;
         // Fresh tables avoid GNU's in-place decompression crossing modes.
         let table = compressed_table(&mut context);
-        let public = builtin_elt_in_state(&mut context, vec![table, Value::fixnum(256)]).unwrap();
+        let public = builtin_elt_in_state(&mut context, &[table, Value::fixnum(256)]).unwrap();
         let table = compressed_table(&mut context);
         let bytecode = builtin_elt_2(&mut context, table, Value::fixnum(256)).unwrap();
         if enabled {

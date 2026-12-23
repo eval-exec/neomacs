@@ -61,7 +61,7 @@ fn apply_operations(
     publish_visual_config(eval, function, updated)
 }
 
-fn set(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn set(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("neomacs--effect-set", &args, 1)?;
     let operation = effect_set_operation_from_lisp(args[0], &args[1..], EffectScope::All)
         .map_err(|error| effect_error("neomacs--effect-set", error))?;
@@ -69,7 +69,7 @@ fn set(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     apply_operations(eval, "neomacs--effect-set", &base, &[operation])
 }
 
-fn get(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn get(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("neomacs-effect-get", &args, 1)?;
     let effect = effect_name_from_lisp(args[0], EffectScope::All)
         .map_err(|error| effect_error("neomacs-effect-get", error))?;
@@ -90,13 +90,11 @@ fn get(eval: &mut Context, args: Vec<Value>) -> EvalResult {
 /// Returns one entry per property, `(:PROPERTY KIND . ALLOWED)`, where ALLOWED
 /// is present only for a symbol-valued property:
 ///
-///     (neomacs-effect-schema 'window-resize)
+///     (neomacs-effect-schema 'window-animations)
 ///     => ((:enabled boolean)
-///         (:kind symbol easing spring)
-///         (:duration seconds)
-///         (:stiffness integer)
+///         (:slowdown number)
 ///         (:damping-ratio number)
-///         ...)
+///         (:stiffness integer))
 ///
 /// This exists so Lisp can build a real customization widget. `effect-get`
 /// answers with values, from which only the current shape can be guessed — a
@@ -104,7 +102,7 @@ fn get(eval: &mut Context, args: Vec<Value>) -> EvalResult {
 /// `opacity` is clamped to the unit interval or which symbols `easing` accepts.
 /// That is why the effect profile has been a `sexp` field rather than a typed
 /// option.
-fn schema(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn schema(eval: &mut Context, args: &[Value]) -> EvalResult {
     use neomacs_display_protocol::effect_config::PropertyKind;
     expect_args("neomacs-effect-schema", &args, 1)?;
     let effect = effect_name_from_lisp(args[0], EffectScope::All)
@@ -154,7 +152,7 @@ fn entries_push_allowed(entry: &mut Vec<Value>, allowed: &[&str]) {
     }
 }
 
-fn apply(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn apply(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("neomacs--effects-apply", &args, 1)?;
     let operations = effect_operations_from_lisp(args[0], EffectScope::All)
         .map_err(|error| effect_error("neomacs--effects-apply", error))?;
@@ -166,7 +164,7 @@ fn apply(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     )
 }
 
-fn names(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn names(eval: &mut Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args_range("neomacs-effect-names", &args, 0, 1)?;
     let names = match args.first() {

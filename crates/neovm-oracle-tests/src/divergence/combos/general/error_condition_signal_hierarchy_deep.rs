@@ -2,12 +2,9 @@
 //! Tests error signaling and handler selection with nested condition-case.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_condition_case_parent_error_catches_child() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (test-child \"child message\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -23,8 +20,6 @@ fn deficiency_condition_case_parent_error_catches_child() {
 
 #[test]
 fn deficiency_nested_condition_case_inner_handler_first() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (error \"re-signaled\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -41,8 +36,6 @@ fn deficiency_nested_condition_case_inner_handler_first() {
 
 #[test]
 fn deficiency_error_with_buffer_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"Invalid error symbol\" test-error)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n(let ((buf (generate-new-buffer \"ecb\"))\n(cleanup-log nil))\n(with-current-buffer buf\n(insert \"DATA\")\n(put-text-property 1 5 'src 'original))\n(condition-case err\n(with-current-buffer buf\n(goto-char 3)\n(insert \"XXX\")\n(signal 'test-error '(\"abort\")))\n(test-error\n(push (list (car err) (cadr err)\n(with-current-buffer buf (buffer-string)))\ncleanup-log)))\ncleanup-log)\n(kill-buffer buf))",
@@ -52,8 +45,6 @@ fn deficiency_error_with_buffer_cleanup() {
 
 #[test]
 fn deficiency_condition_case_no_match_propagates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (wrong-type-argument \"expected integer\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -70,8 +61,6 @@ fn deficiency_condition_case_no_match_propagates() {
 
 #[test]
 fn deficiency_signal_with_multiple_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (args-out-of-range (\"my-vector\" 5 10))""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n(condition-case err\n(signal 'args-out-of-range '(\"my-vector\" 5 10))\n(args-out-of-range\n(list (car err) (cdr err)))))",
@@ -81,8 +70,6 @@ fn deficiency_signal_with_multiple_args() {
 
 #[test]
 fn deficiency_user_error_vs_signal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((user-error \"user message\") nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -98,8 +85,6 @@ fn deficiency_user_error_vs_signal() {
 
 #[test]
 fn deficiency_error_in_unwind_protect_still_runs_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"Invalid error symbol\" test-error)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -119,8 +104,6 @@ fn deficiency_error_in_unwind_protect_still_runs_cleanup() {
 
 #[test]
 fn deficiency_error_message_formatting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"Wrong number of arguments: my-fn, 3, 2\"""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n(condition-case err\n(signal 'wrong-number-of-arguments '(my-fn 3 2))\n(wrong-number-of-arguments\n(error-message-string err))))",
@@ -130,8 +113,6 @@ fn deficiency_error_message_formatting() {
 
 #[test]
 fn deficiency_condition_case_with_buffer_mods_and_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"Invalid error symbol\" test-error)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -159,8 +140,6 @@ fn deficiency_condition_case_with_buffer_mods_and_marker() {
 
 #[test]
 fn deficiency_error_during_format_in_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (error \"Format specifier doesn’t match argument type\")""#]];
     crate::common::assert_oracle_parity_expect(

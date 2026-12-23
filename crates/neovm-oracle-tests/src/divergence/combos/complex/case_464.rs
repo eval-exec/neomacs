@@ -1,10 +1,8 @@
 /// Batch 464: regexp-opt extreme, format extreme, subr-x deep, cl-lib seq.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx464_regexp_opt_extreme() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"[abc]\" \"\\\\(?:hel\\\\(?:icopter\\\\|lo\\\\|p\\\\)\\\\)\" \"\\\\(a\\\\)\")""#
     ]];
@@ -18,7 +16,6 @@ fn div_cx464_regexp_opt_extreme() {
 
 #[test]
 fn div_cx464_regexp_opt_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 \"\\\\(hel\\\\(?:lo?\\\\)?\\\\)\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (regexp-opt-depth (regexp-opt '("foo" "bar" "baz") 'paren))
@@ -29,7 +26,6 @@ fn div_cx464_regexp_opt_deep() {
 
 #[test]
 fn div_cx464_format_extreme_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"                                                                                               right\" \"left                                                                                                \" \"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000042\")""#
     ]];
@@ -43,7 +39,6 @@ fn div_cx464_format_extreme_width() {
 
 #[test]
 fn div_cx464_format_scientific() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"3.141590e+00\" \"3.142e+00\" \"0.3333333333\" \"1e+10\")""#
     ]];
@@ -58,7 +53,6 @@ fn div_cx464_format_scientific() {
 
 #[test]
 fn div_cx464_subr_x_string_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument sequencep 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'subr-x)
@@ -71,7 +65,6 @@ fn div_cx464_subr_x_string_ops() {
 
 #[test]
 fn div_cx464_cl_lib_pairwise() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-pairlis)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (cl-pairlis '(a b c) '(1 2 3))
@@ -82,7 +75,6 @@ fn div_cx464_cl_lib_pairwise() {
 
 #[test]
 fn div_cx464_cl_lib_set_diff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-set-difference)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (cl-set-difference '(1 2 3 4) '(3 4 5 6))
@@ -94,7 +86,6 @@ fn div_cx464_cl_lib_set_diff() {
 
 #[test]
 fn div_cx464_cl_lib_sort_by_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-sort)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(cl-sort '((a 3) (b 1) (c 2)) #'< :key #'cadr)"##,
@@ -104,7 +95,6 @@ fn div_cx464_cl_lib_sort_by_key() {
 
 #[test]
 fn div_cx464_seq_map_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (((0 . a) (1 . b) (2 . c)) (1 2 3) (a b c))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'seq)
@@ -117,7 +107,6 @@ fn div_cx464_seq_map_index() {
 
 #[test]
 fn div_cx464_seq_reduce_find() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (10 3 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'seq)
@@ -130,7 +119,6 @@ fn div_cx464_seq_reduce_find() {
 
 #[test]
 fn div_cx464_seq_zip_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function seq-zip)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'seq)
@@ -142,7 +130,6 @@ fn div_cx464_seq_zip_sort() {
 
 #[test]
 fn div_cx464_subr_x_hash_table_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"b\" \"a\") (2 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'subr-x)
@@ -157,7 +144,6 @@ fn div_cx464_subr_x_hash_table_ops() {
 
 #[test]
 fn div_cx464_subr_x_threading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-rest)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'subr-x)
@@ -169,7 +155,6 @@ fn div_cx464_subr_x_threading() {
 
 #[test]
 fn div_cx464_format_mixed_number_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"2305843009213693951 0 -1\" \"ff 100\" \"77 100\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -182,7 +167,6 @@ fn div_cx464_format_mixed_number_types() {
 
 #[test]
 fn div_cx464_format_heavy_escape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"hello\\nworld\ttab\\rreturn\" \"test-symbol\" \"% 3\")""#]];
     crate::common::assert_oracle_parity_expect(

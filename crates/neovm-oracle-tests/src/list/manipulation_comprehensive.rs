@@ -4,8 +4,6 @@
 //! `member` vs `memq`, `delete` vs `delq`, and `sort` with complex
 //! comparison functions.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_nconc_comprehensive_arg_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     ;; Zero args
                     (nconc)
@@ -69,8 +65,6 @@ fn oracle_prop_nconc_comprehensive_arg_patterns() {
 
 #[test]
 fn oracle_prop_nreverse_vs_reverse_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     ;; Basic reverse
                     (reverse '(1 2 3 4 5))
@@ -113,8 +107,6 @@ fn oracle_prop_nreverse_vs_reverse_semantics() {
 
 #[test]
 fn oracle_reverse_nreverse_sequence_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fnreverse mutates vectors and bool-vectors in place,
     // delegates strings to Freverse, and reports invalid objects as `arrayp'.
     // GNU src/fns.c:Freverse reports invalid objects as `sequencep'.
@@ -162,8 +154,6 @@ fn oracle_reverse_nreverse_sequence_boundaries() {
 
 #[test]
 fn oracle_prop_append_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     ;; Zero args
                     (append)
@@ -210,8 +200,6 @@ fn oracle_prop_append_comprehensive() {
 
 #[test]
 fn oracle_append_bool_vector_and_final_tail_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fappend delegates to concat_to_list.  That path accepts
     // bool-vectors as non-final sequences, but always uses the final argument
     // as an unaltered tail, even when that tail is itself a bool-vector.
@@ -244,8 +232,6 @@ fn oracle_append_bool_vector_and_final_tail_semantics() {
 
 #[test]
 fn oracle_prop_last_with_n_parameter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((lst '(a b c d e f)))
                     (list
                      ;; last with no N (default: returns last cons)
@@ -289,8 +275,6 @@ fn oracle_prop_last_with_n_parameter() {
 
 #[test]
 fn oracle_prop_butlast_nbutlast_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     ;; butlast default (N=1)
                     (butlast '(a b c d e))
@@ -338,8 +322,6 @@ fn oracle_prop_butlast_nbutlast_comprehensive() {
 
 #[test]
 fn oracle_prop_take_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     ;; Basic take
                     (take 3 '(a b c d e))
@@ -380,8 +362,6 @@ fn oracle_prop_take_comprehensive() {
 
 #[test]
 fn oracle_prop_member_memq_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     ;; memq with symbols (eq comparison)
                     (memq 'c '(a b c d e))
@@ -431,8 +411,6 @@ fn oracle_prop_member_memq_comprehensive() {
 
 #[test]
 fn oracle_prop_delete_delq_destructive_behavior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     ;; delq basic — removes by eq
                     (delq 'b (list 'a 'b 'c 'b 'd))
@@ -477,8 +455,6 @@ fn oracle_prop_delete_delq_destructive_behavior() {
 
 #[test]
 fn oracle_delete_sequence_identity_and_string_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fdelete has separate list, vector, and string branches.
     // For strings, non-character ELTs and absent characters return the
     // original string object.  Character deletion builds a fresh string and
@@ -522,8 +498,6 @@ fn oracle_delete_sequence_identity_and_string_properties() {
 
 #[test]
 fn oracle_prop_sort_complex_comparators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     ;; Sort by absolute value
                     (sort (list 3 -1 4 -1 5 -9 2 -6)

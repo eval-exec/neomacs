@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_insert_structure_template_region_src_export_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"* Heading\\n#+begin_src emacs-lisp\\n(message \\\"*not a headline*\\\")\\n,,#+already escaped\\n#+end_src\\n\" 122 \"* Heading\\n#+begin_src emacs-lisp\\n(message \\\"*not a headline*\\\")\\n,,#+already escaped\\n#+end_src\\nRaw HTML\\n#+BEGIN_EXPORT html\\n#+END_EXPORT\\n\")""#
     ]];
@@ -39,8 +36,6 @@ fn org_insert_structure_template_region_src_export_combo() {
 
 #[test]
 fn org_structure_template_menu_error_escape_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"Invalid structure type: nil\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -144,8 +139,6 @@ fn org_structure_template_menu_error_escape_combo() {
 
 #[test]
 fn org_tempo_custom_blocks_keywords_include_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK ((\"<L\" \"<Q\" \"<c\" \"<el\" \"<o\" \"<s\" \"<v\") ((\"<o\" . tempo-template-org-options) (\"<c\" . tempo-template-org-caption) (\"<L\" . tempo-template-org-latex) (\"<v\" . tempo-template-org-verse) (\"<el\" . tempo-template-org-src-emacs-lisp) (\"<Q\" . tempo-template-org-QUOTE) (\"<s\" . tempo-template-org-src) (\"<I\" . tempo-template-org-include)) \"#+begin_src emacs-lisp\\n(+ 1 2)\\n#+end_src\\n#+BEGIN_QUOTE\\nQuoted\\n\\n#+END_QUOTE\\n#+caption: A caption\\n#+include: \\\"snippet.org\\\" :lines \\\"1-1\\\"\")""##
     ]];
@@ -199,8 +192,6 @@ fn org_tempo_custom_blocks_keywords_include_combo() {
 
 #[test]
 fn org_tempo_duplicate_update_include_abort_ast_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (wrong-type-argument listp (\"<m\" . tempo-template-org-macro))""#
     ]];
@@ -298,8 +289,6 @@ fn org_tempo_duplicate_update_include_abort_ast_combo() {
 
 #[test]
 fn org_table_convert_transpose_move_copy_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (user-error \"Cannot move row further\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -338,8 +327,6 @@ fn org_table_convert_transpose_move_copy_combo() {
 
 #[test]
 fn org_structure_edit_special_export_context_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (user-error \"No special environment to edit here\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -472,8 +459,6 @@ fn org_structure_edit_special_export_context_combo() {
 
 #[test]
 fn org_tempo_block_expand_edit_src_exit_writeback_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (\"#+begin_src \\n\\n#+end_src\" \"#+begin_src \\n(+ 1 2)\\n(message \\\"hello\\\")\\n\\n#+end_src\" fundamental-mode \"(+ 1 2)\\n(message \\\"hello\\\")\\n\\n\" \"#+begin_src \\n  (+ 10 20)\\n  (message \\\"modified\\\")\\n#+end_src\" \"#+begin_src \\n  (+ 10 20)\\n  (message \\\"modified\\\")\\n#+end_src\\n#+begin_quote\\nQuoted text.\\n\\n#+end_quote\" \"#+begin_src \\n  (+ 10 20)\\n  (message \\\"modified\\\")\\n#+end_src\\n#+begin_quote\\nQuoted text.\\n\\n#+end_quote\\n#+begin_example\\nExample text.\\n\\n#+end_example\" ((src-block nil \"  (+ 10 20)\\n  (message \\\"modified\\\")\\n\" 1) (quote-block nil nil 59) (example-block nil \"Example text.\\n\\n\" 99)))""##
     ]];

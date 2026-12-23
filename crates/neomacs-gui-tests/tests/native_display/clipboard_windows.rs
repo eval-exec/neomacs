@@ -11,12 +11,7 @@ use neomacs_gui_tests::{
     GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, HangCap, ProcessGuiCommandRunner,
 };
 use serde_json::Value;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    ptr, thread,
-    time::Duration,
-};
+use std::{fs, path::Path, ptr, thread, time::Duration};
 use windows_sys::Win32::{
     Foundation::{GetLastError, GlobalFree, HANDLE, HGLOBAL},
     System::{
@@ -433,9 +428,7 @@ fn native_windows_clipboard_normalizes_crlf_and_preserves_lone_cr() {
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-clipboard-windows")
         .expect("create owned GUI scratch");
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs.exe"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
 
     // Batch mode (`window-system' nil) shares the real `w32select' subrs via
     // unmodified `lisp/term/w32-nt.el`: it initializes `selection-coding-system'

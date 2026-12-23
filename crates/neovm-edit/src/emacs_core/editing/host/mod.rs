@@ -29,9 +29,21 @@ use crate::emacs_core::word_wrap::{WordWrapMode, WordWrapPolicy};
 use neovm_value::error::{EvalResult, Flow};
 use neovm_value::heap_types::LispString;
 use neovm_value::intern::SymId;
+pub use neovm_value::symbol::BufferlessAccess;
 use neovm_value::symbol::Obarray;
 use neovm_value::tagged::SymbolMode;
 use neovm_value::value::Value;
+
+/// Outcome of GNU `Fget_file_buffer`'s expansion and file-name-handler check
+/// (`src/buffer.c:498-513`).
+pub enum FileBufferLookup {
+    /// A matching `file-name-handler-alist` entry handled `get-file-buffer`;
+    /// GNU returns the handler result only when it is a buffer, else `nil`.
+    Handled(Value),
+    /// No handler intercepted the lookup; compare live buffers'
+    /// `buffer-file-name` strings directly against this expanded name.
+    Search(LispString),
+}
 
 /// The variable reads one owner's edit phase may perform: the read
 /// surface of the evaluator's variable view by pure `#[inline(always)]`
@@ -48,19 +60,25 @@ pub trait EditVariableRead<'a>: Copy {
     /// localization-era symbol inspection on the read-only paths).
     fn obarray(self) -> &'a Obarray;
 
-    /// GNU `Vfoo`: the variable's value without a buffer, `None` when
-    /// void.
-    fn value(self, id: SymId) -> Option<Value>;
-
-    /// [`Self::value`] by name.
-    fn value_by_name(self, name: &str) -> Option<Value>;
-
-    /// The variable's visible value in `buf`: the buffer's local binding
-    /// when it has one, else the default, `None` when void.
+    /// The variable's visible value in `buf`: the buffer's slot or local
+    /// binding when it has one (preserving void local bindings), else the
+    /// default/owner value, `None` when void.
+    ///
+    /// Prefer this over the `*_without_buffer` methods for every variable
+    /// that can be buffer-local (all non-constant GNU variables except
+    /// `DEFVAR_KBOARD`).
     fn value_in_buffer(self, buf: Option<&Buffer>, id: SymId) -> Option<Value>;
 
-    /// [`Self::value`], nil when void.
-    fn value_or_nil(self, id: SymId) -> Value;
+    /// The variable's value WITHOUT consulting any buffer (default/owner
+    /// binding only), `None` when void. Callers must pass a
+    /// [`BufferlessAccess`] reason explaining why omitting a buffer is valid.
+    fn value_without_buffer(self, access: BufferlessAccess, id: SymId) -> Option<Value>;
+
+    /// [`Self::value_without_buffer`] by name.
+    fn value_by_name_without_buffer(self, access: BufferlessAccess, name: &str) -> Option<Value>;
+
+    /// [`Self::value_without_buffer`], nil when void.
+    fn value_or_nil_without_buffer(self, access: BufferlessAccess, id: SymId) -> Value;
 }
 
 pub trait EditHost {
@@ -181,6 +199,11 @@ pub trait EditHost {
     /// reads the `DEFVAR_BOOL` flag in one load; the fast paths over
     /// the forwarding live on the host, where the symbol table is. C2.
     fn inhibit_modification_hooks(&self) -> bool;
+
+    /// GNU `maybe_quit` (`src/eval.c`): poll pending quit/input signals and
+    /// unwind with `quit` when not inhibited. Used by chunked insertion loops
+    /// (`insert-char`, `insert-byte`) to stay interruptible between full chunks.
+    fn maybe_quit(&mut self) -> Result<(), Flow>;
 
     /// The partial-width half of GNU `scan_for_column`'s `lines_truncated`
     /// (`src/indent.c:629-643`): true when `truncate-lines` is nil but the
@@ -432,6 +455,14 @@ pub trait EditHost {
     /// Resolve FILENAME against the host's default directory
     /// (GNU `expand-file-name`'s default-directory walk). C15.
     fn resolve_filename(&self, filename: &LispString) -> LispString;
+
+    /// Expand FILENAME via GNU `Fexpand_file_name (filename, Qnil)` and consult
+    /// `Ffind_file_name_handler (filename, 'get-file-buffer)` once before
+    /// scanning live buffers (`src/buffer.c:498-521`).
+    fn prepare_get_file_buffer(&mut self, filename: Value) -> Result<FileBufferLookup, Flow> {
+        let raw = self.expect_lisp_string(filename)?;
+        Ok(FileBufferLookup::Search(self.resolve_filename(raw)))
+    }
 
     /// Take the file lock for FILENAME through file-name handler
     /// dispatch and prompting (GNU `Flock_file`). Preserve this original Lisp

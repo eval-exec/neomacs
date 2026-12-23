@@ -28,6 +28,8 @@ fn buffer_section_round_trips_manager_state() {
         text: DumpBufferText {
             backend_kind: DumpBufferTextBackendKind::GapBuffer,
             text: b"hello buffer".to_vec(),
+            gap_pos_chars: 12,
+            gap_size_bytes: 20,
         },
         pt: 1,
         pt_char: Some(1),

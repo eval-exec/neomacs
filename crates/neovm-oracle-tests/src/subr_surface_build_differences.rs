@@ -38,8 +38,6 @@
 //!
 //! Ledger 190.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// Names this build declares as primitive subrs and the reference GNU does not.
 ///
 /// `x-load-color-file` (`src/xfaces.c:7583`, whose guard is `#ifndef
@@ -61,7 +59,9 @@ const DECLARED_HERE_ONLY: &str = "
   neomacs--effects-apply neomacs-frame-edges neomacs-frame-geometry
   neomacs-frame-shader neomacs-frame-shader-set-uniform neomacs-image-extent
   neomacs-mouse-absolute-pixel-position neomacs-open-tls-stream neomacs-primary-selection-get
-  neomacs-primary-selection-owner neomacs-primary-selection-set neomacs-set-buffer-text-backend
+  neomacs-primary-selection-owner neomacs-primary-selection-set neomacs-selection-exists-p
+  neomacs-selection-get neomacs-selection-owner neomacs-selection-set
+  neomacs-set-buffer-text-backend
   neomacs-set-default-buffer-text-backend neomacs-set-extra-spacing
   neomacs-set-mouse-absolute-pixel-position neomacs-set-scroll-indicators
   neomacs-surface-available-p neomacs-surface-create
@@ -181,8 +181,6 @@ fn probe(must_declare: &str, must_not_declare: &str) -> String {
 /// `79b418443`: all 27 present on the neomacs side, none on GNU's.
 #[test]
 fn oracle_neither_editor_declares_the_names_ledger_190_deleted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The MUST half is three names both editors really do declare, so the
     // probe's own machinery is exercised rather than trusted: a broken
     // `member`, a broken `mapatoms` or a `declared` list built from the wrong
@@ -205,8 +203,6 @@ fn oracle_neither_editor_declares_the_names_ledger_190_deleted() {
 /// reference GNU oracle has no --with-xwidgets.
 #[test]
 fn oracle_xwidget_subr_surface_follows_the_running_feature() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     if crate::obarray_runtime_surface::neovm_advertises_xwidget_internal() {
         let neovm = crate::common::run_neovm_eval(
             "(list (and (fboundp 'make-xwidget) t)
@@ -238,8 +234,6 @@ fn oracle_xwidget_subr_surface_follows_the_running_feature() {
 /// and both editors now answer nil.
 #[test]
 fn oracle_native_compilation_and_gpm_capability_answers_agree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list (and (fboundp 'native-comp-available-p) t)
@@ -267,8 +261,6 @@ fn oracle_native_compilation_and_gpm_capability_answers_agree() {
 /// defining a keyboard macro.")`.
 #[test]
 fn oracle_defining_kbd_macro_is_help_els_fset_of_start_kbd_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"start-kbd-macro\" \"start-kbd-macro\" t \"Record subsequent keyboard input, defining a keyboard macro.\")""#
     ]];
@@ -302,8 +294,6 @@ fn oracle_defining_kbd_macro_is_help_els_fset_of_start_kbd_macro() {
 /// silently leave this one" -- is sized in DIVERGENCES.md 190 and not built.
 #[test]
 fn oracle_both_editors_declare_all_six_macros_c_subrs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // src/macros.c:420-425, in GNU's own order.
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -331,8 +321,6 @@ fn oracle_both_editors_declare_all_six_macros_c_subrs() {
 /// rather than pinned here, for the reason in the module header.
 #[test]
 fn oracle_this_build_declares_its_own_and_none_of_gnus() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = probe(DECLARED_HERE_ONLY, DECLARED_BY_GNU_ONLY);
     let neovm = crate::common::run_neovm_eval(&form).expect("neomacs eval should run");
     assert_eq!(

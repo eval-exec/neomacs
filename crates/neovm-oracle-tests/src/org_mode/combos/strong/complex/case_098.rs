@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo98_org_export_with_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ok t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox-ascii)
@@ -12,7 +11,6 @@ fn combo98_org_export_with_properties() {
 }
 #[test]
 fn combo98_org_block_property_drawer_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -26,7 +24,6 @@ fn combo98_org_block_property_drawer_position() {
 }
 #[test]
 fn combo98_org_todo_state_with_logging() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:todo #(\"DONE\" 0 4 (org-todo-head \"TODO\"))) (:buffer #(\"* DONE Task\\nCLOSED: [2026-06-15 Mon 12:00]\\n\" 0 11 (org-todo-head \"TODO\"))))""#
     ]];
@@ -40,7 +37,6 @@ fn combo98_org_todo_state_with_logging() {
 }
 #[test]
 fn combo98_org_entities_user_math() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:times \"×\" :div \"÷\" :pm \"±\" :infty \"∞\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-entities) (list
@@ -51,7 +47,6 @@ fn combo98_org_entities_user_math() {
 }
 #[test]
 fn combo98_org_babel_var_complex_struct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ob-emacs-lisp)
@@ -65,7 +60,6 @@ fn combo98_org_babel_var_complex_struct() {
 }
 #[test]
 fn combo98_org_table_sum_count_average() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:sum \"\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -78,7 +72,6 @@ fn combo98_org_table_sum_count_average() {
 }
 #[test]
 fn combo98_org_agenda_reminder_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:appt-fbound t :reminder-fbound nil :time-warn-fbound nil)""#
     ]];
@@ -91,7 +84,6 @@ fn combo98_org_agenda_reminder_time() {
 }
 #[test]
 fn combo98_org_list_to_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:items 4 :plain-lists 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -103,7 +95,6 @@ fn combo98_org_list_to_text() {
 }
 #[test]
 fn combo98_org_move_past_drawer_and_planning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:at-body nil :head \"H\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -115,7 +106,6 @@ fn combo98_org_move_past_drawer_and_planning() {
 }
 #[test]
 fn combo98_org_sort_by_property_numeric() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Nothing to sort\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)

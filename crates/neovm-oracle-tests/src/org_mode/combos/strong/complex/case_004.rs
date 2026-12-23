@@ -2,7 +2,7 @@
 //!
 //! Every test chains multiple operations capturing deep mutable state.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Build doc → modify → export → verify export reflects changes
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn combo4_modify_export() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init-html 154) (:after-html 167) (:after-level ((1 \"* TODO H1\" \"TODO\") (2 \"H2\" nil))))""#
     ]];
@@ -46,7 +45,6 @@ fn combo4_modify_export() {
 
 #[test]
 fn combo4_table_formula() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not at a table\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -77,7 +75,6 @@ fn combo4_table_formula() {
 
 #[test]
 fn combo4_full_heading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:todo \"TODO\") (:priority \"A\") (:tags \":tag1:tag2:\") (:custom-id \"myid\") (:effort \"2h\") (:el-level 1) (:el-todo \"TODO\") (:el-priority 65) (:el-tags (\"tag1\" \"tag2\")) (:el-raw \"Heading\") (:after-todo \"DONE\") (:after-tag (\"tag1\" \"tag2\" \"newtag\")) (:after-prop \"3h\") (:content #(\"* DONE [#A] Heading                                        :tag1:tag2:newtag:\\n:PROPERTIES:\\n:CUSTOM_ID: myid\\n:EFFORT:   3h\\n:END:\\nBody text\" 0 77 (org-todo-head \"TODO\"))))""#
     ]];
@@ -122,7 +119,6 @@ fn combo4_full_heading() {
 
 #[test]
 fn combo4_list_checkbox() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init ((off \"A\") (off \"B\") (off \"C\"))) (:after-a (on off off)) (:after-b (on on off)) (:stats \"* T [2/3]\") (:after-indent ((nil on) (nil on) (nil off))))""#
     ]];
@@ -170,7 +166,6 @@ fn combo4_list_checkbox() {
 
 #[test]
 fn combo4_src_results() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"(with-temp-buffer
   (org-mode)
@@ -202,7 +197,6 @@ fn combo4_src_results() {
 
 #[test]
 fn combo4_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 2) 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -243,7 +237,6 @@ fn combo4_navigation() {
 
 #[test]
 fn combo4_visibility() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:overview \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\\nSub\") (:content \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\\nSub\") (:all \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\\nSub\") (:narrowed \"*** H3\\nBody\") (:context \"*** H3\\nBody\") (:widened \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\\nSub\"))""#
     ]];
@@ -284,7 +277,6 @@ fn combo4_visibility() {
 
 #[test]
 fn combo4_clock_planning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Invalid date: \")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -320,7 +312,6 @@ fn combo4_clock_planning() {
 
 #[test]
 fn combo4_cache() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-cache-status)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -353,7 +344,6 @@ fn combo4_cache() {
 
 #[test]
 fn combo4_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init \"* H1\\nBody\\n** H2\\nSub\\n*** H3\\nDeep\") (:indents nil) (:buffer-indents ((1 \"\") (2 #(\"  \" 0 2 (face org-indent))) (3 #(\"*\" 0 1 (face org-indent))) (4 #(\"    \" 0 4 (face org-indent))) (5 #(\"**\" 0 2 (face org-indent))) (6 #(\"      \" 0 6 (face org-indent))))))""#
     ]];
@@ -393,7 +383,6 @@ fn combo4_indent() {
 
 #[test]
 fn combo4_lint() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:lint-count 1) (:content \"* H\\nSCHEDULED: <invalid>\\nBody [[broken]]\"))""#
     ]];

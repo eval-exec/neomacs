@@ -15,11 +15,8 @@
 
 use crate::common;
 
-use common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn copy_lisp_face_defaults_present_unspecified_and_keep_the_stored_sentinel() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"(progn
   (let ((frame (selected-frame))
         (underline '(:color "#234567" :color foreground-color :color "#345678")))

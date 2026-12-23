@@ -3,7 +3,7 @@ use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan,
     ProcessGuiCommandRunner,
 };
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 #[test]
 fn startup_global_tab_line_paints_scratch_visited_and_split_windows() {
@@ -21,9 +21,7 @@ fn startup_global_tab_line_paints_scratch_visited_and_split_windows() {
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut plan = GuiTestPlan::new(
         backend,
         &root,
@@ -167,9 +165,7 @@ fn native_chrome_theme_change_keeps_both_frames_alive() {
         _ => panic!("set NEOMACS_GUI_TEST_BACKEND to the native backend"),
     };
     let root = neomacs_infra::crate_root!().join("../..");
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-window-chrome")
         .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)

@@ -5,12 +5,9 @@
 //! macroexpand).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn calc_eval_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"5\" \"70\" \"1024\" \"4\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'calc)
@@ -21,8 +18,6 @@ fn calc_eval_basic() {
 
 #[test]
 fn calc_eval_frac_float() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"0.333333\" \"3.14286\" \"6.28318\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'calc)
@@ -34,8 +29,6 @@ fn calc_eval_frac_float() {
 
 #[test]
 fn calc_eval_funcs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"12\" \"720\" \"1 mod 3\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'calc)
@@ -46,8 +39,6 @@ fn calc_eval_funcs() {
 
 #[test]
 fn math_read_number() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function math-integerp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'calc)
@@ -58,8 +49,6 @@ fn math_read_number() {
 
 #[test]
 fn cl_case_pcase_mix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (b 49)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -71,8 +60,6 @@ fn cl_case_pcase_mix() {
 
 #[test]
 fn pcase_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (int 3 greet)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (pcase 5 (1 'one) ((pred integerp) 'int) (_ 'other))
@@ -84,8 +71,6 @@ fn pcase_basic() {
 
 #[test]
 fn pcase_destructure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 7""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(pcase '(add 3 4)
@@ -97,8 +82,6 @@ fn pcase_destructure() {
 
 #[test]
 fn pcase_guards_pred() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (big (2 . 1) (3 2 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (pcase 10 ((and n (guard (> n 5))) 'big) (_ 'small))
@@ -110,8 +93,6 @@ fn pcase_guards_pred() {
 
 #[test]
 fn pcase_let_seq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 3 10 (20 30))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(pcase-let ((`(,a ,b ,c) '(1 2 3))
@@ -123,8 +104,6 @@ fn pcase_let_seq() {
 
 #[test]
 fn cl_generic_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"int:5\" \"str:hi\" \"zero\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -139,8 +118,6 @@ fn cl_generic_dispatch() {
 
 #[test]
 fn cl_struct_inherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (12 2 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -154,8 +131,6 @@ fn cl_struct_inherit() {
 
 #[test]
 fn eieio_defclass() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"cat\" \"meow\" t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'eieio)
@@ -169,8 +144,6 @@ fn eieio_defclass() {
 
 #[test]
 fn eieio_inherit_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (15 10 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'eieio)
@@ -186,8 +159,6 @@ fn eieio_inherit_method() {
 
 #[test]
 fn kbd_macro_counter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"\u{18}\" [f5] [134217729] \"\t\" \" \")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((kmacro-counter 0))
@@ -198,8 +169,6 @@ fn kbd_macro_counter() {
 
 #[test]
 fn key_binding_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"C-f\" t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (key-description (where-is-internal 'forward-char global-map t))
@@ -210,8 +179,6 @@ fn key_binding_lookup() {
 
 #[test]
 fn kmacro_define_run() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"abc\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -223,8 +190,6 @@ fn kmacro_define_run() {
 
 #[test]
 fn bytecomp_closure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (15 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let* ((make-adder (lambda (n) (lambda (x) (+ x n))))
@@ -236,8 +201,6 @@ fn bytecomp_closure() {
 
 #[test]
 fn bytecomp_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (55 610 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(defun neo-fib (n) (if (< n 2) n (+ (neo-fib (- n 1)) (neo-fib (- n 2)))))
@@ -249,8 +212,6 @@ fn bytecomp_recursion() {
 
 #[test]
 fn bytecomp_run_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (49 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (byte-compile (lambda (x) (* x x)))))
@@ -261,8 +222,6 @@ fn bytecomp_run_lambda() {
 
 #[test]
 fn eval_dynamic_lexical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((closure ((x . 1)) nil x) 42)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (let ((lexical-binding t)) (funcall (eval '(lambda () (let ((x 1)) (lambda () x))) t)))
@@ -273,8 +232,6 @@ fn eval_dynamic_lexical() {
 
 #[test]
 fn macroexpand_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((if t (progn 1 2)) (incf x) (and a (or b c)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (macroexpand '(when t 1 2))

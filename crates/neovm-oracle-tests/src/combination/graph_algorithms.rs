@@ -2,8 +2,6 @@
 //! Elisp using hash tables for adjacency lists, visited sets, and
 //! queue/stack-based traversals.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_graph_adjacency_list_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a directed graph from an edge list, query neighbors,
     // compute in-degree and out-degree for each node.
     let form = r#"(let ((graph (make-hash-table))
@@ -56,8 +52,6 @@ fn oracle_prop_graph_adjacency_list_construction() {
 
 #[test]
 fn oracle_prop_graph_bfs_path_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // BFS that finds shortest path (by number of edges) between two
     // nodes in an undirected graph. Returns both the visit order and
     // the path.
@@ -110,8 +104,6 @@ fn oracle_prop_graph_bfs_path_tracking() {
 
 #[test]
 fn oracle_prop_graph_dfs_cycle_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // DFS on a directed graph that detects back edges (cycles).
     // Uses iterative DFS with explicit stack and coloring
     // (white=unvisited, gray=in-progress, black=done).
@@ -171,8 +163,6 @@ fn oracle_prop_graph_dfs_cycle_detection() {
 
 #[test]
 fn oracle_prop_graph_shortest_path_bfs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute shortest distances from a source node to ALL other nodes
     // in an undirected graph using BFS. Returns distance map.
     let form = r#"(let ((graph (make-hash-table)))
@@ -207,8 +197,6 @@ fn oracle_prop_graph_shortest_path_bfs() {
 
 #[test]
 fn oracle_prop_graph_connected_components() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find connected components in an undirected graph using BFS.
     // Returns the number of components and the nodes in each.
     let form = r#"(let ((graph (make-hash-table))
@@ -257,8 +245,6 @@ fn oracle_prop_graph_connected_components() {
 
 #[test]
 fn oracle_prop_graph_transpose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a directed graph, compute its transpose (reverse all edges),
     // then verify properties: if (u,v) is in G, then (v,u) is in G^T,
     // and out-degree of v in G equals in-degree of v in G^T (which is

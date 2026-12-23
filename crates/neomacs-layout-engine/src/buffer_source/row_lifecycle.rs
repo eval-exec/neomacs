@@ -773,6 +773,7 @@ pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
     if position.byte_idx() >= text.len() {
         return None;
     }
+    let typed_text = crate::unicode::EmacsTextSlice::new(text, buffer.layout_text_storage());
 
     if position.dpvec_index() == 0 && crate::neovm_bridge::buffer_may_collapse_newlines(buffer) {
         let saved_position = *position;
@@ -794,13 +795,13 @@ pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
                 *position = saved_position;
                 return None;
             }
-            let first_char = position.consume_step_char(text)?;
+            let first_char = position.consume_step_char(typed_text)?;
             let target_rel = target_byte
                 .get()
                 .saturating_sub(text_start_byte)
                 .min(text.len());
             while position.byte_idx() < target_rel {
-                if position.consume_step_char(text).is_none() {
+                if position.consume_step_char(typed_text).is_none() {
                     break;
                 }
             }
@@ -841,14 +842,14 @@ pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
                     *position = saved_position;
                     return None;
                 }
-                let first_char = position.consume_step_char(text)?;
+                let first_char = position.consume_step_char(typed_text)?;
                 let target_rel = repl
                     .end_byte
                     .get()
                     .saturating_sub(text_start_byte)
                     .min(text.len());
                 while position.byte_idx() < target_rel {
-                    if position.consume_step_char(text).is_none() {
+                    if position.consume_step_char(typed_text).is_none() {
                         break;
                     }
                 }
@@ -886,9 +887,9 @@ pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
             crate::neovm_bridge::valid_static_composition_at(buffer, cur_charpos, point_char, true)
         {
             let count = comp.display.char_len().max(1);
-            let first_char = position.consume_step_char(text)?;
+            let first_char = position.consume_step_char(typed_text)?;
             for _ in 1..count {
-                if position.consume_step_char(text).is_none() {
+                if position.consume_step_char(typed_text).is_none() {
                     if slice_end_byte < point_max_byte {
                         *position = saved_position;
                         return None;
@@ -924,9 +925,9 @@ pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
                 && cur_charpos < span.end()
             {
                 let remain = span.end().get().saturating_sub(cur_charpos.get()).max(1);
-                let first_char = position.consume_step_char(text)?;
+                let first_char = position.consume_step_char(typed_text)?;
                 for _ in 1..remain {
-                    if position.consume_step_char(text).is_none() {
+                    if position.consume_step_char(typed_text).is_none() {
                         if slice_end_byte < point_max_byte {
                             *position = saved_position;
                             return None;
@@ -952,7 +953,7 @@ pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
     // leaving suffix glyphs at the same buffer charpos, and hitting the hscroll
     // boundary mid-vector leaves the remaining suffix visible on this row.
     if crate::neovm_bridge::buffer_has_active_display_table(buffer) {
-        let peek = position.peek_step_char(text)?;
+        let peek = position.peek_step_char(typed_text)?;
         let spec_columns = if position.dpvec_index() == 0 {
             hscroll_display_spec_columns(
                 buffer,
@@ -964,8 +965,9 @@ pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
             None
         };
         if spec_columns.is_none() {
-            let ec = neovm_core::emacs_core::emacs_char::EmacsChar::from_char(peek.ch());
-            if let Some(glyphs) = crate::neovm_bridge::buffer_display_table_glyphs(buffer, ec) {
+            if let Some(glyphs) =
+                crate::neovm_bridge::buffer_display_table_glyphs(buffer, peek.character())
+            {
                 let start_idx = position.dpvec_index();
                 let total_chars = glyphs.text.chars().count();
                 let tw = tab_width.max(1);
@@ -980,7 +982,7 @@ pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
                                 crossed_buffer_newline: false,
                             });
                         }
-                        let source_char = position.consume_step_char(text)?;
+                        let source_char = position.consume_step_char(typed_text)?;
                         return Some(BufferSourceHscrollSkipAction::DisplayVectorLineBreak {
                             source_char,
                             mid_display_vector: false,
@@ -1005,14 +1007,14 @@ pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
                                 disposition,
                             });
                         }
-                        let source_char = position.consume_step_char(text)?;
+                        let source_char = position.consume_step_char(typed_text)?;
                         return Some(BufferSourceHscrollSkipAction::Text {
                             source_char,
                             disposition,
                         });
                     }
                 }
-                let source_char = position.consume_step_char(text)?;
+                let source_char = position.consume_step_char(typed_text)?;
                 return Some(BufferSourceHscrollSkipAction::Text {
                     source_char,
                     disposition: HscrollConsumedTextDisposition::Hidden,
@@ -1021,7 +1023,7 @@ pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
         }
     }
 
-    let source_char = position.consume_step_char(text)?;
+    let source_char = position.consume_step_char(typed_text)?;
     // A `(space :align-to N)` / `(space :width N)` spec on the skipped char
     // occupies its RESOLVED width, not one column: GNU's hscroll move
     // (`move_it_in_display_line_to_x` to `first_visible_x - 1`,
@@ -1266,6 +1268,10 @@ fn hscroll_skip_column_width(
     tab_width: i32,
     consumed_columns: i32,
 ) -> i32 {
+    if source_char.character().is_byte8() {
+        return 4;
+    }
+
     if source_char.ch() == '\t' {
         let tab_width = tab_width.max(1);
         return ((consumed_columns / tab_width + 1) * tab_width) - consumed_columns;
@@ -1696,7 +1702,7 @@ impl<'a> BufferSourceSelectiveDisplayTailRenderRequest<'a> {
     ) -> BufferSourceSelectiveDisplayTailRenderOutcome {
         let context = self.context;
         let selective_display = BufferSourceSelectiveDisplayContext::new(
-            context.text,
+            crate::unicode::EmacsTextSlice::new(context.text, buffer.layout_text_storage()),
             context.selective_display,
             context.tab_width,
         );
@@ -1735,8 +1741,18 @@ impl<'a> BufferSourceSelectiveDisplayTailRenderRequest<'a> {
         let tail_action = source_walk
             .consume_selective_display_tail(selective_display, progress.source_position())
             .apply_to_progress(&mut progress);
-        if !tail_action.is_line_break() {
-            return BufferSourceSelectiveDisplayTailRenderOutcome::ContinueBufferWalk;
+        match tail_action {
+            BufferSourceSelectiveDisplayLineTailAction::Exhausted => {
+                // GNU `display_line` sets `row->end = it->current` after
+                // skipping a selective-display '\r' tail to EOB (no trailing
+                // newline). The synthetic ellipsis emits no buffer-sourced
+                // glyph, so advance `row.end_charpos` explicitly here.
+                source_render.advance_current_row_source_end(progress.charpos() as usize);
+                return BufferSourceSelectiveDisplayTailRenderOutcome::ContinueBufferWalk;
+            }
+            BufferSourceSelectiveDisplayLineTailAction::LineBreak { charpos } => {
+                source_render.advance_current_row_source_end(charpos.saturating_sub(1) as usize);
+            }
         }
 
         progress.reset_physical_line_tabs();
@@ -2384,7 +2400,10 @@ impl<'a> BufferSourceInvisibleTextScanContext<'a> {
         let point_in_hidden_region = self.cursor_missing
             && self.point_charpos >= start_charpos
             && self.point_charpos < skip_to;
-        position.skip_chars_until(self.text, skip_to);
+        position.skip_chars_until(
+            crate::unicode::EmacsTextSlice::new(self.text, buffer.layout_text_storage()),
+            skip_to,
+        );
 
         // Count the buffer newlines crossed by this fold so display-line-numbers
         // advance past the hidden lines (GNU counts every buffer '\n', visible or
@@ -2538,13 +2557,17 @@ impl BufferSourceSelectiveDisplayHiddenLines {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BufferSourceSelectiveDisplayContext<'a> {
-    text: &'a [u8],
+    text: crate::unicode::EmacsTextSlice<'a>,
     selective_display: i32,
     tab_width: i32,
 }
 
 impl<'a> BufferSourceSelectiveDisplayContext<'a> {
-    pub(crate) fn new(text: &'a [u8], selective_display: i32, tab_width: i32) -> Self {
+    pub(crate) fn new(
+        text: crate::unicode::EmacsTextSlice<'a>,
+        selective_display: i32,
+        tab_width: i32,
+    ) -> Self {
         Self {
             text,
             selective_display,
@@ -2574,8 +2597,16 @@ impl<'a> BufferSourceSelectiveDisplayContext<'a> {
         self,
         position: &mut DisplaySourceTextPosition,
     ) -> BufferSourceSelectiveDisplayLineTailAction {
-        position.advance_charpos_by_one();
-        if position.consume_until_line_break(self.text) {
+        // Callers invoke selective-display CR skipping while `position` still
+        // points at the '\r' byte (before `item_render` advances `byte_idx`).
+        // Consume '\r' and the rest of the line atomically so `byte_idx` and
+        // `charpos` never desync (including at EOB with no trailing newline).
+        debug_assert_eq!(
+            self.text.get_byte(position.byte_idx()),
+            Some(b'\r'),
+            "selective-display CR skip must start at the '\\r' byte"
+        );
+        if position.consume_one_then_until_line_break(self.text) {
             return BufferSourceSelectiveDisplayLineTailAction::LineBreak {
                 charpos: position.charpos(),
             };
@@ -2619,12 +2650,13 @@ impl<'a> BufferSourceSelectiveDisplayContext<'a> {
     /// the indentation of the preceding non-empty line, and a line is hidden
     /// when `position_indentation >= selective_display`.
     fn indented_beyond_p(self, mut byte_idx: usize) -> Option<bool> {
-        if byte_idx >= self.text.len() {
+        let bytes = self.text.as_bytes();
+        if byte_idx >= bytes.len() {
             return None;
         }
-        while byte_idx > 0 && self.text[byte_idx] == b'\n' {
+        while byte_idx > 0 && bytes[byte_idx] == b'\n' {
             byte_idx -= 1;
-            while byte_idx > 0 && self.text[byte_idx - 1] != b'\n' {
+            while byte_idx > 0 && bytes[byte_idx - 1] != b'\n' {
                 byte_idx -= 1;
             }
         }
@@ -2633,13 +2665,14 @@ impl<'a> BufferSourceSelectiveDisplayContext<'a> {
     }
 
     fn indentation_columns_at(self, mut byte_idx: usize) -> Option<i32> {
-        if byte_idx >= self.text.len() {
+        let bytes = self.text.as_bytes();
+        if byte_idx >= bytes.len() {
             return None;
         }
 
         let mut indent = 0i32;
-        while byte_idx < self.text.len() {
-            match self.text[byte_idx] {
+        while byte_idx < bytes.len() {
+            match bytes[byte_idx] {
                 b' ' => {
                     indent += 1;
                     byte_idx += 1;
@@ -3056,7 +3089,10 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
             source_walk
                 .consume_hidden_indented_lines_after_line_break(
                     BufferSourceSelectiveDisplayContext::new(
-                        context.text,
+                        crate::unicode::EmacsTextSlice::new(
+                            context.text,
+                            buffer.layout_text_storage(),
+                        ),
                         context.selective_display,
                         context.tab_width,
                     ),
@@ -3073,6 +3109,15 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
         let line_break_transition = DisplayRowLineBreakTransitionPlan::line_break();
         if self.string_newline_row_end {
             source_render.mark_text_row_ends_in_newline_from_string();
+        } else {
+            // A real buffer newline closes the row at its own 0-based charpos
+            // (`next_buffer_row_start() == end_charpos + 1`, one before GNU's
+            // post-advance `row->end = it->current` at `src/xdisp.c:26736`),
+            // even when trailing zero-width items (such as an empty
+            // display-table vector `[]` for `\r`, zero-width glyphless chars,
+            // or empty `'display ""` spans) emitted no buffer-sourced glyph.
+            source_render
+                .advance_current_row_source_end(self.source_char.start_charpos().max(0) as usize);
         }
         let next_row_start = self.next_row_start_charpos.unwrap_or(synced_charpos);
         let row_transition = DisplayRowTextWindowEmitContext::from_source_render(
@@ -3132,6 +3177,7 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
                 next,
                 row_carryover.line_numbers,
                 row_build.box_face,
+                row_build.min_width,
             )
         {
             if query_restarts {

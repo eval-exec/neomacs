@@ -8,12 +8,9 @@
 //! timer callback.  These probes pin both layers against GNU directly.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_package_buffer_info_parses_crlf_version_without_carriage_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"1.3\" (nil 108) simple-single (1 3) \"Test package\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -46,8 +43,6 @@ fn oracle_package_buffer_info_parses_crlf_version_without_carriage_return() {
 
 #[test]
 fn oracle_package_menu_post_refresh_writes_read_only_buffer_from_timer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `package-menu-mode' makes the buffer read-only and installs
     // `package-menu--refresh' on `tabulated-list-revert-hook'.  The probe
     // removes that hook so the printed entry is fixed (the real refresh

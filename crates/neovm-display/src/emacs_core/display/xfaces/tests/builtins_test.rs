@@ -28,7 +28,7 @@ macro_rules! call_font_builtin {
     ($builtin:ident, $args:expr) => {{
         let mut eval = Context::new(crate::test_utils::unit_runtime());
         let args = $args;
-        $builtin(&mut eval, args)
+        $builtin(&mut eval, &args)
     }};
 }
 
@@ -62,10 +62,10 @@ fn clear_font_cache_preserves_lisp_face_definitions_and_attributes() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let face_name = "__neovm_clear_font_cache_unit_test";
-    let _ = builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    let _ = builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
     let _ = builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword(":foreground"),
             Value::string("white"),
@@ -74,7 +74,7 @@ fn clear_font_cache_preserves_lisp_face_definitions_and_attributes() {
     .unwrap();
     let _ = builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword(":weight"),
             Value::symbol("bold"),
@@ -82,7 +82,7 @@ fn clear_font_cache_preserves_lisp_face_definitions_and_attributes() {
         ],
     )
     .unwrap();
-    let face_id_before = builtin_face_id(vec![Value::symbol(face_name)]).unwrap();
+    let face_id_before = builtin_face_id(&[Value::symbol(face_name)]).unwrap();
 
     let face_sym = neovm_value::intern::intern(face_name);
     FACE_ATTR_STATE.with(|slot| {
@@ -95,7 +95,7 @@ fn clear_font_cache_preserves_lisp_face_definitions_and_attributes() {
 
     // GNU `Fclear_font_cache` (`src/font.c:4576-4586`) clears only per-frame
     // font caches and never resets Lisp face definitions or attribute overrides.
-    let result = clear_font_cache(&mut eval, vec![]).unwrap();
+    let result = clear_font_cache(&mut eval, &[]).unwrap();
     assert!(result.is_nil());
 
     FACE_ATTR_STATE.with(|slot| {
@@ -107,13 +107,13 @@ fn clear_font_cache_preserves_lisp_face_definitions_and_attributes() {
         assert!(state.defaults_overrides.contains_key(&face_sym));
     });
     assert_eq!(
-        builtin_face_id(vec![Value::symbol(face_name)]).unwrap(),
+        builtin_face_id(&[Value::symbol(face_name)]).unwrap(),
         face_id_before
     );
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![Value::symbol(face_name), Value::keyword(":foreground")]
+            &[Value::symbol(face_name), Value::keyword(":foreground")]
         )
         .unwrap(),
         Value::string("white")
@@ -121,7 +121,7 @@ fn clear_font_cache_preserves_lisp_face_definitions_and_attributes() {
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol(face_name),
                 Value::keyword(":weight"),
                 Value::T,
@@ -139,7 +139,7 @@ fn set_lisp_face_attribute_bumps_face_change_count() {
     clear_font_cache_state();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let face_name = "__neovm_incr_layout_probe_face";
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
 
     // Changing a face attribute must advance the global face-change counter:
     // incremental redisplay's retained key compares `face_change_count` and
@@ -148,7 +148,7 @@ fn set_lisp_face_attribute_bumps_face_change_count() {
     let before = eval.face_change_count_for_test();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword(":foreground"),
             Value::string("green"),
@@ -171,12 +171,12 @@ fn frame_face_attribute_setter_defers_runtime_realization_until_redisplay() {
     let frame = Value::make_frame(frame_id.0);
     let face_name = "__neovm_deferred_face_realization";
 
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name), frame]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name), frame]).unwrap();
     let before = eval.face_change_count_for_test();
 
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword(":foreground"),
             Value::string("#51afef"),
@@ -211,10 +211,10 @@ fn created_face_runtime_state_uses_symbol_identity() {
     let face_symbol = neovm_value::intern::intern(face_name);
     let mut eval = Context::new(crate::test_utils::unit_runtime());
 
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword(":foreground"),
             Value::string("green"),
@@ -249,10 +249,10 @@ fn font_at_eval_returns_font_object_for_multibyte_buffer_face() {
     install_font_at_display_host(&mut eval, "Serif");
 
     let face = Value::symbol("font-at-buffer-face");
-    builtin_internal_make_lisp_face(&mut eval, vec![face]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[face]).unwrap();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![face, Value::keyword("family"), Value::string("Serif")],
+        &[face, Value::keyword("family"), Value::string("Serif")],
     )
     .unwrap();
 
@@ -270,14 +270,14 @@ fn font_at_eval_returns_font_object_for_multibyte_buffer_face() {
         face,
     );
 
-    let font = font_at(&mut eval, vec![Value::fixnum(2)]).unwrap();
+    let font = font_at(&mut eval, &[Value::fixnum(2)]).unwrap();
     assert!(
-        fontp(vec![font, Value::symbol("font-object")])
+        fontp(&[font, Value::symbol("font-object")])
             .unwrap()
             .is_truthy()
     );
     assert_eq!(
-        font_get(vec![font, Value::keyword("family")])
+        font_get(&[font, Value::keyword("family")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("Serif")
@@ -292,10 +292,10 @@ fn font_at_eval_returns_font_object_for_multibyte_string_face() {
     install_font_at_display_host(&mut eval, "Serif");
 
     let face = Value::symbol("font-at-string-face");
-    builtin_internal_make_lisp_face(&mut eval, vec![face]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[face]).unwrap();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![face, Value::keyword("family"), Value::string("Serif")],
+        &[face, Value::keyword("family"), Value::string("Serif")],
     )
     .unwrap();
 
@@ -313,14 +313,14 @@ fn font_at_eval_returns_font_object_for_multibyte_string_face() {
     );
     neovm_value::value::set_string_text_properties_table_for_value(string, table);
 
-    let font = font_at(&mut eval, vec![Value::fixnum(1), Value::NIL, string]).unwrap();
+    let font = font_at(&mut eval, &[Value::fixnum(1), Value::NIL, string]).unwrap();
     assert!(
-        fontp(vec![font, Value::symbol("font-object")])
+        fontp(&[font, Value::symbol("font-object")])
             .unwrap()
             .is_truthy()
     );
     assert_eq!(
-        font_get(vec![font, Value::keyword("family")])
+        font_get(&[font, Value::keyword("family")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("Serif")
@@ -335,10 +335,10 @@ fn font_at_eval_preserves_raw_unibyte_string_face() {
     install_font_at_display_host(&mut eval, "Serif");
 
     let face = Value::symbol("font-at-raw-string-face");
-    builtin_internal_make_lisp_face(&mut eval, vec![face]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[face]).unwrap();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![face, Value::keyword("family"), Value::string("Serif")],
+        &[face, Value::keyword("family"), Value::string("Serif")],
     )
     .unwrap();
 
@@ -354,14 +354,14 @@ fn font_at_eval_preserves_raw_unibyte_string_face() {
     );
     neovm_value::value::set_string_text_properties_table_for_value(string, table);
 
-    let font = font_at(&mut eval, vec![Value::fixnum(0), Value::NIL, string]).unwrap();
+    let font = font_at(&mut eval, &[Value::fixnum(0), Value::NIL, string]).unwrap();
     assert!(
-        fontp(vec![font, Value::symbol("font-object")])
+        fontp(&[font, Value::symbol("font-object")])
             .unwrap()
             .is_truthy()
     );
     assert_eq!(
-        font_get(vec![font, Value::keyword("family")])
+        font_get(&[font, Value::keyword("family")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("Serif")
@@ -372,7 +372,7 @@ fn font_at_eval_preserves_raw_unibyte_string_face() {
 fn internal_lisp_face_p_symbol_returns_face_vector() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol("default")]).unwrap();
+    let result = builtin_internal_lisp_face_p(&mut eval, &[Value::symbol("default")]).unwrap();
     let values = match result.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => result.as_vector_data().unwrap().clone(),
         _ => panic!("expected vector"),
@@ -389,7 +389,7 @@ fn internal_lisp_face_p_resolves_face_alias_chains() {
     let intermediate = Value::symbol("__neovm_face_alias_intermediate");
     let alias = Value::symbol("__neovm_face_alias");
 
-    builtin_internal_make_lisp_face(&mut eval, vec![target]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[target]).unwrap();
     eval.obarray_mut()
         .put_property("__neovm_face_alias_intermediate", "face-alias", target)
         .unwrap();
@@ -397,8 +397,8 @@ fn internal_lisp_face_p_resolves_face_alias_chains() {
         .put_property("__neovm_face_alias", "face-alias", intermediate)
         .unwrap();
 
-    let target_vector = builtin_internal_lisp_face_p(&mut eval, vec![target]).unwrap();
-    let alias_vector = builtin_internal_lisp_face_p(&mut eval, vec![alias]).unwrap();
+    let target_vector = builtin_internal_lisp_face_p(&mut eval, &[target]).unwrap();
+    let alias_vector = builtin_internal_lisp_face_p(&mut eval, &[alias]).unwrap();
     assert!(
         neovm_value::value::eq_value(&alias_vector, &target_vector),
         "a face alias chain must return the canonical target's live face vector",
@@ -419,7 +419,7 @@ fn internal_lisp_face_p_rejects_circular_face_aliases() {
         .put_property("__neovm_circular_face_alias_b", "face-alias", first)
         .unwrap();
 
-    match builtin_internal_lisp_face_p(&mut eval, vec![first]).kinded() {
+    match builtin_internal_lisp_face_p(&mut eval, &[first]).kinded() {
         Err(FlowKind::Signal(signal)) => {
             assert_eq!(signal.symbol_name(), "circular-list");
             assert_eq!(signal.data, vec![first]);
@@ -432,7 +432,7 @@ fn internal_lisp_face_p_rejects_circular_face_aliases() {
 fn internal_lisp_face_p_non_symbol() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_internal_lisp_face_p(&mut eval, vec![Value::fixnum(42)]).unwrap();
+    let result = builtin_internal_lisp_face_p(&mut eval, &[Value::fixnum(42)]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -460,7 +460,7 @@ fn internal_lisp_face_p_is_a_pure_read_of_the_live_table() {
     // Known face: the returned vector must be eq-identical to the entry already
     // stored in the table -- i.e. read straight from the canonical store, not a
     // freshly allocated or seeded copy.
-    let hit = builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol("default")]).unwrap();
+    let hit = builtin_internal_lisp_face_p(&mut eval, &[Value::symbol("default")]).unwrap();
     assert!(hit.is_vector());
     let live = crate::emacs_core::xfaces::lookup_face_new_frame_defaults_vector(
         &eval,
@@ -475,7 +475,7 @@ fn internal_lisp_face_p_is_a_pure_read_of_the_live_table() {
     // Unknown face: nil, and no entry gets created for it.
     let miss = builtin_internal_lisp_face_p(
         &mut eval,
-        vec![Value::symbol("__neovm_pure_read_unknown_face")],
+        &[Value::symbol("__neovm_pure_read_unknown_face")],
     )
     .unwrap();
     assert!(miss.is_nil());
@@ -497,7 +497,7 @@ fn internal_lisp_face_p_is_a_pure_read_of_the_live_table() {
         unsafe { neovm_value::tagged::gc::with_tagged_heap(|heap| heap.total_allocated_bytes()) };
     let default_sym = Value::symbol("default");
     for _ in 0..500 {
-        let v = builtin_internal_lisp_face_p(&mut eval, vec![default_sym]).unwrap();
+        let v = builtin_internal_lisp_face_p(&mut eval, &[default_sym]).unwrap();
         assert!(v.is_vector());
     }
     let bytes_after =
@@ -514,7 +514,7 @@ fn internal_lisp_face_p_is_a_pure_read_of_the_live_table() {
 fn internal_lisp_face_p_nil_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_internal_lisp_face_p(&mut eval, vec![Value::NIL]).unwrap();
+    let result = builtin_internal_lisp_face_p(&mut eval, &[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -523,7 +523,7 @@ fn internal_lisp_face_p_rejects_non_nil_frame_designator() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let result =
-        builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol("default"), Value::fixnum(1)]);
+        builtin_internal_lisp_face_p(&mut eval, &[Value::symbol("default"), Value::fixnum(1)]);
     assert!(result.is_err());
 }
 
@@ -536,7 +536,7 @@ fn internal_lisp_face_p_with_frame_designator_returns_resolved_vector() {
 
     let result = builtin_internal_lisp_face_p(
         &mut eval,
-        vec![Value::symbol("default"), Value::make_frame(frame_id.0)],
+        &[Value::symbol("default"), Value::make_frame(frame_id.0)],
     )
     .unwrap();
     let values = match result.kind() {
@@ -567,9 +567,9 @@ fn internal_lisp_face_p_returns_nil_after_face_table_entry_removed() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
 
     // Create it: predicate sees it (table entry + created-set both present).
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
     assert!(
-        builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol(face_name)])
+        builtin_internal_lisp_face_p(&mut eval, &[Value::symbol(face_name)])
             .unwrap()
             .is_vector(),
         "freshly made face must be visible to internal-lisp-face-p"
@@ -583,7 +583,7 @@ fn internal_lisp_face_p_returns_nil_after_face_table_entry_removed() {
     // The fast path must now agree that the face is gone (would return the stale
     // vector if the table entry had been left behind).
     assert!(
-        builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol(face_name)])
+        builtin_internal_lisp_face_p(&mut eval, &[Value::symbol(face_name)])
             .unwrap()
             .is_nil(),
         "internal-lisp-face-p must return nil after the face is unloaded"
@@ -595,9 +595,9 @@ fn internal_make_lisp_face_creates_symbol_visible_to_internal_lisp_face_p() {
     crate::test_utils::init_test_tracing();
     let face_name = "__neovm_make_face_unit_test";
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let made = builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    let made = builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
     assert!(made.is_vector());
-    let exists = builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    let exists = builtin_internal_lisp_face_p(&mut eval, &[Value::symbol(face_name)]).unwrap();
     assert!(exists.is_vector());
     assert_eq!(
         eval.obarray().get_property(face_name, "face"),
@@ -612,10 +612,10 @@ fn internal_lisp_face_p_without_frame_returns_global_lface_attributes() {
 
     let face_name = "__neovm_global_lface_attrs_unit_test";
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword(":weight"),
             Value::symbol("bold"),
@@ -625,7 +625,7 @@ fn internal_lisp_face_p_without_frame_returns_global_lface_attributes() {
     .unwrap();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword(":slant"),
             Value::symbol("italic"),
@@ -634,7 +634,7 @@ fn internal_lisp_face_p_without_frame_returns_global_lface_attributes() {
     )
     .unwrap();
 
-    let result = builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    let result = builtin_internal_lisp_face_p(&mut eval, &[Value::symbol(face_name)]).unwrap();
     let values = match result.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => result.as_vector_data().unwrap().clone(),
         _ => panic!("expected vector"),
@@ -650,7 +650,7 @@ fn internal_set_lisp_face_attribute_accepts_gnu_font_style_aliases() {
 
     let face_name = "__neovm_lface_style_aliases_unit_test";
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
 
     for (attr, value) in [
         (":weight", "ultra-heavy"),
@@ -659,7 +659,7 @@ fn internal_set_lisp_face_attribute_accepts_gnu_font_style_aliases() {
     ] {
         builtin_internal_set_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol(face_name),
                 Value::keyword(attr),
                 Value::symbol(value),
@@ -669,7 +669,7 @@ fn internal_set_lisp_face_attribute_accepts_gnu_font_style_aliases() {
         .unwrap();
     }
 
-    let result = builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    let result = builtin_internal_lisp_face_p(&mut eval, &[Value::symbol(face_name)]).unwrap();
     let values = result.as_vector_data().expect("lface vector").clone();
     assert_eq!(values[3].as_bare_symbol_name(), Some("wide"));
     assert_eq!(values[5].as_bare_symbol_name(), Some("ultra-heavy"));
@@ -683,11 +683,11 @@ fn internal_set_lisp_face_attribute_rejects_numeric_weight_like_gnu() {
 
     let face_name = "__neovm_lface_numeric_weight_unit_test";
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
 
     let result = builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword(":weight"),
             Value::fixnum(700),
@@ -704,12 +704,12 @@ fn internal_set_lisp_face_attribute_mutates_live_global_lface_vector() {
 
     let face_name = "__neovm_live_global_lface_vector_unit_test";
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
-    let vector = builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
+    let vector = builtin_internal_lisp_face_p(&mut eval, &[Value::symbol(face_name)]).unwrap();
 
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword(":weight"),
             Value::symbol("unspecified"),
@@ -730,10 +730,10 @@ fn copy_to_defaults_keeps_ignore_defface_stored_and_get_returns_unspecified() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let source = "__neovm_copy_defaults_source";
     let target = "__neovm_copy_defaults_target";
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(source)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(source)]).unwrap();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(source),
             Value::keyword(":underline"),
             Value::symbol("unspecified"),
@@ -743,7 +743,7 @@ fn copy_to_defaults_keeps_ignore_defface_stored_and_get_returns_unspecified() {
     .unwrap();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(source),
             Value::keyword(":inherit"),
             Value::symbol("unspecified"),
@@ -753,7 +753,7 @@ fn copy_to_defaults_keeps_ignore_defface_stored_and_get_returns_unspecified() {
     .unwrap();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(source),
             Value::keyword(":weight"),
             Value::symbol("normal"),
@@ -764,7 +764,7 @@ fn copy_to_defaults_keeps_ignore_defface_stored_and_get_returns_unspecified() {
 
     builtin_internal_copy_lisp_face(
         &mut eval,
-        vec![
+        &[
             Value::symbol(source),
             Value::symbol(target),
             Value::T,
@@ -773,7 +773,7 @@ fn copy_to_defaults_keeps_ignore_defface_stored_and_get_returns_unspecified() {
     )
     .unwrap();
 
-    let stored = builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol(target)]).unwrap();
+    let stored = builtin_internal_lisp_face_p(&mut eval, &[Value::symbol(target)]).unwrap();
     let slots = stored.as_vector_data().unwrap();
     assert_eq!(
         slots
@@ -798,7 +798,7 @@ fn copy_to_defaults_keeps_ignore_defface_stored_and_get_returns_unspecified() {
     for attr in [":underline", ":inherit"] {
         let presented = builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![Value::symbol(target), Value::keyword(attr), Value::T],
+            &[Value::symbol(target), Value::keyword(attr), Value::T],
         )
         .unwrap();
         assert_eq!(
@@ -812,7 +812,7 @@ fn copy_to_defaults_keeps_ignore_defface_stored_and_get_returns_unspecified() {
         Value::make_frame(crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0);
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(source),
             Value::keyword(":underline"),
             Value::symbol("unspecified"),
@@ -823,7 +823,7 @@ fn copy_to_defaults_keeps_ignore_defface_stored_and_get_returns_unspecified() {
     let frame_target = "__neovm_copy_frame_target";
     builtin_internal_copy_lisp_face(
         &mut eval,
-        vec![
+        &[
             Value::symbol(source),
             Value::symbol(frame_target),
             frame,
@@ -832,7 +832,7 @@ fn copy_to_defaults_keeps_ignore_defface_stored_and_get_returns_unspecified() {
     )
     .unwrap();
     let frame_stored =
-        builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol(frame_target), frame]).unwrap();
+        builtin_internal_lisp_face_p(&mut eval, &[Value::symbol(frame_target), frame]).unwrap();
     assert_eq!(
         frame_stored
             .as_vector_data()
@@ -844,7 +844,7 @@ fn copy_to_defaults_keeps_ignore_defface_stored_and_get_returns_unspecified() {
     );
     let frame_presented = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(frame_target),
             Value::keyword(":underline"),
             frame,
@@ -866,7 +866,7 @@ fn internal_copy_lisp_face_keeps_global_and_frame_domains_separate() {
 
     builtin_internal_copy_lisp_face(
         &mut eval,
-        vec![
+        &[
             Value::symbol("bold"),
             Value::symbol(face_name),
             frame,
@@ -876,9 +876,9 @@ fn internal_copy_lisp_face_keeps_global_and_frame_domains_separate() {
     .unwrap();
 
     let frame_vector =
-        builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol(face_name), frame]).unwrap();
+        builtin_internal_lisp_face_p(&mut eval, &[Value::symbol(face_name), frame]).unwrap();
     let global_vector =
-        builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+        builtin_internal_lisp_face_p(&mut eval, &[Value::symbol(face_name)]).unwrap();
     assert_eq!(
         frame_vector
             .as_vector_data()
@@ -901,7 +901,7 @@ fn internal_copy_lisp_face_keeps_global_and_frame_domains_separate() {
 fn internal_make_lisp_face_publishes_known_face_id_property() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let made = builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol("default")]).unwrap();
+    let made = builtin_internal_make_lisp_face(&mut eval, &[Value::symbol("default")]).unwrap();
     assert!(made.is_vector());
     assert_eq!(
         eval.obarray().get_property("default", "face"),
@@ -916,7 +916,7 @@ fn internal_make_lisp_face_sets_gnu_face_id_symbol_property() {
 
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let face_name = "__neovm_make_face_id_property_unit_test";
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
 
     let face_id = eval
         .obarray()
@@ -925,7 +925,7 @@ fn internal_make_lisp_face_sets_gnu_face_id_symbol_property() {
         .expect("new Lisp face should publish its GNU face id");
     assert_eq!(Some(face_id), face_id_for_name(face_name));
 
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
     let repeated_face_id = eval
         .obarray()
         .get_property(face_name, "face")
@@ -955,7 +955,7 @@ fn internal_copy_lisp_face_returns_to_when_frame_t() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let result = builtin_internal_copy_lisp_face(
         &mut eval,
-        vec![
+        &[
             Value::symbol("bold"),
             Value::symbol("my-face"),
             Value::T,
@@ -975,7 +975,7 @@ fn internal_copy_lisp_face_sets_gnu_face_id_symbol_property() {
     let face_name = "__neovm_copy_face_id_property_unit_test";
     builtin_internal_copy_lisp_face(
         &mut eval,
-        vec![
+        &[
             Value::symbol("bold"),
             Value::symbol(face_name),
             Value::T,
@@ -1000,7 +1000,7 @@ fn internal_copy_lisp_face_copies_frame_spec_without_runtime_realization() {
     let frame = Value::make_frame(frame_id.0);
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("bold"),
             Value::keyword("family"),
             Value::string("Serif"),
@@ -1011,7 +1011,7 @@ fn internal_copy_lisp_face_copies_frame_spec_without_runtime_realization() {
 
     let copied = builtin_internal_copy_lisp_face(
         &mut eval,
-        vec![
+        &[
             Value::symbol("bold"),
             Value::symbol("copied-face"),
             frame,
@@ -1061,7 +1061,7 @@ fn internal_copy_lisp_face_validates_new_frame_when_frame_designator_used() {
     let frame = Value::make_frame(frame_id.0);
     let err_t = builtin_internal_copy_lisp_face(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::symbol("my-face"),
             frame,
@@ -1072,7 +1072,7 @@ fn internal_copy_lisp_face_validates_new_frame_when_frame_designator_used() {
 
     let err_small_int = builtin_internal_copy_lisp_face(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::symbol("my-face"),
             frame,
@@ -1083,7 +1083,7 @@ fn internal_copy_lisp_face_validates_new_frame_when_frame_designator_used() {
 
     let ok = builtin_internal_copy_lisp_face(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::symbol("my-face"),
             frame,
@@ -1116,7 +1116,7 @@ fn internal_set_lisp_face_attribute_returns_value() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let result = builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword("foreground"),
             Value::string("white"),
@@ -1132,7 +1132,7 @@ fn internal_get_lisp_face_attribute_default_foreground() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let result = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![Value::symbol("default"), Value::keyword(":foreground")],
+        &[Value::symbol("default"), Value::keyword(":foreground")],
     )
     .unwrap();
     assert_eq!(result.as_utf8_str(), Some("unspecified-fg"));
@@ -1144,7 +1144,7 @@ fn internal_get_lisp_face_attribute_mode_line_returns_unspecified() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let result = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![Value::symbol("mode-line"), Value::keyword(":foreground")],
+        &[Value::symbol("mode-line"), Value::keyword(":foreground")],
     )
     .unwrap();
     // GNU `internal-get-lisp-face-attribute` returns the LISP face's slot (never
@@ -1160,7 +1160,7 @@ fn internal_get_lisp_face_attribute_defaults_frame_returns_unspecified() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let result = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword(":foreground"),
             Value::T,
@@ -1191,10 +1191,8 @@ fn internal_get_lisp_face_attribute_invalid_plist_face_spreads_signal_data() {
         Value::string("red"),
     ]);
 
-    let result = builtin_internal_get_lisp_face_attribute(
-        &mut eval,
-        vec![face, Value::keyword(":background")],
-    );
+    let result =
+        builtin_internal_get_lisp_face_attribute(&mut eval, &[face, Value::keyword(":background")]);
     let result = result.kinded();
     let Err(FlowKind::Signal(signal)) = result else {
         panic!("expected invalid face signal");
@@ -1248,7 +1246,7 @@ fn internal_set_lisp_face_attribute_font_object_derives_font_related_attrs() {
     let font_object = build_font_object(&font_face);
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             font_object,
@@ -1259,7 +1257,7 @@ fn internal_set_lisp_face_attribute_font_object_derives_font_related_attrs() {
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![Value::symbol("default"), Value::keyword(":family"),]
+            &[Value::symbol("default"), Value::keyword(":family"),]
         )
         .unwrap()
         .as_utf8_str(),
@@ -1268,7 +1266,7 @@ fn internal_set_lisp_face_attribute_font_object_derives_font_related_attrs() {
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![Value::symbol("default"), Value::keyword(":weight"),]
+            &[Value::symbol("default"), Value::keyword(":weight"),]
         )
         .unwrap()
         .as_bare_symbol_name(),
@@ -1277,7 +1275,7 @@ fn internal_set_lisp_face_attribute_font_object_derives_font_related_attrs() {
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![Value::symbol("default"), Value::keyword(":height"),]
+            &[Value::symbol("default"), Value::keyword(":height"),]
         )
         .unwrap()
         .as_int(),
@@ -1300,7 +1298,7 @@ fn internal_set_lisp_face_attribute_default_font_spec_float_size_derives_absolut
         .get_mut(frame_id)
         .expect("selected frame")
         .window_system = Some(Value::symbol("neo"));
-    let font_spec = font_spec(vec![
+    let font_spec = font_spec(&[
         Value::keyword("family"),
         Value::string("Monospace"),
         Value::keyword("size"),
@@ -1312,14 +1310,14 @@ fn internal_set_lisp_face_attribute_default_font_spec_float_size_derives_absolut
 
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![Value::symbol("default"), Value::keyword("font"), font_spec],
+        &[Value::symbol("default"), Value::keyword("font"), font_spec],
     )
     .expect("font-spec float :size should not become a relative default face height");
 
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![Value::symbol("default"), Value::keyword(":family"),]
+            &[Value::symbol("default"), Value::keyword(":family"),]
         )
         .expect("default face family")
         .as_utf8_str(),
@@ -1328,7 +1326,7 @@ fn internal_set_lisp_face_attribute_default_font_spec_float_size_derives_absolut
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![Value::symbol("default"), Value::keyword(":height"),]
+            &[Value::symbol("default"), Value::keyword(":height"),]
         )
         .expect("default face height")
         .as_int(),
@@ -1337,7 +1335,7 @@ fn internal_set_lisp_face_attribute_default_font_spec_float_size_derives_absolut
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![Value::symbol("default"), Value::keyword(":weight"),]
+            &[Value::symbol("default"), Value::keyword(":weight"),]
         )
         .expect("default face weight")
         .as_bare_symbol_name(),
@@ -1366,12 +1364,12 @@ fn internal_set_lisp_face_attribute_eval_uses_live_frame_font_parameter_for_defa
             .expect("selected frame");
         frame.window_system = Some(Value::symbol("neo"));
         frame.set_parameter(Value::symbol("font"), font_name);
-        frame.set_parameter(Value::symbol("font-parameter"), font_object);
+        frame.frame_font = Some(font_object);
     }
 
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             font_name,
@@ -1382,7 +1380,7 @@ fn internal_set_lisp_face_attribute_eval_uses_live_frame_font_parameter_for_defa
 
     let public_font = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword(":font"),
             Value::make_frame(frame_id.0),
@@ -1392,36 +1390,36 @@ fn internal_set_lisp_face_attribute_eval_uses_live_frame_font_parameter_for_defa
     let internal_font = eval
         .frame_manager()
         .get(frame_id)
-        .and_then(|frame| frame.parameter("font-parameter"))
-        .expect("internal opened font");
+        .and_then(|frame| frame.frame_font)
+        .expect("FRAME_FONT");
     assert_eq!(public_font, internal_font);
     assert_eq!(
-        font_get(vec![internal_font, Value::keyword(":family")])
+        font_get(&[internal_font, Value::keyword(":family")])
             .expect("default face font family")
             .as_bare_symbol_name(),
         Some("Hack")
     );
     assert_eq!(
-        font_get(vec![internal_font, Value::keyword(":size"),])
+        font_get(&[internal_font, Value::keyword(":size"),])
             .expect("default face font size")
             .as_int(),
         Some(102)
     );
     assert_eq!(
-        font_get(vec![internal_font, Value::keyword(":height")])
+        font_get(&[internal_font, Value::keyword(":height")])
             .expect("internal opened font height")
             .as_int(),
         Some(102)
     );
     assert!(
-        fontp(vec![public_font, Value::symbol("font-object")])
+        fontp(&[public_font, Value::symbol("font-object")])
             .expect("default face font type")
             .is_truthy()
     );
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol("default"),
                 Value::keyword(":family"),
                 Value::make_frame(frame_id.0),
@@ -1434,7 +1432,7 @@ fn internal_set_lisp_face_attribute_eval_uses_live_frame_font_parameter_for_defa
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol("default"),
                 Value::keyword(":height"),
                 Value::make_frame(frame_id.0),
@@ -1461,7 +1459,7 @@ fn unresolved_live_default_font_request_preserves_opened_font_and_geometry() {
             .get_mut(frame_id)
             .expect("selected frame");
         frame.set_known_parameter(FrameParam::Font, Value::string("Old Mono-11"));
-        frame.set_parameter(Value::symbol("font-parameter"), old_font);
+        frame.frame_font = Some(old_font);
         frame.font_pixel_size = 15.0;
         frame.char_width = 8.0;
         frame.char_height = 19.0;
@@ -1482,7 +1480,7 @@ fn unresolved_live_default_font_request_preserves_opened_font_and_geometry() {
     // face or frame. See tmp/dispgh/b60-f1 and font.c:3444-3481/xfaces.c:3691.
     let error = builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             Value::string("Missing Font-17"),
@@ -1497,18 +1495,18 @@ fn unresolved_live_default_font_request_preserves_opened_font_and_geometry() {
     assert_eq!(signal.data[0].as_utf8_str(), Some("Font not available"));
     assert!(is_font_spec(&signal.data[1]));
     assert_eq!(
-        font_get(vec![signal.data[1], Value::keyword("family")])
+        font_get(&[signal.data[1], Value::keyword("family")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("Missing Font-17")
     );
     assert!(
-        font_get(vec![signal.data[1], Value::keyword("size")])
+        font_get(&[signal.data[1], Value::keyword("size")])
             .unwrap()
             .is_nil()
     );
     assert_eq!(
-        font_get(vec![signal.data[1], Value::keyword("user-spec")])
+        font_get(&[signal.data[1], Value::keyword("user-spec")])
             .unwrap()
             .as_utf8_str(),
         Some("Missing Font-17")
@@ -1516,7 +1514,7 @@ fn unresolved_live_default_font_request_preserves_opened_font_and_geometry() {
     assert_eq!(vector.as_vector_data().unwrap(), before.as_slice());
 
     let frame = eval.frame_manager().get(frame_id).expect("selected frame");
-    assert_eq!(frame.parameter("font-parameter"), Some(old_font));
+    assert_eq!(frame.frame_font, Some(old_font));
     assert_eq!(
         frame
             .known_parameter(FrameParam::Font)
@@ -1561,7 +1559,7 @@ fn opened_live_default_font_request_applies_its_stored_geometry() {
 
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             opened,
@@ -1571,10 +1569,10 @@ fn opened_live_default_font_request_applies_its_stored_geometry() {
     .expect("set an already-opened frame font");
 
     let frame = eval.frame_manager().get(frame_id).expect("selected frame");
-    // GNU's gui_set_font does not write the internal `font-parameter`
-    // itself (src/frame.c:5690); a face-provided font clears it
+    // GNU's gui_set_font does not write `font-parameter` itself
+    // (src/frame.c:5690); a face-provided font stores nil there
     // (src/xfaces.c:3976-3979). The default face owns the opened font.
-    assert_eq!(frame.parameter("font-parameter"), None);
+    assert_eq!(frame.parameter("font-parameter"), Some(Value::NIL));
     assert_eq!(frame.font_pixel_size, 23.0);
     assert_eq!(frame.char_width, 13.0);
     assert_eq!(frame.char_height, 31.0);
@@ -1600,15 +1598,13 @@ fn face_font_eval_returns_font_name_on_live_gui_frame() {
     let result = builtin_face_font(&mut eval, &vec![Value::symbol("default")]).unwrap();
     assert!(result.is_string());
     assert!(result.as_utf8_str().is_some_and(|name| !name.is_empty()));
-    let spec = font_spec(vec![Value::keyword("name"), result]).unwrap();
+    let spec = font_spec(&[Value::keyword("name"), result]).unwrap();
     assert_eq!(
-        font_get(vec![spec, Value::keyword("size")])
-            .unwrap()
-            .as_int(),
+        font_get(&[spec, Value::keyword("size")]).unwrap().as_int(),
         Some(14)
     );
     assert_eq!(
-        font_get(vec![spec, Value::keyword("family")])
+        font_get(&[spec, Value::keyword("family")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("Test Mono")
@@ -1644,7 +1640,7 @@ fn default_face_font_attribute_stays_unspecified_on_live_tty_frame() {
 
     let result = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword(":font"),
             Value::make_frame(frame_id.0),
@@ -1664,7 +1660,7 @@ fn setting_font_on_a_live_tty_face_is_a_noop() {
 
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword(":font"),
             Value::string("tty"),
@@ -1675,7 +1671,7 @@ fn setting_font_on_a_live_tty_face_is_a_noop() {
 
     let result = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![Value::symbol("default"), Value::keyword(":font"), frame],
+        &[Value::symbol("default"), Value::keyword(":font"), frame],
     )
     .expect("default TTY face font attribute");
 
@@ -1694,11 +1690,11 @@ fn tty_default_face_does_not_expose_transport_font_metadata() {
     eval.frame_manager_mut()
         .get_mut(frame_id)
         .expect("selected TTY frame")
-        .set_parameter(Value::symbol("font-parameter"), transport_font);
+        .frame_font = Some(transport_font);
 
     let result = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword(":font"),
             Value::make_frame(frame_id.0),
@@ -1717,7 +1713,7 @@ fn tty_default_face_does_not_expose_transport_font_metadata() {
 fn internal_lisp_face_attribute_values_discrete_boolean_attrs() {
     crate::test_utils::init_test_tracing();
     let result =
-        builtin_internal_lisp_face_attribute_values(vec![Value::keyword(":underline")]).unwrap();
+        builtin_internal_lisp_face_attribute_values(&[Value::keyword(":underline")]).unwrap();
     let vals = list_to_vec(&result).expect("list");
     assert_eq!(vals, vec![Value::T, Value::NIL]);
 }
@@ -1725,15 +1721,14 @@ fn internal_lisp_face_attribute_values_discrete_boolean_attrs() {
 #[test]
 fn internal_lisp_face_attribute_values_non_discrete_attr_is_nil() {
     crate::test_utils::init_test_tracing();
-    let result =
-        builtin_internal_lisp_face_attribute_values(vec![Value::keyword(":weight")]).unwrap();
+    let result = builtin_internal_lisp_face_attribute_values(&[Value::keyword(":weight")]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn internal_lisp_face_attribute_values_rejects_non_symbol() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_internal_lisp_face_attribute_values(vec![Value::fixnum(1)]);
+    let result = builtin_internal_lisp_face_attribute_values(&[Value::fixnum(1)]);
     assert!(result.is_err());
 }
 
@@ -1810,13 +1805,12 @@ fn internal_lisp_face_comparators_accept_frame_handles() {
     let frame = Value::make_frame(fid.0);
 
     let empty_result =
-        builtin_internal_lisp_face_empty_p(&mut eval, vec![Value::symbol("default"), frame])
-            .unwrap();
+        builtin_internal_lisp_face_empty_p(&mut eval, &[Value::symbol("default"), frame]).unwrap();
     assert!(empty_result.is_nil());
 
     let equal_result = builtin_internal_lisp_face_equal_p(
         &mut eval,
-        vec![Value::symbol("default"), Value::symbol("mode-line"), frame],
+        &[Value::symbol("default"), Value::symbol("mode-line"), frame],
     )
     .unwrap();
     assert!(equal_result.is_nil());
@@ -1825,13 +1819,12 @@ fn internal_lisp_face_comparators_accept_frame_handles() {
     // the dead frame with `frame-live-p`.
     assert!(eval.frame_manager_mut().delete_frame(fid).was_deleted());
     assert!(
-        builtin_internal_lisp_face_empty_p(&mut eval, vec![Value::symbol("default"), frame])
-            .is_err()
+        builtin_internal_lisp_face_empty_p(&mut eval, &[Value::symbol("default"), frame]).is_err()
     );
     assert!(
         builtin_internal_lisp_face_equal_p(
             &mut eval,
-            vec![Value::symbol("default"), Value::symbol("mode-line"), frame],
+            &[Value::symbol("default"), Value::symbol("mode-line"), frame],
         )
         .is_err()
     );
@@ -1896,10 +1889,10 @@ fn internal_merge_in_global_face_copies_defaults_into_selected_face() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let frame =
         Value::make_frame(crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0);
-    let _ = builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    let _ = builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
     let _ = builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword("foreground"),
             Value::string("white"),
@@ -1908,12 +1901,12 @@ fn internal_merge_in_global_face_copies_defaults_into_selected_face() {
     )
     .unwrap();
     let merged =
-        builtin_internal_merge_in_global_face(&mut eval, vec![Value::symbol(face_name), frame])
+        builtin_internal_merge_in_global_face(&mut eval, &[Value::symbol(face_name), frame])
             .unwrap();
     assert!(merged.is_nil());
     let got = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![Value::symbol(face_name), Value::keyword(":foreground")],
+        &[Value::symbol(face_name), Value::keyword(":foreground")],
     )
     .unwrap();
     assert_eq!(got.as_utf8_str(), Some("white"));
@@ -1931,16 +1924,15 @@ fn internal_merge_in_global_face_keeps_uninterned_ignore_defface() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
     let frame = Value::make_frame(frame_id.0);
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
     let uninterned = uninterned_symbol(":ignore-defface");
     assert_ne!(uninterned.bits(), Value::symbol(":ignore-defface").bits());
     assert_eq!(uninterned.as_bare_symbol_name(), Some(":ignore-defface"));
     // The setter rejects this value for :foreground (CHECK_STRING). Merge
     // still has to EQ the object already stored in the global vector.
-    let global = builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    let global = builtin_internal_lisp_face_p(&mut eval, &[Value::symbol(face_name)]).unwrap();
     set_lisp_face_vector_attr(global, LFaceAttr::Foreground, uninterned);
-    builtin_internal_merge_in_global_face(&mut eval, vec![Value::symbol(face_name), frame])
-        .unwrap();
+    builtin_internal_merge_in_global_face(&mut eval, &[Value::symbol(face_name), frame]).unwrap();
     let local = lookup_frame_lisp_face_vector(&eval, frame_id, face_name).expect("local vector");
     assert_eq!(
         lisp_face_vector_attr(local, LFaceAttr::Foreground),
@@ -1956,13 +1948,12 @@ fn internal_merge_in_global_face_copies_uninterned_unspecified() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
     let frame = Value::make_frame(frame_id.0);
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
     let uninterned = uninterned_symbol("unspecified");
     assert_ne!(uninterned.bits(), Value::symbol("unspecified").bits());
-    let global = builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    let global = builtin_internal_lisp_face_p(&mut eval, &[Value::symbol(face_name)]).unwrap();
     set_lisp_face_vector_attr(global, LFaceAttr::Foreground, uninterned);
-    builtin_internal_merge_in_global_face(&mut eval, vec![Value::symbol(face_name), frame])
-        .unwrap();
+    builtin_internal_merge_in_global_face(&mut eval, &[Value::symbol(face_name), frame]).unwrap();
     let local = lookup_frame_lisp_face_vector(&eval, frame_id, face_name).expect("local vector");
     assert_eq!(
         lisp_face_vector_attr(local, LFaceAttr::Foreground),
@@ -1976,13 +1967,13 @@ fn internal_set_lisp_face_attribute_keeps_uninterned_unspecified_in_defaults() {
     crate::test_utils::init_test_tracing();
     let face_name = "__neovm_set_uninterned_unspecified";
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
     let uninterned = uninterned_symbol("unspecified");
     // xfaces.c:3262 rewrites only EQ(value, Qunspecified). An uninterned
     // symbol is then an ordinary :foreground and hits CHECK_STRING (3564-3571).
     let set = builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword(":foreground"),
             uninterned,
@@ -2001,7 +1992,7 @@ fn internal_set_lisp_face_attribute_keeps_uninterned_unspecified_in_defaults() {
             .and_then(|value| value.as_bare_symbol_name()),
         Some("stringp")
     );
-    let global = builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    let global = builtin_internal_lisp_face_p(&mut eval, &[Value::symbol(face_name)]).unwrap();
     assert_eq!(
         lisp_face_vector_attr(global, LFaceAttr::Foreground)
             .and_then(|value| value.as_bare_symbol_name()),
@@ -2019,10 +2010,10 @@ fn internal_set_lisp_face_attribute_rejects_uninterned_ignore_defface_family() {
     crate::test_utils::init_test_tracing();
     let face_name = "__neovm_set_uninterned_ignore_family";
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
     let interned = builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword(":family"),
             Value::symbol(":ignore-defface"),
@@ -2036,7 +2027,7 @@ fn internal_set_lisp_face_attribute_rejects_uninterned_ignore_defface_family() {
 
     let uninterned = builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword(":family"),
             uninterned_symbol(":ignore-defface"),
@@ -2055,13 +2046,13 @@ fn internal_get_lisp_face_attribute_returns_uninterned_ignore_defface() {
     crate::test_utils::init_test_tracing();
     let face_name = "__neovm_get_uninterned_ignore";
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
     let uninterned = uninterned_symbol(":ignore-defface");
-    let global = builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    let global = builtin_internal_lisp_face_p(&mut eval, &[Value::symbol(face_name)]).unwrap();
     set_lisp_face_vector_attr(global, LFaceAttr::Foreground, uninterned);
     let got = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword(":foreground"),
             Value::T,
@@ -2081,7 +2072,7 @@ fn internal_get_lisp_face_attribute_returns_uninterned_ignore_defface() {
     );
     let presented = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword(":foreground"),
             Value::T,
@@ -2094,38 +2085,38 @@ fn internal_get_lisp_face_attribute_returns_uninterned_ignore_defface() {
 #[test]
 fn face_attribute_relative_p_uninterned_sentinels_are_not_relative() {
     crate::test_utils::init_test_tracing();
-    let interned = builtin_face_attribute_relative_p(vec![
+    let mode = neovm_value::tagged::SymbolMode::Bare;
+    let interned = face_attribute_relative_p(
         Value::keyword("weight"),
         Value::symbol(":ignore-defface"),
-    ])
-    .unwrap();
+        mode,
+    );
     assert!(interned.is_truthy());
 
-    let uninterned_unspecified = builtin_face_attribute_relative_p(vec![
+    let uninterned_unspecified = face_attribute_relative_p(
         Value::keyword("weight"),
         uninterned_symbol("unspecified"),
-    ])
-    .unwrap();
+        mode,
+    );
     assert!(
         uninterned_unspecified.is_nil(),
         "an uninterned unspecified is not Qunspecified"
     );
-    let uninterned_ignore = builtin_face_attribute_relative_p(vec![
+    let uninterned_ignore = face_attribute_relative_p(
         Value::keyword("weight"),
         uninterned_symbol(":ignore-defface"),
-    ])
-    .unwrap();
+        mode,
+    );
     assert!(uninterned_ignore.is_nil());
     // GNU EQ is only QCignore_defface and QCheight (xfaces.c:4206-4208).
-    let bare_ignore = builtin_face_attribute_relative_p(vec![
+    let bare_ignore = face_attribute_relative_p(
         Value::keyword("weight"),
         Value::symbol("ignore-defface"),
-    ])
-    .unwrap();
+        mode,
+    );
     assert!(bare_ignore.is_nil());
     let bare_height =
-        builtin_face_attribute_relative_p(vec![Value::symbol("height"), Value::make_float(1.5)])
-            .unwrap();
+        face_attribute_relative_p(Value::symbol("height"), Value::make_float(1.5), mode);
     assert!(bare_height.is_nil());
 }
 
@@ -2133,12 +2124,12 @@ fn face_attribute_relative_p_uninterned_sentinels_are_not_relative() {
 fn merge_face_attribute_keeps_uninterned_unspecified() {
     crate::test_utils::init_test_tracing();
     let uninterned = uninterned_symbol("unspecified");
-    let merged = builtin_merge_face_attribute(vec![
+    let merged = merge_face_attribute(
+        None,
         Value::keyword("foreground"),
         uninterned,
         Value::string("blue"),
-    ])
-    .unwrap();
+    );
     assert_eq!(
         merged, uninterned,
         "GNU xfaces.c:4221 does not treat an uninterned unspecified as Qunspecified"
@@ -2150,7 +2141,7 @@ fn internal_lisp_face_empty_p_rejects_uninterned_unspecified() {
     crate::test_utils::init_test_tracing();
     let face_name = "__neovm_empty_uninterned_unspecified";
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
     // FRAME t rewrites Qunspecified to :ignore-defface, which is already
     // enough to make empty-p nil. Use the selected-frame domain, where
     // unspecified stays Qunspecified, and drop any absolute defaults first.
@@ -2159,22 +2150,21 @@ fn internal_lisp_face_empty_p_rejects_uninterned_unspecified() {
     let uninterned = uninterned_symbol("unspecified");
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword(":weight"),
             uninterned,
         ],
     )
     .expect("uninterned unspecified is a weight name, not Qunspecified");
-    let empty =
-        builtin_internal_lisp_face_empty_p(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    let empty = builtin_internal_lisp_face_empty_p(&mut eval, &[Value::symbol(face_name)]).unwrap();
     assert!(
         empty.is_nil(),
         "GNU xfaces.c:4568 UNSPECIFIEDP does not match an uninterned symbol"
     );
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword(":weight"),
             Value::symbol("unspecified"),
@@ -2182,7 +2172,7 @@ fn internal_lisp_face_empty_p_rejects_uninterned_unspecified() {
     )
     .expect("interned unspecified clears the weight");
     let cleared =
-        builtin_internal_lisp_face_empty_p(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+        builtin_internal_lisp_face_empty_p(&mut eval, &[Value::symbol(face_name)]).unwrap();
     assert!(
         cleared.is_truthy(),
         "the face is empty once weight is Qunspecified"
@@ -2194,10 +2184,10 @@ fn face_font_treats_uninterned_normal_as_bold() {
     crate::test_utils::init_test_tracing();
     let face_name = "__neovm_face_font_uninterned_normal";
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             Value::keyword(":weight"),
             uninterned_symbol("normal"),
@@ -2246,14 +2236,13 @@ fn face_attribute_relative_p_honors_symbols_with_pos() {
     let positioned = unsafe { eval.tagged_heap_mut() }
         .alloc_symbol_with_pos(Value::symbol("unspecified"), Value::fixnum(3));
     let attr = Value::keyword("weight");
-    let off = face_attribute_relative_p(&[attr, positioned], neovm_value::tagged::SymbolMode::Bare)
-        .unwrap();
+    let off = face_attribute_relative_p(attr, positioned, neovm_value::tagged::SymbolMode::Bare);
     assert!(off.is_nil(), "bare EQ does not strip a symbol-with-pos");
     let on = face_attribute_relative_p(
-        &[attr, positioned],
+        attr,
+        positioned,
         neovm_value::tagged::SymbolMode::Positioned,
-    )
-    .unwrap();
+    );
     assert!(
         on.is_t(),
         "GNU xfaces.c:4206 EQ(Qunspecified) honors symbols-with-pos-enabled"
@@ -2265,10 +2254,10 @@ fn set_lisp_face_attribute_rejects_uninterned_attribute_keyword() {
     crate::test_utils::init_test_tracing();
     let face_name = "__neovm_uninterned_attr_keyword";
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name)]).unwrap();
     let set = builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol(face_name),
             uninterned_symbol(":weight"),
             Value::symbol("bold"),
@@ -2295,17 +2284,17 @@ fn internal_lisp_face_helpers_accept_frame_handles() {
         Value::make_frame(crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0);
 
     let descriptor =
-        builtin_internal_lisp_face_p(&mut eval, vec![Value::symbol("default"), frame]).unwrap();
+        builtin_internal_lisp_face_p(&mut eval, &[Value::symbol("default"), frame]).unwrap();
     assert!(descriptor.is_vector());
 
     let face_name = "__neovm_face_frame_handle_unit_test";
     let made =
-        builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name), frame]).unwrap();
+        builtin_internal_make_lisp_face(&mut eval, &[Value::symbol(face_name), frame]).unwrap();
     assert!(made.is_vector());
 
     let copied = builtin_internal_copy_lisp_face(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::symbol(face_name),
             frame,
@@ -2317,7 +2306,7 @@ fn internal_lisp_face_helpers_accept_frame_handles() {
 
     let set = builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("foreground"),
             Value::string("red"),
@@ -2329,7 +2318,7 @@ fn internal_lisp_face_helpers_accept_frame_handles() {
 
     let got = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword(":foreground"),
             frame,
@@ -2342,85 +2331,92 @@ fn internal_lisp_face_helpers_accept_frame_handles() {
 #[test]
 fn face_attribute_relative_p_height_non_fixnum_is_relative() {
     crate::test_utils::init_test_tracing();
-    let result =
-        builtin_face_attribute_relative_p(vec![Value::keyword("height"), Value::NIL]).unwrap();
+    let result = face_attribute_relative_p(
+        Value::keyword("height"),
+        Value::NIL,
+        neovm_value::tagged::SymbolMode::Bare,
+    );
     assert!(result.is_truthy());
 }
 
 #[test]
 fn face_attribute_relative_p_height_fixnum_is_not_relative() {
     crate::test_utils::init_test_tracing();
-    let result =
-        builtin_face_attribute_relative_p(vec![Value::keyword("height"), Value::fixnum(1)])
-            .unwrap();
+    let result = face_attribute_relative_p(
+        Value::keyword("height"),
+        Value::fixnum(1),
+        neovm_value::tagged::SymbolMode::Bare,
+    );
     assert!(result.is_nil());
 }
 
 #[test]
 fn face_attribute_relative_p_non_height_attribute_is_nil() {
     crate::test_utils::init_test_tracing();
-    let result =
-        builtin_face_attribute_relative_p(vec![Value::keyword("weight"), Value::symbol("foo")])
-            .unwrap();
+    let result = face_attribute_relative_p(
+        Value::keyword("weight"),
+        Value::symbol("foo"),
+        neovm_value::tagged::SymbolMode::Bare,
+    );
     assert!(result.is_nil());
 }
 
 #[test]
 fn face_attribute_relative_p_unspecified_is_relative() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_face_attribute_relative_p(vec![
+    let result = face_attribute_relative_p(
         Value::keyword("weight"),
         Value::symbol("unspecified"),
-    ])
-    .unwrap();
+        neovm_value::tagged::SymbolMode::Bare,
+    );
     assert!(result.is_truthy());
 }
 
 #[test]
 fn merge_face_attribute_non_unspecified() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_merge_face_attribute(vec![
+    let result = merge_face_attribute(
+        None,
         Value::keyword("foreground"),
         Value::string("red"),
         Value::string("blue"),
-    ])
-    .unwrap();
+    );
     assert_eq!(result.as_utf8_str(), Some("red"));
 }
 
 #[test]
 fn merge_face_attribute_unspecified() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_merge_face_attribute(vec![
+    let result = merge_face_attribute(
+        None,
         Value::keyword("foreground"),
         Value::symbol("unspecified"),
         Value::string("blue"),
-    ])
-    .unwrap();
+    );
     assert_eq!(result.as_utf8_str(), Some("blue"));
 }
 
 #[test]
 fn merge_face_attribute_height_relative_over_absolute() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_merge_face_attribute(vec![
+    let result = merge_face_attribute(
+        None,
         Value::keyword("height"),
         Value::make_float(1.5),
         Value::fixnum(120),
-    ])
-    .unwrap();
+    );
     assert_eq!(result, Value::fixnum(180));
 }
 
 #[test]
 fn merge_face_attribute_height_relative_over_relative() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_merge_face_attribute(vec![
+    let result = merge_face_attribute(
+        None,
         Value::keyword("height"),
         Value::make_float(1.5),
         Value::make_float(1.2),
-    ])
-    .unwrap();
+    );
     match result.kind() {
         ValueKind::Float => {
             let value = result.as_float().unwrap();
@@ -2435,15 +2431,12 @@ fn merge_face_attribute_height_calls_function_height_like_gnu() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
 
-    let result = builtin_merge_face_attribute_with_eval(
-        &mut eval,
-        vec![
-            Value::keyword("height"),
-            Value::symbol("1-"),
-            Value::fixnum(120),
-        ],
-    )
-    .expect("merge function height");
+    let result = merge_face_attribute(
+        Some(&mut eval),
+        Value::keyword("height"),
+        Value::symbol("1-"),
+        Value::fixnum(120),
+    );
     assert_eq!(result, Value::fixnum(119));
 }
 
@@ -2452,10 +2445,10 @@ fn face_list_orders_default_last_and_includes_dynamic_faces() {
     crate::test_utils::init_test_tracing();
     clear_font_cache_state();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol("__neovm_face_list_dynamic")])
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol("__neovm_face_list_dynamic")])
         .expect("create dynamic face");
 
-    let result = builtin_face_list(vec![]).unwrap();
+    let result = builtin_face_list(&[]).unwrap();
     let faces = list_to_vec(&result).unwrap();
     let names: Vec<&str> = faces
         .iter()
@@ -2475,16 +2468,16 @@ fn face_list_orders_default_last_and_includes_dynamic_faces() {
 #[test]
 fn color_defined_p_known_and_unknown() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_color_defined_p(vec![Value::string("red")]).unwrap();
+    let result = builtin_color_defined_p(&[Value::string("red")]).unwrap();
     assert!(result.is_truthy());
 
-    let missing = builtin_color_defined_p(vec![Value::string("anything")]).unwrap();
+    let missing = builtin_color_defined_p(&[Value::string("anything")]).unwrap();
     assert!(missing.is_nil());
 
-    let invalid_hex = builtin_color_defined_p(vec![Value::string("#ggg")]).unwrap();
+    let invalid_hex = builtin_color_defined_p(&[Value::string("#ggg")]).unwrap();
     assert!(invalid_hex.is_nil());
 
-    let non_string = builtin_color_defined_p(vec![Value::fixnum(1)]).unwrap();
+    let non_string = builtin_color_defined_p(&[Value::fixnum(1)]).unwrap();
     assert!(non_string.is_nil());
 }
 
@@ -2492,26 +2485,25 @@ fn color_defined_p_known_and_unknown() {
 fn color_queries_validate_optional_device_arg() {
     crate::test_utils::init_test_tracing();
     let _unit = crate::test_utils::unit_context();
-    assert!(builtin_color_defined_p(vec![Value::string("red"), Value::fixnum(1)]).is_err());
-    assert!(builtin_color_values(vec![Value::string("red"), Value::fixnum(1)]).is_err());
-    assert!(builtin_defined_colors(vec![Value::fixnum(1)]).is_err());
-    assert!(builtin_color_defined_p(vec![Value::string("red"), Value::mint_frame(1)]).is_err());
-    assert!(builtin_color_values(vec![Value::string("red"), Value::mint_frame(1)]).is_err());
-    assert!(builtin_defined_colors(vec![Value::mint_frame(1)]).is_err());
+    assert!(builtin_color_defined_p(&[Value::string("red"), Value::fixnum(1)]).is_err());
+    assert!(builtin_color_values(&[Value::string("red"), Value::fixnum(1)]).is_err());
+    assert!(builtin_defined_colors(&[Value::fixnum(1)]).is_err());
+    assert!(builtin_color_defined_p(&[Value::string("red"), Value::mint_frame(1)]).is_err());
+    assert!(builtin_color_values(&[Value::string("red"), Value::mint_frame(1)]).is_err());
+    assert!(builtin_defined_colors(&[Value::mint_frame(1)]).is_err());
     assert!(
-        builtin_color_defined_p(vec![Value::string("red"), Value::mint_frame(FRAME_ID_BASE)])
-            .is_ok()
+        builtin_color_defined_p(&[Value::string("red"), Value::mint_frame(FRAME_ID_BASE)]).is_ok()
     );
     assert!(
-        builtin_color_values(vec![Value::string("red"), Value::mint_frame(FRAME_ID_BASE)]).is_ok()
+        builtin_color_values(&[Value::string("red"), Value::mint_frame(FRAME_ID_BASE)]).is_ok()
     );
-    assert!(builtin_defined_colors(vec![Value::mint_frame(FRAME_ID_BASE)]).is_ok());
+    assert!(builtin_defined_colors(&[Value::mint_frame(FRAME_ID_BASE)]).is_ok());
 }
 
 #[test]
 fn color_values_named_black() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_color_values(vec![Value::string("black")]).unwrap();
+    let result = builtin_color_values(&[Value::string("black")]).unwrap();
     let rgb = list_to_vec(&result).unwrap();
     assert_eq!(rgb.len(), 3);
     assert_eq!(rgb[0].as_int(), Some(0));
@@ -2522,7 +2514,7 @@ fn color_values_named_black() {
 #[test]
 fn color_values_named_white() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_color_values(vec![Value::string("white")]).unwrap();
+    let result = builtin_color_values(&[Value::string("white")]).unwrap();
     let rgb = list_to_vec(&result).unwrap();
     assert_eq!(rgb[0].as_int(), Some(65535));
     assert_eq!(rgb[1].as_int(), Some(65535));
@@ -2533,7 +2525,7 @@ fn color_values_named_white() {
 fn color_values_hex_rrggbb() {
     crate::test_utils::init_test_tracing();
     // Hex colors are approximated to terminal palette colors in batch mode.
-    let result = builtin_color_values(vec![Value::string("#FF0000")]).unwrap();
+    let result = builtin_color_values(&[Value::string("#FF0000")]).unwrap();
     let rgb = list_to_vec(&result).unwrap();
     assert_eq!(rgb[0].as_int(), Some(65535));
     assert_eq!(rgb[1].as_int(), Some(0));
@@ -2544,7 +2536,7 @@ fn color_values_hex_rrggbb() {
 fn color_values_hex_short() {
     crate::test_utils::init_test_tracing();
     // #F00 resolves and approximates to red.
-    let result = builtin_color_values(vec![Value::string("#F00")]).unwrap();
+    let result = builtin_color_values(&[Value::string("#F00")]).unwrap();
     let rgb = list_to_vec(&result).unwrap();
     assert_eq!(rgb[0].as_int(), Some(65535));
     assert_eq!(rgb[1].as_int(), Some(0));
@@ -2555,7 +2547,7 @@ fn color_values_hex_short() {
 fn color_values_hex_12digit() {
     crate::test_utils::init_test_tracing();
     // 12-digit hex resolves and approximates to red.
-    let result = builtin_color_values(vec![Value::string("#FFFF00000000")]).unwrap();
+    let result = builtin_color_values(&[Value::string("#FFFF00000000")]).unwrap();
     let rgb = list_to_vec(&result).unwrap();
     assert_eq!(rgb[0].as_int(), Some(65535));
     assert_eq!(rgb[1].as_int(), Some(0));
@@ -2565,21 +2557,21 @@ fn color_values_hex_12digit() {
 #[test]
 fn color_values_unknown_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_color_values(vec![Value::string("nonexistent-color")]).unwrap();
+    let result = builtin_color_values(&[Value::string("nonexistent-color")]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn color_values_wrong_type_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_color_values(vec![Value::fixnum(42)]).unwrap();
+    let result = builtin_color_values(&[Value::fixnum(42)]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn defined_colors_returns_list() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_defined_colors(vec![]).unwrap();
+    let result = builtin_defined_colors(&[]).unwrap();
     assert!(result.is_list());
     assert!(!result.is_nil());
     let colors = list_to_vec(&result).expect("defined-colors list");
@@ -2591,7 +2583,7 @@ fn defined_colors_returns_list() {
 #[test]
 fn face_id_rejects_non_symbol_faces() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_face_id(vec![Value::symbol("default")]).unwrap();
+    let result = builtin_face_id(&[Value::symbol("default")]).unwrap();
     assert_eq!(result.as_int(), Some(0));
 }
 
@@ -2621,7 +2613,7 @@ fn face_id_known_faces_use_oracle_ids() {
         ("tooltip", 185),
     ];
     for (face, id) in faces {
-        let value = builtin_face_id(vec![Value::symbol(face)]).unwrap();
+        let value = builtin_face_id(&[Value::symbol(face)]).unwrap();
         assert_eq!(value.as_int(), Some(id), "face-id mismatch for {face}");
     }
     assert_eq!(FIRST_DYNAMIC_FACE_ID, 186);
@@ -2646,7 +2638,7 @@ fn gnu_bootstrap_lisp_face_ids_round_trip_names() {
 #[test]
 fn face_id_accepts_optional_frame_argument() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_face_id(vec![Value::symbol("default"), Value::NIL]).unwrap();
+    let result = builtin_face_id(&[Value::symbol("default"), Value::NIL]).unwrap();
     assert_eq!(result.as_int(), Some(0));
 }
 
@@ -2659,8 +2651,8 @@ fn face_id_assigns_dynamic_id_for_created_faces() {
         vec![Value::symbol(face_name)]
     )
     .unwrap();
-    let first = builtin_face_id(vec![Value::symbol(face_name)]).unwrap();
-    let second = builtin_face_id(vec![Value::symbol(face_name)]).unwrap();
+    let first = builtin_face_id(&[Value::symbol(face_name)]).unwrap();
+    let second = builtin_face_id(&[Value::symbol(face_name)]).unwrap();
     assert_eq!(first, second);
 }
 
@@ -2668,7 +2660,7 @@ fn face_id_assigns_dynamic_id_for_created_faces() {
 fn face_id_rejects_invalid_face() {
     crate::test_utils::init_test_tracing();
     let _unit = crate::test_utils::unit_context();
-    let result = builtin_face_id(vec![Value::fixnum(1)]);
+    let result = builtin_face_id(&[Value::fixnum(1)]);
     assert!(result.is_err());
 }
 
@@ -2681,7 +2673,7 @@ fn internal_get_lisp_face_attribute_eval_reads_live_face_table() {
     // through the Lisp face path must be reflected immediately on read-back.
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("mode-line"),
             Value::keyword(":background"),
             Value::string("grey75"),
@@ -2692,7 +2684,7 @@ fn internal_get_lisp_face_attribute_eval_reads_live_face_table() {
 
     let value = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("mode-line"),
             Value::keyword(":background"),
             Value::T,
@@ -2710,11 +2702,11 @@ fn internal_merge_in_global_face_updates_frame_spec_without_runtime_realization(
     let face = Value::symbol("__neovm_internal_merge_global_face_eval");
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
 
-    builtin_internal_make_lisp_face(&mut eval, vec![face])
+    builtin_internal_make_lisp_face(&mut eval, &[face])
         .expect("create dynamic face in live face table");
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             face,
             Value::keyword(":background"),
             Value::string("grey85"),
@@ -2722,7 +2714,7 @@ fn internal_merge_in_global_face_updates_frame_spec_without_runtime_realization(
         ],
     )
     .expect("set defaults background");
-    builtin_internal_merge_in_global_face(&mut eval, vec![face, Value::make_frame(frame_id)])
+    builtin_internal_merge_in_global_face(&mut eval, &[face, Value::make_frame(frame_id)])
         .expect("merge defaults into selected live face");
 
     assert_eq!(
@@ -2735,7 +2727,7 @@ fn internal_merge_in_global_face_updates_frame_spec_without_runtime_realization(
 
     let value = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![face, Value::keyword(":background"), Value::NIL],
+        &[face, Value::keyword(":background"), Value::NIL],
     )
     .expect("read merged live background");
 
@@ -2765,7 +2757,7 @@ fn internal_merge_in_global_face_publishes_default_colors_to_a_gui_frame() {
     for (attribute, value) in [(":foreground", "white"), (":background", "black")] {
         builtin_internal_set_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol("default"),
                 Value::keyword(attribute),
                 Value::string(value),
@@ -2777,7 +2769,7 @@ fn internal_merge_in_global_face_publishes_default_colors_to_a_gui_frame() {
 
     builtin_internal_merge_in_global_face(
         &mut eval,
-        vec![Value::symbol("default"), Value::make_frame(frame_id.0)],
+        &[Value::symbol("default"), Value::make_frame(frame_id.0)],
     )
     .expect("merge default face into gui frame");
 
@@ -2888,7 +2880,7 @@ fn redisplay_face_preparation_reuses_generation_until_a_lisp_face_changes() {
 
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("mode-line"),
             Value::keyword(":foreground"),
             Value::string("#c678dd"),
@@ -2913,11 +2905,11 @@ fn internal_get_lisp_face_attribute_eval_prefers_explicit_lisp_face_values() {
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let face = Value::symbol("__neovm_internal_get_lisp_face_attribute_eval_prefers_lisp");
 
-    builtin_internal_make_lisp_face(&mut eval, vec![face])
+    builtin_internal_make_lisp_face(&mut eval, &[face])
         .expect("create dynamic face in live face table");
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             face,
             Value::keyword(":foreground"),
             Value::string("red"),
@@ -2928,7 +2920,7 @@ fn internal_get_lisp_face_attribute_eval_prefers_explicit_lisp_face_values() {
 
     let value = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![face, Value::keyword(":foreground"), Value::NIL],
+        &[face, Value::keyword(":foreground"), Value::NIL],
     )
     .expect("read selected foreground");
 
@@ -2941,7 +2933,7 @@ fn internal_face_x_get_resource_returns_nil_for_string_args() {
     let mut ev = crate::test_utils::unit_context();
     let result = builtin_internal_face_x_get_resource(
         &mut ev,
-        vec![Value::string("font"), Value::string("Font"), Value::NIL],
+        &[Value::string("font"), Value::string("Font"), Value::NIL],
     )
     .unwrap();
     assert!(result.is_nil());
@@ -2951,14 +2943,14 @@ fn internal_face_x_get_resource_returns_nil_for_string_args() {
 fn internal_face_x_get_resource_validates_string_args_and_arity() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::unit_context();
-    assert!(builtin_internal_face_x_get_resource(&mut ev, vec![]).is_err());
-    assert!(builtin_internal_face_x_get_resource(&mut ev, vec![Value::NIL]).is_err());
+    assert!(builtin_internal_face_x_get_resource(&mut ev, &[]).is_err());
+    assert!(builtin_internal_face_x_get_resource(&mut ev, &[Value::NIL]).is_err());
     assert!(
-        builtin_internal_face_x_get_resource(&mut ev, vec![Value::NIL, Value::string("Font")])
+        builtin_internal_face_x_get_resource(&mut ev, &[Value::NIL, Value::string("Font")])
             .is_err()
     );
     assert!(
-        builtin_internal_face_x_get_resource(&mut ev, vec![Value::string("font"), Value::NIL])
+        builtin_internal_face_x_get_resource(&mut ev, &[Value::string("font"), Value::NIL])
             .is_err()
     );
 }
@@ -2966,7 +2958,7 @@ fn internal_face_x_get_resource_validates_string_args_and_arity() {
 #[test]
 fn internal_set_font_selection_order_accepts_valid_order() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_internal_set_font_selection_order(vec![Value::list(vec![
+    let result = builtin_internal_set_font_selection_order(&[Value::list(vec![
         Value::keyword(":width"),
         Value::keyword(":height"),
         Value::keyword(":weight"),
@@ -2980,7 +2972,7 @@ fn internal_set_font_selection_order_accepts_valid_order() {
 fn internal_set_font_selection_order_rejects_invalid_order() {
     crate::test_utils::init_test_tracing();
     let result =
-        builtin_internal_set_font_selection_order(vec![Value::list(vec![Value::symbol("x")])]);
+        builtin_internal_set_font_selection_order(&[Value::list(vec![Value::symbol("x")])]);
     assert!(result.is_err());
 }
 
@@ -2989,20 +2981,20 @@ fn internal_set_alternative_font_family_alist_returns_converted_list() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let result =
-        builtin_internal_set_alternative_font_family_alist(&mut eval, vec![Value::NIL]).unwrap();
+        builtin_internal_set_alternative_font_family_alist(&mut eval, &[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn internal_set_alternative_font_family_alist_converts_strings_to_symbols() {
     crate::test_utils::init_test_tracing();
+    // The result lives in this context's heap; it must outlive every read.
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let input = Value::list(vec![Value::list(vec![
         Value::string("Foo"),
         Value::string("Bar"),
     ])]);
-    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result =
-        builtin_internal_set_alternative_font_family_alist(&mut eval, vec![input]).unwrap();
+    let result = builtin_internal_set_alternative_font_family_alist(&mut eval, &[input]).unwrap();
     let outer = list_to_vec(&result).expect("outer list");
     let inner = list_to_vec(&outer[0]).expect("inner list");
     assert_eq!(inner[0].as_bare_symbol_name(), Some("Foo"));
@@ -3012,14 +3004,14 @@ fn internal_set_alternative_font_family_alist_converts_strings_to_symbols() {
 #[test]
 fn internal_set_alternative_font_family_alist_accepts_raw_unibyte_strings() {
     crate::test_utils::init_test_tracing();
+    // The result lives in this context's heap; it must outlive every read.
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let raw = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF,
     ]));
     let expected = neovm_eval::emacs_core::builtins::lisp_string_to_runtime_string(raw);
     let input = Value::list(vec![Value::list(vec![raw])]);
-    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result =
-        builtin_internal_set_alternative_font_family_alist(&mut eval, vec![input]).unwrap();
+    let result = builtin_internal_set_alternative_font_family_alist(&mut eval, &[input]).unwrap();
     let outer = list_to_vec(&result).expect("outer list");
     let inner = list_to_vec(&outer[0]).expect("inner list");
     // Issue #131: the family is interned faithfully, so its symbol name keeps the
@@ -3044,7 +3036,7 @@ fn internal_set_alternative_font_family_alist_updates_family_lookup_order() {
     ])]);
     builtin_internal_set_alternative_font_family_alist(
         &mut neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime()),
-        vec![input],
+        &[input],
     )
     .unwrap();
 
@@ -3069,7 +3061,7 @@ fn internal_set_alternative_font_family_alist_updates_family_lookup_order() {
 #[test]
 fn internal_set_alternative_font_registry_alist_returns_nil_or_value() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_internal_set_alternative_font_registry_alist(vec![Value::NIL]).unwrap();
+    let result = builtin_internal_set_alternative_font_registry_alist(&[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -3080,7 +3072,7 @@ fn internal_set_alternative_font_registry_alist_downcases_values() {
         Value::string("ISO10646-1"),
         Value::string("GB18030.2000-1"),
     ])]);
-    let result = builtin_internal_set_alternative_font_registry_alist(vec![input]).unwrap();
+    let result = builtin_internal_set_alternative_font_registry_alist(&[input]).unwrap();
     let outer = list_to_vec(&result).expect("outer list");
     let inner = list_to_vec(&outer[0]).expect("inner list");
     assert_eq!(
@@ -3122,7 +3114,7 @@ fn internal_set_alternative_font_registry_alist_accepts_raw_unibyte_strings() {
             neovm_value::heap_types::LispString::from_unibyte(vec![0xFF, b'a']),
         ));
     let input = Value::list(vec![Value::list(vec![raw])]);
-    let result = builtin_internal_set_alternative_font_registry_alist(vec![input]).unwrap();
+    let result = builtin_internal_set_alternative_font_registry_alist(&[input]).unwrap();
     let outer = list_to_vec(&result).expect("outer list");
     let inner = list_to_vec(&outer[0]).expect("inner list");
     // Raw unibyte [0xFF, 'A'] is downcased byte-faithfully to unibyte [0xFF, 'a'].
@@ -3140,21 +3132,16 @@ fn internal_set_alternative_font_registry_alist_accepts_raw_unibyte_strings() {
 }
 
 #[test]
-fn face_attribute_relative_p_wrong_arity() {
-    crate::test_utils::init_test_tracing();
-    assert!(builtin_face_attribute_relative_p(vec![Value::NIL]).is_err());
-}
-
-#[test]
 fn merge_face_attribute_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_merge_face_attribute(vec![Value::NIL, Value::NIL]).is_err());
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    assert!(eval.eval_str("(merge-face-attribute nil nil)").is_err());
 }
 
 #[test]
 fn color_values_case_insensitive() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_color_values(vec![Value::string("RED")]).unwrap();
+    let result = builtin_color_values(&[Value::string("RED")]).unwrap();
     let rgb = list_to_vec(&result).unwrap();
     assert_eq!(rgb[0].as_int(), Some(65535));
     assert_eq!(rgb[1].as_int(), Some(0));
@@ -3164,7 +3151,7 @@ fn color_values_case_insensitive() {
 #[test]
 fn color_values_hex_lowercase() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_color_values(vec![Value::string("#ff8000")]).unwrap();
+    let result = builtin_color_values(&[Value::string("#ff8000")]).unwrap();
     let rgb = list_to_vec(&result).unwrap();
     // #ff8000 approximates to yellow in the terminal palette.
     assert_eq!(rgb[0].as_int(), Some(65535));
@@ -3175,7 +3162,7 @@ fn color_values_hex_lowercase() {
 #[test]
 fn color_values_invalid_hex_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_color_values(vec![Value::string("#ggg")]).unwrap();
+    let result = builtin_color_values(&[Value::string("#ggg")]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -3183,7 +3170,7 @@ fn color_values_invalid_hex_returns_nil() {
 fn color_values_from_color_spec_semantics() {
     crate::test_utils::init_test_tracing();
     let rgb_short =
-        list_to_vec(&builtin_color_values_from_color_spec(vec![Value::string("#000")]).unwrap())
+        list_to_vec(&builtin_color_values_from_color_spec(&[Value::string("#000")]).unwrap())
             .unwrap();
     assert_eq!(
         rgb_short,
@@ -3191,7 +3178,7 @@ fn color_values_from_color_spec_semantics() {
     );
 
     let rgb_12 = list_to_vec(
-        &builtin_color_values_from_color_spec(vec![Value::string("#111122223333")]).unwrap(),
+        &builtin_color_values_from_color_spec(&[Value::string("#111122223333")]).unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -3204,17 +3191,17 @@ fn color_values_from_color_spec_semantics() {
     );
 
     assert!(
-        builtin_color_values_from_color_spec(vec![Value::string("#abcd")])
+        builtin_color_values_from_color_spec(&[Value::string("#abcd")])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_color_values_from_color_spec(vec![Value::string("bogus")])
+        builtin_color_values_from_color_spec(&[Value::string("bogus")])
             .unwrap()
             .is_nil()
     );
 
-    let type_err = builtin_color_values_from_color_spec(vec![Value::fixnum(1)])
+    let type_err = builtin_color_values_from_color_spec(&[Value::fixnum(1)])
         .expect_err("color-values-from-color-spec should enforce stringp");
     match type_err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -3243,7 +3230,7 @@ fn color_values_from_color_spec_rejects_non_hex_bytes_without_panicking() {
         "#12+345",
         "#+00100000000",
     ] {
-        let result = builtin_color_values_from_color_spec(vec![Value::string(spec)]).unwrap();
+        let result = builtin_color_values_from_color_spec(&[Value::string(spec)]).unwrap();
         assert!(result.is_nil(), "invalid color spec: {spec}");
     }
 }
@@ -3257,7 +3244,7 @@ fn color_values_from_color_spec_rejects_non_hex_bytes_without_panicking() {
 fn color_values_from_color_spec_matches_gnu_numeric_specs() {
     crate::test_utils::init_test_tracing();
     let parse = |spec: &str| {
-        let result = builtin_color_values_from_color_spec(vec![Value::string(spec)]).unwrap();
+        let result = builtin_color_values_from_color_spec(&[Value::string(spec)]).unwrap();
         if result.is_nil() {
             return None;
         }
@@ -3320,27 +3307,27 @@ fn color_gray_and_supported_semantics() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     assert!(
-        builtin_color_gray_p(&mut eval, vec![Value::string("#000000")])
+        builtin_color_gray_p(&mut eval, &[Value::string("#000000")])
             .unwrap()
             .is_truthy()
     );
     assert!(
-        builtin_color_gray_p(&mut eval, vec![Value::string("#808080")])
+        builtin_color_gray_p(&mut eval, &[Value::string("#808080")])
             .unwrap()
             .is_truthy()
     );
     assert!(
-        builtin_color_gray_p(&mut eval, vec![Value::string("#ff0000")])
+        builtin_color_gray_p(&mut eval, &[Value::string("#ff0000")])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_color_gray_p(&mut eval, vec![Value::string("#fff"), Value::NIL])
+        builtin_color_gray_p(&mut eval, &[Value::string("#fff"), Value::NIL])
             .unwrap()
             .is_truthy()
     );
 
-    let gray_color_type = builtin_color_gray_p(&mut eval, vec![Value::fixnum(1)])
+    let gray_color_type = builtin_color_gray_p(&mut eval, &[Value::fixnum(1)])
         .expect_err("color-gray-p should enforce stringp");
     match gray_color_type.into_kind() {
         FlowKind::Signal(sig) => {
@@ -3351,7 +3338,7 @@ fn color_gray_and_supported_semantics() {
     }
 
     let gray_frame_type =
-        builtin_color_gray_p(&mut eval, vec![Value::string("#fff"), Value::fixnum(0)])
+        builtin_color_gray_p(&mut eval, &[Value::string("#fff"), Value::fixnum(0)])
             .expect_err("color-gray-p should validate FRAME");
     match gray_frame_type.into_kind() {
         FlowKind::Signal(sig) => {
@@ -3362,22 +3349,22 @@ fn color_gray_and_supported_semantics() {
     }
 
     assert!(
-        builtin_color_supported_p(&eval, vec![Value::string("#123456")])
+        builtin_color_supported_p(&eval, &[Value::string("#123456")])
             .unwrap()
             .is_truthy()
     );
     assert!(
-        builtin_color_supported_p(&eval, vec![Value::string("#fff"), Value::NIL, Value::T])
+        builtin_color_supported_p(&eval, &[Value::string("#fff"), Value::NIL, Value::T])
             .unwrap()
             .is_truthy()
     );
     assert!(
-        builtin_color_supported_p(&eval, vec![Value::string("bogus"), Value::NIL, Value::NIL])
+        builtin_color_supported_p(&eval, &[Value::string("bogus"), Value::NIL, Value::NIL])
             .unwrap()
             .is_nil()
     );
 
-    let supported_type = builtin_color_supported_p(&eval, vec![Value::fixnum(1)])
+    let supported_type = builtin_color_supported_p(&eval, &[Value::fixnum(1)])
         .expect_err("color-supported-p should enforce stringp");
     match supported_type.into_kind() {
         FlowKind::Signal(sig) => {
@@ -3388,7 +3375,7 @@ fn color_gray_and_supported_semantics() {
     }
 
     let supported_frame_type =
-        builtin_color_supported_p(&eval, vec![Value::string("#fff"), Value::fixnum(1)])
+        builtin_color_supported_p(&eval, &[Value::string("#fff"), Value::fixnum(1)])
             .expect_err("color-supported-p should validate FRAME");
     match supported_frame_type.into_kind() {
         FlowKind::Signal(sig) => {
@@ -3403,32 +3390,22 @@ fn color_gray_and_supported_semantics() {
 fn color_distance_semantics() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let black_white = builtin_color_distance(
-        &mut eval,
-        vec![Value::string("#000"), Value::string("#fff")],
-    )
-    .expect("color-distance should evaluate");
+    let black_white =
+        builtin_color_distance(&mut eval, &[Value::string("#000"), Value::string("#fff")])
+            .expect("color-distance should evaluate");
     match black_white.kind() {
         ValueKind::Fixnum(n) => assert!(n > 0),
         other => panic!("expected integer distance, got {other:?}"),
     }
 
     assert_eq!(
-        builtin_color_distance(
-            &mut eval,
-            vec![Value::string("#000"), Value::string("#000")]
-        )
-        .unwrap(),
+        builtin_color_distance(&mut eval, &[Value::string("#000"), Value::string("#000")]).unwrap(),
         Value::fixnum(0)
     );
 
     // Both colors collapse to black in tty-approx mode.
     assert_eq!(
-        builtin_color_distance(
-            &mut eval,
-            vec![Value::string("#000"), Value::string("#111")]
-        )
-        .unwrap(),
+        builtin_color_distance(&mut eval, &[Value::string("#000"), Value::string("#111")]).unwrap(),
         Value::fixnum(0)
     );
 }
@@ -3447,7 +3424,7 @@ fn xw_color_values_follow_gnu_x11_rgb_database() {
         assert_eq!(
             builtin_xw_color_values_ctx(
                 &eval,
-                vec![Value::string(name), Value::make_frame(frame_id.0)],
+                &[Value::string(name), Value::make_frame(frame_id.0)],
             )
             .expect("xw-color-values should evaluate"),
             Value::list(vec![
@@ -3465,7 +3442,7 @@ fn color_distance_errors_match_oracle_shape() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let invalid_left =
-        builtin_color_distance(&mut eval, vec![Value::string("#00"), Value::string("#fff")])
+        builtin_color_distance(&mut eval, &[Value::string("#00"), Value::string("#fff")])
             .unwrap_err();
     match invalid_left.into_kind() {
         FlowKind::Signal(sig) => {
@@ -3479,7 +3456,7 @@ fn color_distance_errors_match_oracle_shape() {
     }
 
     let invalid_type =
-        builtin_color_distance(&mut eval, vec![Value::fixnum(1), Value::string("#fff")])
+        builtin_color_distance(&mut eval, &[Value::fixnum(1), Value::string("#fff")])
             .expect_err("color-distance should signal invalid color for non-string args");
     match invalid_type.into_kind() {
         FlowKind::Signal(sig) => {
@@ -3494,7 +3471,7 @@ fn color_distance_errors_match_oracle_shape() {
 
     let frame_err = builtin_color_distance(
         &mut eval,
-        vec![Value::string("#000"), Value::string("#fff"), Value::T],
+        &[Value::string("#000"), Value::string("#fff"), Value::T],
     )
     .expect_err("color-distance should validate optional FRAME");
     match frame_err.into_kind() {
@@ -3509,7 +3486,7 @@ fn color_distance_errors_match_oracle_shape() {
 #[test]
 fn color_values_dark_gray_approximates_to_white() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_color_values(vec![Value::string("DarkGray")]).unwrap();
+    let result = builtin_color_values(&[Value::string("DarkGray")]).unwrap();
     let rgb = list_to_vec(&result).unwrap();
     assert_eq!(rgb[0].as_int(), Some(65535));
     assert_eq!(rgb[1].as_int(), Some(65535));
@@ -3539,7 +3516,7 @@ fn color_distance_accepts_the_terminal_default_sentinels() {
         assert_eq!(
             builtin_color_distance(
                 &mut eval,
-                vec![Value::string("black"), Value::string(sentinel)],
+                &[Value::string("black"), Value::string(sentinel)],
             )
             .unwrap_or_else(|e| panic!("{sentinel} must resolve, got {e:?}")),
             Value::fixnum(0),
@@ -3552,7 +3529,7 @@ fn color_distance_accepts_the_terminal_default_sentinels() {
     assert_eq!(
         builtin_color_distance(
             &mut eval,
-            vec![
+            &[
                 Value::string("unspecified-fg"),
                 Value::string("unspecified-bg"),
             ],
@@ -3565,7 +3542,7 @@ fn color_distance_accepts_the_terminal_default_sentinels() {
     // must not turn into lenient parsing.
     match builtin_color_distance(
         &mut eval,
-        vec![Value::string("black"), Value::string("not-a-color")],
+        &[Value::string("black"), Value::string("not-a-color")],
     )
     .expect_err("an unknown colour name still signals")
     .into_kind()

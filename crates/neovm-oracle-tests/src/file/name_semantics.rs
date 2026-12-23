@@ -5,12 +5,9 @@
 //! filesystem existence checks and compare canonical string semantics only.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_file_name_directory_and_nondirectory_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (mapcar #'file-name-directory
@@ -27,8 +24,6 @@ fn oracle_prop_file_name_directory_and_nondirectory_edges() {
 
 #[test]
 fn oracle_prop_directory_file_name_and_file_name_as_directory_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (mapcar #'file-name-as-directory
@@ -45,8 +40,6 @@ fn oracle_prop_directory_file_name_and_file_name_as_directory_edges() {
 
 #[test]
 fn oracle_prop_expand_file_name_canonicalizes_without_stat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((default-directory "/tmp/base/dir/"))
   (list
@@ -66,8 +59,6 @@ fn oracle_prop_expand_file_name_canonicalizes_without_stat() {
 
 #[test]
 fn oracle_prop_substitute_in_file_name_env_and_embedded_absolute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((process-environment (copy-sequence process-environment)))
   (setenv "NEOMACS_ORACLE_DIR" "/tmp/oracle-root")
@@ -88,8 +79,6 @@ fn oracle_prop_substitute_in_file_name_env_and_embedded_absolute() {
 
 #[test]
 fn oracle_prop_abbreviate_file_name_home_and_directory_abbrev() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((process-environment (copy-sequence process-environment))
       (abbreviated-home-dir nil)

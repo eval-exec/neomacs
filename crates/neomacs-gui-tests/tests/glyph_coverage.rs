@@ -4,7 +4,7 @@
 use neomacs_gui_tests::{
     GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 #[test]
 // Prerequisites: fresh-built binary/runtime, Sway, wtype, and DejaVu Sans Mono.
@@ -19,9 +19,7 @@ fn subpixel_coverage_is_complementary_on_light_and_dark_backgrounds() {
 
 fn check_coverage(order: &str) {
     let root = neomacs_infra::crate_root!().join("../..");
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-glyph-coverage")
         .expect("create owned GUI scratch");
     let backend = GuiBackend::LinuxWayland;

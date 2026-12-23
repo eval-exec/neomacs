@@ -5,8 +5,6 @@
 //! zip/unzip operations, run-length encoding/decoding, and finding the
 //! longest increasing subsequence via patience sorting.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_listalgo_merge_sorted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Merge two already-sorted lists into one sorted list, handling
     // duplicates, empty lists, and lists of different lengths
     let form = "(progn
@@ -71,8 +67,6 @@ fn oracle_prop_listalgo_merge_sorted() {
 
 #[test]
 fn oracle_prop_listalgo_remove_duplicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Remove duplicates while preserving the order of first occurrences,
     // using a hash table for O(n) lookup
     let form = "(progn
@@ -124,8 +118,6 @@ fn oracle_prop_listalgo_remove_duplicates() {
 
 #[test]
 fn oracle_prop_listalgo_rotate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Rotate list left by N positions: (rotate '(1 2 3 4 5) 2) => (3 4 5 1 2)
     // Also support negative rotation (rotate right)
     let form = "(progn
@@ -177,8 +169,6 @@ fn oracle_prop_listalgo_rotate() {
 
 #[test]
 fn oracle_prop_listalgo_partition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Partition into (less equal greater) three-way split around a pivot,
     // then verify stability and that concatenation yields the original elements
     let form = "(progn
@@ -245,8 +235,6 @@ fn oracle_prop_listalgo_partition() {
 
 #[test]
 fn oracle_prop_listalgo_zip_unzip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // zip: combine two lists into list of pairs
     // zip-with: combine with a function
     // unzip: split list of pairs back into two lists
@@ -315,8 +303,6 @@ fn oracle_prop_listalgo_zip_unzip() {
 
 #[test]
 fn oracle_prop_listalgo_rle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Encode: (a a a b b c) -> ((a . 3) (b . 2) (c . 1))
     // Decode: reverse operation
     // Also: modified RLE that only encodes runs > 1
@@ -398,8 +384,6 @@ fn oracle_prop_listalgo_rle() {
 
 #[test]
 fn oracle_prop_listalgo_longest_increasing_subsequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find longest strictly increasing subsequence using patience sorting
     // with binary search on tail values, then backtrack to reconstruct
     let form = "(progn
@@ -478,8 +462,6 @@ fn oracle_prop_listalgo_longest_increasing_subsequence() {
 
 #[test]
 fn oracle_prop_listalgo_group_by_frequency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Group elements by a key function and count frequencies,
     // then sort groups by frequency descending
     let form = "(progn

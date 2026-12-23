@@ -3,8 +3,6 @@
 //! seq-remove), as default function parameter, identity in composition
 //! chains, and identity with various types.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_identity_various_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Numbers
   (identity 0)
@@ -64,8 +60,6 @@ fn oracle_prop_identity_various_types() {
 
 #[test]
 fn oracle_prop_identity_higher_order_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; mapcar with identity is a shallow copy
   (let* ((orig '(1 2 3 4 5))
@@ -105,8 +99,6 @@ fn oracle_prop_identity_higher_order_functions() {
 
 #[test]
 fn oracle_prop_identity_default_function_parameter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-transform-list
     (lambda (lst &optional transform-fn filter-fn)
@@ -174,8 +166,6 @@ fn oracle_prop_identity_default_function_parameter() {
 
 #[test]
 fn oracle_prop_identity_composition_chains() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-compose2
     (lambda (f g)
@@ -235,8 +225,6 @@ fn oracle_prop_identity_composition_chains() {
 
 #[test]
 fn oracle_prop_identity_filter_partition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-filter
     (lambda (pred lst)
@@ -309,8 +297,6 @@ fn oracle_prop_identity_filter_partition() {
 
 #[test]
 fn oracle_prop_identity_dispatch_wrapper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-make-processor
     (lambda (&optional pre-fn process-fn post-fn)
@@ -390,8 +376,6 @@ fn oracle_prop_identity_dispatch_wrapper() {
 
 #[test]
 fn oracle_prop_identity_sort_dedup_group() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-sort-by
     (lambda (lst key-fn cmp-fn)
@@ -469,8 +453,6 @@ fn oracle_prop_identity_sort_dedup_group() {
 
 #[test]
 fn oracle_prop_identity_eq_preservation_and_caching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-make-cache
     (lambda (&optional key-fn)

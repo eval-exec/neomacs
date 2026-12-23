@@ -100,17 +100,13 @@ fn measure(
     };
     let accessible = source.accessible_char_region();
     let origin = origin.clamp(accessible.start_lisp(), accessible.end_lisp());
-    let mut start = measurement::backtrack(source, origin, 1);
     let body_height = crate::emacs_core::window_cmds::builtin_window_body_height(
         eval,
         &[Value::make_window(window.0), Value::T],
     )?
     .as_fixnum()
     .unwrap_or(0);
-    let line_height = eval
-        .frame_manager()
-        .get(frame)
-        .map_or(1, |frame| frame.char_height.round().max(1.0) as i64);
+    let line_height = measurement::default_line_height_px(eval, frame) as i64;
     let canonical_height = (body_height / line_height).max(1);
     let margin = policy::ScrollPolicy::capture_for_buffer(eval, buffer)
         .margin_pixels(body_height, line_height)
@@ -123,17 +119,42 @@ fn measure(
         ) as usize),
         RecenterPlacement::FromTop(_) => return Ok(None),
     };
-    let mut count = rows_below.unwrap_or(0).saturating_add(4);
+    let estimated_above_px = match rows_below {
+        None => (body_height / 2).max(line_height) as u64,
+        Some(below) => body_height
+            .saturating_sub((below as i64).saturating_mul(line_height))
+            .max(line_height) as u64,
+    };
+    let Some((mut start, mut backtrack_lines, line_h)) = measurement::backtrack_for_pixel_delta(
+        eval,
+        frame,
+        window,
+        buffer,
+        origin,
+        estimated_above_px,
+        64,
+    ) else {
+        return Ok(None);
+    };
+    let below_px = (rows_below.unwrap_or(0) as u64)
+        .saturating_add(2)
+        .saturating_mul(line_h);
+    let initial_height = (backtrack_lines as u64)
+        .saturating_mul(line_h)
+        .saturating_add(below_px)
+        .max(line_h.saturating_mul(4))
+        .min((usize::MAX / 2) as u64);
+    let mut budget_height = usize::try_from(initial_height.max(1)).unwrap_or(usize::MAX / 2);
+    let mut progress_guard = super::MeasurementProgressGuard::new();
     loop {
-        let Some(snapshot) = measurement::query(
-            eval,
-            frame,
-            window,
-            buffer,
-            start,
-            NonZeroUsize::new(count).expect("nonzero row budget"),
-        )?
-        else {
+        let budget = NonZeroUsize::new(budget_height).expect("nonzero pixel budget");
+        let Some(snapshot) = (if rows_below.is_none() {
+            measurement::query_pixels_geometry_until(
+                eval, frame, window, buffer, start, budget, origin,
+            )?
+        } else {
+            measurement::query_pixels_geometry(eval, frame, window, buffer, start, budget)?
+        }) else {
             return Ok(None);
         };
         let source = eval
@@ -146,6 +167,14 @@ fn measure(
         if rows.is_empty() {
             return Err(failure("Recenter measurement has no source rows"));
         }
+        let stamp = super::MeasurementProgressStamp::from_rows(start, &rows);
+        let progress = progress_guard.observe(stamp);
+        let measured_height = rows.first().zip(rows.last()).map_or(0u64, |(first, last)| {
+            last.y
+                .saturating_add(last.height)
+                .saturating_sub(first.y)
+                .max(0) as u64
+        });
         if let Some(anchor) = rows
             .iter()
             .position(|row| row.start_buffer_pos == Some(origin))
@@ -155,10 +184,15 @@ fn measure(
         {
             let budget = if let Some(below) = rows_below {
                 let available = rows.len() - anchor;
-                let at_end =
-                    rows.last().and_then(|row| row.end_buffer_pos) == Some(accessible.end_lisp());
-                if below > available && !at_end {
-                    count = expand(count)?;
+                let at_end = rows
+                    .last()
+                    .is_some_and(|row| row.reaches_accessible_end(accessible.end_lisp()));
+                if below > available
+                    && !at_end
+                    && (progress == super::MeasurementProgress::Advanced
+                        || measured_height >= budget_height as u64)
+                {
+                    budget_height = expand_pixel_budget(budget_height, measured_height, line_h)?;
                     continue;
                 }
                 let last = rows.at(anchor + below.min(available) - 1);
@@ -198,11 +232,19 @@ fn measure(
                     .lisp_pos_to_emacs_byte_pos(rows[target].start_buffer_pos.expect("source row"));
                 return Ok(Some(RecenterTarget::Start(position)));
             }
-            start = measurement::backtrack(source, start, count);
-        } else if rows.last().and_then(|row| row.end_buffer_pos) == Some(accessible.end_lisp()) {
+            // Grow backtracking geometrically in lockstep with `budget_height`
+            // so recenter across many tiny/collapsed lines reaches `BEGV` in
+            // `O(log N)` iterations without overflowing `budget_height`.
+            let extra_lines = backtrack_lines.max(1);
+            start = measurement::backtrack(source, start, extra_lines);
+            backtrack_lines = backtrack_lines.saturating_add(extra_lines);
+        } else if stamp.last_end() == Some(accessible.end_lisp())
+            || (progress == super::MeasurementProgress::Stalled
+                && measured_height < budget_height as u64)
+        {
             return Err(failure("Recenter point is outside measured coverage"));
         }
-        count = expand(count)?;
+        budget_height = expand_pixel_budget(budget_height, measured_height, line_h)?;
     }
 }
 
@@ -223,8 +265,12 @@ fn center_recenter_target_row(
     )
 }
 
-fn expand(count: usize) -> Result<usize, Flow> {
-    count
+fn expand_pixel_budget(budget: usize, measured_height: u64, line_h: u64) -> Result<usize, Flow> {
+    let floor_next = usize::try_from(measured_height.saturating_add(line_h))
+        .ok()
+        .unwrap_or(usize::MAX);
+    budget
         .checked_mul(2)
-        .ok_or_else(|| failure("Recenter measurement exceeds the row address space"))
+        .map(|doubled| doubled.max(floor_next))
+        .ok_or_else(|| failure("Recenter measurement exceeds the pixel address space"))
 }

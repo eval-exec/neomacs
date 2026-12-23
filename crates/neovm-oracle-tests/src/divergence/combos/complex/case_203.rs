@@ -2,11 +2,9 @@
 //! `search-default-mode` / `char-script-table` queries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx203_char_fold_table_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -22,7 +20,6 @@ fn div_cx203_char_fold_table_query() {
 
 #[test]
 fn div_cx203_search_default_mode_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -36,7 +33,6 @@ fn div_cx203_search_default_mode_query() {
 
 #[test]
 fn div_cx203_ucs_grapheme_cluster_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -53,7 +49,6 @@ fn div_cx203_ucs_grapheme_cluster_availability() {
 
 #[test]
 fn div_cx203_char_fold_search_with_accents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -74,7 +69,6 @@ fn div_cx203_char_fold_search_with_accents() {
 
 #[test]
 fn div_cx203_char_fold_to_regexp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -91,7 +85,6 @@ fn div_cx203_char_fold_to_regexp_basic() {
 
 #[test]
 fn div_cx203_char_script_table_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function char-script)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -105,7 +98,6 @@ fn div_cx203_char_script_table_matrix() {
 
 #[test]
 fn div_cx203_char_general_category_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((97 Ll) (65 Lu) (48 Nd) (32 Zs) (33 Po) (44 Po) (46 Po) (40 Ps) (41 Pe) (45 Pd) (945 Ll) (945 Ll) (233 Ll) (49 Nd) (95 Pc) (10 Cc) (9 Cc))""#
     ]];
@@ -121,7 +113,6 @@ fn div_cx203_char_general_category_matrix() {
 
 #[test]
 fn div_cx203_char_bidi_class_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((97 L) (65 L) (48 EN) (32 WS) (33 ON) (45 ES) (40 ON) (41 ON) (1488 R) (1489 R) (1490 R) (1491 R) (1575 AL) (1576 AL) (1580 AL) (1583 AL))""#
     ]];
@@ -138,7 +129,6 @@ fn div_cx203_char_bidi_class_matrix() {
 
 #[test]
 fn div_cx203_char_decomposition_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((224 (97 768)) (233 (101 769)) (252 (117 776)) (241 (110 771)) (196 (65 776)) (246 (111 776)) (199 (67 807)) (197 (65 778)) (198 (198)) (338 (338)) (339 (339)))""#
     ]];
@@ -155,7 +145,6 @@ fn div_cx203_char_decomposition_matrix() {
 
 #[test]
 fn div_cx203_char_fold_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function char-script)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

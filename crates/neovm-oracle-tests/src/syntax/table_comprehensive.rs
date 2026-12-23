@@ -5,8 +5,6 @@
 //! set-syntax-table, with-syntax-table, string-to-syntax, syntax-class-to-char,
 //! skip-syntax-forward/backward, forward-comment, and combined DSL scenarios.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_syntax_table_comprehensive_make_and_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((grandparent (make-syntax-table))
                          (_ (modify-syntax-entry ?@ "w" grandparent))
                          (_ (modify-syntax-entry ?# "." grandparent))
@@ -62,8 +58,6 @@ fn oracle_prop_syntax_table_comprehensive_make_and_parent() {
 
 #[test]
 fn oracle_prop_syntax_table_comprehensive_all_syntax_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each syntax class: space(whitespace), w(word), _(symbol), .(punctuation),
     // ((open), )(close), "(string-quote), \(escape), /(char-quote),
     // $(paired-delimiter), '(expression-prefix), <(comment-start),
@@ -114,8 +108,6 @@ fn oracle_prop_syntax_table_comprehensive_all_syntax_classes() {
 
 #[test]
 fn oracle_prop_syntax_table_comprehensive_comment_flags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two-char comment delimiters with style flags:
     // "< 1" = first char of comment-start, "< 2" = second char of comment-start
     // "> 1" = first char of comment-end, "> 2" = second char of comment-end
@@ -162,8 +154,6 @@ fn oracle_prop_syntax_table_comprehensive_comment_flags() {
 
 #[test]
 fn oracle_prop_syntax_table_comprehensive_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Valid syntax tables
   (syntax-table-p (make-syntax-table))
@@ -192,8 +182,6 @@ fn oracle_prop_syntax_table_comprehensive_predicates() {
 
 #[test]
 fn oracle_prop_syntax_table_comprehensive_copy_independence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((orig (make-syntax-table))
                          (_ (modify-syntax-entry ?@ "w" orig))
                          (_ (modify-syntax-entry ?# "." orig))
@@ -237,8 +225,6 @@ fn oracle_prop_syntax_table_comprehensive_copy_independence() {
 
 #[test]
 fn oracle_prop_syntax_table_comprehensive_scoping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (let ((st1 (make-syntax-table))
                           (st2 (make-syntax-table))
@@ -272,8 +258,6 @@ fn oracle_prop_syntax_table_comprehensive_scoping() {
 
 #[test]
 fn oracle_prop_syntax_table_comprehensive_string_to_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; All basic class descriptors
   (string-to-syntax " ")
@@ -327,8 +311,6 @@ fn oracle_prop_syntax_table_comprehensive_string_to_syntax() {
 
 #[test]
 fn oracle_prop_syntax_table_comprehensive_skip_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (let ((st (make-syntax-table)))
                       (modify-syntax-entry ?_ "w" st)
@@ -383,8 +365,6 @@ fn oracle_prop_syntax_table_comprehensive_skip_syntax() {
 
 #[test]
 fn oracle_prop_syntax_table_comprehensive_forward_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (let ((st (make-syntax-table)))
                       ;; Set up # as line-comment start, newline as comment end
@@ -426,8 +406,6 @@ fn oracle_prop_syntax_table_comprehensive_forward_comment() {
 
 #[test]
 fn oracle_prop_syntax_table_comprehensive_ranges_and_standard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (let ((st (make-syntax-table)))
                       ;; Modify a range: make digits into symbol chars
@@ -465,8 +443,6 @@ fn oracle_prop_syntax_table_comprehensive_ranges_and_standard() {
 
 #[test]
 fn oracle_prop_syntax_table_comprehensive_custom_language() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a syntax table for a Python-like language:
     // - # starts line comments
     // - _ is word constituent (identifiers)

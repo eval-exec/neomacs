@@ -22,11 +22,12 @@ jobs:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: 1
       TMPDIR: ${{ github.workspace }}/tmp
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       # Record TUI casts for triage, but never pace the graded run: pacing
       # changes timing-sensitive screens and can trip the 600 s watchdog.
       NEOMACS_TUI_RECORD: on
       NEOMACS_TUI_RECORD_DELAY_MS: "0"
-      NEOMACS_MELPA_ORACLE_EMACS: /opt/gnu-emacs-oracle/bin/emacs
+      GNU_EMACS_ORACLE_BIN: /opt/gnu-emacs-oracle/bin/emacs
       # The release-pdump selection is defined ONCE here and read by both the
       # verifier and the run step, so the checked selection cannot drift from
       # the executed one.
@@ -65,8 +66,6 @@ jobs:
       # shards unpack a runtime tar that already carries the primed cache)
       # the prefetch belongs here, once, before the first consumer suite.
       - name: Prefetch pinned Tree-sitter grammars
-        env:
-          NEOVM_FORCE_ORACLE_PATH: /opt/gnu-emacs-oracle/bin/emacs
         # Verified entries short-circuit, so each retry re-fetches only the
         # grammars whose GitHub clone failed (TLS EOFs are transient).
         run: |
@@ -105,7 +104,7 @@ jobs:
         run: cargo nextest run -p neomacs-tui-tests --cargo-profile release-fast --no-fail-fast
 
       - name: Install Nix for exact MELPA test runtimes
-        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v31
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v31
 
       - name: Restore pinned MELPA source cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -3,11 +3,8 @@
 //! case conversion, kbd macro execution state, and cl-defmethod
 //! combination ordering. Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_u3_window_state_with_dedicated_and_parameters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b1 (get-buffer-create " *probe-ws-a*"))
       (b2 (get-buffer-create " *probe-ws-b*")))
@@ -37,7 +34,6 @@ fn div_u3_window_state_with_dedicated_and_parameters() {
 
 #[test]
 fn div_u3_marker_through_replace_match_case_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "The QUICK brown FOX")
@@ -58,7 +54,6 @@ fn div_u3_marker_through_replace_match_case_conversion() {
 
 #[test]
 fn div_u3_kbd_macro_execution_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((executing-kbd-macro nil)
       (last-kbd-macro nil))
@@ -77,7 +72,6 @@ fn div_u3_kbd_macro_execution_state() {
 
 #[test]
 fn div_u3_cl_defmethod_combination_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((log nil))
   (cl-defgeneric probe-mc (x))
@@ -101,7 +95,6 @@ fn div_u3_cl_defmethod_combination_ordering() {
 
 #[test]
 fn div_u3_overlay_priority_face_merge_at_exact_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "0123456789")

@@ -104,6 +104,17 @@ fn leaf_opcode(id: LeafId) -> Option<Op> {
         LeafId::StringLessp => Op::StringLessp,
         LeafId::SymbolValue => Op::SymbolValue,
         LeafId::Gethash
+        | LeafId::Puthash
+        | LeafId::Remhash
+        | LeafId::HashTableCount
+        | LeafId::HashTableP
+        | LeafId::HashTableTest
+        | LeafId::HashTableSize
+        | LeafId::HashTableWeakness
+        | LeafId::SxhashEq
+        | LeafId::SxhashEql
+        | LeafId::SxhashEqual
+        | LeafId::SxhashEqualIncludingProperties
         | LeafId::PlistGet
         | LeafId::GetCharProperty
         | LeafId::BufferLocalValue
@@ -654,6 +665,182 @@ fn assoc_leaf_matches_the_builtin() {
     }
     set_swp(&mut ctx, false);
     assert!(bounced > 0);
+}
+
+/// `puthash`, `remhash`, and `hash-table-count` Bcall leaves match their
+/// builtins across standard tests, user-test bounces, and non-table signals.
+#[test]
+fn puthash_remhash_and_hash_table_count_leaves_match_builtins() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    setup(&mut ctx);
+
+    // 1. hash-table-count (pure read leaf)
+    let tables = pool(
+        &mut ctx,
+        &[
+            "(make-hash-table :test 'eq)",
+            "(let ((h (make-hash-table :test 'equal))) (puthash \"a\" 1 h) (puthash \"b\" 2 h) h)",
+            "(let ((h (make-hash-table :test 'leaf-ci))) (puthash \"x\" 9 h) h)",
+            "nil",
+            "5",
+        ],
+    );
+    for (ti, &table) in tables.iter().enumerate() {
+        let what = format!("(hash-table-count table#{ti})");
+        check(&mut ctx, &HASH_TABLE_COUNT, &[table], false, &what);
+        check(
+            &mut ctx,
+            &HASH_TABLE_P,
+            &[table],
+            false,
+            &format!("(hash-table-p table#{ti})"),
+        );
+        check(
+            &mut ctx,
+            &HASH_TABLE_TEST,
+            &[table],
+            false,
+            &format!("(hash-table-test table#{ti})"),
+        );
+        check(
+            &mut ctx,
+            &HASH_TABLE_SIZE,
+            &[table],
+            false,
+            &format!("(hash-table-size table#{ti})"),
+        );
+        check(
+            &mut ctx,
+            &HASH_TABLE_WEAKNESS,
+            &[table],
+            false,
+            &format!("(hash-table-weakness table#{ti})"),
+        );
+    }
+
+    // 1b. sxhash-* pure 1-arg leaves
+    let sxhash_inputs = pool(
+        &mut ctx,
+        &[
+            "nil",
+            "t",
+            "0",
+            "-42",
+            "3.5",
+            "'sym",
+            "\"hello\"",
+            "'(1 \"a\" [x y])",
+            "(make-hash-table :test 'eq :weakness 'key)",
+        ],
+    );
+    for (ii, &item) in sxhash_inputs.iter().enumerate() {
+        for (leaf, name) in [
+            (&SXHASH_EQ, "sxhash-eq"),
+            (&SXHASH_EQL, "sxhash-eql"),
+            (&SXHASH_EQUAL, "sxhash-equal"),
+            (
+                &SXHASH_EQUAL_INCLUDING_PROPERTIES,
+                "sxhash-equal-including-properties",
+            ),
+        ] {
+            check(
+                &mut ctx,
+                leaf,
+                &[item],
+                false,
+                &format!("({name} item#{ii})"),
+            );
+        }
+    }
+
+    // 2. puthash & remhash (mutating leaves: run each on a fresh twin table)
+    let table_exprs = [
+        (
+            "(let ((h (make-hash-table :test 'eq))) (puthash 'a 1 h) h)",
+            false,
+        ),
+        (
+            "(let ((h (make-hash-table :test 'equal))) (puthash \"s\" 3 h) h)",
+            false,
+        ),
+        (
+            "(let ((h (make-hash-table :test 'leaf-ci))) (puthash \"s\" 4 h) h)",
+            true,
+        ),
+        ("5", false),
+    ];
+    let key_exprs = ["'a", "'z", "\"s\"", "7"];
+    let mut put_bounced = 0usize;
+    let mut rem_bounced = 0usize;
+
+    for (table_src, expect_bounce) in table_exprs {
+        for key_src in key_exprs {
+            let make_pair = |ctx: &mut Context| {
+                let pair = ctx
+                    .eval_str(&format!("(list {key_src} {table_src})"))
+                    .expect("case");
+                crate::emacs_core::eval::push_scratch_gc_root(pair);
+                (pair.cons_car(), pair.cons_cdr().cons_car())
+            };
+
+            let (k1, t1) = make_pair(&mut ctx);
+            let got_put = run_leaf(&ctx, &PUTHASH, &[k1, Value::fixnum(99), t1]);
+            if expect_bounce {
+                assert!(
+                    matches!(got_put, Outcome::Generic),
+                    "(puthash {key_src} 99 {table_src}) must bounce"
+                );
+                put_bounced += 1;
+            } else {
+                let (k2, t2) = make_pair(&mut ctx);
+                let want_put = run_reference(&mut ctx, &PUTHASH, &[k2, Value::fixnum(99), t2]);
+                match (&got_put, &want_put) {
+                    (Outcome::Value(a), Outcome::Value(b)) => {
+                        assert_eq!(print_value(a), print_value(b));
+                        assert_eq!(
+                            t1.as_hash_table().unwrap().data.len(),
+                            t2.as_hash_table().unwrap().data.len()
+                        );
+                    }
+                    (Outcome::Signal(sa, _), Outcome::Signal(sb, _)) => assert_eq!(sa, sb),
+                    _ => panic!(
+                        "puthash mismatch: {} vs {}",
+                        describe(&got_put),
+                        describe(&want_put)
+                    ),
+                }
+            }
+
+            let (rk1, rt1) = make_pair(&mut ctx);
+            let got_rem = run_leaf(&ctx, &REMHASH, &[rk1, rt1]);
+            if expect_bounce {
+                assert!(
+                    matches!(got_rem, Outcome::Generic),
+                    "(remhash {key_src} {table_src}) must bounce"
+                );
+                rem_bounced += 1;
+            } else {
+                let (rk2, rt2) = make_pair(&mut ctx);
+                let want_rem = run_reference(&mut ctx, &REMHASH, &[rk2, rt2]);
+                match (&got_rem, &want_rem) {
+                    (Outcome::Value(a), Outcome::Value(b)) => {
+                        assert_eq!(print_value(a), print_value(b));
+                        assert_eq!(
+                            rt1.as_hash_table().unwrap().data.len(),
+                            rt2.as_hash_table().unwrap().data.len()
+                        );
+                    }
+                    (Outcome::Signal(sa, _), Outcome::Signal(sb, _)) => assert_eq!(sa, sb),
+                    _ => panic!(
+                        "remhash mismatch: {} vs {}",
+                        describe(&got_rem),
+                        describe(&want_rem)
+                    ),
+                }
+            }
+        }
+    }
+    assert!(put_bounced > 0 && rem_bounced > 0);
 }
 
 /// `delq` unlinks in place, so each case runs on its own fresh copy of the

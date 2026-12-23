@@ -3,8 +3,6 @@
 //! multiple args, format with special chars, format creating elisp
 //! code strings, complex nested format calls.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_format_ext_float_precision_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test all combinations of width, precision, and float specifiers
     let form = r#"(list
                     ;; %f with varying precision
@@ -55,8 +51,6 @@ fn oracle_prop_format_ext_float_precision_matrix() {
 
 #[test]
 fn oracle_prop_format_ext_hex_octal_variations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     ;; Basic hex and octal
                     (format "%x" 0)
@@ -97,8 +91,6 @@ fn oracle_prop_format_ext_hex_octal_variations() {
 
 #[test]
 fn oracle_prop_format_ext_char_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     ;; ASCII letters
                     (format "%c" ?A)
@@ -133,8 +125,6 @@ fn oracle_prop_format_ext_char_comprehensive() {
 
 #[test]
 fn oracle_prop_format_ext_special_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     ;; Newlines and tabs in template
                     (format "line1\nline2\nline3")
@@ -167,8 +157,6 @@ fn oracle_prop_format_ext_special_chars() {
 
 #[test]
 fn oracle_prop_format_ext_nested_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use format results as arguments to outer format calls
     let form = r#"(list
                     ;; Simple nesting
@@ -215,8 +203,6 @@ fn oracle_prop_format_ext_nested_format() {
 
 #[test]
 fn oracle_prop_format_ext_elisp_code_generation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use format to construct elisp expressions as strings, then read them
     let form = r#"(list
                     ;; Generate a setq form
@@ -257,8 +243,6 @@ fn oracle_prop_format_ext_elisp_code_generation() {
 
 #[test]
 fn oracle_prop_format_ext_aligned_table_builder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a properly aligned table with computed column widths,
     // header, separator, data rows, and a summary row.
     let form = r#"(let* ((data '(("Widget A" 150 24.99)
@@ -309,8 +293,6 @@ fn oracle_prop_format_ext_aligned_table_builder() {
 
 #[test]
 fn oracle_prop_format_ext_many_mixed_specifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Stress test with many different specifiers in a single format call
     let form = r#"(list
                     ;; All specifier types in one call

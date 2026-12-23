@@ -5,11 +5,8 @@
 //! parentheses, and case-fold multi-byte matching.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_regex_shy_numbered_groups_capture_skipping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (string-match "\\(?:shy\\)\\(cap\\)" "shycap")
       (match-beginning 1)
@@ -32,7 +29,6 @@ fn div_v8_regex_shy_numbered_groups_capture_skipping() {
 
 #[test]
 fn div_v8_regex_word_boundary_posix_longest_opt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (string-match "\\bword\\b" "a word here")
       (match-beginning 0)
@@ -59,7 +55,6 @@ fn div_v8_regex_word_boundary_posix_longest_opt() {
 
 #[test]
 fn div_v8_regex_case_fold_multibyte_charclass() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((s "Café NAÏVE 日本語"))
   (list (let ((case-fold-search t)) (string-match "café" s) (match-beginning 0))

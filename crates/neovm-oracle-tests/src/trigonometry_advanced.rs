@@ -5,8 +5,6 @@
 //! isnan/isinf checks, numerical integration (Simpson's rule),
 //! and coordinate transforms (polar <-> cartesian).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_trig_special_values_sin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // sin(0)=0, sin(pi/2)=1, sin(pi)~0, sin(3pi/2)=-1, sin(2pi)~0
     let form = "(let ((pi float-pi)
                       (eps 1e-10))
@@ -32,8 +28,6 @@ fn oracle_prop_trig_special_values_sin() {
 
 #[test]
 fn oracle_prop_trig_special_values_cos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // cos(0)=1, cos(pi/2)~0, cos(pi)=-1, cos(3pi/2)~0, cos(2pi)=1
     let form = "(let ((pi float-pi)
                       (eps 1e-10))
@@ -49,8 +43,6 @@ fn oracle_prop_trig_special_values_cos() {
 
 #[test]
 fn oracle_prop_trig_special_values_tan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // tan(0)=0, tan(pi/4)=1, tan(pi)~0, tan(-pi/4)=-1
     let form = "(let ((pi float-pi)
                       (eps 1e-10))
@@ -69,8 +61,6 @@ fn oracle_prop_trig_special_values_tan() {
 
 #[test]
 fn oracle_prop_inverse_trig_full_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test asin/acos across range [-1, 1] at 0.25 increments
     // Verify asin(x) + acos(x) = pi/2 for each value
     let form = "(let ((half-pi (/ float-pi 2.0))
@@ -97,8 +87,6 @@ fn oracle_prop_inverse_trig_full_range() {
 
 #[test]
 fn oracle_prop_atan2_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // atan2(y,x) returns angle in (-pi, pi]
     // Test all four quadrants, both axes, and origin-adjacent
     let form = "(let ((pi float-pi)
@@ -130,8 +118,6 @@ fn oracle_prop_atan2_comprehensive() {
 
 #[test]
 fn oracle_prop_exp_log_sqrt_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // exp(0)=1, log(1)=0, sqrt(0)=0, sqrt(1)=1
     // log with base: log(8,2)=3, log(1000,10)=3, log(e^5)=5
     // sqrt(x)^2 = x for various x
@@ -167,8 +153,6 @@ fn oracle_prop_exp_log_sqrt_edge_cases() {
 
 #[test]
 fn oracle_prop_isnan_and_special_float_computation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Check isnan on results of computations, and verify finite results
     let form = "(list
                   ;; Normal results are not NaN
@@ -196,8 +180,6 @@ fn oracle_prop_isnan_and_special_float_computation() {
 
 #[test]
 fn oracle_prop_simpsons_rule_integration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Integrate sin(x) from 0 to pi using Simpson's rule => should be 2.0
     // Simpson's rule: (h/3) * [f(a) + 4*f(a+h) + 2*f(a+2h) + ... + f(b)]
     // Using n=100 subintervals (must be even)
@@ -238,8 +220,6 @@ fn oracle_prop_simpsons_rule_integration() {
 
 #[test]
 fn oracle_prop_polar_cartesian_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert cartesian->polar->cartesian and verify roundtrip
     // polar: r = sqrt(x^2+y^2), theta = atan2(y,x)
     // cartesian: x = r*cos(theta), y = r*sin(theta)

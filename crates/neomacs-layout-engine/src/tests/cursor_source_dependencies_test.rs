@@ -648,3 +648,70 @@ fn a_worker_capture_runs_while_main_drives_a_host_service_turn() {
     assert!(value.is_truthy(), "the worker's capture ran: {value:?}");
     drop(turn);
 }
+
+#[test]
+fn face_collection_partial_deltas_stay_replayable_detect_mutation_and_cap_growth() {
+    let mut context = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let capture_face = |context: &Context, face: Value| {
+        let scope = Capture::begin(context);
+        observe_face_collections([face], || neovm_core::emacs_core::value::list_to_vec(&face));
+        scope.finish().unwrap()
+    };
+
+    let base_face = context
+        .eval_str("(setq neo-base-face (list :height 1.0))")
+        .unwrap();
+    let delta_face = context
+        .eval_str("(setq neo-delta-face (list :height 1.5))")
+        .unwrap();
+
+    let base = capture_face(&context, base_face);
+    let with_delta = base
+        .after_partial_walk(capture_face(&context, delta_face))
+        .unwrap();
+    assert!(
+        with_delta.can_replay(),
+        "first new face-collection delta must stay replayable"
+    );
+    assert!(with_delta.ordinary_cursor_source_proof().is_some());
+
+    // Re-observing an already-covered face collection reuses the same Rc.
+    let repeated = with_delta
+        .after_partial_walk(capture_face(&context, delta_face))
+        .unwrap();
+    assert!(Rc::ptr_eq(&repeated.0, &with_delta.0));
+
+    // Accumulating up to MAX_PARTIAL_FACE_DELTAS stays replayable; one more
+    // degrades cleanly to FrameOnly so the next canonical walk drops old roots.
+    let mut acc = with_delta.clone();
+    for i in 1..MAX_PARTIAL_FACE_DELTAS {
+        let extra = context
+            .eval_str(&format!("(list :height {:.1})", 2.0 + i as f64))
+            .unwrap();
+        acc = acc
+            .after_partial_walk(capture_face(&context, extra))
+            .unwrap();
+        assert!(
+            acc.can_replay(),
+            "delta #{i} within cap must stay replayable"
+        );
+    }
+    let overflow = context.eval_str("(list :height 99.0)").unwrap();
+    let capped = acc
+        .after_partial_walk(capture_face(&context, overflow))
+        .unwrap();
+    assert!(
+        !capped.can_replay(),
+        "exceeding MAX_PARTIAL_FACE_DELTAS must degrade to FrameOnly"
+    );
+    assert!(capped.ordinary_cursor_source_proof().is_some());
+
+    // Mutating the delta face plist in place invalidates both `with_delta` and `capped`.
+    context
+        .eval_str("(setcar (cdr neo-delta-face) 3.0)")
+        .unwrap();
+    assert!(!with_delta.unchanged());
+    assert!(with_delta.ordinary_cursor_source_proof().is_none());
+    assert!(!capped.unchanged());
+    assert!(capped.ordinary_cursor_source_proof().is_none());
+}

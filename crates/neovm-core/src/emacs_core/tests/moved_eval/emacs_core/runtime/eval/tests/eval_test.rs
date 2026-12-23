@@ -187,7 +187,7 @@ fn test_ob() -> neovm_value::symbol::Obarray {
 use crate::emacs_core::eval::{ConditionFrame, ResumeTarget, SpecBinding};
 use crate::emacs_core::format_eval_result;
 #[doc(hidden)]
-pub use crate::emacs_core::subr::{FixedMin1, NativeFn, SubrArity, SubrSpec};
+pub use crate::emacs_core::subr::{FixedMin1, FixedMin4, SubrSpec};
 use crate::test_utils::{
     eval_with_ldefs_boot_autoloads, load_minimal_gnu_backquote_runtime, runtime_startup_context,
     runtime_startup_eval_all,
@@ -1191,6 +1191,102 @@ fn recursive_edit_without_input_receiver_still_runs_noninteractive_top_level() {
 }
 
 #[test]
+fn host_input_mode_batch_blocking_waits_while_detached_returns_eof() {
+    crate::test_utils::init_test_tracing();
+
+    // Default embedded Context starts in DetachedEof: with no pending timers,
+    // unbounded `(read-event)` returns synthetic EOF (`nil`) immediately
+    // without entering the wait loop or yielding to a runnable Lisp thread.
+    let mut ev = crate::test_utils::new_context();
+    assert_eq!(
+        ev.host_input_mode(),
+        neovm_eval::emacs_core::eval::host_input::HostInputMode::DetachedEof
+    );
+    assert_eq!(
+        format_eval_result(&ev.eval_str(
+            r#"(let ((main (current-thread)))
+                 (setq detached-eof-thread-ran nil)
+                 (setq detached-eof-thread
+                       (make-thread
+                        (lambda ()
+                          (setq detached-eof-thread-ran t)
+                          (thread-signal main 'error '("unexpected-detached-wake")))))
+                 (list (read-event) detached-eof-thread-ran))"#
+        )),
+        "OK (nil nil)"
+    );
+    drop(ev);
+
+    // Opting into BatchBlocking (as CLI `--batch` does) mirrors GNU 31.1:
+    // even with an empty `timer-list` and no live processes at entry,
+    // unbounded `(read-event)` enters `wait_for_command_input_with_idle_policy`
+    // rather than returning synthetic EOF. That yields to the runnable Lisp
+    // thread, which spawns a short-lived process whose output wakes the poller
+    // and whose filter throws `'waited` (proving `BatchBlocking` did not
+    // short-circuit to synthetic EOF `nil`).
+    let mut ev = crate::test_utils::new_context();
+    ev.enable_batch_blocking_input();
+    assert_eq!(
+        ev.host_input_mode(),
+        neovm_eval::emacs_core::eval::host_input::HostInputMode::BatchBlocking
+    );
+    let wake_cmd = if cfg!(windows) {
+        r#"("cmd" "/C" "echo x")"#
+    } else {
+        r#"("/bin/sh" "-c" "printf x")"#
+    };
+    assert_eq!(
+        format_eval_result(&ev.eval_str(&format!(
+            r#"(progn
+                 (setq batch-blocking-thread-woke nil)
+                 (setq batch-blocking-thread
+                       (make-thread
+                        (lambda ()
+                          (setq batch-blocking-thread-woke t)
+                          (make-process
+                           :name "batch-blocking-wake"
+                           :command '{wake_cmd}
+                           :filter (lambda (proc _chunk)
+                                     (delete-process proc)
+                                     (throw 'batch-blocking-done 'waited))))))
+                 (catch 'batch-blocking-done
+                   (read-event)))"#
+        ))),
+        "OK waited"
+    );
+    assert_eq!(
+        format_eval_result(
+            &ev.eval_str("(progn (thread-join batch-blocking-thread) batch-blocking-thread-woke)")
+        ),
+        "OK t"
+    );
+    // Verify a host channel transitions BatchBlocking -> Attached, and retract
+    // returns to DetachedEof.
+    let publisher = crate::host_input::HostInputPublisher::install(&mut ev);
+    assert_eq!(
+        ev.host_input_mode(),
+        neovm_eval::emacs_core::eval::host_input::HostInputMode::Attached
+    );
+    drop(publisher);
+    ev.enable_batch_blocking_input();
+    // Still Attached because the receiver slot is still occupied until retracted.
+    assert_eq!(
+        ev.host_input_mode(),
+        neovm_eval::emacs_core::eval::host_input::HostInputMode::Attached
+    );
+    // Reading after sender disconnect triggers display terminal disconnect
+    // (signalling `quit` and retracting the host input channel `Attached -> DetachedEof`).
+    assert_eq!(
+        format_eval_result(&ev.eval_str("(read-event)")),
+        "ERR (quit nil)"
+    );
+    assert_eq!(
+        ev.host_input_mode(),
+        neovm_eval::emacs_core::eval::host_input::HostInputMode::DetachedEof
+    );
+}
+
+#[test]
 fn outer_command_loop_leaves_exit_unmatched_inside_keyboard_macro() {
     crate::test_utils::init_test_tracing();
 
@@ -1782,7 +1878,7 @@ fn read_char_applies_keyboard_coding_system_to_raw_tty_bytes() {
     let mut ev = crate::test_utils::new_context();
     neovm_text::emacs_core::coding::builtin_set_keyboard_coding_system(
         ev.coding_systems_mut(),
-        vec![Value::symbol("iso-latin-9")],
+        &[Value::symbol("iso-latin-9")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .expect("set keyboard coding system");
@@ -1800,7 +1896,7 @@ fn read_char_preserves_emacs_internal_raw_byte_characters() {
     let mut ev = crate::test_utils::new_context();
     neovm_text::emacs_core::coding::builtin_set_keyboard_coding_system(
         ev.coding_systems_mut(),
-        vec![Value::symbol("emacs-internal")],
+        &[Value::symbol("emacs-internal")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .expect("set keyboard coding system");
@@ -1831,7 +1927,7 @@ fn read_char_streams_multibyte_keyboard_coding_across_host_reads() {
     let mut ev = crate::test_utils::new_context();
     neovm_text::emacs_core::coding::builtin_set_keyboard_coding_system(
         ev.coding_systems_mut(),
-        vec![Value::symbol("chinese-big5")],
+        &[Value::symbol("chinese-big5")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .expect("set keyboard coding system");
@@ -2059,9 +2155,7 @@ fn read_key_sequence_translates_function_keys_on_daemon_created_gui_terminal() {
         crate::emacs_core::terminal::pure::TerminalRuntimeConfig::inactive(),
     );
     ev.frame_manager_mut()
-        .get_mut(initial_frame)
-        .unwrap()
-        .terminal_id = 1;
+        .move_frame_to_terminal(initial_frame, 1);
     crate::emacs_core::terminal::pure::retire_unattached_initial_terminal(&mut ev)
         .expect("daemon startup retires unattached terminal 0");
 
@@ -2124,9 +2218,16 @@ fn read_key_sequence_translates_function_keys_on_daemon_created_gui_terminal() {
                        (read-key-sequence-vector nil))))))",
         )
         .unwrap();
+    // Selecting the initial frame does not change the current keyboard
+    // (GNU `select-frame` leaves `current_kboard` alone), and
+    // `read_key_sequence` translates with the current keyboard's maps
+    // (`src/keyboard.c:11028-11029`), so the last three reads still use
+    // the graphical terminal's.  The GNU oracle shows the same rule in
+    // `oracle_kboard_per_terminal::kboard_c_code_uses_the_current_keyboard_not_the_selected_frames`
+    // (`:read-key`).
     assert_eq!(
         format_eval_result(&Ok(translated)),
-        "OK ([13] [9] [127] [134217855] [88] [89] ([f24] [f23] [13]))",
+        "OK ([13] [9] [127] [134217855] [88] [89] ([88] [89] [13]))",
     );
 }
 
@@ -2162,6 +2263,45 @@ fn read_char_reswitches_to_cached_frame_when_selected_tty_is_different() {
     assert_eq!(
         ev.read_char().expect("original key stays queued"),
         Value::fixnum('a' as i64)
+    );
+}
+
+#[test]
+fn observe_keyboard_input_frame_follows_redirect_frame_focus() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let buf = ev.edit.buffers.current_buffer_id().expect("current buffer");
+    let parent = ev.frame_manager_mut().create_frame("parent", 800, 600, buf);
+    let child = ev.frame_manager_mut().create_frame("child", 320, 200, buf);
+    ev.frame_manager_mut()
+        .get_mut(parent)
+        .expect("parent frame")
+        .focus_frame = Value::make_frame(child.0);
+    ev.frame_manager_mut().select_frame(child);
+
+    // GNU `kbd_buffer_get_event` (`src/keyboard.c:4358-4363`) follows
+    // `FRAME_FOCUS_FRAME` before checking `selected_frame`, so keystrokes
+    // tagged with `parent` must land on `child` without emitting switch-frame.
+    let tx = neovm_system::emacs_core::host_input::HostInputPublisher::install(&mut ev);
+    ev.init_input_system();
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::KeyPress {
+        key: crate::emacs_core::eval::keyboard::KeyEvent {
+            key: crate::emacs_core::eval::keyboard::Key::Char('q'),
+            modifiers: crate::emacs_core::eval::keyboard::Modifiers::default(),
+        },
+        emacs_frame_id: parent.0,
+    })
+    .expect("queue key for redirected parent frame");
+
+    assert_eq!(
+        ev.read_char()
+            .expect("redirected key must not emit switch-frame"),
+        Value::fixnum('q' as i64)
+    );
+    assert_eq!(
+        ev.eval_symbol("last-event-frame")
+            .expect("last-event-frame"),
+        Value::make_frame(child.0)
     );
 }
 
@@ -2377,7 +2517,7 @@ fn read_char_prefers_ready_keypress_over_process_filter_callback() {
         .expect("spawn process priority child");
     crate::emacs_core::process::builtin_set_process_filter(
         &mut ev,
-        vec![
+        &[
             Value::make_process(pid),
             Value::symbol("read-char-priority-filter"),
         ],
@@ -2404,7 +2544,7 @@ fn read_char_prefers_ready_keypress_over_process_filter_callback() {
 
     crate::emacs_core::process::builtin_accept_process_output(
         &mut ev,
-        vec![Value::make_process(pid), Value::make_float(0.1)],
+        &[Value::make_process(pid), Value::make_float(0.1)],
     )
     .expect("accept-process-output should service process callback afterwards");
     assert_eq!(
@@ -3153,16 +3293,14 @@ fn nested_recursive_edit_propagates_top_level_and_runs_unwind_cleanup() {
 fn command_loop_runs_initial_post_command_hook_before_first_command() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    fn stop_command_loop_for_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn stop_command_loop_for_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "stop helper should not receive arguments");
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
-        "neo-stop-command-loop-for-test",
-        NativeFn::ContextVec(stop_command_loop_for_test),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev.register_subr(SubrSpec::fixed0("neo-stop-command-loop-for-test", |ctx| {
+        stop_command_loop_for_test(ctx, &[])
+    }));
 
     let scratch = ev.edit.buffers.create_buffer("*command-loop-prologue*");
     ev.edit.buffers.set_current(scratch);
@@ -3556,7 +3694,7 @@ fn input_pending_services_presentation_retirement_without_redisplay() {
         *redisplays_in_callback.borrow_mut() += 1;
     }));
 
-    let pending = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ev, vec![])
+    let pending = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ev, &[])
         .expect("input-pending-p should service internal events");
 
     assert_eq!(pending, Value::NIL);
@@ -3732,9 +3870,9 @@ fn frame_native_width_syncs_pending_resize_without_read_char() {
     })
     .unwrap();
 
-    let width = crate::emacs_core::frame::builtin_frame_native_width(&mut ev, vec![])
+    let width = crate::emacs_core::frame::builtin_frame_native_width(&mut ev, &[])
         .expect("frame-native-width should succeed");
-    let height = crate::emacs_core::frame::builtin_frame_native_height(&mut ev, vec![])
+    let height = crate::emacs_core::frame::builtin_frame_native_height(&mut ev, &[])
         .expect("frame-native-height should succeed");
 
     assert_eq!(width, Value::fixnum(700));
@@ -3839,9 +3977,9 @@ fn frame_native_width_syncs_pending_resize_behind_focus_event() {
     })
     .unwrap();
 
-    let width = crate::emacs_core::frame::builtin_frame_native_width(&mut ev, vec![])
+    let width = crate::emacs_core::frame::builtin_frame_native_width(&mut ev, &[])
         .expect("frame-native-width should succeed");
-    let height = crate::emacs_core::frame::builtin_frame_native_height(&mut ev, vec![])
+    let height = crate::emacs_core::frame::builtin_frame_native_height(&mut ev, &[])
         .expect("frame-native-height should succeed");
 
     assert_eq!(width, Value::fixnum(700));
@@ -4982,6 +5120,7 @@ fn special_event_map_bootstraps_delete_frame_and_focus_handlers() {
 
     let delete_frame = crate::emacs_core::keymap::lookup_key_in_keymaps_in_obarray(
         VariableView::canonical(CanonicalAccess::TEST, ev.obarray()),
+        None,
         &[special_event_map],
         &[Value::symbol("delete-frame")],
         true,
@@ -4989,6 +5128,7 @@ fn special_event_map_bootstraps_delete_frame_and_focus_handlers() {
     );
     let focus_in = crate::emacs_core::keymap::lookup_key_in_keymaps_in_obarray(
         VariableView::canonical(CanonicalAccess::TEST, ev.obarray()),
+        None,
         &[special_event_map],
         &[Value::symbol("focus-in")],
         true,
@@ -4996,6 +5136,7 @@ fn special_event_map_bootstraps_delete_frame_and_focus_handlers() {
     );
     let focus_out = crate::emacs_core::keymap::lookup_key_in_keymaps_in_obarray(
         VariableView::canonical(CanonicalAccess::TEST, ev.obarray()),
+        None,
         &[special_event_map],
         &[Value::symbol("focus-out")],
         true,
@@ -5003,6 +5144,7 @@ fn special_event_map_bootstraps_delete_frame_and_focus_handlers() {
     );
     let file_notify = crate::emacs_core::keymap::lookup_key_in_keymaps_in_obarray(
         VariableView::canonical(CanonicalAccess::TEST, ev.obarray()),
+        None,
         &[special_event_map],
         &[Value::symbol("file-notify")],
         true,
@@ -10316,18 +10458,15 @@ fn canonical_subr_survives_rebinding_and_gc() {
     let sym_id = intern("car");
     let original = Value::subr(sym_id);
 
-    crate::emacs_core::builtins::builtin_fset(
-        &mut ev,
-        vec![Value::symbol("car"), Value::fixnum(1)],
-    )
-    .expect("rebind public function cell");
+    crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::symbol("car"), Value::fixnum(1)])
+        .expect("rebind public function cell");
 
     ev.gc_collect_exact();
 
     let after = Value::subr(sym_id);
     assert_eq!(after.bits(), original.bits());
 
-    crate::emacs_core::builtins::builtin_fset(&mut ev, vec![Value::symbol("car"), original])
+    crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::symbol("car"), original])
         .expect("restore original subr");
 }
 
@@ -10544,6 +10683,166 @@ fn named_call_cache_invalidates_on_function_cell_mutation() {
 }
 
 #[test]
+fn named_call_cache_does_not_pin_superseded_closures_or_freeze_past_4096_symbols() {
+    crate::test_utils::init_test_tracing();
+    let result = eval_one_lexical(
+        r#"(let ((ht-ctrl (make-hash-table :weakness 'value))
+                 (ht-fmak (make-hash-table :weakness 'value))
+                 (ht-redef (make-hash-table :weakness 'value))
+                 (ht-cap (make-hash-table :weakness 'value))
+                 (ht-uninterned (make-hash-table :weakness 'value))
+                 (i 0)
+                 (cap-ok t)
+                 (unint-self-ok t)
+                 (closure-ok t))
+             ;; Case 1 (control): bind & fmakunbound without calling.
+             (setq i 0)
+             (while (< i 32)
+               (let* ((sym (intern (format "test--ncc-ctrl-%d" i)))
+                      (payload (make-vector 32 i))
+                      (fn (lambda () (aref payload 0))))
+                 (if (null (closurep fn)) (setq closure-ok nil))
+                 (puthash i fn ht-ctrl) (fset sym fn) (fmakunbound sym))
+               (setq i (1+ i)))
+             ;; Case 2: call then fmakunbound.
+             (setq i 0)
+             (while (< i 32)
+               (let* ((sym (intern (format "test--ncc-fmak-%d" i)))
+                      (payload (make-vector 32 i))
+                      (fn (lambda () (aref payload 0))))
+                 (puthash i fn ht-fmak) (fset sym fn) (funcall sym) (fmakunbound sym))
+               (setq i (1+ i)))
+             ;; Case 3: call then redefine via fset in a separate scope (so the
+             ;; new closure does not capture `fn` in its lexical environment)
+             ;; and keep the new definition bound across GC.
+             (setq i 0)
+             (while (< i 32)
+               (let* ((sym (intern (format "test--ncc-redef-%d" i)))
+                      (payload (make-vector 32 i))
+                      (fn (lambda () (aref payload 0))))
+                 (puthash i fn ht-redef) (fset sym fn) (funcall sym))
+               (setq i (1+ i)))
+             (setq i 0)
+             (while (< i 32)
+               (fset (intern (format "test--ncc-redef-%d" i)) (lambda () 'new))
+               (setq i (1+ i)))
+             ;; Case 4: call, fill >4096 distinct symbols, redefine & re-call (keep bound across GC).
+             (setq i 0)
+             (while (< i 32)
+               (let* ((sym (intern (format "test--ncc-cap-%d" i)))
+                      (payload (make-vector 32 i))
+                      (fn (lambda () (aref payload 0))))
+                 (puthash i fn ht-cap) (fset sym fn) (funcall sym))
+               (setq i (1+ i)))
+             (setq i 0)
+             (while (< i 4150)
+               (let ((s (intern (format "test--ncc-filler-%d" i))))
+                 (fset s (lambda () i)) (funcall s) (fmakunbound s))
+               (setq i (1+ i)))
+             (setq i 0)
+             (while (< i 32)
+               (let ((sym (intern (format "test--ncc-cap-%d" i))))
+                 (fset sym (lambda () 'cap-new))
+                 (if (null (eq (funcall sym) 'cap-new))
+                     (setq cap-ok nil)))
+               (setq i (1+ i)))
+             ;; Case 5: self-referencing uninterned lexical closure called via named_call_cache,
+             ;; then dropped without fmakunbound.
+             (setq i 0)
+             (while (< i 32)
+               (let* ((s (make-symbol (format "test--ncc-unint-%d" i)))
+                      (fn (lambda () s)))
+                 (puthash i fn ht-uninterned)
+                 (fset s fn)
+                 (if (null (eq (funcall s) s))
+                     (setq unint-self-ok nil)))
+               (setq i (1+ i)))
+             (garbage-collect)
+             (garbage-collect)
+             (garbage-collect)
+             (list (hash-table-count ht-ctrl)
+                   (hash-table-count ht-fmak)
+                   (hash-table-count ht-redef)
+                   (hash-table-count ht-cap)
+                   (hash-table-count ht-uninterned)
+                   closure-ok
+                   cap-ok
+                   unint-self-ok))"#,
+    );
+    assert_eq!(result, "OK (0 0 0 0 0 t t t)");
+}
+
+#[test]
+fn named_call_cache_updates_slot_past_4096_and_never_caches_compiler_overrides() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+
+    // 1. Verify direct-mapped slot updates in place after >4096 distinct symbols.
+    ev.eval_str(
+        r#"(progn
+             (fset 'test--ncc-slot-target (lambda () 'old))
+             (funcall 'test--ncc-slot-target)
+             (let ((i 0))
+               (while (< i 4150)
+                 (let ((s (intern (format "test--ncc-slot-fill-%d" i))))
+                   (fset s (lambda () i))
+                   (funcall s)
+                   (fmakunbound s))
+                 (setq i (1+ i))))
+             (fset 'test--ncc-slot-target (lambda () 'updated))
+             (funcall 'test--ncc-slot-target))"#,
+    )
+    .expect("redefinition past 4096 must succeed");
+    let sym = intern("test--ncc-slot-target");
+    let expected_fn = ev
+        .obarray()
+        .symbol_function_id(sym)
+        .expect("target must remain bound");
+    let cached = neovm_eval::test_support::authority::named_call_cache_slot_for_test(&ev, sym)
+        .expect("named_call_cache must store updated slot past 4096 symbols");
+    assert_eq!(cached.0, ev.obarray().function_epoch());
+    assert_eq!(cached.1, Some(expected_fn.bits()));
+
+    // 2. Global `internal--compiler-function-overrides` + buffer-local `nil` must
+    //    NEVER insert the override closure into `named_call_cache` (would dangle
+    //    after mutating the global override and running GC).
+    let first = ev
+        .eval_str(
+            r#"(eval
+                 '(progn
+                    (setq test--ncc-ovr-ht (make-hash-table :weakness 'value))
+                    (fset 'test--ncc-ovr-sym (lambda () 'base))
+                    (let* ((payload (make-vector 16 1))
+                           (ovr (lambda () (progn (aref payload 0) 'override))))
+                      (puthash 0 ovr test--ncc-ovr-ht)
+                      (setq internal--compiler-function-overrides
+                            (list (cons 'test--ncc-ovr-sym ovr))))
+                    (make-local-variable 'internal--compiler-function-overrides)
+                    (setq internal--compiler-function-overrides nil)
+                    (funcall 'test--ncc-ovr-sym))
+                 t)"#,
+        )
+        .expect("override call must succeed");
+    assert_eq!(crate::emacs_core::print::print_value(&first), "override");
+    let ovr_sym = intern("test--ncc-ovr-sym");
+    assert!(
+        neovm_eval::test_support::authority::named_call_cache_slot_for_test(&ev, ovr_sym).is_none(),
+        "compiler-override closure must never be inserted into non-rooted named_call_cache"
+    );
+    let after = ev
+        .eval_str(
+            r#"(progn
+                 (set-default 'internal--compiler-function-overrides nil)
+                 (garbage-collect)
+                 (garbage-collect)
+                 (list (funcall 'test--ncc-ovr-sym)
+                       (hash-table-count test--ncc-ovr-ht)))"#,
+        )
+        .expect("post-GC base call must succeed without UAF");
+    assert_eq!(crate::emacs_core::print::print_value(&after), "(base 0)");
+}
+
+#[test]
 fn compiler_function_overrides_cache_tracks_dynamic_binding() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
@@ -10621,11 +10920,8 @@ fn set_default_toplevel_updates_only_buffers_without_local_override() {
     .expect("local mode-line-format");
     let new_default = Value::list(vec![Value::string("DEFAULT")]);
 
-    set_default_toplevel_value(
-        &mut ctx,
-        vec![Value::symbol("mode-line-format"), new_default],
-    )
-    .expect("set-default-toplevel-value");
+    set_default_toplevel_value(&mut ctx, &[Value::symbol("mode-line-format"), new_default])
+        .expect("set-default-toplevel-value");
 
     assert_eq!(
         super::super::data::default_value(&mut ctx, vec![Value::symbol("mode-line-format")],)
@@ -10709,7 +11005,7 @@ fn set_default_toplevel_saved_buffer_default_is_published_on_unwind() {
     let after_bind = ctx.redisplay_generation();
 
     let restored_default = Value::symbol("vm-restored-truncate-lines");
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(symbol), restored_default])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(symbol), restored_default])
         .expect("update saved toplevel default");
     assert_eq!(
         ctx.redisplay_generation(),
@@ -10750,7 +11046,7 @@ fn set_default_toplevel_nested_and_plain_display_var_published_only_at_outer_unw
     let after_binds = ctx.redisplay_generation();
 
     let updated_trunc = Value::symbol("vm-nested-restored-truncate-lines");
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(trunc), updated_trunc])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(trunc), updated_trunc])
         .expect("set-default-toplevel-value inside nested let");
     assert_eq!(ctx.redisplay_generation(), after_binds);
 
@@ -10785,7 +11081,7 @@ fn set_default_toplevel_nested_and_plain_display_var_published_only_at_outer_unw
     let after_plain_bind = ctx.redisplay_generation();
     set_default_toplevel_value(
         &mut ctx,
-        vec![Value::from_sym_id(plain_display), Value::fixnum(9)],
+        &[Value::from_sym_id(plain_display), Value::fixnum(9)],
     )
     .expect("set-default-toplevel-value on plain display var");
     assert_eq!(ctx.redisplay_generation(), after_plain_bind);
@@ -10813,7 +11109,7 @@ fn set_default_toplevel_nested_and_plain_display_var_published_only_at_outer_unw
         let after_compiled_bind = ctx.redisplay_generation();
         set_default_toplevel_value(
             &mut ctx,
-            vec![Value::from_sym_id(plain_display), Value::fixnum(12)],
+            &[Value::from_sym_id(plain_display), Value::fixnum(12)],
         )
         .expect("set-default-toplevel-value on plain display var (compiled)");
         assert_eq!(ctx.redisplay_generation(), after_compiled_bind);
@@ -10877,7 +11173,7 @@ fn set_default_toplevel_thread_switch_does_not_misattribute_other_thread_index()
     ctx.try_specbind(trunc, Value::T)
         .expect("worker bind truncate-lines");
     let worker_restored = Value::symbol("vm-worker-restored-truncate-lines");
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(trunc), worker_restored])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(trunc), worker_restored])
         .expect("worker set-default-toplevel-value");
     let suspended_worker = ctx
         .suspend_dynamic_bindings_for_thread_switch()
@@ -10991,7 +11287,7 @@ fn set_default_toplevel_watcher_inside_unwind_cannot_steal_or_bump_on_signal() {
     ctx.try_specbind(sym, Value::fixnum(3))
         .expect("bind watched plain display var");
     let after_bind = ctx.redisplay_generation();
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(sym), Value::fixnum(7)])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(sym), Value::fixnum(7)])
         .expect("rewrite saved toplevel value of watched display var");
     assert_eq!(ctx.redisplay_generation(), after_bind);
 
@@ -11023,7 +11319,7 @@ fn set_default_toplevel_watcher_inside_unwind_cannot_steal_or_bump_on_signal() {
     ctx.try_specbind(sym, Value::fixnum(11))
         .expect("bind display var with signalling watcher");
     let after_bind_sig = ctx.redisplay_generation();
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(sym), Value::fixnum(19)])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(sym), Value::fixnum(19)])
         .expect("rewrite saved toplevel value before signalling unwind");
     assert_eq!(ctx.redisplay_generation(), after_bind_sig);
 
@@ -11071,7 +11367,7 @@ fn set_buffer_local_toplevel_value_display_var_published_only_on_local_unwind() 
     let updated_local = Value::symbol("vm-restored-local-truncate-lines");
     neovm_eval::emacs_core::custom::builtin_set_buffer_local_toplevel_value(
         &mut ctx,
-        vec![
+        &[
             Value::from_sym_id(trunc),
             updated_local,
             Value::make_buffer(buf_b),
@@ -11111,7 +11407,7 @@ fn set_buffer_local_toplevel_value_display_var_published_only_on_local_unwind() 
         .expect("bind local truncate-lines before kill");
     neovm_eval::emacs_core::custom::builtin_set_buffer_local_toplevel_value(
         &mut ctx,
-        vec![
+        &[
             Value::from_sym_id(trunc),
             Value::symbol("vm-killed-local-never-restored"),
             Value::make_buffer(buf_b),
@@ -11489,12 +11785,12 @@ fn thread_switch_rechecks_plain_binding_that_became_buffer_local() {
         .expect("bind plain symbol");
     super::super::custom::builtin_make_variable_buffer_local(
         &mut ctx,
-        vec![Value::from_sym_id(symbol)],
+        &[Value::from_sym_id(symbol)],
     )
     .expect("make dynamically bound symbol buffer-local");
     super::super::builtins::symbols::builtin_set(
         &mut ctx,
-        vec![Value::from_sym_id(symbol), Value::fixnum(30)],
+        &[Value::from_sym_id(symbol), Value::fixnum(30)],
     )
     .expect("create current-buffer local value");
     assert_eq!(
@@ -11543,7 +11839,7 @@ fn thread_switch_propagates_rejected_saved_default_without_losing_it() {
     ctx.try_specbind(symbol, Value::fixnum(5))
         .expect("bind valid undo-limit");
     let rejected = Value::string("not-an-integer");
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(symbol), rejected])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(symbol), rejected])
         .expect("updating the saved toplevel binding does not store it yet");
 
     assert!(matches!(
@@ -11557,13 +11853,13 @@ fn thread_switch_propagates_rejected_saved_default_without_losing_it() {
         "a rejected thread-switch store must leave the live binding intact"
     );
     assert_eq!(
-        default_toplevel_value(&mut ctx, vec![Value::from_sym_id(symbol)])
+        default_toplevel_value(&mut ctx, &[Value::from_sym_id(symbol)])
             .expect("saved binding remains readable"),
         rejected,
         "the failed exchange must not overwrite the requested saved value"
     );
 
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(symbol), outer_default])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(symbol), outer_default])
         .expect("restore a valid saved value for cleanup");
     ctx.unbind_to_with_result(specpdl_depth, Ok(Value::NIL))
         .expect("clean up dynamic binding");
@@ -11586,7 +11882,7 @@ fn failed_thread_switch_rolls_back_inner_binding_exchanges() {
     ctx.try_specbind(outer, Value::fixnum(5))
         .expect("bind valid outer forwarder");
     let rejected = Value::string("not-an-integer");
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(outer), rejected])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(outer), rejected])
         .expect("install invalid saved outer value");
     let live_inner = Value::fixnum(1_234_567);
     ctx.try_specbind(inner, live_inner)
@@ -11603,13 +11899,13 @@ fn failed_thread_switch_rolls_back_inner_binding_exchanges() {
         "the successfully exchanged inner binding must be rolled back"
     );
     assert_eq!(
-        default_toplevel_value(&mut ctx, vec![Value::from_sym_id(inner)])
+        default_toplevel_value(&mut ctx, &[Value::from_sym_id(inner)])
             .expect("saved inner binding remains readable"),
         inner_default,
         "rollback must also restore the inner specpdl cell"
     );
 
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(outer), outer_default])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(outer), outer_default])
         .expect("restore valid outer saved value for cleanup");
     ctx.unbind_to_with_result(specpdl_depth, Ok(Value::NIL))
         .expect("clean up nested dynamic bindings");
@@ -13440,7 +13736,7 @@ fn run_window_configuration_change_hook_uses_window_buffer_context() {
         .expect("selected window");
     crate::emacs_core::window_cmds::builtin_set_window_buffer(
         &mut ev,
-        vec![selected_window, Value::make_buffer(buf1)],
+        &[selected_window, Value::make_buffer(buf1)],
     )
     .expect("selected window buffer");
     let split_window = ev
@@ -13448,7 +13744,7 @@ fn run_window_configuration_change_hook_uses_window_buffer_context() {
         .expect("split window");
     crate::emacs_core::window_cmds::builtin_set_window_buffer(
         &mut ev,
-        vec![split_window, Value::make_buffer(buf2)],
+        &[split_window, Value::make_buffer(buf2)],
     )
     .expect("split window buffer");
 
@@ -13500,7 +13796,7 @@ fn run_window_configuration_change_hook_uses_window_buffer_context() {
     );
 
     ev.switch_current_buffer(buf1).expect("restore buf1");
-    crate::emacs_core::window_hooks::builtin_run_window_configuration_change_hook(&mut ev, vec![])
+    crate::emacs_core::window_hooks::builtin_run_window_configuration_change_hook(&mut ev, &[])
         .expect("run window-configuration-change-hook");
 
     let hook_log = ev.eval_symbol("hook-log").expect("hook log");
@@ -13544,7 +13840,7 @@ fn run_window_configuration_change_hook_ignores_sides_inhibit_check() {
              (set-default 'window-configuration-change-hook '(wcch-count)))"#,
     )
     .expect("setup");
-    crate::emacs_core::window_hooks::builtin_run_window_configuration_change_hook(&mut ev, vec![])
+    crate::emacs_core::window_hooks::builtin_run_window_configuration_change_hook(&mut ev, &[])
         .expect("run window-configuration-change-hook");
     let fired = ev.eval_symbol("wcch-fired").expect("wcch-fired");
     assert_eq!(
@@ -15448,7 +15744,7 @@ fn save_window_excursion_defers_restore_redisplay_until_the_next_cycle() {
     let redisplayed_points_in_cb = Rc::clone(&redisplayed_points);
     ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
         move |ev: &mut Context| {
-            let point = crate::emacs_core::window_cmds::builtin_window_point(ev, vec![])
+            let point = crate::emacs_core::window_cmds::builtin_window_point(ev, &[])
                 .expect("window-point during redisplay");
             let Some(point) = point.as_fixnum() else {
                 panic!("window-point should produce an integer during redisplay, got {point:?}");
@@ -16055,7 +16351,7 @@ fn while_no_input_ignore_events_bootstraps_monitors_changed_like_gnu() {
 fn while_no_input_catches_pending_key_queued_during_body() {
     crate::test_utils::init_test_tracing();
 
-    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "queue helper should not receive arguments");
         ctx.command_loop_mut()
             .keyboard
@@ -16069,10 +16365,9 @@ fn while_no_input_catches_pending_key_queued_during_body() {
 
     let mut ev = runtime_startup_context();
     ev.set_variable("noninteractive", Value::NIL);
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-queue-key-for-while-no-input-test",
-        NativeFn::ContextVec(queue_key_for_while_no_input_test),
-        SubrArity::new(0, Some(0)),
+        |ctx| queue_key_for_while_no_input_test(ctx, &[]),
     ));
 
     let result = ev.eval_str(
@@ -16091,7 +16386,7 @@ fn while_no_input_catches_pending_key_queued_during_body() {
 fn while_no_input_catches_pending_key_across_load_boundary() {
     crate::test_utils::init_test_tracing();
 
-    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "queue helper should not receive arguments");
         ctx.command_loop_mut()
             .keyboard
@@ -16119,10 +16414,9 @@ fn while_no_input_catches_pending_key_across_load_boundary() {
         "neo-while-no-input-load-file",
         Value::string(load_path.to_string_lossy().into_owned()),
     );
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-queue-key-for-while-no-input-test",
-        NativeFn::ContextVec(queue_key_for_while_no_input_test),
-        SubrArity::new(0, Some(0)),
+        |ctx| queue_key_for_while_no_input_test(ctx, &[]),
     ));
 
     let result = ev.eval_str(
@@ -16144,7 +16438,7 @@ fn while_no_input_catches_pending_key_across_load_boundary() {
 fn with_selected_window_restores_after_while_no_input_keyboard_interrupt() {
     crate::test_utils::init_test_tracing();
 
-    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "queue helper should not receive arguments");
         ctx.command_loop_mut()
             .keyboard
@@ -16161,10 +16455,9 @@ fn with_selected_window_restores_after_while_no_input_keyboard_interrupt() {
 
     let mut ev = runtime_startup_context();
     ev.set_variable("noninteractive", Value::NIL);
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-queue-key-for-while-no-input-test",
-        NativeFn::ContextVec(queue_key_for_while_no_input_test),
-        SubrArity::new(0, Some(0)),
+        |ctx| queue_key_for_while_no_input_test(ctx, &[]),
     ));
 
     let result = ev.eval_str(
@@ -16200,7 +16493,7 @@ fn with_selected_window_restores_after_while_no_input_keyboard_interrupt() {
 fn while_no_input_unwinds_inner_with_selected_window_on_keyboard_input() {
     crate::test_utils::init_test_tracing();
 
-    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "queue helper should not receive arguments");
         ctx.command_loop_mut()
             .keyboard
@@ -16217,10 +16510,9 @@ fn while_no_input_unwinds_inner_with_selected_window_on_keyboard_input() {
 
     let mut ev = runtime_startup_context();
     ev.set_variable("noninteractive", Value::NIL);
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-queue-key-for-while-no-input-test",
-        NativeFn::ContextVec(queue_key_for_while_no_input_test),
-        SubrArity::new(0, Some(0)),
+        |ctx| queue_key_for_while_no_input_test(ctx, &[]),
     ));
 
     let result = ev.eval_str(
@@ -16301,7 +16593,7 @@ fn sit_for_requeues_delayed_input_after_with_selected_window_cleanup() {
 fn safe_run_hook_preserves_selected_window_after_while_no_input_interrupt() {
     crate::test_utils::init_test_tracing();
 
-    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "queue helper should not receive arguments");
         ctx.command_loop_mut()
             .keyboard
@@ -16318,10 +16610,9 @@ fn safe_run_hook_preserves_selected_window_after_while_no_input_interrupt() {
 
     let mut ev = runtime_startup_context();
     ev.set_variable("noninteractive", Value::NIL);
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-queue-key-for-while-no-input-test",
-        NativeFn::ContextVec(queue_key_for_while_no_input_test),
-        SubrArity::new(0, Some(0)),
+        |ctx| queue_key_for_while_no_input_test(ctx, &[]),
     ));
     ev.eval_str(
         r#"(let ((w1 (selected-window))
@@ -16418,13 +16709,13 @@ fn input_pending_p_filters_default_ignored_events_like_gnu() {
         .pending_input_events
         .push_back(crate::emacs_core::eval::keyboard::InputEvent::SelectWindow { window_id });
 
-    let filtered = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ev, vec![])
+    let filtered = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ev, &[])
         .expect("default input-pending-p should succeed");
     assert_eq!(filtered, Value::NIL);
 
     ev.obarray_mut()
         .set_symbol_value("input-pending-p-filter-events", Value::NIL);
-    let unfiltered = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ev, vec![])
+    let unfiltered = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ev, &[])
         .expect("unfiltered input-pending-p should succeed");
     assert_eq!(unfiltered, Value::T);
 }
@@ -17866,8 +18157,7 @@ fn jit_switch_through_funcall_seam() {
     let table = Value::hash_table(HashTableTest::Eq);
     let _ = table.with_hash_table_mut(|ht| {
         for (name, target) in [("jit-sw-a", 5), ("jit-sw-b", 7)] {
-            let key = Value::from_sym_id(intern(name)).to_hash_key(&ht.test);
-            ht.insert(key, Value::from_sym_id(intern(name)), Value::fixnum(target));
+            ht.insert_value_unchecked(Value::from_sym_id(intern(name)), Value::fixnum(target));
         }
     });
     // (lambda (x) (pcase x ('jit-sw-a 1) ('jit-sw-b 2) (_ 0)))
@@ -19113,7 +19403,7 @@ fn jit_subr_spec_fixed_return_preserves_unwind_protocol() {
     let cold = jit_subr_spec_caller("neo-fixed-return-probe", 1, false);
     #[cfg(debug_assertions)]
     let (_, fast0, _) = jit_subr_spec_counters();
-    for mode in 0..5 {
+    for mode in 0..6 {
         let mut observations = Vec::new();
         for caller in [hot, cold] {
             ev.eval_str(
@@ -19131,10 +19421,20 @@ fn jit_subr_spec_fixed_return_preserves_unwind_protocol() {
             .expect("return protocol setup");
             let count = ev.specpdl().len();
             let depth = ev.depth_for_test();
-            let result = ev.funcall_general_untraced(caller, vec![Value::fixnum(mode)]);
+            // Mode 4 exercises a genuine caught throw (`catch 'neo-return-tag`);
+            // mode 5 exercises an uncaught throw (GNU `Fthrow` signals `no-catch`
+            // before unwinding, so `signal-hook-function` observes live binding 42).
+            let result = if mode == 4 {
+                ev.set_variable("neo-fixed-caller", caller);
+                ev.eval_str("(catch 'neo-return-tag (funcall neo-fixed-caller 4))")
+            } else {
+                let probe_mode = if mode == 5 { 4 } else { mode };
+                ev.funcall_general_untraced(caller, vec![Value::fixnum(probe_mode)])
+                    .map_err(crate::emacs_core::print::map_flow)
+            };
             assert_eq!(ev.specpdl().len(), count, "mode {mode}: frame cleanup");
             assert_eq!(ev.depth_for_test(), depth, "mode {mode}: depth cleanup");
-            if mode < 2 {
+            if mode < 2 || mode == 4 {
                 assert_eq!(
                     result.as_ref().unwrap().as_utf8_str(),
                     Some("native-result")
@@ -19144,7 +19444,7 @@ fn jit_subr_spec_fixed_return_preserves_unwind_protocol() {
             } else {
                 assert!(result.is_err(), "non-local return must propagate");
             }
-            let result = format_eval_result(&result.map_err(crate::emacs_core::print::map_flow));
+            let result = format_eval_result(&result);
             let state = ev
                 .eval_str("(list neo-return-binding neo-return-debug neo-return-hook)")
                 .expect("return protocol state");
@@ -19152,6 +19452,7 @@ fn jit_subr_spec_fixed_return_preserves_unwind_protocol() {
             let expected = match mode {
                 2 => "(7 (exit \"native-result\") nil)",
                 3 => "(7 nil (error (\"native-result\") 42))",
+                5 => "(7 nil (no-catch (neo-return-tag \"native-result\") 42))",
                 _ => "(7 nil nil)",
             };
             assert_eq!(state, expected, "mode {mode}: hooks and restored binding");
@@ -19161,7 +19462,7 @@ fn jit_subr_spec_fixed_return_preserves_unwind_protocol() {
     }
     #[cfg(debug_assertions)]
     assert!(
-        jit_subr_spec_counters().1 >= fast0 + 5,
+        jit_subr_spec_counters().1 >= fast0 + 6,
         "fixed native calls engaged"
     );
 }
@@ -25495,7 +25796,7 @@ fn command_loop_test_context() -> Context {
     ev
 }
 
-fn stop_command_loop_error_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+fn stop_command_loop_error_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
     assert!(args.is_empty(), "stop helper should not receive arguments");
     ctx.command_loop_mut().running = false;
     Ok(Value::NIL)
@@ -25514,10 +25815,9 @@ fn command_loop_error_test_context() -> (Context, Value) {
     let global_map = crate::emacs_core::keymap::make_sparse_list_keymap();
     install_global_map_for_test(&mut ev, global_map);
 
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-stop-command-loop-error-test",
-        NativeFn::ContextVec(stop_command_loop_error_test),
-        SubrArity::new(0, Some(0)),
+        |ctx| stop_command_loop_error_test(ctx, &[]),
     ));
     ev.eval_str(
         r#"(progn
@@ -25738,16 +26038,14 @@ fn command_loop_emits_typed_diagnostics_for_error_and_quit() {
 fn command_loop_emits_structured_timing_for_one_user_command() {
     let mut ev = command_loop_test_context();
 
-    fn stop_observed_command(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn stop_observed_command(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "stop helper should not receive arguments");
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
-        "neo-stop-observed-command-loop",
-        NativeFn::ContextVec(stop_observed_command),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev.register_subr(SubrSpec::fixed0("neo-stop-observed-command-loop", |ctx| {
+        stop_observed_command(ctx, &[])
+    }));
     ev.eval_str(
         r#"(progn
              (fset 'neo-observed-command
@@ -25777,6 +26075,130 @@ fn command_loop_emits_structured_timing_for_one_user_command() {
     assert!(logs_contain("command_execute_wall_us="));
 }
 
+/// Regression test for #975: a key bound to an anonymous closure capturing a
+/// shared 80-level vector DAG must execute immediately and emit bounded
+/// diagnostic logs when INFO/DEBUG tracing is enabled, instead of hanging in
+/// unbounded `print_value` expansion.
+#[tracing_test::traced_test]
+#[test]
+fn command_loop_anonymous_closure_capturing_shared_dag_completes_under_debug_tracing() {
+    let mut ev = command_loop_test_context();
+
+    fn stop_dag_closure_loop(ctx: &mut Context, args: &[Value]) -> EvalResult {
+        assert!(args.is_empty(), "stop helper should not receive arguments");
+        ctx.command_loop_mut().running = false;
+        Ok(Value::NIL)
+    }
+    ev.register_subr(SubrSpec::fixed0("neo-stop-dag-closure-loop", |ctx| {
+        stop_dag_closure_loop(ctx, &[])
+    }));
+    ev.eval_str(
+        r#"(eval
+             '(progn
+                (setq neo-dag-closure-ran nil)
+                (let ((node (vector 'leaf)))
+                  (dotimes (_ 80)
+                    (setq node (vector node node)))
+                  (keymap-set
+                   global-map
+                   "<f9>"
+                   (let ((captured node))
+                     (lambda ()
+                       (interactive)
+                       (setq neo-dag-closure-ran t)
+                       (neo-stop-dag-closure-loop)
+                       captured)))))
+             t)"#,
+    )
+    .expect("install anonymous DAG closure binding");
+    ev.command_loop_mut()
+        .keyboard
+        .kboard
+        .unread_events
+        .push_back(Value::symbol("f9"));
+    ev.command_loop_mut().running = true;
+
+    ev.recursive_edit_inner()
+        .expect("anonymous DAG closure command should run without hanging under DEBUG tracing");
+
+    assert_eq!(
+        ev.eval_symbol("neo-dag-closure-ran")
+            .expect("marker variable"),
+        Value::T,
+        "F9 closure body must execute"
+    );
+    assert!(logs_contain("user_command_start"));
+    assert!(logs_contain("user_command_complete"));
+    assert!(logs_contain("command=#<closure>"));
+}
+
+/// An uncaught signal from an anonymous closure capturing an 80-level DAG —
+/// even when the DAG itself is in the signal payload — must render bounded
+/// backtrace and signal diagnostics without hanging or mutating Lisp printer
+/// state.
+#[tracing_test::traced_test]
+#[test]
+fn uncaught_signal_from_dag_closure_renders_bounded_diagnostics_and_preserves_printer_index() {
+    let mut ev = command_loop_test_context();
+    let first_circle = ev
+        .eval_str(
+            r#"(progn
+                 (setq print-circle t
+                       print-continuous-numbering t
+                       print-number-table (make-hash-table :test 'eq))
+                 (let ((pair (cons 1 nil)))
+                   (setcdr pair pair)
+                   (prin1-to-string pair)))"#,
+        )
+        .expect("first continuous print");
+    assert_eq!(first_circle, Value::string("#1=(1 . #1#)"));
+
+    let closure = ev
+        .eval_str(
+            r#"(eval
+                 '(let ((node (vector 'leaf)))
+                    (dotimes (_ 80)
+                      (setq node (vector node node)))
+                    (let ((captured node))
+                      (lambda () (signal 'error (list captured)))))
+                 t)"#,
+        )
+        .expect("build DAG closure");
+
+    ev.push_backtrace_frame(closure, &[closure]);
+    let bt = ev.render_uncaught_signal_backtrace(16);
+    assert!(
+        bt.contains("(#<closure> #<closure>)"),
+        "backtrace should render opaque closure identities: {bt}"
+    );
+
+    let flow = ev
+        .apply(closure, vec![])
+        .expect_err("closure signals error with DAG payload");
+    let rendered = crate::emacs_core::print::format_flow_with_eval(&ev, &flow);
+    assert!(
+        rendered.starts_with("(error ("),
+        "expected error flow header: {rendered}"
+    );
+    assert!(
+        rendered.len() <= crate::emacs_core::print::DiagnosticBudget::SIGNAL.max_bytes + 64,
+        "signal flow diagnostic must stay bounded: len={} rendered={rendered}",
+        rendered.len()
+    );
+    let second_circle = ev
+        .eval_str(
+            r#"(let ((pair (cons 2 nil)))
+                 (setcdr pair pair)
+                 (prin1-to-string pair))"#,
+        )
+        .expect("second continuous print");
+    assert_eq!(
+        second_circle,
+        Value::string("#2=(2 . #2#)"),
+        "diagnostic formatting must not reset or advance Lisp print-continuous-numbering"
+    );
+}
+
 /// GNU's command-input auto-save gate invokes `do-auto-save` after more than
 /// `max (auto-save-interval, 20)` non-macro input events.  This exercises the
 /// complete command-loop boundary rather than calling `do-auto-save`
@@ -25786,15 +26208,14 @@ fn command_loop_input_interval_triggers_auto_save_hook() {
     crate::test_utils::init_test_tracing();
     let mut ev = command_loop_test_context();
 
-    fn stop_command_loop_after_auto_save_probe(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn stop_command_loop_after_auto_save_probe(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "stop helper should not receive arguments");
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-stop-command-loop-after-auto-save-probe",
-        NativeFn::ContextVec(stop_command_loop_after_auto_save_probe),
-        SubrArity::new(0, Some(0)),
+        |ctx| stop_command_loop_after_auto_save_probe(ctx, &[]),
     ));
     ev.eval_str(
         r#"(progn
@@ -25854,16 +26275,15 @@ fn command_loop_idle_timeout_triggers_auto_save_hook() {
 
     fn stop_command_loop_after_idle_auto_save_probe(
         ctx: &mut Context,
-        args: Vec<Value>,
+        args: &[Value],
     ) -> EvalResult {
         assert!(args.is_empty(), "stop helper should not receive arguments");
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-stop-command-loop-after-idle-auto-save-probe",
-        NativeFn::ContextVec(stop_command_loop_after_idle_auto_save_probe),
-        SubrArity::new(0, Some(0)),
+        |ctx| stop_command_loop_after_idle_auto_save_probe(ctx, &[]),
     ));
     ev.eval_str(
         r#"(progn
@@ -25944,16 +26364,14 @@ fn unbound_key_runs_undefined_command_and_per_command_hooks() {
 
     // A Rust subr the post-command-hook can call to (a) count and (b)
     // stop the loop after the first iteration, so the test terminates.
-    fn stop_command_loop_for_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn stop_command_loop_for_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "stop helper should not receive arguments");
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
-        "neo-stop-command-loop-for-test",
-        NativeFn::ContextVec(stop_command_loop_for_test),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev.register_subr(SubrSpec::fixed0("neo-stop-command-loop-for-test", |ctx| {
+        stop_command_loop_for_test(ctx, &[])
+    }));
 
     // The command loop runs `post-command-hook` once in its entry
     // prologue before reading any key (GNU keyboard.c does the same).
@@ -26054,15 +26472,14 @@ fn yes_or_no_p_preserves_callers_real_this_command() {
     crate::test_utils::init_test_tracing();
     let mut ev = command_loop_test_context();
 
-    fn stop_command_loop_for_yes_or_no_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn stop_command_loop_for_yes_or_no_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "stop helper should not receive arguments");
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-stop-command-loop-for-yes-or-no-test",
-        NativeFn::ContextVec(stop_command_loop_for_yes_or_no_test),
-        SubrArity::new(0, Some(0)),
+        |ctx| stop_command_loop_for_yes_or_no_test(ctx, &[]),
     ));
 
     ev.eval_str(
@@ -26105,15 +26522,14 @@ fn command_loop_dispatches_select_window_before_following_key() {
     crate::test_utils::init_test_tracing();
     let mut ev = command_loop_test_context();
 
-    fn stop_command_loop_for_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn stop_command_loop_for_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "stop helper should not receive arguments");
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-stop-command-loop-for-select-window-test",
-        NativeFn::ContextVec(stop_command_loop_for_test),
-        SubrArity::new(0, Some(0)),
+        |ctx| stop_command_loop_for_test(ctx, &[]),
     ));
 
     // The 80x24-pixel test frame is shorter than two 16-pixel lines, so a
@@ -26194,16 +26610,14 @@ fn deactivate_mark_runs_after_post_command_hook() {
     crate::test_utils::init_test_tracing();
     let mut ev = command_loop_test_context();
 
-    fn stop_command_loop_for_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn stop_command_loop_for_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "stop helper should not receive arguments");
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
-        "neo-stop-command-loop-for-test",
-        NativeFn::ContextVec(stop_command_loop_for_test),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev.register_subr(SubrSpec::fixed0("neo-stop-command-loop-for-test", |ctx| {
+        stop_command_loop_for_test(ctx, &[])
+    }));
 
     // Put some text in the buffer and activate the mark, then bind a key
     // to a command that requests deactivation. The post-command-hook
@@ -28670,7 +29084,7 @@ fn jit_cached_leaf_fixture(ev: &mut Context, name: &str) -> Value {
     f.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(16));
     jit_mark_hot_for_test(&f);
     let fv = Value::make_bytecode(f);
-    crate::emacs_core::builtins::builtin_fset(ev, vec![Value::from_sym_id(intern(name)), fv])
+    crate::emacs_core::builtins::builtin_fset(ev, &[Value::from_sym_id(intern(name)), fv])
         .expect("fset fixture");
     assert_eq!(
         ev.funcall_general_untraced(fv, vec![]).unwrap(),
@@ -28815,11 +29229,8 @@ fn jit_make_closure_instances_share_one_leaf_and_read_their_own_captures() {
         ("jit-share-a", a),
         ("jit-share-b", b),
     ] {
-        crate::emacs_core::builtins::builtin_fset(
-            &mut ev,
-            vec![Value::from_sym_id(intern(name)), v],
-        )
-        .expect("fset");
+        crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::from_sym_id(intern(name)), v])
+            .expect("fset");
     }
     let a_bc = a.get_bytecode_data().expect("bytecode");
     assert_eq!(
@@ -28878,11 +29289,8 @@ fn jit_make_closure_widening_evicts_leaf_compiled_under_narrower_prefix() {
     use crate::emacs_core::bytecode::opcode::Op;
     let mut ev = crate::test_utils::new_context();
     let proto = jit_closure_prototype(vec![Op::Constant(0), Op::Return], 1, vec![]);
-    crate::emacs_core::builtins::builtin_fset(
-        &mut ev,
-        vec![Value::symbol("jit-widen-proto"), proto],
-    )
-    .expect("fset");
+    crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::symbol("jit-widen-proto"), proto])
+        .expect("fset");
     jit_mark_hot_for_test(proto.get_bytecode_data().expect("bytecode"));
     // The prototype itself, called as a plain function, returns the placeholder.
     assert_eq!(
@@ -28895,7 +29303,7 @@ fn jit_make_closure_widening_evicts_leaf_compiled_under_narrower_prefix() {
     );
 
     let inst = jit_make_closure(proto, &[Value::make_int(7)]);
-    crate::emacs_core::builtins::builtin_fset(&mut ev, vec![Value::symbol("jit-widen-inst"), inst])
+    crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::symbol("jit-widen-inst"), inst])
         .expect("fset");
     assert_eq!(
         jit_patched_prefix_for_test(inst.get_bytecode_data().expect("bytecode")),
@@ -28942,17 +29350,17 @@ fn jit_make_closure_captured_callee_is_not_speculated_across_instances() {
     };
     let f1 = mk_const(100);
     let f2 = mk_const(200);
-    crate::emacs_core::builtins::builtin_fset(&mut ev, vec![Value::symbol("jit-cap-f1"), f1])
+    crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::symbol("jit-cap-f1"), f1])
         .expect("fset");
-    crate::emacs_core::builtins::builtin_fset(&mut ev, vec![Value::symbol("jit-cap-f2"), f2])
+    crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::symbol("jit-cap-f2"), f2])
         .expect("fset");
     let proto = jit_closure_prototype(vec![Op::Constant(0), Op::Call(0), Op::Return], 1, vec![]);
     // Capture SYMBOLS (the shape direct-call speculation keys on).
     let a = jit_make_closure(proto, &[Value::symbol("jit-cap-f1")]);
     let b = jit_make_closure(proto, &[Value::symbol("jit-cap-f2")]);
-    crate::emacs_core::builtins::builtin_fset(&mut ev, vec![Value::symbol("jit-cap-a"), a])
+    crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::symbol("jit-cap-a"), a])
         .expect("fset");
-    crate::emacs_core::builtins::builtin_fset(&mut ev, vec![Value::symbol("jit-cap-b"), b])
+    crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::symbol("jit-cap-b"), b])
         .expect("fset");
     jit_mark_hot_for_test(a.get_bytecode_data().expect("bytecode"));
     assert_eq!(
@@ -30331,7 +30739,7 @@ fn inlined_bobp_and_eobp_track_the_accessible_bounds_like_gnu() {
 
 #[test]
 fn native_input_progress_waits_through_command_hooks_and_finalization() {
-    fn probe(ctx: &mut Context, _: Vec<Value>) -> EvalResult {
+    fn probe(ctx: &mut Context, _: &[Value]) -> EvalResult {
         let checkpoints = ctx.input_progress.checkpoint();
         // The startup post-command hook runs before reading any input.
         assert!(checkpoints.iter().all(|checkpoint| checkpoint.through == 0));
@@ -30339,11 +30747,9 @@ fn native_input_progress_waits_through_command_hooks_and_finalization() {
     }
     let (mut ev, global_map) = command_loop_error_test_context();
     neovm_eval::test_support::authority::set_noninteractive_for_test(&mut ev, false);
-    ev.register_subr(SubrSpec::new(
-        "neo-input-progress-probe",
-        NativeFn::ContextVec(probe),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev.register_subr(SubrSpec::fixed0("neo-input-progress-probe", |ctx| {
+        probe(ctx, &[])
+    }));
     ev.eval_str("(setq pre-command-hook '(neo-input-progress-probe) post-command-hook '(neo-input-progress-probe))").unwrap();
     crate::emacs_core::keymap::list_keymap_define_seq(
         global_map,
@@ -30438,9 +30844,9 @@ fn current_buffer_scope_finish_watcher_panic_restores_popped_binding_and_roots()
     #[doc(hidden)]
     use crate::emacs_core::eval::CurrentBufferScope;
     #[doc(hidden)]
-    pub use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    pub use crate::emacs_core::subr::{FixedMin4, SubrSpec};
     use neovm_value::error::EvalResult;
-    fn panic_during_unlet(_: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn panic_during_unlet(_: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("unlet")) {
             panic!("exercise Rust panic in explicit scope finish");
         }
@@ -30452,10 +30858,10 @@ fn current_buffer_scope_finish_watcher_panic_restores_popped_binding_and_roots()
     let symbol = intern("scope-finish-watcher-value");
     ctx.obarray_mut()
         .set_symbol_value_id(symbol, Value::fixnum(10));
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed4(
         "scope-finish-watcher-panic",
-        NativeFn::ContextVec(panic_during_unlet),
-        SubrArity::new(4, Some(4)),
+        |ctx, a0, a1, a2, a3| panic_during_unlet(ctx, &[a0, a1, a2, a3]),
+        FixedMin4::Four,
     ));
     let depth = ctx.specpdl().len();
     let root_depth = ctx.vm_root_frames_len_for_test();
@@ -30471,7 +30877,7 @@ fn current_buffer_scope_finish_watcher_panic_restores_popped_binding_and_roots()
             .unwrap();
         crate::emacs_core::advice::builtin_add_variable_watcher(
             scope.context(),
-            vec![
+            &[
                 Value::from_sym_id(symbol),
                 Value::symbol("scope-finish-watcher-panic"),
             ],
@@ -30496,9 +30902,9 @@ fn current_buffer_scope_finish_watcher_panic_restores_popped_binding_and_roots()
 #[test]
 fn unbind_watcher_panic_restores_quit_and_vm_roots() {
     #[doc(hidden)]
-    pub use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    pub use crate::emacs_core::subr::{FixedMin4, SubrSpec};
     use neovm_value::error::EvalResult;
-    fn watcher(_: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn watcher(_: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("unlet")) {
             panic!("contained watcher panic while unwind roots are owned");
         }
@@ -30510,14 +30916,14 @@ fn unbind_watcher_panic_restores_quit_and_vm_roots() {
     ctx.obarray_mut()
         .set_symbol_value_id(symbol, Value::fixnum(10));
     ctx.try_specbind(symbol, Value::fixnum(20)).unwrap();
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed4(
         "unwind-roots-independent-watcher",
-        NativeFn::ContextVec(watcher),
-        SubrArity::new(4, Some(4)),
+        |ctx, a0, a1, a2, a3| watcher(ctx, &[a0, a1, a2, a3]),
+        FixedMin4::Four,
     ));
     crate::emacs_core::advice::builtin_add_variable_watcher(
         &mut ctx,
-        vec![
+        &[
             Value::from_sym_id(symbol),
             Value::symbol("unwind-roots-independent-watcher"),
         ],

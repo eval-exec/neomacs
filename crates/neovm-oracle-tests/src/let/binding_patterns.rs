@@ -4,8 +4,6 @@
 //! let as loop variable scope, mutual recursion with letrec, and
 //! destructuring-bind patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_let_bind_nested_let_letstar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; let inside let*: inner let sees let* sequential bindings
   (let* ((a 1)
@@ -62,8 +58,6 @@ fn oracle_prop_let_bind_nested_let_letstar() {
 
 #[test]
 fn oracle_prop_let_bind_let_over_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Stack implemented via let-over-lambda
   (fset 'neovm--lb-make-stack
@@ -137,8 +131,6 @@ fn oracle_prop_let_bind_let_over_lambda() {
 
 #[test]
 fn oracle_prop_let_bind_dynamic_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; defvar makes a variable dynamically scoped
   (defvar neovm--lb-dyn-x 100)
@@ -206,8 +198,6 @@ fn oracle_prop_let_bind_dynamic_interaction() {
 
 #[test]
 fn oracle_prop_let_bind_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Manual destructuring helper: unpack list into variables
   (fset 'neovm--lb-destructure
@@ -290,8 +280,6 @@ fn oracle_prop_let_bind_destructuring() {
 
 #[test]
 fn oracle_prop_let_bind_loop_scope() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Capture loop variables correctly: each closure captures its own value
   (let ((closures nil))
@@ -352,8 +340,6 @@ fn oracle_prop_let_bind_loop_scope() {
 
 #[test]
 fn oracle_prop_let_bind_letrec_mutual() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; even?/odd? mutual recursion
   (letrec ((my-even (lambda (n)
@@ -435,8 +421,6 @@ fn oracle_prop_let_bind_letrec_mutual() {
 
 #[test]
 fn oracle_prop_let_bind_environment_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement environment chains (like interpreter symbol tables)
     // using nested let bindings and closures
     let form = r#"(progn

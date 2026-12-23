@@ -3,8 +3,6 @@
 //! symbol bindings, nil unbinding, prefix keys with nested keymaps, modifier keys,
 //! complete keymap hierarchies, and keymap inheritance with define-key overrides.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_define_key_string_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test define-key with various string-based key specifications via kbd
     let form = r#"(let ((m (make-sparse-keymap)))
   ;; Single key strings
@@ -55,8 +51,6 @@ fn oracle_prop_define_key_string_sequences() {
 
 #[test]
 fn oracle_prop_define_key_vector_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test define-key with vector-based key specifications
     let form = r#"(let ((m (make-sparse-keymap)))
   ;; Single character vectors
@@ -111,8 +105,6 @@ fn oracle_prop_define_key_vector_sequences() {
 
 #[test]
 fn oracle_prop_define_key_lambda_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Bind keys to lambda functions and verify they are retrievable
     let form = r#"(let ((m (make-sparse-keymap)))
   ;; Bind to a simple lambda
@@ -151,8 +143,6 @@ fn oracle_prop_define_key_lambda_bindings() {
 
 #[test]
 fn oracle_prop_define_key_symbol_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Bind keys to symbol names (the normal way) and verify
     let form = r#"(let ((m (make-sparse-keymap)))
   ;; Bind to various symbols
@@ -191,8 +181,6 @@ fn oracle_prop_define_key_symbol_bindings() {
 
 #[test]
 fn oracle_prop_define_key_nil_unbind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Bind keys then unbind them with nil, verify behavior
     let form = r#"(let ((m (make-sparse-keymap)))
   ;; Set up initial bindings
@@ -240,8 +228,6 @@ fn oracle_prop_define_key_nil_unbind() {
 
 #[test]
 fn oracle_prop_define_key_prefix_nested_keymaps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test deeply nested prefix key structures and explicit sub-keymap assignment
     let form = r#"(let ((root (make-sparse-keymap))
                         (sub1 (make-sparse-keymap))
@@ -292,8 +278,6 @@ fn oracle_prop_define_key_prefix_nested_keymaps() {
 
 #[test]
 fn oracle_prop_define_key_modifier_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test all major modifier key combinations
     let form = r#"(let ((m (make-sparse-keymap)))
   ;; Control modifier
@@ -351,8 +335,6 @@ fn oracle_prop_define_key_modifier_keys() {
 
 #[test]
 fn oracle_prop_define_key_complete_hierarchy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a realistic Emacs-like keymap hierarchy with global, mode, and local
     let form = r#"(let ((global (make-sparse-keymap))
                         (mode (make-sparse-keymap))
@@ -429,8 +411,6 @@ fn oracle_prop_define_key_complete_hierarchy() {
 
 #[test]
 fn oracle_prop_define_key_inheritance_overrides() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that overriding and then removing bindings properly falls through
     // to parent, and that re-parenting changes visible bindings
     let form = r#"(let ((base (make-sparse-keymap))
@@ -498,8 +478,6 @@ fn oracle_prop_define_key_inheritance_overrides() {
 
 #[test]
 fn oracle_prop_define_key_overwrite_and_numeric() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test repeated define-key overwrites, and numeric key codes
     let form = r#"(let ((m (make-sparse-keymap)))
   ;; Bind and overwrite repeatedly

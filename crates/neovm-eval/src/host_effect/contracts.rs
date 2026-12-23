@@ -191,6 +191,83 @@ pub enum SelectionRequest {
     PrimaryGet,
     /// `neomacs-primary-selection-owner`.
     PrimaryOwner,
+    /// Target-aware selection read (`neomacs-selection-get`).
+    SelectionGet {
+        selection: SelectionNameReply,
+        query: SelectionQueryReply,
+    },
+    /// Target-aware selection store/disown (`neomacs-selection-set`).
+    SelectionSet {
+        selection: SelectionNameReply,
+        offer: Option<SelectionOfferReply>,
+    },
+    /// Target-aware selection existence (`neomacs-selection-exists-p`).
+    SelectionExists { selection: SelectionNameReply },
+    /// Target-aware ownership query (`neomacs-selection-owner`).
+    SelectionOwner { selection: SelectionNameReply },
+}
+
+/// Selection name crossing the host-effect boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionNameReply {
+    Primary,
+    Clipboard,
+    Secondary,
+    Named(String),
+}
+
+/// What a target-aware selection read asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionQueryReply {
+    Targets,
+    Timestamp,
+    Target(String),
+}
+
+/// One validated wire value crossing the host-effect boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionDataReply {
+    Bytes(Vec<u8>),
+    Atom(String),
+    Atoms(Vec<String>),
+    Int16(i16),
+    UInt16(u16),
+    Int16List(Vec<i16>),
+    UInt16List(Vec<u16>),
+    Int32(i32),
+    UInt32(u32),
+    Int32List(Vec<i32>),
+    UInt32List(Vec<u32>),
+    Null,
+}
+
+/// One advertised target in an owned selection offer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectionOfferEntryReply {
+    pub advertised: String,
+    pub wire_type: Option<String>,
+    pub data: SelectionDataReply,
+}
+
+/// A complete validated target snapshot crossing the host-effect boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectionOfferReply {
+    pub entries: Vec<SelectionOfferEntryReply>,
+    /// Decoded producer text for legacy text-typed adapters, when supplied.
+    pub decoded_text: Option<String>,
+    /// The stored Lisp value is dynamic and must be reconverted when an
+    /// external request is served.
+    pub request_time: bool,
+    /// Monotonic Lisp ownership generation; zero when unspecified.
+    pub generation: u64,
+}
+
+/// Reply payload for target-aware selection queries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionQueryHostReply {
+    Targets(Vec<String>),
+    Data(SelectionValueReply),
+    Absent,
 }
 
 /// The host's answer, converted back to Lisp by the caller.
@@ -204,6 +281,10 @@ pub enum SelectionHostReply {
     Primary(Option<SelectionValueReply>),
     /// `neomacs-primary-selection-owner`: one of four symbols.
     Owner(SelectionOwnerReply),
+    /// Target-aware selection read result.
+    Selection(SelectionQueryHostReply),
+    /// Target-aware selection existence result.
+    Exists(bool),
     /// The host refused; the caller signals `(error MESSAGE)` exactly as the
     /// direct body does.
     HostError(String),
@@ -214,6 +295,7 @@ pub enum SelectionHostReply {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForeignSelectionEncodingReply {
     Utf8,
+    CompoundText,
     String,
 }
 
@@ -223,6 +305,11 @@ pub enum SelectionValueReply {
     Decoded(String),
     ForeignBytes {
         bytes: Vec<u8>,
+        encoding: ForeignSelectionEncodingReply,
+    },
+    LocalData(SelectionDataReply),
+    ForeignData {
+        data: SelectionDataReply,
         encoding: ForeignSelectionEncodingReply,
     },
 }
@@ -306,6 +393,14 @@ pub enum FrameHostRequest {
         frame: u64,
         undecorated: bool,
     },
+    Appearance {
+        frame: u64,
+        appearance: neomacs_display_protocol::NativeWindowAppearance,
+    },
+    TransparentTitlebar {
+        frame: u64,
+        transparent: bool,
+    },
     PointerVisible {
         frame: u64,
         visible: bool,
@@ -325,8 +420,8 @@ pub enum FrameHostRequest {
         frame: u64,
     },
     Focus {
-        frame: u64,
-        no_activate: bool,
+        target: FrameFocusTarget,
+        activation: FrameFocusActivation,
     },
     FocusRedirects(Vec<(u64, Option<u64>)>),
     Alpha {
@@ -396,11 +491,17 @@ pub enum FrameHostRequest {
         frame: u64,
         hints: [u32; 6],
     },
+    /// Native X11 window ids `(window-id, outer-window-id)` for FRAME.
+    NativeWindowIds {
+        frame: u64,
+    },
     /// Whether the host's opening GUI frame is still to be adopted.
     OpeningFramePending,
     /// Wait until the initial native window / renderer startup has finished
     /// before starting a bounded `x-wait-for-event-timeout` resize wait.
-    WaitForInitialWindowReady,
+    WaitForInitialWindowReady {
+        map_timeout: std::time::Duration,
+    },
     /// The host's primary window size, if it has one.
     PrimaryWindowSize,
     /// `neomacs--effect-set` / `neomacs--effects-apply`: publish the updated
@@ -442,15 +543,18 @@ impl FrameHostRequest {
         match self {
             Self::Position { frame, .. }
             | Self::Undecorated { frame, .. }
+            | Self::Appearance { frame, .. }
+            | Self::TransparentTitlebar { frame, .. }
             | Self::PointerVisible { frame, .. }
             | Self::Fullscreen { frame, .. }
             | Self::Visibility { frame, .. }
             | Self::ShowChild { frame }
-            | Self::Focus { frame, .. }
             | Self::Alpha { frame, .. }
             | Self::SetTitle { frame, .. }
             | Self::SetIcon { frame, .. }
-            | Self::GeometryHints { frame, .. } => Some(*frame),
+            | Self::GeometryHints { frame, .. }
+            | Self::NativeWindowIds { frame } => Some(*frame),
+            Self::Focus { target, .. } => Some(target.frame_id()),
             Self::Resize(resize) | Self::FinishGuiFrameCreation(resize) => Some(resize.frame),
             Self::Realize(_)
             | Self::Destroy { .. }
@@ -463,7 +567,7 @@ impl FrameHostRequest {
             | Self::PrepareInitialGuiFrame { .. }
             | Self::ReleaseOpeningGuiFrameClaim { .. }
             | Self::OpeningFramePending
-            | Self::WaitForInitialWindowReady
+            | Self::WaitForInitialWindowReady { .. }
             | Self::PrimaryWindowSize
             | Self::SetVisualConfig(_)
             | Self::SetScrollIndicators(_)
@@ -489,6 +593,50 @@ impl FrameHostRequest {
     }
 }
 
+/// Logical target of a GUI frame focus request (`x-focus-frame`).
+///
+/// Child frames in Neomacs are composited inside their owning top-level
+/// native window rather than creating separate OS windows. Carrying the
+/// owning top-level root frame alongside a child frame lets the display
+/// host route keyboard input and focus-in/focus-out events to the child
+/// even before the child's first frame payload has been presented.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameFocusTarget {
+    /// Focus a top-level GUI frame directly.
+    TopLevel { frame: u64 },
+    /// Focus a child frame composited inside `root_frame`'s native window.
+    Child { root_frame: u64, child_frame: u64 },
+}
+
+impl FrameFocusTarget {
+    pub const fn frame_id(self) -> u64 {
+        match self {
+            Self::TopLevel { frame } => frame,
+            Self::Child { child_frame, .. } => child_frame,
+        }
+    }
+
+    pub const fn root_frame_id(self) -> u64 {
+        match self {
+            Self::TopLevel { frame } => frame,
+            Self::Child { root_frame, .. } => root_frame,
+        }
+    }
+}
+
+/// Native window activation policy for a GUI frame focus request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameFocusActivation {
+    /// Request OS-level window activation/focus (GNU `NOACTIVATE` nil).
+    Activate,
+    /// GNU `NOACTIVATE` non-nil on a backend where host activation is
+    /// still used (e.g. Windows/macOS/Wayland).
+    ActivateNoRaise,
+    /// Update logical input focus inside the owning native window only,
+    /// without issuing an OS activation request (`_NET_ACTIVE_WINDOW` on X11).
+    LogicalOnly,
+}
+
 /// The plain image of a native GUI frame resize request: the title as its
 /// Emacs bytes and multibyteness, the geometry hints as
 /// `[base_width, base_height, min_width, min_height, width_inc,
@@ -504,6 +652,9 @@ pub struct GuiFrameResize {
     pub geometry_hints: [u32; 6],
     pub visibility: FrameVisibilityMode,
     pub decorated: bool,
+    /// Create the window override-redirect (GNU's `x-no-window-manager`).
+    /// Only meaningful for creation (`Realize`/`FinishGuiFrameCreation`).
+    pub override_redirect: bool,
     pub fullscreen: Option<FrameFullscreenMode>,
     /// Opening-frame claim token proving this creator won the host's single
     /// opening-frame slot (S3b.3 class 3b). `None` for ordinary new frames
@@ -559,17 +710,37 @@ pub enum PrepareInitialGuiFrameReply {
     },
 }
 
+/// Outcome of waiting for one-time initial GUI window / GPU startup before
+/// measuring a bounded `x-wait-for-event-timeout` configure wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InitialWindowReadyOutcome {
+    /// Renderer is ready (or exited, or no primary window startup wait was
+    /// needed); callers may proceed to their bounded configure wait.
+    Ready,
+    /// The primary window did not map within `map_timeout` (e.g. a compositor
+    /// that waits for Lisp placement first); callers should return without
+    /// starting a second blocking configure wait.
+    MapTimedOut,
+    /// The primary window mapped, but GPU startup exceeded its readiness
+    /// budget; callers retain their bounded configure wait.
+    ReadinessTimedOut,
+}
+
 /// The host's answer: done, or the host's error message, which the caller
 /// signals as `(error MESSAGE)` exactly as the direct body does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrameHostReply {
     Done,
+    /// The answer to `WaitForInitialWindowReady`.
+    InitialWindowReady(InitialWindowReadyOutcome),
     /// The answer to `GraphicalConnectionIdentity`: the connection's shared
     /// native identity handle, or `None` when no connection is hosted.
     ConnectionIdentity(Option<SharedHandle<GraphicalDisplayIdentityPayload>>),
     /// The answer to `PrepareInitialGuiFrame`: whether this creator won the
     /// single opening-frame claim plus any initial defaults.
     InitialGuiFramePrepared(PrepareInitialGuiFrameReply),
+    /// The answer to `NativeWindowIds`.
+    NativeWindowIds(Option<(u64, u64)>),
     /// The answer to `OpeningFramePending`.
     Pending(bool),
     /// The answer to `PrimaryWindowSize`: (width, height).
@@ -845,8 +1016,12 @@ pub struct FontGlyphMetricsRepr {
 pub enum FontHostRequest {
     /// `font-get-system-font` (monospace) / `font-get-system-normal-font`.
     SystemFont { monospace: bool },
-    /// `font-family-list` for frame FRAME.
-    ListFontFamilies { frame: u64 },
+    /// `font-family-list` for frame FRAME, whose `font_driver_list` is
+    /// DRIVERS in list order.
+    ListFontFamilies {
+        frame: u64,
+        drivers: Vec<neovm_value::font_driver::FontDriverKind>,
+    },
     /// `clear-font-cache`'s host half.
     ClearFontCache,
     /// The pixel size the host opens SIZE at (`font-match-p` float sizes).
@@ -885,10 +1060,16 @@ pub enum FontHostRequest {
 /// `FontOpeningSize` as plain data; scalars as `f64::to_bits`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FontOpeningSizeRepr {
-    SmallestUsable,
+    /// A non-positive pixel size for the native driver to interpret.
+    DriverChosen(i32),
     Pixels(u32),
-    NamedDefault { frame_fontsize_bits: Option<u64> },
-    Points { size_bits: u64, dpi: Option<u32> },
+    NamedDefault {
+        frame_fontsize_bits: Option<u64>,
+    },
+    Points {
+        size_bits: u64,
+        dpi: Option<u32>,
+    },
 }
 
 /// The host's answer to a [`FontHostRequest`].
@@ -980,6 +1161,14 @@ pub enum PlatformHostRequest {
     /// Enumerate macOS `NSColorList` entries (`[NSColorList availableColorLists]`,
     /// GNU `src/nsterm.m:2280-2294`) once per Cocoa connection open.
     NsColorListEntries,
+    /// Query the live OS pointer position in Emacs display coordinates relative
+    /// to `frame_id`'s display/screen (`(0, 0)` at top-left), matching GNU
+    /// `ns-mouse-absolute-pixel-position` (`src/nsfns.m:3726-3743`).
+    MouseAbsolutePixelPosition { frame_id: u64 },
+    /// Warp the live OS pointer to Emacs display coordinates `(x, y)` relative
+    /// to `frame_id`'s display/screen, matching GNU
+    /// `ns-set-mouse-absolute-pixel-position` (`src/nsfns.m:3684-3724`).
+    SetMouseAbsolutePixelPosition { frame_id: u64, x: i64, y: i64 },
     /// `ns-get-resource` (macOS defaults database read).
     #[cfg(target_os = "macos")]
     NsGetResource { name: String },
@@ -1019,6 +1208,11 @@ pub enum PlatformHostReply {
     LogicalColors(Vec<(String, (u8, u8, u8))>),
     /// macOS `NSColorList` entries for Cocoa `x-open-connection`.
     NsColorListEntries(Vec<NsColorListEntry>),
+    /// Live OS pointer position in Emacs display coordinates, or `None` when
+    /// the host does not provide a live OS pointer query.
+    AbsolutePointerPosition(Option<(i64, i64)>),
+    /// Whether the host performed a native cursor warp.
+    AbsolutePointerWarped(bool),
     /// Selected path (or `None` on cancel) for `ns-read-file-name`.
     #[cfg(target_os = "macos")]
     FileName(Option<String>),

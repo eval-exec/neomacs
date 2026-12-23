@@ -294,6 +294,8 @@ impl Context {
             display_var_fingerprint_memo_active: std::sync::atomic::AtomicBool::new(false),
             quit_suspensions: None,
             reclaim_participant: Some(Box::new(reclaim_participant)),
+            key_reader_scopes: Default::default(),
+            graphical_connection_establisher: Default::default(),
             redisplay_fn: None,
             mode_line_display_flow: None,
             redisplay_prepare_fn: None,
@@ -364,10 +366,7 @@ impl Context {
             jit_bind_stack: Vec::new(),
             owner: owner_bindings::OwnerSlot::DORMANT,
             apply_fast_path_epoch: std::cell::Cell::new(u64::MAX),
-            named_call_cache: FxHashMap::with_capacity_and_hasher(
-                NAMED_CALL_CACHE_CAPACITY,
-                Default::default(),
-            ),
+            named_call_cache: NamedCallCache::new(),
             form_head_cache: FormHeadCache::default(),
             lexenv_assq_cache: LexenvAssqCache::default(),
             lexenv_special_cache: LexenvSpecialCache::default(),
@@ -396,7 +395,7 @@ impl Context {
             frame_and_buffer_state: None,
             retained_frame_pins: Vec::new(),
             condition_snapshots: super::ConditionSnapshotAdmission::Dormant,
-            automatic_retired_processes: None,
+            automatic_ephemerons: None,
         };
         ev.setup_thread_locals();
 

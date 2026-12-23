@@ -3,8 +3,6 @@
 //! empty string edge cases, self-identity, finding common prefix/suffix
 //! in lists, and string categorization by prefix/suffix.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_prefix_p_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic prefix match
   (string-prefix-p "hel" "hello")
@@ -50,8 +46,6 @@ fn oracle_prop_string_prefix_p_basic() {
 
 #[test]
 fn oracle_prop_string_suffix_p_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic suffix match
   (string-suffix-p "llo" "hello")
@@ -85,8 +79,6 @@ fn oracle_prop_string_suffix_p_basic() {
 
 #[test]
 fn oracle_prop_string_prefix_suffix_case_sensitivity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; string-prefix-p case-sensitive (default)
   (string-prefix-p "Hello" "hello world")
@@ -130,8 +122,6 @@ fn oracle_prop_string_prefix_suffix_case_sensitivity() {
 
 #[test]
 fn oracle_prop_string_prefix_suffix_empty_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Empty string is prefix of everything
   (string-prefix-p "" "hello")
@@ -166,8 +156,6 @@ fn oracle_prop_string_prefix_suffix_empty_string() {
 
 #[test]
 fn oracle_prop_string_prefix_suffix_self_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; A string is always a prefix and suffix of itself
   (string-prefix-p "hello" "hello")
@@ -201,8 +189,6 @@ fn oracle_prop_string_prefix_suffix_self_identity() {
 
 #[test]
 fn oracle_prop_string_prefix_suffix_common_in_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Find the longest common prefix of a list of strings
   (fset 'neovm--common-prefix
@@ -280,8 +266,6 @@ fn oracle_prop_string_prefix_suffix_common_in_list() {
 
 #[test]
 fn oracle_prop_string_prefix_suffix_categorization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Categorize files by extension using string-suffix-p
   (fset 'neovm--categorize-file
@@ -371,8 +355,6 @@ fn oracle_prop_string_prefix_suffix_categorization() {
 
 #[test]
 fn oracle_prop_string_prefix_suffix_with_split_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; After splitting, verify prefix/suffix of joined result
   (let* ((words (split-string "hello beautiful world" " "))

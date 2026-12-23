@@ -1414,20 +1414,71 @@ impl<'a> IntoIterator for &'a LispValueVec {
 
 /// Header for all vectorlike heap objects.
 ///
-/// Extends `GcHeader` with a type tag. The type-specific data follows
-/// this header in memory (accessed via pointer cast to the concrete type).
+/// Extends `GcHeader` with a type tag and a 1-byte atomic flag word (which
+/// occupies existing trailing alignment padding, keeping `size_of::<VecLikeHeader>() == 24`).
+/// The type-specific data follows this header in memory (accessed via pointer
+/// cast to the concrete type).
 #[repr(C)]
 pub struct VecLikeHeader {
     pub gc: GcHeader,
     pub type_tag: VecLikeType,
+    /// Per-veclike atomic flags (e.g., bytecode constants vector tracking).
+    /// Zero-initialized in `VecLikeHeader::new` and in zero-filled pdump spans.
+    flags: std::sync::atomic::AtomicU8,
 }
 
+const _: () = assert!(
+    std::mem::size_of::<VecLikeHeader>() == 24,
+    "VecLikeHeader flags byte must fit in trailing alignment padding without growing the header",
+);
+
 impl VecLikeHeader {
+    /// Set on a `VectorObj` installed as a `ByteCodeObj`'s live constants
+    /// vector (`ByteCodeSlotObject::Constants`).
+    pub const FLAG_BYTECODE_CONSTANTS: u8 = 1 << 0;
+    /// Set on a `VectorObj` after a Lisp mutation (`aset`, etc.) modified a
+    /// vector marked with `FLAG_BYTECODE_CONSTANTS`.
+    const FLAG_MUTATED_BYTECODE_CONSTANTS: u8 = 1 << 1;
+
     pub fn new(type_tag: VecLikeType) -> Self {
+        Self::with_gc(GcHeader::new(HeapObjectKind::VecLike), type_tag)
+    }
+
+    pub fn with_gc(gc: GcHeader, type_tag: VecLikeType) -> Self {
         Self {
-            gc: GcHeader::new(HeapObjectKind::VecLike),
+            gc,
             type_tag,
+            flags: std::sync::atomic::AtomicU8::new(0),
         }
+    }
+
+    /// Record that this vector is referenced as a byte-code function's live
+    /// constants vector.
+    #[inline]
+    pub fn mark_bytecode_constants(&self) {
+        self.flags
+            .fetch_or(Self::FLAG_BYTECODE_CONSTANTS, Ordering::Release);
+    }
+
+    /// Whether this vector is referenced as a byte-code function's live
+    /// constants vector (hot-path relaxed check on vector mutation).
+    #[inline(always)]
+    pub fn is_bytecode_constants(&self) -> bool {
+        self.flags.load(Ordering::Relaxed) & Self::FLAG_BYTECODE_CONSTANTS != 0
+    }
+
+    /// Record that a byte-code constants vector was mutated after publication.
+    #[inline]
+    pub fn mark_mutated_bytecode_constants(&self) {
+        self.flags
+            .fetch_or(Self::FLAG_MUTATED_BYTECODE_CONSTANTS, Ordering::Release);
+    }
+
+    /// Whether this byte-code constants vector was mutated after publication
+    /// (JIT must decline compiled execution and let Tier-0 read the live vector).
+    #[inline(always)]
+    pub fn has_mutated_bytecode_constants(&self) -> bool {
+        self.flags.load(Ordering::Acquire) & Self::FLAG_MUTATED_BYTECODE_CONSTANTS != 0
     }
 }
 
@@ -1743,17 +1794,22 @@ pub struct ByteCodeObj {
     pub slot_objects: ByteCodeSlotObjects,
 }
 
-/// A GNU closure slot that Neomacs does not execute from, but whose Lisp
-/// object `aref` must return with GNU's identity.
+/// A GNU closure slot whose Lisp object identity `aref` (and for `Constants`,
+/// live execution) preserves across reads and `make-closure` clones.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ByteCodeSlotObject {
     /// `CLOSURE_CODE` (slot 1): the unibyte byte-code string. GNU's
     /// `make-closure` copies it into every instance, so an instance and its
     /// prototype share one string.
     Code,
-    /// `CLOSURE_CONSTANTS` (slot 2) of a GNU-compiled function: the constants
-    /// vector. Each `make-closure` instance has its own.
+    /// `CLOSURE_CONSTANTS` (slot 2) of a GNU-compiled function: the live
+    /// constants vector. Each `make-closure` instance has its own; mutations
+    /// via `aset` are observed by subsequent calls.
     Constants,
+    /// `CLOSURE_DOC_STRING` (slot 4) when it is a Lisp string: one heap string
+    /// object per function, shared by `make-closure` instances with their
+    /// prototype (GNU `src/alloc.c:3569-3604`).
+    DocString,
 }
 
 /// Where a byte-code function's observable closure slots come from.
@@ -1772,14 +1828,14 @@ pub enum ClosureSlotSource {
     Materialized(TaggedValue),
 }
 
-/// The objects `aref` returns for a byte-code closure's code string and
-/// constants vector (GNU `(eq (aref f 2) (aref f 2))` is t).
+/// The Lisp-identity objects `aref` returns for a byte-code closure's code
+/// string, live constants vector, and docstring string
+/// (`(eq (aref f 2) (aref f 2))`, `(eq (aref f 4) (aref f 4))`).
 ///
-/// Neomacs executes from `ByteCodeFunction::constants` and its decoded
-/// instructions, and the JIT bakes constants into compiled code, so these
-/// objects are never read by code: they exist only so that Lisp sees one
-/// object per slot. Consequently a Lisp `aset` into the constants vector is
-/// NOT seen by the function (GNU sees it; P3.2 L4b, deferred).
+/// When `constants` is installed (non-nil `Vector`), it is the authoritative
+/// live constants vector for interpreter execution, `make-closure`, `equal`,
+/// and `sxhash-equal` (GNU `src/alloc.c:3569-3604`, `src/bytecode.c:504`),
+/// while `ByteCodeFunction::constants` remains immutable for concurrent GC.
 ///
 /// Each word starts as `nil` (all zero bits, so a zero-filled pdump span and
 /// a fresh arena slot both read as empty) and is written at most once, by
@@ -1791,6 +1847,7 @@ pub enum ClosureSlotSource {
 pub struct ByteCodeSlotObjects {
     code: AtomicUsize,
     constants: AtomicUsize,
+    doc_string: AtomicUsize,
     /// A full GNU closure-slot vector, installed lazily by the reader's
     /// `lread--substitute-object-in-subtree` walk the first time it stores a
     /// slot back.  `nil` means "derive every slot from `data`".  Once
@@ -1801,19 +1858,22 @@ pub struct ByteCodeSlotObjects {
 }
 
 impl ByteCodeSlotObjects {
-    /// Both slots empty (`nil`).
+    /// All slots empty (`nil`).
     pub const EMPTY: Self = Self {
         code: AtomicUsize::new(0),
         constants: AtomicUsize::new(0),
+        doc_string: AtomicUsize::new(0),
         slots: AtomicUsize::new(0),
     };
 
-    /// A constructor's value: `code` already known (a `make-closure`
-    /// instance takes its prototype's string), constants still empty.
-    pub(crate) fn with_code(code: TaggedValue) -> Self {
+    /// A constructor's value: `code` and `doc_string` already known (a
+    /// `make-closure` instance shares its prototype's slot-1 code string and
+    /// slot-4 docstring object), `constants` still empty.
+    pub(crate) fn with_shared_slots(code: TaggedValue, doc_string: TaggedValue) -> Self {
         Self {
             code: AtomicUsize::new(code.0),
             constants: AtomicUsize::new(0),
+            doc_string: AtomicUsize::new(doc_string.0),
             slots: AtomicUsize::new(0),
         }
     }
@@ -1823,6 +1883,7 @@ impl ByteCodeSlotObjects {
         match slot {
             ByteCodeSlotObject::Code => &self.code,
             ByteCodeSlotObject::Constants => &self.constants,
+            ByteCodeSlotObject::DocString => &self.doc_string,
         }
     }
 
@@ -1837,12 +1898,55 @@ impl ByteCodeSlotObjects {
         }
     }
 
+    /// The installed live constants vector if one exists and is a `Vector`.
+    #[inline(always)]
+    pub fn live_constants_vector(&self) -> Option<TaggedValue> {
+        let constants = self.get(ByteCodeSlotObject::Constants);
+        if !constants.is_nil() && constants.veclike_type() == Some(VecLikeType::Vector) {
+            return Some(constants);
+        }
+        let slots = self.slots_vector();
+        if !slots.is_nil()
+            && let Some(slot_const) = slots
+                .as_vector_data()
+                .and_then(|v| v.get(CLOSURE_CONSTANTS))
+            && slot_const.veclike_type() == Some(VecLikeType::Vector)
+        {
+            return Some(slot_const);
+        }
+        None
+    }
+
+    /// Whether an installed live constants vector has been mutated since
+    /// publication (one Acquire load == 0 on the fast unmaterialized path).
+    #[inline(always)]
+    pub fn has_mutated_constants(&self) -> bool {
+        let raw = self.constants.load(Ordering::Acquire);
+        if raw != 0 {
+            let val = unsafe { TaggedValue::from_bits(raw) };
+            if let Some(header) = val.as_veclike_ptr()
+                && unsafe { (*header).type_tag == VecLikeType::Vector }
+                && unsafe { (*header).has_mutated_bytecode_constants() }
+            {
+                return true;
+            }
+        }
+        let slots_raw = self.slots.load(Ordering::Acquire);
+        if slots_raw != 0 {
+            // A reader-substituted closure slot vector may hold a substituted
+            // constants vector in slot 2; interpret rather than bake stale data.
+            return true;
+        }
+        false
+    }
+
     /// Byte offset of `slot`'s word in this struct (the pdump bakes a
     /// relocated value word there).
     pub const fn word_offset(slot: ByteCodeSlotObject) -> usize {
         match slot {
             ByteCodeSlotObject::Code => std::mem::offset_of!(Self, code),
             ByteCodeSlotObject::Constants => std::mem::offset_of!(Self, constants),
+            ByteCodeSlotObject::DocString => std::mem::offset_of!(Self, doc_string),
         }
     }
 
@@ -1877,10 +1981,11 @@ impl ByteCodeSlotObjects {
 
     /// Every Lisp word this array owns, for the GC's child walks.
     #[inline]
-    pub(crate) fn children(&self) -> [TaggedValue; 3] {
+    pub(crate) fn children(&self) -> [TaggedValue; 4] {
         [
             self.get(ByteCodeSlotObject::Code),
             self.get(ByteCodeSlotObject::Constants),
+            self.get(ByteCodeSlotObject::DocString),
             self.slots_vector(),
         ]
     }
@@ -1920,16 +2025,64 @@ pub struct FontObjectMetrics {
 }
 
 /// Native payload of an opened font object.
+///
+/// Immutable after construction (`as_font_data` exposes only `&FontObjectData`),
+/// so its derived `gstring_identity` fingerprint is computed lazily at most once
+/// and reused across all `gstring_shape_cache` lookups for this font.
 #[derive(Clone, Debug)]
 pub struct FontObjectData {
     /// Lisp-visible font properties (`:font-object`, keyword/value pairs).
     pub fields: LispValueVec,
+    /// GNU `struct font` state; `pixel_size` is the driver's
+    /// `font->pixel_size`, which a driver may report differently from the
+    /// strike it rendered (w32font repeats a non-positive request).
     pub metrics: FontObjectMetrics,
-    pub capability: TaggedValue,
+    /// The strike the host opened, which glyph measurement and shaping use.
+    pub render_pixel_size: std::num::NonZeroU32,
+    /// Immutable OpenType GSUB/GPOS capability snapshot, materialized into a
+    /// fresh Lisp cons tree on demand (`font-info`, `query-font`, `font-get :otf`)
+    /// so caller mutations cannot corrupt the font object.
+    pub capability: Option<std::sync::Arc<neovm_display_identity::font::FontOtfCapability>>,
     /// Exact backend identity retained from realization.  This is deliberately
     /// not reduced to file/index: native selectors and variation coordinates
     /// are required to reopen the same font instance.
     pub identity: neovm_display_identity::font::ResolvedFontIdentity,
+    /// Lazily cached shaped-gstring cache identity for this immutable font
+    /// object. Kept private so callers cannot construct a mismatched cache.
+    gstring_identity: std::sync::OnceLock<Option<crate::display_vocab::SharedGstringFontIdentity>>,
+}
+
+impl FontObjectData {
+    /// Construct an immutable opened-font payload with an uninitialized lazy
+    /// gstring identity cache.
+    pub fn new(
+        fields: LispValueVec,
+        metrics: FontObjectMetrics,
+        render_pixel_size: std::num::NonZeroU32,
+        capability: Option<std::sync::Arc<neovm_display_identity::font::FontOtfCapability>>,
+        identity: neovm_display_identity::font::ResolvedFontIdentity,
+    ) -> Self {
+        Self {
+            fields,
+            metrics,
+            render_pixel_size,
+            capability,
+            identity,
+            gstring_identity: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Return the cached [`SharedGstringFontIdentity`] for this font object,
+    /// computing and caching it on first access.
+    #[inline]
+    pub fn gstring_identity(&self) -> Option<crate::display_vocab::SharedGstringFontIdentity> {
+        self.gstring_identity
+            .get_or_init(|| {
+                crate::display_vocab::GstringFontIdentity::from_font_data(self)
+                    .map(crate::display_vocab::SharedGstringFontIdentity::new)
+            })
+            .clone()
+    }
 }
 
 /// Heap-allocated opened-font pseudovector (`PVEC_FONT`).

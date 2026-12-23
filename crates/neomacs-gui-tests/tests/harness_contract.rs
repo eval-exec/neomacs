@@ -346,7 +346,7 @@ fn linux_x11_plan_sets_backend_and_readback_environment() {
 
     assert_eq!(
         command.program,
-        PathBuf::from("/repo/target/release-fast/neomacs")
+        neomacs_test_env::default_neomacs_binary_path("/repo")
     );
     assert!(command.args.contains(&"-Q".into()));
     assert!(command.args.contains(&"-l".into()));
@@ -694,7 +694,7 @@ fn test_plan_materializes_json_manifest_artifact() {
     assert!(manifest.contains(r##""runner":"weston-headless""##));
     assert!(manifest.contains(&format!(
         r##""program":"{}""##,
-        workspace_root.join("target/release-fast/neomacs").display()
+        neomacs_test_env::default_neomacs_binary_path(&workspace_root).display()
     )));
     assert!(manifest.contains(r##""expected_artifacts":"##));
     assert!(manifest.contains(&format!(r##""png":"{}""##, artifacts.png.display())));

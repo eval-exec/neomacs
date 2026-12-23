@@ -1,12 +1,9 @@
 //! Divergence tests: case-table, translation-table, character-category deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_case_table_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (t 97 97 122)""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(let ((ct (current-case-table)))
@@ -18,8 +15,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_case_table_set_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK t""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(let ((ct (copy-case-table (current-case-table))))
@@ -33,8 +28,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_with_case_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r##""ERR (invalid-read-syntax \"#\\\"\" 4 38)""##]];
 crate::common::assert_oracle_parity_expect(
         r#"(with-case-table (standard-case-table)
@@ -46,8 +39,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_translation_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     assert_oracle_parity(
         r#"(list
   (fboundp 'make-translation-table)
@@ -57,8 +48,6 @@ fn divergence_translation_table() {
 
 #[test]
 fn divergence_char_category_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (t \".Lalr\" \".al\" \".6alr\")""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(let ((ct (standard-category-table)))
@@ -70,8 +59,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_modify_category_entry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""ERR (error \"Undefined category: x\")""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -82,8 +69,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_string_search_case_fold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (0 4 4 9)""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(let ((case-fold-search t))
@@ -95,8 +80,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_string_search_no_fold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (nil 0 nil)""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(let ((case-fold-search nil))
@@ -107,8 +90,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_char_inspect_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""ERR (void-function char-name)""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -120,8 +101,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_char_general_category() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (Lu Ll Nd Zs Cc)""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(list

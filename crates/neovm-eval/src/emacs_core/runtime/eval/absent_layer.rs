@@ -384,7 +384,7 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_unlinked("ABSENT-LAYER display::boot.clear_font_cache_state");
             }
 
-            pub(crate) fn fileio_expand_file_name_entry(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn fileio_expand_file_name_entry(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER system::fileio.expand_file_name_entry");
             }
 
@@ -412,11 +412,11 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER display::terminal.delete_noelisp");
             }
 
-            pub(crate) fn terminal_frame_terminal(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn terminal_frame_terminal(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER display::terminal.frame_terminal");
             }
 
-            pub(crate) fn terminal_suspend_emacs(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn terminal_suspend_emacs(_ctx: &mut Context, args: &[Value]) -> EvalResult {
                 neovm_value::error::expect_args_range("suspend-emacs", &args, 0, 1)?;
                 if let Some(&stuff) = args.first()
                     && !stuff.is_nil()
@@ -573,7 +573,7 @@ macro_rules! eval_absent_layer_slots {
                 );
             }
 
-            pub(crate) fn command_window_configuration_capture(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn command_window_configuration_capture(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER core::command.window_configuration_capture");
             }
 
@@ -593,7 +593,7 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER core::command.unwind_minibuffer_buffer (no unit path: NativeUnwindAction::run from core read_minibuf)");
             }
 
-            pub(crate) fn command_get_char_property(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn command_get_char_property(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER core::command.get_char_property (no unit path: adjust_point_for_property from core command_loop_1)");
             }
 
@@ -601,11 +601,11 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER core::command.menu_bar_top_level_items (no unit path: display menu-bar navigation only)");
             }
 
-            pub(crate) fn command_key_binding(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn command_key_binding(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER core::command.key_binding (no unit path: display menu shortcut resolver only)");
             }
 
-            pub(crate) fn command_where_is_internal(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn command_where_is_internal(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER core::command.where_is_internal (no unit path: display menu shortcut resolver only)");
             }
 
@@ -733,23 +733,23 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER core::buffer_kill.before (no unit path: green_before_buffer_killed from core kill-buffer needs a parked green thread)");
             }
 
-            pub(crate) fn kmacro_start(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn kmacro_start(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER core::kmacro.start");
             }
 
-            pub(crate) fn kmacro_end(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn kmacro_end(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER core::kmacro.end");
             }
 
-            pub(crate) fn kmacro_call_last(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn kmacro_call_last(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER core::kmacro.call_last");
             }
 
-            pub(crate) fn kmacro_execute(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn kmacro_execute(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER core::kmacro.execute");
             }
 
-            pub(crate) fn kmacro_store_event(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn kmacro_store_event(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER core::kmacro.store_event");
             }
 
@@ -788,7 +788,7 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER display::display_window.window_body_dimensions (no unit path: redisplay glyph-matrix adjustment only)");
             }
 
-            pub(crate) fn display_window_resize_mini_window(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn display_window_resize_mini_window(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER display::display_window.resize_mini_window");
             }
 
@@ -877,7 +877,7 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER core::wait.swallow_events");
             }
 
-            pub(crate) fn wait_for_command_input_with_idle_policy(ctx: &mut Context, deadline: Option<std::time::Instant>, idle_policy: IdleTransitionPolicy) -> Result<CommandInputWaitOutcome, Flow> {
+            pub(crate) fn wait_for_command_input_with_idle_policy(ctx: &mut Context, deadline: Option<std::time::Instant>, idle_policy: IdleTransitionPolicy, _command_read_unbounded: bool) -> Result<CommandInputWaitOutcome, Flow> {
                 absent_layer_panic("ABSENT-LAYER core::wait.wait_for_command_input_with_idle_policy");
             }
 
@@ -913,15 +913,15 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER display::display_service.redisplay_buffer_layout_inputs (no unit path: redisplay/command-loop signature only)");
             }
 
-            pub(crate) fn file_notify_expand_file_name(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn file_notify_expand_file_name(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER system::file_notify.expand_file_name");
             }
 
-            pub(crate) fn file_notify_directory_file_name(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn file_notify_directory_file_name(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER system::file_notify.directory_file_name");
             }
 
-            pub(crate) fn file_notify_file_exists_p(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn file_notify_file_exists_p(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER system::file_notify.file_exists_p");
             }
 

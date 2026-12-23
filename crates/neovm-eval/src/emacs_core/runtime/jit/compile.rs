@@ -117,6 +117,121 @@ use neovm_value::tagged::value::{
 };
 use neovm_value::value::{Value, ValueKind};
 
+/// Purity classification of a bytecode [`Op`] for pure-leaf arity analysis
+/// (`compile::leaf`) and pure-callee inline lowering
+/// (`compile::lowering::pure_inline`).
+///
+/// Kept as a single exhaustive table with `#[deny(clippy::wildcard_enum_match_arm)]`
+/// so adding a bytecode opcode forces one classification decision shared by
+/// both consumers and prevents silent drift.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::emacs_core::jit::compile) enum OpPurity {
+    PureInlineable,
+    Impure,
+}
+
+impl OpPurity {
+    #[inline]
+    pub(in crate::emacs_core::jit::compile) const fn is_pure_inlineable(self) -> bool {
+        matches!(self, Self::PureInlineable)
+    }
+}
+
+#[deny(clippy::wildcard_enum_match_arm)]
+pub(in crate::emacs_core::jit::compile) const fn classify_op_purity(op: &Op) -> OpPurity {
+    match op {
+        Op::Constant(_)
+        | Op::Nil
+        | Op::True
+        | Op::Pop
+        | Op::Dup
+        | Op::StackRef(_)
+        | Op::StackSet(_)
+        | Op::DiscardN(_)
+        | Op::Goto(_)
+        | Op::GotoIfNil(_)
+        | Op::GotoIfNotNil(_)
+        | Op::GotoIfNilElsePop(_)
+        | Op::GotoIfNotNilElsePop(_)
+        | Op::Return
+        | Op::Null
+        | Op::Not
+        | Op::Consp
+        | Op::Listp
+        | Op::Symbolp
+        | Op::Stringp
+        | Op::Integerp
+        | Op::Numberp
+        | Op::Eq
+        | Op::Car
+        | Op::Cdr
+        | Op::CarSafe
+        | Op::CdrSafe => OpPurity::PureInlineable,
+        Op::Add
+        | Op::Sub
+        | Op::Mul
+        | Op::Div
+        | Op::Rem
+        | Op::Add1
+        | Op::Sub1
+        | Op::Negate
+        | Op::Eqlsign
+        | Op::Lss
+        | Op::Gtr
+        | Op::Leq
+        | Op::Geq
+        | Op::Max
+        | Op::Min
+        | Op::VarRef(..)
+        | Op::VarSet(..)
+        | Op::VarBind(..)
+        | Op::Unbind(..)
+        | Op::Call(..)
+        | Op::Apply(..)
+        | Op::Switch
+        | Op::Cons
+        | Op::List(..)
+        | Op::Length
+        | Op::Nth
+        | Op::Nthcdr
+        | Op::Setcar
+        | Op::Setcdr
+        | Op::Elt
+        | Op::Nconc
+        | Op::Nreverse
+        | Op::Member
+        | Op::Memq
+        | Op::Assq
+        | Op::Equal
+        | Op::Concat(..)
+        | Op::Substring
+        | Op::StringEqual
+        | Op::StringLessp
+        | Op::Aref
+        | Op::Aset
+        | Op::SymbolValue
+        | Op::SymbolFunction
+        | Op::Set
+        | Op::Fset
+        | Op::Get
+        | Op::Put
+        | Op::PushConditionCase(..)
+        | Op::PushConditionCaseRaw(..)
+        | Op::PushCatch(..)
+        | Op::PopHandler
+        | Op::UnwindProtectPop
+        | Op::Throw
+        | Op::SaveCurrentBuffer
+        | Op::SaveExcursion
+        | Op::SaveRestriction
+        | Op::SaveWindowExcursion
+        | Op::MakeClosure(..)
+        | Op::CallBuiltin(..)
+        | Op::CallBuiltinSym(..)
+        | Op::TrapOutOfRangeConstant(..) => OpPurity::Impure,
+    }
+}
+
 /// Coarse opcode category for [`CompileError::UnsupportedOp`] diagnostics.
 fn op_category(op: &Op) -> &'static str {
     match op {
@@ -820,6 +935,53 @@ fn body_is_jit_profitable(ops: &[Op], constants: &[Value]) -> bool {
     !body_is_call_heavy(ops, constants)
 }
 
+/// Size-scaled amortization heat target for a profitability-deferred body.
+/// Small call-heavy helpers (`<= 48` ops, e.g. `org-element-type` at 36 ops)
+/// keep the base deferral while medium (`49..=96` ops) and large (`> 96` ops)
+/// bodies wait for proportionally more heat before spending compilation CPU.
+#[inline]
+pub(crate) fn profit_defer_target_heat(ops_len: usize, current_heat: u32) -> u32 {
+    let size_scale = if ops_len <= 48 {
+        1
+    } else if ops_len <= 96 {
+        2
+    } else {
+        3
+    };
+    super::hot_threshold()
+        .saturating_mul(super::profit_defer_factor())
+        .saturating_mul(size_scale)
+        .max(current_heat.saturating_add(1))
+}
+
+/// Whether `osr_lookup` should defer starting a new OSR compile for `func`:
+/// returns true when `func` already has an active profitability deferral, OR
+/// when it is a large (`> 96` op) call-heavy body whose heat crossed
+/// `hot_threshold` via `note_loop_work()` before entry compilation ever ran
+/// the profitability gate (e.g., `org-element-create`, 2014 CLIF ops for 7
+/// entries). Small bodies (`<= 96` ops) and bodies whose deferral already
+/// expired remain immediately eligible for OSR.
+pub(crate) fn should_defer_osr_body(func: &ByteCodeFunction) -> bool {
+    let rt = func.jit_runtime();
+    if rt.is_profit_deferred() {
+        return true;
+    }
+    if rt.profit_deferral_expired() {
+        return false;
+    }
+    let ops = func.executable_ops();
+    if ops.len() <= 96 {
+        return false;
+    }
+    if !body_is_jit_profitable(ops, func.constants()) {
+        if super::profit_defer_factor() != 0 {
+            rt.defer_tier_up(profit_defer_target_heat(ops.len(), rt.heat()));
+        }
+        return true;
+    }
+    false
+}
+
 /// The profitability gate's shape test: more (non-intrinsified) calls than
 /// arithmetic ops. Such a body's runtime is its shim calls, so it gains
 /// little from register-allocation quality (`lowering::choose_regalloc`) and
@@ -1078,6 +1240,7 @@ pub(crate) fn compile_bytecode_function_requested(
         // stamp is the size the next call charges.
         leaf.frame_bytes =
             crate::emacs_core::bytecode::vm::bytecode_frame_bytes(f.max_stack().get());
+        leaf.pure_nargs_mask = leaf::PureNargsMask::compute(f, leaf);
     }
     if jit_profile_path().is_some() {
         let _phase = super::stats::enter_phase(super::stats::CompilePhase::Other);
@@ -1168,6 +1331,9 @@ const MAX_INLINE_INSTS: usize = 8;
 /// unless it is a required-only lexical bytecode function (so `build_mir`'s
 /// argument seeding matches the arity).
 fn resolve_inline_callee(ob: &Obarray, sym: Value) -> Option<mir::MirFunction> {
+    if neovm_value::tagged::mutate::bytecode_constants_mutation_epoch() != 0 {
+        return None;
+    }
     let sym_id = sym.as_bare_symbol_id()?;
     // A callee that keeps being redefined is called, not inlined: each
     // redefinition would evict and recompile every caller that inlined it.
@@ -1175,6 +1341,9 @@ fn resolve_inline_callee(ob: &Obarray, sym: Value) -> Option<mir::MirFunction> {
         return None;
     }
     let binding = ob.symbol_function_id(sym_id)?;
+    if binding.bytecode_constants_mutated() {
+        return None;
+    }
     let bc = binding.get_bytecode_data()?;
     // GNU setup_frame charges the callee's declared depth before the body
     // (src/bytecode.c:510-515). A depth that cannot fit at position 0 stays
@@ -1702,6 +1871,12 @@ pub(crate) enum SpecCalleeKind {
     /// materialized). Classified BY NAME off `Op::CallBuiltinSym` (advice/fset
     /// immune — the op name-dispatches the static subr table).
     CbsymTierA { which: u8 },
+    /// R2 CallBuiltinSym intrinsic, fast point motion: `forward-char`,
+    /// `backward-char`, `goto-char` via `neovm_jit_cbsym_move`, which updates
+    /// point GC-free when within `[BEGV, ZV]` with no motion properties, state
+    /// markers, or pending quit, and bounces to [`STATUS_NEED_GENERIC`] before
+    /// mutating on any edge case.
+    CbsymFastMove { op: CbsymMoveOp },
     /// R2 CallBuiltinSym intrinsic, Tier-B (dispatch-skip): a plain builtin
     /// reached via `neovm_jit_cbsym_spec`, which reproduces the CBSym
     /// interpreter arm EXACTLY (fresh entry re-read, SUBR-value backtrace frame
@@ -1741,6 +1916,43 @@ pub(crate) const CBSYM_A_CHAR_AFTER: u8 = 9;
 pub(crate) const CBSYM_A_CURRENT_BUFFER: u8 = 10;
 pub(crate) const CBSYM_A_MATCH_BEGINNING: u8 = 11;
 pub(crate) const CBSYM_A_MATCH_END: u8 = 12;
+
+/// Fast point-motion opcodes baked into generated code as a `u8` discriminant
+/// and decoded exhaustively by [`neovm_jit_cbsym_move`].
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    num_enum::IntoPrimitive,
+    num_enum::TryFromPrimitive,
+    strum::VariantArray,
+)]
+#[repr(u8)]
+#[doc(hidden)]
+pub enum CbsymMoveOp {
+    ForwardChar = 0,
+    BackwardChar = 1,
+    GotoChar = 2,
+}
+
+impl CbsymMoveOp {
+    /// ABI discriminant baked into generated code and AOT ABI tags.
+    #[inline]
+    pub(crate) const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// Arity accepted by the fast point-motion shim for this opcode.
+    #[inline]
+    pub(crate) const fn accepts_nargs(self, nargs: usize) -> bool {
+        match self {
+            Self::ForwardChar | Self::BackwardChar => nargs <= 1,
+            Self::GotoChar => nargs == 1,
+        }
+    }
+}
 
 impl SpecCalleeKind {
     /// Kinds whose direct path passes its 1–2 args in REGISTERS with no
@@ -1782,13 +1994,16 @@ impl SpecCalleeKind {
         )
     }
 
-    /// The CallBuiltinSym intrinsic kinds (Tier-A read shims / Tier-B
-    /// dispatch-skip). Keyed by the op's own SymId, resolved BY NAME.
+    /// The CallBuiltinSym intrinsic kinds (Tier-A read shims, fast point
+    /// motion, or Tier-B dispatch-skip). Keyed by the op's own SymId, resolved
+    /// BY NAME.
     #[doc(hidden)]
     pub fn is_cbsym(self) -> bool {
         matches!(
             self,
-            SpecCalleeKind::CbsymTierA { .. } | SpecCalleeKind::CbsymTierB
+            SpecCalleeKind::CbsymTierA { .. }
+                | SpecCalleeKind::CbsymFastMove { .. }
+                | SpecCalleeKind::CbsymTierB
         )
     }
 
@@ -1824,7 +2039,9 @@ impl SpecCalleeKind {
             SpecCalleeKind::PredClTypeOf => Some(12),
             SpecCalleeKind::PredFboundp => Some(13),
             SpecCalleeKind::PredAutoloadDoLoad => Some(14),
-            SpecCalleeKind::CbsymTierA { .. } | SpecCalleeKind::CbsymTierB => None,
+            SpecCalleeKind::CbsymTierA { .. }
+            | SpecCalleeKind::CbsymFastMove { .. }
+            | SpecCalleeKind::CbsymTierB => None,
             // JIT-only: never baked into an AOT object.
             SpecCalleeKind::Source | SpecCalleeKind::Constant => None,
         }
@@ -3912,6 +4129,31 @@ fn lower_leaf_body_with_plan(
             }
         }
     }
+    // Root every speculated bytecode callee eligible for `pure_inline` in
+    // `reloc_data` so its heap object stays marked for the lifetime of this
+    // leaf and `slot.epoch` re-arming is ABA-proof across GC cycles.
+    for (&pc, site) in &spec_sites {
+        if site.kind == SpecCalleeKind::Bytecode
+            && let Some(Op::Call(n)) = ops.get(pc)
+            // SAFETY: `site.expected_bits` was captured from the live obarray binding.
+            && unsafe {
+                lowering::pure_inline::PureBytecodeInlinePlan::try_build(
+                    site.expected_bits,
+                    *n as usize,
+                )
+            }
+            .is_some()
+        {
+            let v = unsafe {
+                /* SAFETY: JIT constant-pool word */
+                Value::from_bits(site.expected_bits as usize)
+            };
+            if !reloc_index.contains_key(&v.bits()) {
+                reloc_index.insert(v.bits(), reloc_vals.len() as u32);
+                reloc_vals.push(v);
+            }
+        }
+    }
     let reloc_data: Box<[Value]> = reloc_vals.into_boxed_slice();
 
     // has_backedge + needs_rt via the shared single-source helpers (R2-E) — same
@@ -4110,6 +4352,7 @@ fn lower_leaf_body_with_plan(
         // &optional/&rest lambda lists.
         required: arity,
         has_rest: false,
+        pure_nargs_mask: leaf::PureNargsMask::EMPTY,
         // The baseline never inlines; only the MIR tier sets this.
         inline_epoch: None,
         // The baseline is all-precise (every guard is STATUS_DEOPT_AT, never a

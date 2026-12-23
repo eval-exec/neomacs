@@ -60,6 +60,9 @@ fn every_site_kind_names_its_slot_kind() {
         SpecCalleeKind::EqInclProps,
         SpecCalleeKind::ArithIntrinsic { op: 0 },
         SpecCalleeKind::CbsymTierA { which: 0 },
+        SpecCalleeKind::CbsymFastMove {
+            op: CbsymMoveOp::ForwardChar,
+        },
         SpecCalleeKind::CbsymTierB,
     ];
     assert_eq!(SpecCalleeKind::Bytecode.slot_kind(), SpecSlotKind::Bytecode);

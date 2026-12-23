@@ -4,12 +4,8 @@
 //! Emacs.  These tests observe the public hook states and accessors without
 //! depending on echo-area display.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_progress_reporter_31_1_update_text_hook_contract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU 31.1 passes update text as a third hook argument rather than
     // retaining a suffix inside the reporter's parameter vector.
     let form = r##"
@@ -28,8 +24,6 @@ fn oracle_progress_reporter_31_1_update_text_hook_contract() {
 
 #[test]
 fn oracle_prop_progress_reporter_numeric_updates_and_throttling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let (events)
   (let* ((progress-reporter-update-functions
@@ -57,8 +51,6 @@ fn oracle_prop_progress_reporter_numeric_updates_and_throttling() {
 
 #[test]
 fn oracle_prop_progress_reporter_pulse_updates_and_per_update_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let (events)
   (let* ((progress-reporter-update-functions
@@ -85,8 +77,6 @@ fn oracle_prop_progress_reporter_pulse_updates_and_per_update_text() {
 
 #[test]
 fn oracle_prop_progress_reporter_message_and_alias_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let (events)
   (let* ((progress-reporter-update-functions
@@ -115,8 +105,6 @@ fn oracle_prop_progress_reporter_message_and_alias_semantics() {
 
 #[test]
 fn oracle_prop_progress_reporter_loop_macros_return_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The reporters are built with MIN-TIME 0 so every update clears the
     // throttle unconditionally (`progress-reporter-do-update` gates on the
     // wall clock when the reporter carries a start time; subr.el:7186-7187,

@@ -5,8 +5,6 @@
 //! filter with edge handling, simple waveform synthesis (sine/square/sawtooth),
 //! and signal energy/RMS computation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_sigproc_adv_dft() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; DFT: X[k] = sum_{n=0}^{N-1} x[n] * (cos(2*pi*k*n/N) - i*sin(2*pi*k*n/N))
   ;; We store complex as (real . imag)
@@ -97,8 +93,6 @@ fn oracle_prop_sigproc_adv_dft() {
 
 #[test]
 fn oracle_prop_sigproc_adv_inverse_dft() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--idft-state nil)
 
@@ -203,8 +197,6 @@ Returns list of real parts (imaginary should be ~0 for real signals)."
 
 #[test]
 fn oracle_prop_sigproc_adv_convolution_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--conv-state nil)
 
@@ -300,8 +292,6 @@ fn oracle_prop_sigproc_adv_convolution_types() {
 
 #[test]
 fn oracle_prop_sigproc_adv_fir_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--fir-state nil)
 
@@ -394,8 +384,6 @@ Returns list of coefficients."
 
 #[test]
 fn oracle_prop_sigproc_adv_moving_average_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--ma-state nil)
 
@@ -477,8 +465,6 @@ Uses partial windows at edges."
 
 #[test]
 fn oracle_prop_sigproc_adv_waveform_synthesis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--wave-state nil)
 
@@ -589,8 +575,6 @@ fn oracle_prop_sigproc_adv_waveform_synthesis() {
 
 #[test]
 fn oracle_prop_sigproc_adv_energy_rms_windowed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--erms-state nil)
 

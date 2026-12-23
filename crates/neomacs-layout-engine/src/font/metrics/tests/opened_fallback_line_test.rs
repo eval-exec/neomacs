@@ -21,6 +21,7 @@ fn coverage_query(ch: char) -> FontCandidateQuery {
         scope: FontCandidateScope::All,
         required: RequiredFontCoverage::Character(ch),
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: Vec::new(),
         requested_weight: 400,
         requested_slant: FontSlant::Normal,
@@ -375,7 +376,7 @@ fn layout_line_resolves_han_and_kana_through_their_default_fontset_registries() 
 fn second_layout_pass_makes_no_new_listing_or_font_sort() {
     let (portable, _, _) = pinned_tie();
     let mut engine = crate::LayoutEngine::new_without_font_metrics();
-    engine.font_metrics = Some(portable.to_native_fontconfig().metrics_service());
+    engine.install_font_metrics(portable.to_native_fontconfig().metrics_service());
 
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let buffer_id = eval

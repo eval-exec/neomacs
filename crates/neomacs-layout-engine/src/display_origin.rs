@@ -1,4 +1,5 @@
 use crate::display_face_policy::BaseFacePolicy;
+use crate::display_min_width::MinWidthSourceScope;
 use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
 use neovm_core::buffer::CharPos0;
 use neovm_core::emacs_core::Value;
@@ -72,6 +73,26 @@ impl DisplayOrigin {
             | Self::DisplayPropertyString { .. }
             | Self::LinePrefix { .. }
             | Self::WrapPrefix { .. } => None,
+        }
+    }
+
+    /// Who pads the `min-width` runs of a Lisp string drawn for this origin.
+    ///
+    /// Mode, header and tab lines draw the mode-line formatter's output,
+    /// which has already padded them; every other string is walked by the
+    /// row renderer as GNU's iterator walks it (`display_tab_bar_line`'s
+    /// `display_string`, overlay and display strings, prefixes).
+    pub(crate) fn lisp_string_min_width_scope(self) -> MinWidthSourceScope {
+        match self {
+            Self::ModeLine { .. } | Self::HeaderLine { .. } | Self::TabLine => {
+                MinWidthSourceScope::RealizedByProducer
+            }
+            Self::TabBar
+            | Self::BufferText { .. }
+            | Self::OverlayString { .. }
+            | Self::DisplayPropertyString { .. }
+            | Self::LinePrefix { .. }
+            | Self::WrapPrefix { .. } => MinWidthSourceScope::LispString,
         }
     }
 }

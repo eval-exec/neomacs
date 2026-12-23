@@ -5,12 +5,9 @@
 //! `validate_region`, and only then validates non-nil BASE-URL as a string.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_libxml_parse_region_validates_region_before_base_url_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "<root/>")

@@ -324,7 +324,8 @@ pub use neovm_eval::emacs_core::eval::data::window_state::{
 };
 
 pub use neovm_eval::emacs_core::eval::data::layout_input::{
-    BufferLayoutInputState, DisplayVarFingerprint, LayoutPrefixInputs, SkipDisplayVarFingerprint,
+    BufferLayoutInputState, DisplayVarFingerprint, FontificationHookMatch, LayoutPrefixInputs,
+    PinnedBufferSpanProof, SkipDisplayVarFingerprint, SnapshotReuseScope,
     WindowDisplaySnapshotFreshness,
 };
 pub(crate) use neovm_eval::emacs_core::eval::data::layout_input::{
@@ -444,7 +445,9 @@ pub enum WindowOldBuffer {
     Recorded(BufferId),
 }
 
-pub use neovm_eval::emacs_core::eval::data::window_state::{Window, WindowTree};
+pub use neovm_eval::emacs_core::eval::data::window_state::{
+    ChildFrameDisposal, FreshWindowDisplay, ResizeGrid, Window, WindowTree,
+};
 
 fn collect_leaf_window_paths(
     tree: &WindowTree,
@@ -470,6 +473,30 @@ fn collect_leaf_window_paths(
         collect_leaf_window_paths(tree, child, generation, route, paths);
         route.pop();
     }
+}
+
+fn find_leaf_window_path(
+    tree: &WindowTree,
+    window: WindowId,
+    target: WindowId,
+    generation: u64,
+    route: &mut Vec<usize>,
+) -> Option<WindowTreePath> {
+    if tree.find(window).is_some_and(Window::is_leaf) {
+        return (window == target).then(|| WindowTreePath {
+            generation,
+            target: window,
+            route: WindowTreeRoute::Root(route.clone()),
+        });
+    }
+    for (index, child) in tree.child_ids(window).iter().copied().enumerate() {
+        route.push(index);
+        if let Some(found) = find_leaf_window_path(tree, child, target, generation, route) {
+            return Some(found);
+        }
+        route.pop();
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -537,7 +564,10 @@ static_assertions::assert_impl_all!(PresentedDisplayStringGlyph: Send, Sync, Clo
 static_assertions::assert_impl_all!(PresentedWindowDisplayStrings: Send, Sync, Clone, std::fmt::Debug, Eq);
 static_assertions::assert_not_impl_any!(PresentedWindowDisplayStrings: Copy);
 
-pub use neovm_eval::emacs_core::eval::data::window_state::WindowDisplaySnapshot;
+pub use neovm_eval::emacs_core::eval::data::window_state::{
+    InvisibleEntryFilter, SnapshotBodyRowsTranslation, SnapshotPointTranslation,
+    SnapshotRowTranslation, SnapshotTailPreservation, WindowDisplaySnapshot,
+};
 static_assertions::assert_impl_all!(WindowDisplaySnapshot: Send, Sync, Clone, std::fmt::Debug);
 static_assertions::assert_not_impl_any!(WindowDisplaySnapshot: Copy);
 

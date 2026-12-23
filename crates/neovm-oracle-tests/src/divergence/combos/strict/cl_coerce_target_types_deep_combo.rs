@@ -2,11 +2,8 @@
 //! cl-coerce between list/vector/string/character/integer target types.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_coerce_list_vector_string_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-coerce '(1 2 3) 'vector)
@@ -23,7 +20,6 @@ fn div_v8_cl_coerce_list_vector_string_roundtrip() {
 
 #[test]
 fn div_v8_cl_coerce_single_char_integer_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-coerce 65 'char)
@@ -38,7 +34,6 @@ fn div_v8_cl_coerce_single_char_integer_edge() {
 
 #[test]
 fn div_v8_cl_coerce_vector_to_string_bool_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-coerce [?h ?i] 'string)

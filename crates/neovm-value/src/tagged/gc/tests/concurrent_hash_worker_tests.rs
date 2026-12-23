@@ -5,7 +5,7 @@ use super::*;
 use crate::intern::make_uninterned_symbol;
 #[cfg(test)]
 use crate::tagged::bytecode::chunk::ByteCodeFunction;
-use crate::value::{HashKey, HashTableTest, LispHashTable};
+use crate::value::{HashTableTest, LispHashTable};
 #[cfg(test)]
 use crate::value::{HashTableWeakness, LambdaParams};
 use std::sync::Arc;
@@ -92,15 +92,11 @@ fn transitive_bare_symbol_cycle(claims: bool, generational: bool, ancestor: Symb
         SymbolAncestor::Vector => heap.alloc_vector(vec![symbol]),
     };
     let mut strong = LispHashTable::new(HashTableTest::Eq);
-    strong.insert(HashKey::Int(1), TaggedValue::fixnum(1), child);
+    strong.insert_value_unchecked(TaggedValue::fixnum(1), child);
     let strong = heap.alloc_hash_table(strong);
     let mut weak = LispHashTable::new(HashTableTest::Eq);
     weak.weakness = Some(HashTableWeakness::Key);
-    weak.insert(
-        symbol.to_hash_key(&HashTableTest::Eq),
-        symbol,
-        TaggedValue::fixnum(35),
-    );
+    weak.insert_value_unchecked(symbol, TaggedValue::fixnum(35));
     let weak = heap.alloc_hash_table(weak);
     let roots = [strong, weak];
 
@@ -147,11 +143,7 @@ fn transitive_bare_symbol_cycle(claims: bool, generational: bool, ancestor: Symb
         "claims={claims} gen={generational} ancestor={ancestor:?}"
     );
     assert_eq!(
-        weak.as_hash_table()
-            .unwrap()
-            .data
-            .get(&symbol.to_hash_key(&HashTableTest::Eq))
-            .copied(),
+        weak.as_hash_table().unwrap().get_value(symbol).copied(),
         Some(TaggedValue::fixnum(35)),
         "claims={claims} gen={generational} ancestor={ancestor:?}",
     );
@@ -369,20 +361,16 @@ fn tier_h_actual_worker_stop_mid_scan_hands_off_every_child_before_termination()
         let mut table = LispHashTable::new(HashTableTest::Eq);
         for (i, &record) in records.iter().enumerate() {
             let key = TaggedValue::fixnum(i as i64);
-            table.insert(key.to_hash_key(&HashTableTest::Eq), key, record);
+            table.insert_value_unchecked(key, record);
         }
         // Callback words are scanned after every entry; this also proves the
         // worker's symbol result survives a stop issued at the first key word.
-        table.user_cmp_function = Some(symbol);
-        table.user_hash_function = Some(symbol);
+        table.set_user_cmp_function(Some(symbol));
+        table.set_user_hash_function(Some(symbol));
         let owner = heap.alloc_hash_table(table);
         let mut weak = LispHashTable::new(HashTableTest::Eq);
         weak.weakness = Some(HashTableWeakness::Key);
-        weak.insert(
-            symbol.to_hash_key(&HashTableTest::Eq),
-            symbol,
-            TaggedValue::fixnum(35),
-        );
+        weak.insert_value_unchecked(symbol, TaggedValue::fixnum(35));
         let weak = heap.alloc_hash_table(weak);
 
         let worker = paused_worker(&mut heap, owner, &[weak], PauseAt::AfterFirstWord);
@@ -458,9 +446,9 @@ fn tier_h_actual_worker_first_write_before_and_after_claim_preserves_both_child_
             let mut table = LispHashTable::new(HashTableTest::Eq);
             for (i, &child) in old_children.iter().enumerate() {
                 let key = TaggedValue::fixnum(i as i64);
-                table.insert(key.to_hash_key(&HashTableTest::Eq), key, child);
+                table.insert_value_unchecked(key, child);
             }
-            table.user_cmp_function = Some(old_callback);
+            table.set_user_cmp_function(Some(old_callback));
             let owner = heap.alloc_hash_table(table);
             let original = owner
                 .as_hash_table()
@@ -498,19 +486,24 @@ fn tier_h_actual_worker_first_write_before_and_after_claim_preserves_both_child_
 
             assert!(
                 crate::tagged::mutate::with_hash_table_mut(owner, |table| {
-                    assert_eq!(table.data.remove(&HashKey::Int(0)), Some(old_children[0]));
+                    assert_eq!(
+                        table
+                            .data
+                            .remove_by_value(TaggedValue::fixnum(0), table.test, false),
+                        Some(old_children[0])
+                    );
                     // Reuse the free live slot, then force allocation growth
                     // beyond the captured 64-slot backing.
-                    table.insert(HashKey::Int(0), TaggedValue::fixnum(0), inserted);
+                    table.insert_value_unchecked(TaggedValue::fixnum(0), inserted);
                     table.data.reserve(8192);
-                    table.user_cmp_function = Some(new_callback);
+                    table.set_user_cmp_function(Some(new_callback));
                 })
                 .is_some()
             );
             assert!(
                 crate::tagged::mutate::with_hash_table_mut(owner, |table| {
                     table.data.clear();
-                    table.insert(HashKey::Int(99), TaggedValue::fixnum(99), inserted);
+                    table.insert_value_unchecked(TaggedValue::fixnum(99), inserted);
                 })
                 .is_some()
             );
@@ -529,7 +522,7 @@ fn tier_h_actual_worker_first_write_before_and_after_claim_preserves_both_child_
                 assert_eq!(state.retired_hash_buffers[0].len(), original.1);
                 let retired_words: Vec<_> = state.retired_hash_buffers[0]
                     .iter()
-                    .flatten()
+                    .filter_map(crate::value::HashTableSlot::as_entry)
                     .flat_map(|entry| [entry.key, entry.value])
                     .chain([old_callback])
                     .collect();
@@ -649,8 +642,8 @@ fn tier_h_actual_worker_deferred_first_write_keeps_header_white_and_both_child_s
         let old_callback = heap.alloc_record(vec![TaggedValue::fixnum(1903)]);
         let new_callback = heap.alloc_record(vec![TaggedValue::fixnum(1904)]);
         let mut table = LispHashTable::new(HashTableTest::Eq);
-        table.insert(HashKey::Int(1), TaggedValue::fixnum(1), removed);
-        table.user_cmp_function = Some(old_callback);
+        table.insert_value_unchecked(TaggedValue::fixnum(1), removed);
+        table.set_user_cmp_function(Some(old_callback));
         let owner = heap.alloc_hash_table(table);
         let worker = paused_worker_with_policy(
             &mut heap,
@@ -665,12 +658,17 @@ fn tier_h_actual_worker_deferred_first_write_keeps_header_white_and_both_child_s
         let address = owner.as_veclike_ptr().unwrap() as usize;
         assert!(
             crate::tagged::mutate::with_hash_table_mut(owner, |table| {
-                assert_eq!(table.data.remove(&HashKey::Int(1)), Some(removed));
-                table.insert(HashKey::Int(1), TaggedValue::fixnum(1), inserted);
+                assert_eq!(
+                    table
+                        .data
+                        .remove_by_value(TaggedValue::fixnum(1), table.test, false),
+                    Some(removed)
+                );
+                table.insert_value_unchecked(TaggedValue::fixnum(1), inserted);
                 table.data.reserve(8192);
                 table.data.clear();
-                table.insert(HashKey::Int(2), TaggedValue::fixnum(2), inserted);
-                table.user_cmp_function = Some(new_callback);
+                table.insert_value_unchecked(TaggedValue::fixnum(2), inserted);
+                table.set_user_cmp_function(Some(new_callback));
             })
             .is_some()
         );
@@ -739,7 +737,7 @@ fn tier_h_actual_worker_deferred_first_write_keeps_header_white_and_both_child_s
 #[cfg(test)]
 fn worker_hash_table(child: TaggedValue) -> LispHashTable {
     let mut table = LispHashTable::new(HashTableTest::Eq);
-    table.insert(HashKey::Int(1), TaggedValue::fixnum(1), child);
+    table.insert_value_unchecked(TaggedValue::fixnum(1), child);
     table
 }
 
@@ -773,7 +771,7 @@ pub(crate) fn run_tier_h_builtin_cold_mutation_paths(builtins: &mut ColdMutation
             let removed = heap.alloc_record(vec![TaggedValue::fixnum(2301)]);
             let inserted = heap.alloc_record(vec![TaggedValue::fixnum(2302)]);
             let mut table = LispHashTable::new(HashTableTest::Eq);
-            table.insert(HashKey::Int(1), TaggedValue::fixnum(1), removed);
+            table.insert_value_unchecked(TaggedValue::fixnum(1), removed);
             let owner = heap.alloc_hash_table(table);
             let worker =
                 paused_worker_with_policy(&mut heap, owner, &[], PauseAt::BeforeClaim, policy);
@@ -832,7 +830,10 @@ pub(crate) fn run_tier_h_builtin_cold_mutation_paths(builtins: &mut ColdMutation
                 assert!(heap.owns_heap_value_for_test(child));
             }
             assert_eq!(
-                owner.as_hash_table().unwrap().data.get(&HashKey::Int(3)),
+                owner
+                    .as_hash_table()
+                    .unwrap()
+                    .get_value(TaggedValue::fixnum(3)),
                 Some(&inserted)
             );
             ordinary_cycle(&mut heap, &[]);
@@ -885,11 +886,8 @@ fn tier_h_exact_inventory_tracks_current_boxes_and_ordinary_old_owners() {
         weak_table.weakness = Some(HashTableWeakness::Key);
         let weak = heap.alloc_hash_table(weak_table);
         let mut pending_table = LispHashTable::new(HashTableTest::Eq);
-        pending_table.set_pending_dump_entries(vec![(
-            HashKey::Int(1),
-            TaggedValue::fixnum(2004),
-            Some(TaggedValue::fixnum(1)),
-        )]);
+        pending_table
+            .set_pending_dump_entries(vec![(TaggedValue::fixnum(1), TaggedValue::fixnum(2004))]);
         let pending = heap.alloc_hash_table(pending_table);
         assert!(heap.concurrent_hash_mutators().next().is_none());
         let roots = [strong, non_hash, weak, pending];

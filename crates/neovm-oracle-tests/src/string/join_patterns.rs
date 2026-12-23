@@ -3,8 +3,6 @@
 //! multi-character separators, path building, CSV/TSV construction,
 //! nested joins for 2D data, and roundtrip split-then-join.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_join_basic_separators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Comma separator
   (string-join '("alpha" "beta" "gamma") ",")
@@ -44,8 +40,6 @@ fn oracle_prop_string_join_basic_separators() {
 
 #[test]
 fn oracle_prop_string_join_empty_separator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Empty separator concatenates
   (string-join '("a" "b" "c") "")
@@ -73,8 +67,6 @@ fn oracle_prop_string_join_empty_separator() {
 
 #[test]
 fn oracle_prop_string_join_empty_list_and_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Empty list returns empty string
   (string-join nil ",")
@@ -104,8 +96,6 @@ fn oracle_prop_string_join_empty_list_and_edges() {
 
 #[test]
 fn oracle_prop_string_join_multi_char_separators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Arrow separator
   (string-join '("start" "middle" "end") " -> ")
@@ -137,8 +127,6 @@ fn oracle_prop_string_join_multi_char_separators() {
 
 #[test]
 fn oracle_prop_string_join_path_building() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
   ;; Build absolute Unix paths
   (let ((path (concat "/" (string-join '("home" "user" "documents" "file.txt") "/"))))
@@ -185,8 +173,6 @@ fn oracle_prop_string_join_path_building() {
 
 #[test]
 fn oracle_prop_string_join_csv_tsv_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
   ;; Simple CSV row
   (setq results (cons (string-join '("name" "age" "city") ",") results))
@@ -235,8 +221,6 @@ fn oracle_prop_string_join_csv_tsv_construction() {
 
 #[test]
 fn oracle_prop_string_join_nested_2d_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
   ;; 2D grid: join inner rows with comma, outer with newline
   (let* ((matrix '(("1" "2" "3")
@@ -291,8 +275,6 @@ fn oracle_prop_string_join_nested_2d_data() {
 
 #[test]
 fn oracle_prop_string_join_roundtrip_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Roundtrip: split then join with same separator
   (string-join (split-string "a,b,c" ",") ",")
@@ -331,8 +313,6 @@ fn oracle_prop_string_join_roundtrip_composition() {
 
 #[test]
 fn oracle_prop_string_join_separator_in_elements() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Elements contain the separator character (no escaping in string-join)
   (string-join '("a,b" "c,d" "e,f") ",")

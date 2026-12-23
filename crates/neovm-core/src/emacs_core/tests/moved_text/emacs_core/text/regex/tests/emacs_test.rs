@@ -1673,14 +1673,14 @@ fn test_pattern_max_match_chars() {
 fn prefilter_is_built_by_the_first_long_forward_search() {
     let cp = regex_compile("unread-command-events", false, false).expect("compile");
     assert!(
-        cp.prefilter.get().is_none(),
+        cp.prefilter.peek_cached().is_none(),
         "compiling builds no prefilter"
     );
     let short = b"xx unread-command-events";
     let found = re_search(&cp, short, 0, short.len() as isize, &DefaultSyntaxLookup, 0);
     assert_eq!(found.map(|(pos, _)| pos), Some(3));
     assert!(
-        cp.prefilter.get().is_none(),
+        cp.prefilter.peek_cached().is_none(),
         "a short search builds no prefilter"
     );
     let mut long = vec![b'x'; 1000];
@@ -1688,7 +1688,7 @@ fn prefilter_is_built_by_the_first_long_forward_search() {
     let found = re_search(&cp, &long, 0, long.len() as isize, &DefaultSyntaxLookup, 0);
     assert_eq!(found.map(|(pos, _)| pos), Some(1000));
     assert!(
-        cp.prefilter.get().is_some_and(Option::is_some),
+        cp.prefilter.peek_cached().is_some_and(|p| p.is_some()),
         "a long search builds and uses the prefilter"
     );
 }

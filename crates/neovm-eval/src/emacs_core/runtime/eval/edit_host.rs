@@ -36,6 +36,49 @@ use neovm_value::heap_types::LispString;
 use neovm_value::intern::{SymId, WellKnown};
 use neovm_value::value::Value;
 
+impl Context {
+    /// Effective `text-quoting-style` for the current buffer and variables
+    /// (GNU `doprnt.c:493-499`, `src/doc.c`).
+    pub fn effective_text_quoting_style(&self) -> neovm_text::emacs_core::coding::TextQuotingStyle {
+        neovm_text::emacs_core::coding::effective_text_quoting_style(
+            self.variables(),
+            self.edit.buffers.current_buffer(),
+            self.symbol_mode(),
+        )
+    }
+
+    /// Format and signal a GNU C `error(...)` template respecting the current
+    /// buffer's `text-quoting-style` while leaving `%s` data verbatim
+    /// (`doprnt.c:493-499`).
+    #[cold]
+    #[inline(never)]
+    pub fn signal_c_error<'a>(
+        &self,
+        message: impl Into<neovm_value::errors::CErrorMessage<'a>>,
+    ) -> Flow {
+        let message = message.into();
+        let style = self.effective_text_quoting_style();
+        let template =
+            neovm_text::emacs_core::coding::requote_c_error_message(message.template(), style);
+        // GNU doprnt substitutes quotes in the format, not in `%s` data.
+        let text = match message.string_arg() {
+            Some(argument) => {
+                debug_assert_eq!(
+                    template.matches("%s").count(),
+                    1,
+                    "CErrorMessage::with_string_arg template must contain exactly one `%s`"
+                );
+                template.replacen("%s", argument, 1)
+            }
+            None => template,
+        };
+        neovm_value::error::signal(
+            neovm_value::error::LispCondition::Error,
+            vec![Value::string(text)],
+        )
+    }
+}
+
 impl EditHost for Context {
     fn set_current_buffer_multibyte(
         &mut self,
@@ -178,6 +221,10 @@ impl EditHost for Context {
 
     fn with_gc_inhibited<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         Context::with_gc_inhibited(self, f)
+    }
+
+    fn maybe_quit(&mut self) -> Result<(), Flow> {
+        Context::maybe_quit(self)
     }
 
     fn treesit_has_editable_tree(&self, buffer: BufferId) -> bool {
@@ -364,26 +411,11 @@ impl EditHost for Context {
 
     /// GNU eval.c:2285-2287 routes native error templates through doprnt;
     /// doprnt.c:493-499 translates quotes according to text-quoting-style.
-    /// Body moved verbatim from text/coding's inherent `impl Context`
-    /// (stage-3b: coding then names no Context at all).
+    /// Delegates to [`Context::signal_c_error`].
     #[cold]
     #[inline(never)]
     fn signal_c_error(&self, message: neovm_value::errors::CErrorMessage<'_>) -> Flow {
-        let style = neovm_text::emacs_core::coding::effective_text_quoting_style(
-            self.variables(),
-            self.symbol_mode(),
-        );
-        let template =
-            neovm_text::emacs_core::coding::requote_c_error_message(message.template(), style);
-        // GNU doprnt substitutes quotes in the format, not in `%s` data.
-        let text = match message.string_arg() {
-            Some(argument) => template.replacen("%s", argument, 1),
-            None => template,
-        };
-        neovm_value::error::signal(
-            neovm_value::error::LispCondition::Error,
-            vec![Value::string(text)],
-        )
+        Context::signal_c_error(self, message)
     }
 
     fn apply(&mut self, function: Value, args: &[Value]) -> EvalResult {
@@ -489,6 +521,36 @@ impl EditHost for Context {
         crate::emacs_core::eval::data::file_name_expand::resolve_filename_lisp_for_eval(
             self, filename,
         )
+    }
+
+    fn prepare_get_file_buffer(
+        &mut self,
+        filename: Value,
+    ) -> Result<neovm_edit::emacs_core::edit_host::FileBufferLookup, Flow> {
+        let roots = self.save_specpdl_roots();
+        self.push_specpdl_root(filename);
+        let expanded_result =
+            super::lifecycle::expand_file_name_entry(self, &[filename, Value::NIL]);
+        let expanded = match expanded_result {
+            Ok(value) => value,
+            Err(flow) => {
+                self.restore_specpdl_roots(roots);
+                return Err(flow);
+            }
+        };
+        self.push_specpdl_root(expanded);
+        let handled = super::lifecycle::dispatch_file_handler(self, "get-file-buffer", &[expanded]);
+        let lookup = match handled {
+            Ok(Some(value)) => {
+                Ok(neovm_edit::emacs_core::edit_host::FileBufferLookup::Handled(value))
+            }
+            Ok(None) => self
+                .expect_lisp_string(expanded)
+                .map(|s| neovm_edit::emacs_core::edit_host::FileBufferLookup::Search(s.clone())),
+            Err(flow) => Err(flow),
+        };
+        self.restore_specpdl_roots(roots);
+        lookup
     }
 
     fn lock_file(&mut self, filename: Value) -> Result<(), Flow> {
@@ -680,10 +742,7 @@ impl EditHost for Context {
         })
     }
     fn force_mode_line_update(&mut self) -> EvalResult {
-        crate::emacs_core::builtins::misc_pure::builtin_force_mode_line_update(
-            self,
-            vec![Value::NIL],
-        )
+        crate::emacs_core::builtins::misc_pure::builtin_force_mode_line_update(self, &[Value::NIL])
     }
     fn mark_chrome_dirty_all(&mut self) {
         Context::mark_chrome_dirty_all(self)

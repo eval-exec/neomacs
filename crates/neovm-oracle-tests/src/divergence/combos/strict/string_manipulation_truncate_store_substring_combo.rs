@@ -3,11 +3,8 @@
 //! format-propertize, split-string-and-unquote, and concat-with-separators.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_truncate_store_substring_format_propertize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (store-substring (copy-sequence "abcdef") 2 ?X)
       (substring-no-properties (propertize "abc" 'face 'bold) 0 2)
@@ -24,7 +21,6 @@ fn div_v8_truncate_store_substring_format_propertize() {
 
 #[test]
 fn div_v8_split_string_unquote_combine_quote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (split-string-and-unquote "a, b, c")
       (split-string-and-unquote "single")
@@ -41,7 +37,6 @@ fn div_v8_split_string_unquote_combine_quote() {
 
 #[test]
 fn div_v8_string_multibyte_unibyte_byte_funcs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (string-to-multibyte "abc")
       (string-make-unibyte "abc")

@@ -1,12 +1,9 @@
 //! Divergence tests: real bytecomp behavioral differences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_byte_compile_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 6 1 0)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((src (lambda (x) (+ x 1)))
@@ -21,8 +18,6 @@ fn divergence_byte_compile_lambda() {
 
 #[test]
 fn divergence_byte_compile_defun() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (11 0 9 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -37,8 +32,6 @@ fn divergence_byte_compile_defun() {
 
 #[test]
 fn divergence_byte_compile_closure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments eval 3)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((env '((x . 10)))
@@ -52,8 +45,6 @@ fn divergence_byte_compile_closure() {
 
 #[test]
 fn divergence_byte_compile_recursive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 1 120 3628800)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -69,8 +60,6 @@ fn divergence_byte_compile_recursive() {
 
 #[test]
 fn divergence_byte_code_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((fn (make-byte-code 514 \"\\300\\301\\042\" [1 2] 2)))
@@ -82,8 +71,6 @@ fn divergence_byte_code_object() {
 
 #[test]
 fn divergence_disassemble_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -98,8 +85,6 @@ fn divergence_disassemble_function() {
 
 #[test]
 fn divergence_macroexp_macroexpand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((if t (progn 'yes)) (if nil nil 'ok) (progn (setq x 1) (setq x 2)))""#
     ]];
@@ -114,8 +99,6 @@ fn divergence_macroexp_macroexpand() {
 
 #[test]
 fn divergence_eval_lexical_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((lexical-binding t))
@@ -130,8 +113,6 @@ fn divergence_eval_lexical_binding() {
 
 #[test]
 fn divergence_closure_print_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((fn (let ((x 42)) (lambda () x)))
@@ -144,8 +125,6 @@ fn divergence_closure_print_read() {
 
 #[test]
 fn divergence_optimized_integer_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (15 24 \"abc\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn

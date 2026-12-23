@@ -9,6 +9,7 @@ use std::path::Path;
 use neomacs_melpa_test_support::MelpaSandbox;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::ScrollingScenario;
 use crate::harness::{
     CorrectnessMismatch, EditorProvenance, HostProvenance, Measurement, MetricName, MetricUnit,
     PreparedScenario, PreparedWorkload, RunRequest, SCENARIO_RESULT_SCHEMA_VERSION, ScenarioId,
@@ -17,29 +18,61 @@ use crate::harness::{
     sha256_file,
 };
 
+/// Fontification contract expected by each scrolling scenario.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ScrollingFontificationMode {
+    /// Text properties are applied during untimed setup; no lazy `jit-lock`
+    /// fontification counters are expected in the result payload.
+    PrePropertized,
+    /// Lazy `jit-lock` fontification runs during the timed cold scroll phase;
+    /// the result payload MUST report positive `fontify_calls` and
+    /// `fontify_chars` so a broken hook cannot pass as a fake speedup.
+    JitLock,
+}
+
+impl ScrollingFontificationMode {
+    const fn for_scenario(scenario: ScrollingScenario) -> Self {
+        match scenario {
+            ScrollingScenario::Standard | ScrollingScenario::LongLines => Self::PrePropertized,
+            ScrollingScenario::LongLinesJitlock => Self::JitLock,
+        }
+    }
+}
+
+/// Fontification counters observed in a scrolling scenario wire payload.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ObservedFontification {
+    Absent,
+    Recorded {
+        fontify_calls: u64,
+        fontify_chars: u64,
+    },
+}
+
 pub(crate) fn prepare(
     workspace_root: &Path,
     request: &RunRequest,
+    scenario: ScrollingScenario,
     run_directory: &Path,
 ) -> Result<PreparedScenario, String> {
     let sandbox = MelpaSandbox::new(&format!("perf-{}", request.scenario))?;
     let editor = collect_editor_provenance(request.editor(), &sandbox)?;
-    let (fixture_rel, fixture_name, content_rel) = match request.scenario {
-        ScenarioId::Scrolling => (
+    let (fixture_rel, fixture_name, content_rel) = match scenario {
+        ScrollingScenario::Standard => (
             "crates/neomacs-perf/fixtures/scrolling.el",
             "scrolling.el",
             Some("crates/neomacs-perf/fixtures/scrolling-content.el"),
         ),
-        ScenarioId::ScrollingLongLines => (
+        ScrollingScenario::LongLines => (
             "crates/neomacs-perf/fixtures/scrolling-long-lines.el",
             "scrolling-long-lines.el",
             None,
         ),
-        other => {
-            return Err(format!(
-                "scrolling scenario handler received unexpected scenario {other}"
-            ));
-        }
+        ScrollingScenario::LongLinesJitlock => (
+            "crates/neomacs-perf/fixtures/scrolling-long-lines-jitlock.el",
+            "scrolling-long-lines-jitlock.el",
+            None,
+        ),
     };
     let fixture_source = workspace_root.join(fixture_rel);
     if !fixture_source.is_file() {
@@ -127,12 +160,23 @@ pub(crate) struct ScrollingResult {
     warm_scroll_us: u64,
     cold_scroll_commands: u64,
     warm_scroll_commands: u64,
+    fontification: ObservedFontification,
     initial_checksum: String,
     final_checksum: String,
     point_restored: bool,
     window_start_restored: bool,
     expected_major_mode: String,
     actual_major_mode: String,
+}
+
+/// Omitted fontification counters are valid for pre-propertized scenarios;
+/// a present counter MUST be an unsigned integer so explicit JSON `null`
+/// cannot masquerade as omitted.
+fn deserialize_present_u64<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <u64 as serde::Deserialize>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Deserialize)]
@@ -149,6 +193,10 @@ struct ScrollingResultWire {
     warm_scroll_us: u64,
     cold_scroll_commands: u64,
     warm_scroll_commands: u64,
+    #[serde(default, deserialize_with = "deserialize_present_u64")]
+    fontify_calls: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_present_u64")]
+    fontify_chars: Option<u64>,
     initial_checksum: String,
     final_checksum: String,
     point_restored: bool,
@@ -164,6 +212,18 @@ impl TryFrom<ScrollingResultWire> for ScrollingResult {
 
     fn try_from(wire: ScrollingResultWire) -> Result<Self, Self::Error> {
         let outcome = scenario_outcome(wire.status, wire.error)?;
+        let fontification = match (wire.fontify_calls, wire.fontify_chars) {
+            (None, None) => ObservedFontification::Absent,
+            (Some(fontify_calls), Some(fontify_chars)) => ObservedFontification::Recorded {
+                fontify_calls,
+                fontify_chars,
+            },
+            (calls, chars) => {
+                return Err(format!(
+                    "scrolling result must provide both fontify_calls and fontify_chars or neither (got fontify_calls={calls:?}, fontify_chars={chars:?})"
+                ));
+            }
+        };
         Ok(Self {
             schema_version: wire.schema_version,
             scenario: wire.scenario,
@@ -176,6 +236,7 @@ impl TryFrom<ScrollingResultWire> for ScrollingResult {
             warm_scroll_us: wire.warm_scroll_us,
             cold_scroll_commands: wire.cold_scroll_commands,
             warm_scroll_commands: wire.warm_scroll_commands,
+            fontification,
             initial_checksum: wire.initial_checksum,
             final_checksum: wire.final_checksum,
             point_restored: wire.point_restored,
@@ -200,6 +261,7 @@ struct ScrollingInputProvenanceManifest<'a> {
 
 pub(crate) fn validate_scrolling_result(
     request: &RunRequest,
+    scenario: ScrollingScenario,
     result: &ScrollingResult,
 ) -> Vec<CorrectnessMismatch> {
     let mut mismatches = Vec::new();
@@ -294,6 +356,47 @@ pub(crate) fn validate_scrolling_result(
             expected: "positive".to_string(),
             actual: "0".to_string(),
         });
+    }
+    match ScrollingFontificationMode::for_scenario(scenario) {
+        ScrollingFontificationMode::PrePropertized => {
+            if let ObservedFontification::Recorded {
+                fontify_calls,
+                fontify_chars,
+            } = result.fontification
+            {
+                mismatches.push(CorrectnessMismatch {
+                    invariant: "jit-lock-fontification".to_string(),
+                    expected: "absent".to_string(),
+                    actual: format!("calls={fontify_calls}, chars={fontify_chars}"),
+                });
+            }
+        }
+        ScrollingFontificationMode::JitLock => match result.fontification {
+            ObservedFontification::Absent => {
+                mismatches.push(CorrectnessMismatch {
+                    invariant: "jit-lock-fontification".to_string(),
+                    expected: "positive fontify_calls and fontify_chars".to_string(),
+                    actual: "absent".to_string(),
+                });
+            }
+            ObservedFontification::Recorded {
+                fontify_calls,
+                fontify_chars,
+            } => {
+                mismatch(
+                    &mut mismatches,
+                    "jit-lock-fontify-calls",
+                    true,
+                    fontify_calls > 0,
+                );
+                mismatch(
+                    &mut mismatches,
+                    "jit-lock-fontify-chars",
+                    true,
+                    fontify_chars > 0,
+                );
+            }
+        },
     }
     mismatches
 }

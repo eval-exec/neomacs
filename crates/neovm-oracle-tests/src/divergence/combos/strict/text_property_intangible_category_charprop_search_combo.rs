@@ -5,11 +5,8 @@
 //! ranges, and property stickiness under deletion.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_text_property_intangible_category_stacked() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "AAAAAAAAAA")
@@ -28,7 +25,6 @@ fn div_v8_text_property_intangible_category_stacked() {
 
 #[test]
 fn div_v8_char_property_change_search_ranges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "0123456789ABCDEFGHIJ")
@@ -52,7 +48,6 @@ fn div_v8_char_property_change_search_ranges() {
 
 #[test]
 fn div_v8_property_stickiness_deletion_rear_front() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "AAABBBCCC")

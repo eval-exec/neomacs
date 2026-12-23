@@ -77,12 +77,16 @@ fn plain_next_line_reuses_retained_rows_after_noop_echo_clear() {
     let original = take.take_previous();
     take.put_previous(WindowLayoutQueryAdapter::Unavailable);
     eval.restore_window_layout_query(take);
-    let WindowLayoutQueryAdapter::Ready(mut canonical_query) = original else {
+    let WindowLayoutQueryAdapter::Reentrant {
+        callback: canonical_query,
+        active_depth: 0,
+    } = original
+    else {
         panic!("the real TTY layout-query adapter must be installed");
     };
     let row_queries = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let counter = row_queries.clone();
-    eval.install_window_layout_query_handler(move |eval, frame, window, scope| {
+    eval.install_reentrant_window_layout_query_handler(move |eval, frame, window, scope| {
         if matches!(scope, WindowLayoutQueryScope::Rows { .. }) {
             counter.set(counter.get() + 1);
         }

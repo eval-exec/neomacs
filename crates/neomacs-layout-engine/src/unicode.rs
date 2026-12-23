@@ -15,59 +15,199 @@ pub(crate) enum EmacsTextStorage {
     Multibyte,
 }
 
+impl EmacsTextStorage {
+    pub(crate) const fn from_multibyte(is_multibyte: bool) -> Self {
+        if is_multibyte {
+            Self::Multibyte
+        } else {
+            Self::Unibyte
+        }
+    }
+}
+
+/// Borrowed Emacs text storage tagged with its byte interpretation.
+///
+/// Carrying the storage tag together with the bytes makes it impossible for a
+/// layout consumer to accidentally decode unibyte raw bytes as UTF-8 or lose
+/// `BYTE8_TO_CHAR` identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum EmacsTextSlice<'a> {
+    Unibyte(&'a [u8]),
+    Multibyte(&'a [u8]),
+}
+
+impl<'a> EmacsTextSlice<'a> {
+    pub(crate) const fn new(bytes: &'a [u8], storage: EmacsTextStorage) -> Self {
+        match storage {
+            EmacsTextStorage::Unibyte => Self::Unibyte(bytes),
+            EmacsTextStorage::Multibyte => Self::Multibyte(bytes),
+        }
+    }
+
+    pub(crate) const fn from_multibyte(bytes: &'a [u8], is_multibyte: bool) -> Self {
+        Self::new(bytes, EmacsTextStorage::from_multibyte(is_multibyte))
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn unibyte(bytes: &'a [u8]) -> Self {
+        Self::Unibyte(bytes)
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn multibyte(bytes: &'a [u8]) -> Self {
+        Self::Multibyte(bytes)
+    }
+
+    pub(crate) fn from_lisp_string(string: &'a neovm_core::heap_types::LispString) -> Self {
+        Self::from_multibyte(string.as_bytes(), string.is_multibyte())
+    }
+
+    pub(crate) const fn as_bytes(self) -> &'a [u8] {
+        match self {
+            Self::Unibyte(bytes) | Self::Multibyte(bytes) => bytes,
+        }
+    }
+
+    pub(crate) const fn len(self) -> usize {
+        self.as_bytes().len()
+    }
+
+    pub(crate) const fn is_empty(self) -> bool {
+        self.as_bytes().is_empty()
+    }
+
+    pub(crate) fn get_byte(self, idx: usize) -> Option<u8> {
+        self.as_bytes().get(idx).copied()
+    }
+
+    pub(crate) fn slice_from(self, start: usize) -> Self {
+        match self {
+            Self::Unibyte(bytes) => Self::Unibyte(bytes.get(start..).unwrap_or_default()),
+            Self::Multibyte(bytes) => Self::Multibyte(bytes.get(start..).unwrap_or_default()),
+        }
+    }
+
+    pub(crate) fn slice_range(self, range: std::ops::Range<usize>) -> Option<Self> {
+        match self {
+            Self::Unibyte(bytes) => bytes.get(range).map(Self::Unibyte),
+            Self::Multibyte(bytes) => bytes.get(range).map(Self::Multibyte),
+        }
+    }
+
+    /// Decode the first character without narrowing Emacs's 22-bit character
+    /// domain to Rust's Unicode-only [`char`].
+    pub(crate) fn decode_first(self) -> Option<(EmacsChar, usize)> {
+        match self {
+            Self::Unibyte(bytes) => {
+                let first = *bytes.first()?;
+                // GNU `get_next_display_element` converts every non-ASCII byte
+                // from unibyte text with `BYTE8_TO_CHAR` before display-table,
+                // glyphless, and printable classification (xdisp.c:8469-8481).
+                Some((EmacsChar::from_unibyte_byte(first), 1))
+            }
+            Self::Multibyte(bytes) => {
+                if bytes.is_empty() {
+                    return None;
+                }
+                Some(string_char(bytes))
+            }
+        }
+    }
+
+    /// Decode one character starting at `byte_idx`.
+    pub(crate) fn decode_at(self, byte_idx: usize) -> Option<(EmacsChar, usize)> {
+        self.slice_from(byte_idx).decode_first()
+    }
+
+    /// Decode one plain Unicode scalar eligible for the `row_route` fast path.
+    ///
+    /// - In `Unibyte` storage, only ASCII bytes (`< 0x80`) are routable; raw
+    ///   eight-bit bytes `0x80..=0xFF` return `None` so the canonical pipeline
+    ///   renders them as 4-column octal escapes (`\NNN`).
+    /// - In `Multibyte` storage, only canonically-encoded Unicode scalar values
+    ///   (`ch.len_utf8() == len`) are routable; raw-byte overlong sequences,
+    ///   non-Unicode Emacs extended chars, and malformed bytes return `None`.
+    pub(crate) fn decode_routable_char_at(self, byte_idx: usize) -> Option<(char, usize)> {
+        match self {
+            Self::Unibyte(bytes) => {
+                let byte = *bytes.get(byte_idx)?;
+                byte.is_ascii().then_some((byte as char, 1))
+            }
+            Self::Multibyte(bytes) => {
+                let rest = bytes.get(byte_idx..)?;
+                if rest.is_empty() {
+                    return None;
+                }
+                let (character, len) = string_char(rest);
+                let ch = character.as_rust_char()?;
+                (len > 0 && ch.len_utf8() == len).then_some((ch, len))
+            }
+        }
+    }
+
+    /// Scan up to `'\n'`, end of slice, or `max_chars` characters starting at
+    /// `start_byte_idx`, returning `(byte_len, char_len)`.
+    pub(crate) fn scan_line_prefix(
+        self,
+        start_byte_idx: usize,
+        max_chars: usize,
+    ) -> (usize, usize) {
+        let limit = max_chars.max(1);
+        match self {
+            Self::Unibyte(bytes) => {
+                let rest = bytes.get(start_byte_idx..).unwrap_or_default();
+                let window = &rest[..rest.len().min(limit)];
+                let len = memchr::memchr(b'\n', window).unwrap_or(window.len());
+                (len, len)
+            }
+            Self::Multibyte(bytes) => {
+                let mut byte_len = 0usize;
+                let mut char_len = 0usize;
+                while char_len < limit {
+                    match bytes.get(start_byte_idx + byte_len) {
+                        None | Some(&b'\n') => break,
+                        Some(&byte) => {
+                            byte_len += 1;
+                            if (byte & 0xC0) != 0x80 {
+                                char_len += 1;
+                            }
+                        }
+                    }
+                }
+                (byte_len, char_len)
+            }
+        }
+    }
+
+    /// Return the first and last decoded characters in this slice, honoring its
+    /// storage representation.
+    pub(crate) fn first_and_last_char(self) -> Option<(EmacsChar, EmacsChar)> {
+        let mut offset = 0usize;
+        let len = self.len();
+        let mut first = None;
+        let mut last = None;
+        while offset < len {
+            let Some((character, ch_len)) = self.decode_at(offset) else {
+                break;
+            };
+            if ch_len == 0 {
+                break;
+            }
+            first.get_or_insert(character);
+            last = Some(character);
+            offset = offset.saturating_add(ch_len);
+        }
+        Some((first?, last?))
+    }
+}
+
 /// Decode one character without narrowing Emacs's 22-bit character domain to
 /// Rust's Unicode-only [`char`].
 pub(crate) fn decode_emacs_char(
     bytes: &[u8],
     storage: EmacsTextStorage,
 ) -> Option<(EmacsChar, usize)> {
-    let first = *bytes.first()?;
-    match storage {
-        // GNU `get_next_display_element` converts every non-ASCII character
-        // from unibyte text with `BYTE8_TO_CHAR` before display-table,
-        // glyphless, and printable classification (xdisp.c:8469-8481).  Use
-        // the corresponding typed constructor here, while ASCII stays itself.
-        EmacsTextStorage::Unibyte => Some((EmacsChar::from_unibyte_byte(first), 1)),
-        EmacsTextStorage::Multibyte => Some(string_char(bytes)),
-    }
-}
-
-/// Decode one UTF-8 character from a byte slice.
-/// Returns (char, bytes_consumed).
-pub(crate) fn decode_utf8(bytes: &[u8]) -> (char, usize) {
-    if bytes.is_empty() {
-        return ('\0', 0);
-    }
-
-    let b0 = bytes[0];
-    if b0 < 0x80 {
-        (b0 as char, 1)
-    } else if b0 < 0xC0 {
-        // Invalid continuation byte — treat as replacement
-        ('\u{FFFD}', 1)
-    } else if b0 < 0xE0 {
-        if bytes.len() < 2 {
-            return ('\u{FFFD}', 1);
-        }
-        let cp = ((b0 as u32 & 0x1F) << 6) | (bytes[1] as u32 & 0x3F);
-        (char::from_u32(cp).unwrap_or('\u{FFFD}'), 2)
-    } else if b0 < 0xF0 {
-        if bytes.len() < 3 {
-            return ('\u{FFFD}', 1);
-        }
-        let cp =
-            ((b0 as u32 & 0x0F) << 12) | ((bytes[1] as u32 & 0x3F) << 6) | (bytes[2] as u32 & 0x3F);
-        (char::from_u32(cp).unwrap_or('\u{FFFD}'), 3)
-    } else {
-        if bytes.len() < 4 {
-            return ('\u{FFFD}', 1);
-        }
-        let cp = ((b0 as u32 & 0x07) << 18)
-            | ((bytes[1] as u32 & 0x3F) << 12)
-            | ((bytes[2] as u32 & 0x3F) << 6)
-            | (bytes[3] as u32 & 0x3F);
-        (char::from_u32(cp).unwrap_or('\u{FFFD}'), 4)
-    }
+    EmacsTextSlice::new(bytes, storage).decode_first()
 }
 
 /// Check if a character is a wide (CJK, emoji, …) character that
@@ -163,7 +303,10 @@ pub(crate) fn collect_grapheme_cluster(
         if peek >= remaining.len() {
             break;
         }
-        let (next_ch, next_len) = decode_utf8(&remaining[peek..]);
+        let Some((next_ec, next_len)) = EmacsTextSlice::multibyte(remaining).decode_at(peek) else {
+            break;
+        };
+        let next_ch = next_ec.as_rust_char().unwrap_or('\u{FFFD}');
 
         if next_ch == '\u{200D}' {
             // ZWJ: consume it AND the next character (emoji ZWJ sequence)
@@ -173,9 +316,11 @@ pub(crate) fn collect_grapheme_cluster(
             extra_chars += 1;
 
             // Consume the character after ZWJ
-            if peek < remaining.len() {
-                let (zjoin_ch, zjoin_len) = decode_utf8(&remaining[peek..]);
-                cluster.push(zjoin_ch);
+            if peek < remaining.len()
+                && let Some((zjoin_ec, zjoin_len)) =
+                    EmacsTextSlice::multibyte(remaining).decode_at(peek)
+            {
+                cluster.push(zjoin_ec.as_rust_char().unwrap_or('\u{FFFD}'));
                 peek += zjoin_len;
                 extra_bytes += zjoin_len;
                 extra_chars += 1;

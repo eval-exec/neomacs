@@ -83,15 +83,13 @@ impl ImageCatalog for MiniImageCatalog {
             neomacs_display_protocol::ImageNativeExtent::new(self.width, self.height),
             request.rotation,
         );
-        let mut metadata = ResolvedImageMetadata::from_layout(
+        let metadata = ResolvedImageMetadata::from_layout(
             geometry.layout(),
-            request.realization,
             0x0011_2233,
             false,
             ImageMaskKind::None,
         )
         .with_embedded(ImageEmbeddedMetadata::default());
-        metadata.reported = geometry.reported();
         ImageLookup::Ready(ReadyImage {
             load: ImageLoadToken::new(ImageId::new(1), ImageLoadAttempt::new(1).unwrap()),
             metadata,
@@ -351,9 +349,19 @@ impl DisplayHost for ParallelHostSuite {
         self.0.fullscreen.borrow_mut().push((frame_id, fullscreen));
         Ok(())
     }
-    fn focus_gui_frame(&mut self, frame_id: FrameId, noactivate: bool) -> Result<(), String> {
+    fn focus_gui_frame(
+        &mut self,
+        target: neovm_eval::emacs_core::eval::GuiFrameFocusTarget,
+        activation: neovm_eval::emacs_core::eval::GuiFrameFocusActivation,
+    ) -> Result<(), String> {
         self.0.note("focus_gui_frame");
-        self.0.focus.borrow_mut().push((frame_id, noactivate));
+        self.0.focus.borrow_mut().push((
+            target.frame_id(),
+            !matches!(
+                activation,
+                neovm_eval::emacs_core::eval::GuiFrameFocusActivation::Activate
+            ),
+        ));
         Ok(())
     }
     fn set_clipboard_text(&mut self, text: Option<&str>) -> Result<(), String> {
@@ -393,6 +401,7 @@ impl DisplayHost for ParallelHostSuite {
     fn list_font_families(
         &mut self,
         _frame_id: FrameId,
+        _drivers: &[neovm_value::font_driver::FontDriverKind],
     ) -> Result<Vec<AvailableFontFamilyName>, String> {
         self.0.note("list_font_families");
         Ok(["Neo Mono", "Neo Sans"]

@@ -2,8 +2,6 @@
 //! truthy/falsy conditions, multiple body forms, return values, nesting,
 //! complex conditions (and/or/not), interaction with let/iteration/side effects.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_when_unless_comp_when_truthy_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // In Elisp, everything except nil is truthy.
     let form = r#"(list
                     (when t 'from-t)
@@ -36,8 +32,6 @@ fn oracle_prop_when_unless_comp_when_truthy_values() {
 
 #[test]
 fn oracle_prop_when_unless_comp_falsy_conditions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     (when nil 'should-not-appear)
                     (unless nil 'unless-nil-runs)
@@ -58,8 +52,6 @@ fn oracle_prop_when_unless_comp_falsy_conditions() {
 
 #[test]
 fn oracle_prop_when_unless_comp_multiple_body_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((side-a nil)
                         (side-b nil))
                     (let ((when-result
@@ -88,8 +80,6 @@ fn oracle_prop_when_unless_comp_multiple_body_forms() {
 
 #[test]
 fn oracle_prop_when_unless_comp_return_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     ;; when: condition true -> last body form value
                     (when t 1 2 3)
@@ -116,8 +106,6 @@ fn oracle_prop_when_unless_comp_return_values() {
 
 #[test]
 fn oracle_prop_when_unless_comp_nested_control_flow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
                     (dolist (n '(-5 -1 0 1 5 10 15 20 25))
                       (let ((label
@@ -141,8 +129,6 @@ fn oracle_prop_when_unless_comp_nested_control_flow() {
 
 #[test]
 fn oracle_prop_when_unless_comp_complex_conditions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
                     (dolist (x '(0 1 2 3 4 5 6 7 8 9 10 11 12 15 20 30))
                       (let ((tag nil))
@@ -173,8 +159,6 @@ fn oracle_prop_when_unless_comp_complex_conditions() {
 
 #[test]
 fn oracle_prop_when_unless_comp_when_inside_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((outer 100))
                     (let ((inner 200))
                       (list
@@ -205,8 +189,6 @@ fn oracle_prop_when_unless_comp_when_inside_let() {
 
 #[test]
 fn oracle_prop_when_unless_comp_unless_side_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((log nil)
                         (counter 0))
                     ;; unless runs body only when condition is nil/false
@@ -234,8 +216,6 @@ fn oracle_prop_when_unless_comp_unless_side_effects() {
 
 #[test]
 fn oracle_prop_when_unless_comp_in_iteration_bodies() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use when/unless inside dolist and dotimes for filtering and categorization.
     let form = r#"(let ((evens nil)
                         (odds nil)
@@ -271,8 +251,6 @@ fn oracle_prop_when_unless_comp_in_iteration_bodies() {
 
 #[test]
 fn oracle_prop_when_unless_comp_predicate_conditions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((items '(42 "hello" nil (1 2 3) t [a b] 0 "" foo))
                         (results nil))
                     (dolist (item items)
@@ -299,8 +277,6 @@ fn oracle_prop_when_unless_comp_predicate_conditions() {
 
 #[test]
 fn oracle_prop_when_unless_comp_guard_clause_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate guard-clause pattern: validate inputs, bail early on failure.
     let form = r#"(progn
   (fset 'neovm--test-validate-and-process
@@ -344,8 +320,6 @@ fn oracle_prop_when_unless_comp_guard_clause_pattern() {
 
 #[test]
 fn oracle_prop_when_unless_comp_config_validator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((validate-config
                          (lambda (config)
                            (let ((errors nil)

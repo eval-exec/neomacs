@@ -2,6 +2,7 @@ use super::{
     editor_workload::{EditorWorkloadResult, valid_editor_workload_measurements},
     rust_lsp::{RustLspTypingResult, valid_rust_lsp_typing_measurements},
 };
+use crate::catalog::EditorWorkloadScenario;
 use crate::{MetricName, MetricUnit};
 use serde_json::{Value, json};
 
@@ -37,8 +38,13 @@ fn typing_result_gc_boundaries_accept_legacy_and_validate_new_fields() {
                 serde_json::from_value::<RustLspTypingResult>(value)
                     .map(|result| valid_rust_lsp_typing_measurements(&result, 1))
             } else {
-                serde_json::from_value::<EditorWorkloadResult>(value)
-                    .map(|result| valid_editor_workload_measurements(&result, 1))
+                serde_json::from_value::<EditorWorkloadResult>(value).map(|result| {
+                    valid_editor_workload_measurements(
+                        EditorWorkloadScenario::SustainedEditing,
+                        &result,
+                        1,
+                    )
+                })
             }
         };
         assert!(

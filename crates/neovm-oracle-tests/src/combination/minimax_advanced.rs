@@ -2,8 +2,6 @@
 //! game tree representation, minimax evaluation, alpha-beta pruning,
 //! tic-tac-toe AI, move ordering, iterative deepening.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_minimax_advanced_game_tree_representation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Game tree nodes: (:leaf val) or (:node children)
     // Build, traverse, count, and evaluate game trees.
     let form = r#"(progn
@@ -128,8 +124,6 @@ fn oracle_prop_minimax_advanced_game_tree_representation() {
 
 #[test]
 fn oracle_prop_minimax_advanced_alpha_beta_counting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Plain minimax with node counter
   (fset 'neovm--mma-mm-plain
@@ -231,8 +225,6 @@ fn oracle_prop_minimax_advanced_alpha_beta_counting() {
 
 #[test]
 fn oracle_prop_minimax_advanced_ttt_full_game() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--mma-ttt-winner
     (lambda (b)
@@ -367,8 +359,6 @@ fn oracle_prop_minimax_advanced_ttt_full_game() {
 
 #[test]
 fn oracle_prop_minimax_advanced_move_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Alpha-beta with ordered children (best-first heuristic)
   ;; For maximizing: sort children descending by heuristic value
@@ -481,8 +471,6 @@ fn oracle_prop_minimax_advanced_move_ordering() {
 
 #[test]
 fn oracle_prop_minimax_advanced_iterative_deepening() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Depth-limited alpha-beta
   (fset 'neovm--mma-id-ab
@@ -565,8 +553,6 @@ fn oracle_prop_minimax_advanced_iterative_deepening() {
 
 #[test]
 fn oracle_prop_minimax_advanced_negamax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Negamax: simplifies minimax by negating perspective at each level.
   ;; Value at any node is always from the perspective of the player to move.
@@ -663,8 +649,6 @@ fn oracle_prop_minimax_advanced_negamax() {
 
 #[test]
 fn oracle_prop_minimax_advanced_connect_game() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Small 4x3 "connect 3" game using minimax
     let form = r#"(progn
   ;; 4 columns, 3 rows. Board is a vector of 12 (row-major).
@@ -789,8 +773,10 @@ fn oracle_prop_minimax_advanced_connect_game() {
                   (vector 0 2 0 0  0 2 0 0  0 2 0 0))  ;; 2 (vertical col 1)
          ;; Available moves on empty board
          (funcall 'neovm--mma-c3-moves empty)
-         ;; Best move from empty board
-         (funcall 'neovm--mma-c3-best-col empty 1)
+         ;; Best move after one X/O exchange (a full depth-8 search from the
+         ;; empty board costs ~40s CPU in interpreted GNU alone)
+         (funcall 'neovm--mma-c3-best-col
+                  (vector 0 0 0 0  0 0 0 0  1 2 0 0) 1)
          ;; X should complete a win: X X _ _ / _ _ _ _ / _ _ _ _ (play col 2)
          (car (funcall 'neovm--mma-c3-best-col
                        (vector 0 0 0 0  0 0 0 0  1 1 0 0) 1))))
@@ -802,7 +788,7 @@ fn oracle_prop_minimax_advanced_connect_game() {
     (fmakunbound 'neovm--mma-c3-moves)
     (fmakunbound 'neovm--mma-c3-minimax)
     (fmakunbound 'neovm--mma-c3-best-col)))"#;
-    let expect = expect_test::expect![[r#""OK (0 1 2 (0 1 2 3) (1 42) 2)""#]];
+    let expect = expect_test::expect![[r#""OK (0 1 2 (0 1 2 3) (0 44) 2)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(form, expect);
-    assert_ok_eq("(0 1 2 (0 1 2 3) (1 42) 2)", &oracle, &neovm);
+    assert_ok_eq("(0 1 2 (0 1 2 3) (0 44) 2)", &oracle, &neovm);
 }

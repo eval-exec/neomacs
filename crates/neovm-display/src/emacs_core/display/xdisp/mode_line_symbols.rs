@@ -27,14 +27,7 @@ impl ResolvedModeLineSymbol {
         vars: VariableView<'_>,
         buffers: &neovm_edit::buffer::BufferManager,
     ) -> Option<Value> {
-        let obarray = vars.obarray();
-        if let Some(buf) = buffers.current_buffer()
-            && let Some(value) =
-                buf.get_buffer_local_by_sym_id_gated(self.0, obarray.is_localized(self.0))
-        {
-            return Some(value);
-        }
-        vars.value(self.0)
+        vars.value_in_buffer(buffers.current_buffer(), self.0)
     }
 
     #[inline]

@@ -6,7 +6,7 @@
 //! into the CoreText and DirectWrite catalogs.
 
 use neomacs_display_protocol::{DisplayObservation, Dpi, XServerKind};
-use neovm_core::emacs_core::display_host::{FontOpeningSize, FrameFontSize};
+use neovm_core::emacs_core::display_host::{FontOpeningSize, FrameFontSize, NonPositivePixelSize};
 use neovm_core::face::{Face, FaceHeight};
 
 pub use super::frame_metrics::GraphicFontSizePx;
@@ -17,6 +17,29 @@ pub const GNU_POINTS_PER_INCH: f64 = 72.27;
 
 /// GNU's fallback when an X display provides no usable physical height.
 pub const GNU_X11_FALLBACK_DPI: f32 = 100.0;
+
+/// The size a Lisp font query opens, before backing scale.
+///
+/// GNU hands a pixel size of zero or less to the native driver unchanged
+/// (`font_open_entity`, `src/font.c:2935-2985`); what it opens is the driver's
+/// decision, so this type keeps that case distinct from an exact size rather
+/// than substituting any one platform's answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OpeningPx {
+    Exact(std::num::NonZeroU32),
+    DriverChosen(NonPositivePixelSize),
+}
+
+impl OpeningPx {
+    /// GNU `POINT_TO_PIXEL` can round a tiny point size to 0, which reaches
+    /// the driver like an unsized request.
+    fn from_layout_pixels(pixels: f32) -> Self {
+        match std::num::NonZeroU32::new(pixels as u32) {
+            Some(pixels) => Self::Exact(pixels),
+            None => Self::DriverChosen(NonPositivePixelSize::ZERO),
+        }
+    }
+}
 
 /// The logical-coordinate rule selected by the active display frontend.
 ///
@@ -264,28 +287,37 @@ impl FontSizing {
 
     /// Resolve a query's opening size without consulting the frame font or
     /// applying backing scale (GNU font.c font_pixel_size/font_open_entity).
-    pub fn font_opening_size_px(self, size: FontOpeningSize) -> std::num::NonZeroU32 {
-        let pixels = match size {
-            FontOpeningSize::SmallestUsable => 1,
-            FontOpeningSize::Pixels(pixels) => return pixels,
+    pub fn font_opening_size(self, size: FontOpeningSize) -> OpeningPx {
+        match size {
+            FontOpeningSize::DriverChosen(size) => OpeningPx::DriverChosen(size),
+            FontOpeningSize::Pixels(pixels) => OpeningPx::Exact(pixels),
             FontOpeningSize::NamedDefault { frame_fontsize } => {
                 let points = match self.scale {
-                    LogicalFontScale::GnuCocoaPoint => {
-                        frame_fontsize.map(|size| size.get() as f32).unwrap_or(0.0)
-                    }
-                    _ => 12.0,
+                    // GNU NS opens an unsized name at height 0 and falls back
+                    // to the frame's `fontsize`, which defaults to 0
+                    // (`font_open_by_spec`, `font_open_for_lface`,
+                    // `src/nsfns.m:1326-1328`): the driver then chooses.
+                    LogicalFontScale::GnuCocoaPoint => match frame_fontsize {
+                        Some(size) => size.get() as f32,
+                        None => return OpeningPx::DriverChosen(NonPositivePixelSize::ZERO),
+                    },
+                    LogicalFontScale::WindowsDip
+                    | LogicalFontScale::WaylandLogical
+                    | LogicalFontScale::X11 { .. }
+                    | LogicalFontScale::ExplicitDpi(_) => 12.0,
                 };
                 // font_open_for_lface keeps the frame's fractional DPI.
-                points_to_layout_pixels(points, self.layout_dpi()) as u32
+                OpeningPx::from_layout_pixels(points_to_layout_pixels(points, self.layout_dpi()))
             }
-            FontOpeningSize::Points { size, dpi } => points_to_layout_pixels(
-                size.get() as f32,
-                // font_pixel_size stores FRAME_RES in an integer first.
-                dpi.map(|dpi| dpi.get() as f32)
-                    .unwrap_or_else(|| self.layout_dpi().trunc()),
-            ) as u32,
-        };
-        std::num::NonZeroU32::new(pixels).unwrap_or(std::num::NonZeroU32::MIN)
+            FontOpeningSize::Points { size, dpi } => {
+                OpeningPx::from_layout_pixels(points_to_layout_pixels(
+                    size.get() as f32,
+                    // font_pixel_size stores FRAME_RES in an integer first.
+                    dpi.map(|dpi| dpi.get() as f32)
+                        .unwrap_or_else(|| self.layout_dpi().trunc()),
+                ))
+            }
+        }
     }
 
     /// GNU `Fopen_font` (`src/font.c:5257`): `POINT_TO_PIXEL(XFLOAT_DATA(size),

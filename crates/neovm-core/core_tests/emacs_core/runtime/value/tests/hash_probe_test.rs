@@ -35,16 +35,18 @@ fn small_table_scans_decline_under_symbols_with_pos() {
     let positioned = unsafe { ctx.tagged_heap_mut() }.alloc_symbol_with_pos(sym, Value::fixnum(3));
     for test in [HashTableTest::Eq, HashTableTest::Eql] {
         let mut storage = HashTableStorage::default();
-        storage.insert(
-            positioned.to_hash_key_swp(&test, true),
-            positioned,
-            Value::fixnum(7),
-        );
-        let by_key = storage.get(&sym.to_hash_key_swp(&test, true)).copied();
+        storage
+            .insert_by_value(positioned, Value::fixnum(7), test, true)
+            .unwrap();
         assert_eq!(
             storage.lookup(sym, test, true).copied().map(|v| v.bits()),
-            by_key.map(|v| v.bits()),
+            Some(Value::fixnum(7).bits()),
             "bare symbol against a positioned key under {test:?}"
+        );
+        assert_eq!(
+            storage.lookup(sym, test, false),
+            None,
+            "bare symbol must miss positioned key when swp is disabled under {test:?}"
         );
     }
 }

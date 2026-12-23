@@ -1,12 +1,9 @@
 //! Divergence tests: stress — 1000 overlay + regex + undo + marker combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_mass_overlay_insert_undo_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (nil t \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\" nil nil)""#
     ]];
@@ -43,8 +40,6 @@ fn divergence_mass_overlay_insert_undo_consistency() {
 
 #[test]
 fn divergence_regex_replace_preserves_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function every)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -76,8 +71,6 @@ fn divergence_regex_replace_preserves_overlays() {
 
 #[test]
 fn divergence_marker_ring_regex_jump() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t ((\"LINE1\" 1) (\"LINE2\" 7) (\"LINE3\" 13) (\"LINE4\" 19) (\"LINE5\" 25)) \"LINE1\\nLINE2\\nLINE3\\nLINE4\\nLINE5\\n\")""#
     ]];
@@ -105,8 +98,6 @@ fn divergence_marker_ring_regex_jump() {
 
 #[test]
 fn divergence_overlay_priority_sort_regex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t (0 1 2 3 4) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -135,8 +126,6 @@ fn divergence_overlay_priority_sort_regex() {
 
 #[test]
 fn divergence_500_overlays_delete_region_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function every)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -166,8 +155,6 @@ fn divergence_500_overlays_delete_region_undo() {
 
 #[test]
 fn divergence_replace_match_preserves_marker_inserts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 3 5 7 9 \"X X X X X\") \"\" 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -198,8 +185,6 @@ fn divergence_replace_match_preserves_marker_inserts() {
 
 #[test]
 fn divergence_overlay_evaporate_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"---DDDD-EEEE\" nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -230,8 +215,6 @@ fn divergence_overlay_evaporate_replace() {
 
 #[test]
 fn divergence_mass_marker_insert_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil \"ABBAAA\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -254,8 +237,6 @@ fn divergence_mass_marker_insert_type() {
 
 #[test]
 fn divergence_textprop_face_overlay_face_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (italic t italic t bold t #(\"ABCDEFGHIJ\" 2 6 (face italic)))""#
     ]];
@@ -281,8 +262,6 @@ fn divergence_textprop_face_overlay_face_merge() {
 
 #[test]
 fn divergence_undo_after_multiple_overlays_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"STXXARYYT\" \"STXXART\" \"STXXART\" (1 10) (1 8) (1 8) main)""#
     ]];

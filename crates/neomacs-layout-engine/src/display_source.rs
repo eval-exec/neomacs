@@ -33,7 +33,7 @@ use crate::string_property_snapshot::{
     RetiredStringSourceRoots, StringPropertySnapshot, StringSourceRootScope,
 };
 use crate::types::{NobreakDisplayMode, WindowParams};
-use crate::unicode::{EmacsTextStorage, decode_emacs_char, decode_utf8};
+use crate::unicode::{EmacsTextSlice, EmacsTextStorage, decode_emacs_char};
 use neomacs_display_protocol::face::BoxVerticalEdges;
 use neomacs_display_protocol::types::FaceId;
 use neovm_core::buffer::{BufferId, CharLen, CharPos0, CharRange, EmacsBytePos};
@@ -49,10 +49,10 @@ use neovm_core::face::LispFaceId;
 // Each key is a fixed DEFSYM id resolved at its original query boundary. Cells
 // contain only immutable native identities and are shared across mutators.
 use crate::fixed_symbols::{
-    COMPOSITION as COMPOSITION_PROPERTY, DISPLAY as DISPLAY_PROPERTY, FACE as FACE_PROPERTY,
-    FONT_LOCK_FACE as FONT_LOCK_FACE_PROPERTY, INVISIBLE as INVISIBLE_PROPERTY,
-    LINE_HEIGHT as LINE_HEIGHT_PROPERTY, LINE_SPACING as LINE_SPACING_PROPERTY,
-    MOUSE_FACE as MOUSE_FACE_PROPERTY,
+    CHARSET as CHARSET_PROPERTY, COMPOSITION as COMPOSITION_PROPERTY, DISPLAY as DISPLAY_PROPERTY,
+    FACE as FACE_PROPERTY, FONT_LOCK_FACE as FONT_LOCK_FACE_PROPERTY,
+    INVISIBLE as INVISIBLE_PROPERTY, LINE_HEIGHT as LINE_HEIGHT_PROPERTY,
+    LINE_SPACING as LINE_SPACING_PROPERTY, MOUSE_FACE as MOUSE_FACE_PROPERTY,
 };
 
 pub(crate) struct DisplaySourceContext<'a> {
@@ -146,10 +146,46 @@ impl<'a> DisplaySourceContext<'a> {
         base: RenderFaceRef,
         sources: &OrderedFaceSources,
     ) -> RenderFaceRef {
+        crate::cursor_source_dependencies::observe_face_collections(sources.values(), || {
+            self.face_resolver
+                .as_mut()
+                .map(|resolver| resolver.resolve_face_sources(base, sources))
+                .unwrap_or(base)
+        })
+    }
+
+    pub(crate) fn resolve_preferred_charset_ref(
+        &mut self,
+        base: RenderFaceRef,
+        preferred_charset: Option<neovm_core::emacs_core::SymId>,
+    ) -> RenderFaceRef {
         self.face_resolver
             .as_mut()
-            .map(|resolver| resolver.resolve_face_sources(base, sources))
+            .map(|resolver| resolver.resolve_preferred_charset_ref(base, preferred_charset))
             .unwrap_or(base)
+    }
+
+    pub(crate) fn resolve_charset_property_ref(
+        &mut self,
+        base: RenderFaceRef,
+        charset_prop: Option<Value>,
+    ) -> RenderFaceRef {
+        self.face_resolver
+            .as_mut()
+            .map(|resolver| resolver.resolve_charset_property_ref(base, charset_prop))
+            .unwrap_or(base)
+    }
+
+    pub(crate) fn resolve_string_text_property(
+        &self,
+        props: Option<&neovm_core::buffer::text_props::TextPropertyReadView>,
+        char_pos: CharPos0,
+        property: Value,
+    ) -> Option<Value> {
+        match self.face_resolver.as_deref() {
+            Some(resolver) => resolver.resolve_string_text_property(props, char_pos, property),
+            None => props.and_then(|table| table.get_property_at_char_pos(char_pos, property)),
+        }
     }
 
     pub(crate) fn resolve_lisp_face_ref(
@@ -236,6 +272,10 @@ impl Default for DisplaySourceContext<'_> {
 
 pub(crate) trait DisplayItemSource {
     fn next_item(&mut self, context: &mut DisplaySourceContext<'_>) -> Option<DisplayItem>;
+
+    fn min_width_scope(&self) -> crate::display_min_width::MinWidthSourceScope {
+        crate::display_min_width::MinWidthSourceScope::External
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -445,6 +485,7 @@ impl DisplayItemSource for DisplayItemSegmentSource {
             face,
             kind,
             layout: item.layout,
+            min_width: item.min_width,
             pointer_appearance: item.pointer_appearance.clone(),
             box_vertical_edges: BoxVerticalEdges::from_ownership(
                 current_boxed && !previous_boxed,
@@ -485,6 +526,54 @@ pub(crate) trait DisplayItemFaceResolver {
         base: RenderFaceRef,
         sources: &OrderedFaceSources,
     ) -> RenderFaceRef;
+
+    /// Stamp or clear GNU's resolved `preferred_charset` (`src/fontset.c:984-1003`)
+    /// on `base`, returning a derived content-addressed face ref when the
+    /// resolved `preferred_charset` differs from `base`'s.
+    fn resolve_preferred_charset_ref(
+        &mut self,
+        base: RenderFaceRef,
+        _preferred_charset: Option<neovm_core::emacs_core::SymId>,
+    ) -> RenderFaceRef {
+        base
+    }
+
+    /// Resolve a raw Lisp `charset` char-property value through the active
+    /// `font-encoding-charset-alist` and stamp it onto `base`.
+    fn resolve_charset_property_ref(
+        &mut self,
+        base: RenderFaceRef,
+        _charset_prop: Option<Value>,
+    ) -> RenderFaceRef {
+        base
+    }
+
+    /// Resolve a Lisp text property at `char_pos` in a string's property view
+    /// using GNU `Fget_text_property` / `lookup_char_property` precedence
+    /// (`src/intervals.c:1712-1744`): direct property (including explicit
+    /// `nil`), `category` symbol plist, `char-property-alias-alist`, and
+    /// `default-text-properties`.
+    ///
+    /// Default implementation is used only by standalone mock test resolvers
+    /// without an evaluator/buffer scope; production `DisplaySourcePropertyResolver`
+    /// overrides this with full GNU lookup.
+    fn resolve_string_text_property(
+        &self,
+        props: Option<&neovm_core::buffer::text_props::TextPropertyReadView>,
+        char_pos: CharPos0,
+        property: Value,
+    ) -> Option<Value> {
+        let direct = props.and_then(|table| table.get_property_at_char_pos(char_pos, property));
+        if direct.is_some() {
+            return direct;
+        }
+        if property.bits() == Value::symbol(&FACE_PROPERTY).bits() {
+            return props.and_then(|table| {
+                table.get_property_at_char_pos(char_pos, Value::symbol(&FONT_LOCK_FACE_PROPERTY))
+            });
+        }
+        None
+    }
 
     /// Whether the fully resolved face participates in GNU's box-run
     /// topology.  This is required rather than defaulting to `false`: source
@@ -772,11 +861,6 @@ impl DisplaySourceTextPosition {
         self.dpvec_index = 0;
     }
 
-    pub(crate) fn advance_charpos_by_one(&mut self) {
-        self.charpos = self.charpos.saturating_add(1);
-        self.dpvec_index = 0;
-    }
-
     pub(crate) fn advance_one_char(&mut self, ch_len: usize) {
         self.byte_idx = self.byte_idx.saturating_add(ch_len);
         self.charpos = self.charpos.saturating_add(1);
@@ -787,90 +871,124 @@ impl DisplaySourceTextPosition {
         self.byte_idx == byte_idx && self.charpos == charpos
     }
 
-    pub(crate) fn peek_step_char(self, text: &[u8]) -> Option<DisplaySourceStepChar> {
-        if self.byte_idx >= text.len() {
-            return None;
-        }
-        let (ch, ch_len) = decode_utf8(&text[self.byte_idx..]);
+    pub(crate) fn peek_step_char(self, text: EmacsTextSlice<'_>) -> Option<DisplaySourceStepChar> {
+        let (character, ch_len) = text.decode_at(self.byte_idx)?;
         if ch_len == 0 {
             return None;
         }
-        Some(DisplaySourceStepChar::new(ch, self.byte_idx, self.charpos))
+        Some(DisplaySourceStepChar::from_emacs_char(
+            character,
+            self.byte_idx,
+            self.charpos,
+        ))
     }
 
-    pub(crate) fn consume_step_char(&mut self, text: &[u8]) -> Option<DisplaySourceStepChar> {
-        if self.byte_idx >= text.len() {
-            return None;
-        }
+    pub(crate) fn consume_step_char(
+        &mut self,
+        text: EmacsTextSlice<'_>,
+    ) -> Option<DisplaySourceStepChar> {
         let start_byte_idx = self.byte_idx;
         let start_charpos = self.charpos;
-        let (ch, ch_len) = decode_utf8(&text[start_byte_idx..]);
+        let (character, ch_len) = text.decode_at(start_byte_idx)?;
         if ch_len == 0 {
             return None;
         }
         self.advance_one_char(ch_len);
-        Some(DisplaySourceStepChar::new(
-            ch,
+        Some(DisplaySourceStepChar::from_emacs_char(
+            character,
             start_byte_idx,
             start_charpos,
         ))
     }
 
-    pub(crate) fn skip_chars_until(&mut self, text: &[u8], charpos: i64) {
-        while self.charpos < charpos && self.byte_idx < text.len() {
-            if self.consume_step_char(text).is_none() {
-                break;
+    pub(crate) fn skip_chars_until(&mut self, text: EmacsTextSlice<'_>, charpos: i64) {
+        match text {
+            EmacsTextSlice::Unibyte(bytes) => {
+                if self.charpos < charpos && self.byte_idx < bytes.len() {
+                    let remaining = bytes.len() - self.byte_idx;
+                    let wanted =
+                        usize::try_from(charpos.abs_diff(self.charpos)).unwrap_or(usize::MAX);
+                    let advance = wanted.min(remaining);
+                    self.byte_idx += advance;
+                    self.charpos = self.charpos.saturating_add(advance as i64);
+                    self.dpvec_index = 0;
+                }
+            }
+            EmacsTextSlice::Multibyte(bytes) => {
+                while self.charpos < charpos && self.byte_idx < bytes.len() {
+                    if self.consume_step_char(text).is_none() {
+                        break;
+                    }
+                }
             }
         }
     }
 
-    pub(crate) fn consume_until_line_break(&mut self, text: &[u8]) -> bool {
-        // GNU skips to the next line with `find_newline` (src/search.c). Up to
-        // the first newline or non-ASCII byte each byte is one character, so
-        // the walk below would stop where this run ends: advance over it in
-        // one step.
-        //
-        // A short run is usually one line, where the plain scan below is
-        // cheaper than `memchr` (measured for
-        // `BufferText::next_newline_emacs_byte`). A long truncated-line
-        // remainder is the opposite case: `memchr` finds the newline and
-        // `is_ascii` proves the prefix at bulk speed before the same one-step
-        // advance applies.
-        let rest = text.get(self.byte_idx..).unwrap_or_default();
-        const BULK_SCAN_MIN: usize = 4096;
-        let run = if rest.len() >= BULK_SCAN_MIN {
-            match memchr::memchr(b'\n', rest) {
-                Some(newline) if rest[..newline].is_ascii() => newline,
-                _ => rest
-                    .iter()
-                    .position(|&byte| byte == b'\n' || !byte.is_ascii())
-                    .unwrap_or(rest.len()),
+    pub(crate) fn consume_until_line_break(&mut self, text: EmacsTextSlice<'_>) -> bool {
+        // GNU skips to the next line with `find_newline` (src/search.c).
+        match text {
+            EmacsTextSlice::Unibyte(bytes) => {
+                // In unibyte storage every byte 0x00..=0xFF is one character, so
+                // `byte_idx` and `charpos` advance identically up to and including
+                // the next raw '\n' (or end of slice).
+                let rest = bytes.get(self.byte_idx..).unwrap_or_default();
+                let (advance, found_newline) = match memchr::memchr(b'\n', rest) {
+                    Some(newline) => (newline + 1, true),
+                    None => (rest.len(), false),
+                };
+                self.byte_idx += advance;
+                self.charpos = self.charpos.saturating_add(advance as i64);
+                self.dpvec_index = 0;
+                found_newline
             }
-        } else {
-            rest.iter()
-                .position(|&byte| byte == b'\n' || !byte.is_ascii())
-                .unwrap_or(rest.len())
-        };
-        let found_newline = rest.get(run) == Some(&b'\n');
-        let advance = run + usize::from(found_newline);
-        self.byte_idx += advance;
-        self.charpos = self.charpos.saturating_add(advance as i64);
-        self.dpvec_index = 0;
-        if found_newline || run == rest.len() {
-            return found_newline;
-        }
-        while self.byte_idx < text.len() {
-            let Some(source_char) = self.consume_step_char(text) else {
-                break;
-            };
-            if source_char.ch() == '\n' {
-                return true;
+            EmacsTextSlice::Multibyte(bytes) => {
+                // In multibyte storage, up to the first newline or non-ASCII byte
+                // each byte is one character, so the walk below would stop where
+                // this run ends: advance over it in one step.
+                //
+                // A short run is usually one line, where the plain scan below is
+                // cheaper than `memchr` (measured for
+                // `BufferText::next_newline_emacs_byte`). A long truncated-line
+                // remainder is the opposite case: `memchr` finds the newline and
+                // `is_ascii` proves the prefix at bulk speed before the same
+                // one-step advance applies.
+                let rest = bytes.get(self.byte_idx..).unwrap_or_default();
+                const BULK_SCAN_MIN: usize = 4096;
+                let run = if rest.len() >= BULK_SCAN_MIN {
+                    match memchr::memchr(b'\n', rest) {
+                        Some(newline) if rest[..newline].is_ascii() => newline,
+                        _ => rest
+                            .iter()
+                            .position(|&byte| byte == b'\n' || !byte.is_ascii())
+                            .unwrap_or(rest.len()),
+                    }
+                } else {
+                    rest.iter()
+                        .position(|&byte| byte == b'\n' || !byte.is_ascii())
+                        .unwrap_or(rest.len())
+                };
+                let found_newline = rest.get(run) == Some(&b'\n');
+                let advance = run + usize::from(found_newline);
+                self.byte_idx += advance;
+                self.charpos = self.charpos.saturating_add(advance as i64);
+                self.dpvec_index = 0;
+                if found_newline || run == rest.len() {
+                    return found_newline;
+                }
+                while self.byte_idx < bytes.len() {
+                    let Some(source_char) = self.consume_step_char(text) else {
+                        break;
+                    };
+                    if source_char.ch() == '\n' {
+                        return true;
+                    }
+                }
+                false
             }
         }
-        false
     }
 
-    pub(crate) fn consume_one_then_until_line_break(&mut self, text: &[u8]) -> bool {
+    pub(crate) fn consume_one_then_until_line_break(&mut self, text: EmacsTextSlice<'_>) -> bool {
         let Some(source_char) = self.consume_step_char(text) else {
             return false;
         };
@@ -880,22 +998,34 @@ impl DisplaySourceTextPosition {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DisplaySourceStepChar {
-    ch: char,
+    character: EmacsChar,
     start_byte_idx: usize,
     start_charpos: i64,
 }
 
 impl DisplaySourceStepChar {
-    pub(crate) const fn new(ch: char, start_byte_idx: usize, start_charpos: i64) -> Self {
+    pub(crate) fn new(ch: char, start_byte_idx: usize, start_charpos: i64) -> Self {
+        Self::from_emacs_char(EmacsChar::from_char(ch), start_byte_idx, start_charpos)
+    }
+
+    pub(crate) const fn from_emacs_char(
+        character: EmacsChar,
+        start_byte_idx: usize,
+        start_charpos: i64,
+    ) -> Self {
         Self {
-            ch,
+            character,
             start_byte_idx,
             start_charpos,
         }
     }
 
+    pub(crate) fn character(self) -> EmacsChar {
+        self.character
+    }
+
     pub(crate) fn ch(self) -> char {
-        self.ch
+        self.character.as_rust_char().unwrap_or('\u{FFFD}')
     }
 
     pub(crate) fn start_byte_idx(self) -> usize {
@@ -914,7 +1044,11 @@ impl DisplaySourceStepChar {
         self,
         nobreak_display_policy: NobreakDisplayMode,
     ) -> DisplaySourceTextChar {
-        DisplaySourceTextChar::new(self.ch, self.source_range().start(), nobreak_display_policy)
+        DisplaySourceTextChar::new(
+            self.ch(),
+            self.source_range().start(),
+            nobreak_display_policy,
+        )
     }
 }
 
@@ -946,7 +1080,7 @@ pub(crate) struct DisplaySourceItem {
     item: DisplayItem,
     start_byte_idx: usize,
     start_charpos: i64,
-    source_char: Option<char>,
+    source_char: Option<EmacsChar>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1108,7 +1242,7 @@ impl DisplaySourceStepItem {
             self.item,
             source_step_char.start_byte_idx(),
             source_step_char.start_charpos(),
-            Some(source_step_char.ch()),
+            Some(source_step_char.character()),
         );
         let first = source_item.first_text_run_char(text_start_byte)?;
         DisplaySourceStepItem::new(first, text_start_byte)
@@ -1124,7 +1258,7 @@ impl DisplaySourceStepItem {
             self.item,
             source_step_char.start_byte_idx(),
             source_step_char.start_charpos(),
-            Some(source_step_char.ch()),
+            Some(source_step_char.character()),
         );
         let (first, pending) = source_item.split_text_run_items(text_start_byte)?;
         let first = DisplaySourceStepItem::new(first, text_start_byte)?;
@@ -1146,7 +1280,7 @@ impl DisplaySourceStepItem {
             self.item,
             source_step_char.start_byte_idx(),
             source_step_char.start_charpos(),
-            Some(source_step_char.ch()),
+            Some(source_step_char.character()),
         );
         let (prefix, suffix) =
             source_item.split_text_run_at_charpos(split_charpos, text_start_byte)?;
@@ -1183,7 +1317,7 @@ impl DisplaySourceItem {
         item: DisplayItem,
         start_byte_idx: usize,
         start_charpos: i64,
-        source_char: Option<char>,
+        source_char: Option<EmacsChar>,
     ) -> Self {
         Self {
             item,
@@ -1200,22 +1334,27 @@ impl DisplaySourceItem {
         start_charpos: i64,
         source_char: Option<char>,
     ) -> Self {
-        Self::new(item, start_byte_idx, start_charpos, source_char)
+        Self::new(
+            item,
+            start_byte_idx,
+            start_charpos,
+            source_char.map(EmacsChar::from_char),
+        )
     }
 
-    pub(crate) fn direct_source_char(&self) -> Option<char> {
+    pub(crate) fn direct_source_char(&self) -> Option<EmacsChar> {
         match &self.item.kind {
-            DisplayItemKind::TextRun(run) => run.text.chars().next(),
-            DisplayItemKind::RowBreak(_) => Some('\n'),
-            DisplayItemKind::ControlChar { ch } => Some(*ch),
-            DisplayItemKind::Glyphless(glyphless) => Some(glyphless.ch),
+            DisplayItemKind::TextRun(run) => run.text.chars().next().map(EmacsChar::from_char),
+            DisplayItemKind::RowBreak(_) => Some(EmacsChar::from_char('\n')),
+            DisplayItemKind::ControlChar { ch } => Some(EmacsChar::from_char(*ch)),
+            DisplayItemKind::Glyphless(glyphless) => Some(EmacsChar::from_char(glyphless.ch)),
             DisplayItemKind::SourceMappedText(mapped) => self.source_char.or_else(|| {
                 mapped
                     .semantic_face_overlay()
                     .is_some_and(|overlay| {
                         overlay == crate::display_item::DisplayItemFaceOverlay::EscapeGlyph
                     })
-                    .then(|| mapped.text.chars().next())
+                    .then(|| mapped.text.chars().next().map(EmacsChar::from_char))
                     .flatten()
             }),
             _ => None,
@@ -1275,13 +1414,15 @@ impl DisplaySourceItem {
             );
             return Err((failure, self));
         };
-        let byte_len = self.buffer_byte_len().unwrap_or_else(|| ch.len_utf8());
+        let byte_len = self
+            .buffer_byte_len()
+            .unwrap_or_else(|| ch.as_rust_char().map_or(1, char::len_utf8));
         position.advance_byte_idx_to(self.start_byte_idx().saturating_add(byte_len));
         Ok(self)
     }
 
     pub(crate) fn source_step_char(&self) -> Option<DisplaySourceStepChar> {
-        Some(DisplaySourceStepChar::new(
+        Some(DisplaySourceStepChar::from_emacs_char(
             self.direct_source_char()?,
             self.start_byte_idx,
             self.start_charpos,
@@ -1333,6 +1474,7 @@ impl DisplaySourceItem {
             face,
             kind,
             layout,
+            min_width,
             pointer_appearance,
             box_vertical_edges,
             box_run_membership,
@@ -1355,14 +1497,15 @@ impl DisplaySourceItem {
             run.composition,
         );
         Some(DisplaySourceItem::new(
-            item.with_pointer_appearance(pointer_appearance)
+            item.with_min_width(min_width)
+                .with_pointer_appearance(pointer_appearance)
                 .with_box_run_topology(
                     box_run_membership.is_boxed(),
                     BoxVerticalEdges::from_ownership(box_vertical_edges.owns_left(), false),
                 ),
             self.start_byte_idx,
             self.start_charpos,
-            Some(ch),
+            Some(EmacsChar::from_char(ch)),
         ))
     }
 
@@ -1379,6 +1522,7 @@ impl DisplaySourceItem {
             face,
             kind,
             layout,
+            min_width,
             pointer_appearance,
             box_vertical_edges,
             box_run_membership,
@@ -1408,7 +1552,8 @@ impl DisplaySourceItem {
                 composition.clone(),
             );
             items.push(DisplaySourceItem::new(
-                item.with_pointer_appearance(pointer_appearance.clone())
+                item.with_min_width(min_width)
+                    .with_pointer_appearance(pointer_appearance.clone())
                     .with_box_run_topology(
                         box_run_membership.is_boxed(),
                         BoxVerticalEdges::from_ownership(
@@ -1418,7 +1563,7 @@ impl DisplaySourceItem {
                     ),
                 byte_idx,
                 charpos,
-                Some(ch),
+                Some(EmacsChar::from_char(ch)),
             ));
             byte_idx = byte_idx.saturating_add(ch_len);
             charpos = charpos.saturating_add(1);
@@ -1443,6 +1588,7 @@ impl DisplaySourceItem {
             face,
             kind,
             layout,
+            min_width,
             pointer_appearance,
             box_vertical_edges,
             box_run_membership,
@@ -1500,6 +1646,7 @@ impl DisplaySourceItem {
             )),
         )
         .with_layout(layout)
+        .with_min_width(min_width)
         .with_box_run_topology(
             box_run_membership.is_boxed(),
             BoxVerticalEdges::from_ownership(box_vertical_edges.owns_left(), false),
@@ -1514,6 +1661,7 @@ impl DisplaySourceItem {
             DisplayItemKind::TextRun(DisplayTextRun::with_composition(suffix_text, composition)),
         )
         .with_layout(layout)
+        .with_min_width(min_width)
         .with_box_run_topology(
             box_run_membership.is_boxed(),
             BoxVerticalEdges::from_ownership(false, box_vertical_edges.owns_right()),
@@ -1746,7 +1894,7 @@ impl DisplaySourceTextChar {
 
     pub(crate) fn advance_request<'text>(
         &self,
-        text: &'text [u8],
+        text: EmacsTextSlice<'text>,
         byte_idx: usize,
         tail: Option<(char, bool)>,
     ) -> DisplaySourceRenderPlanRequest<'text> {
@@ -1972,7 +2120,7 @@ impl DisplaySourceClusterState {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DisplaySourceRenderPlanRequest<'text> {
-    text: &'text [u8],
+    text: EmacsTextSlice<'text>,
     byte_idx: usize,
     range: DisplaySourceTextRange,
     cluster: DisplaySourceClusterState,
@@ -1980,7 +2128,7 @@ pub(crate) struct DisplaySourceRenderPlanRequest<'text> {
 
 impl<'text> DisplaySourceRenderPlanRequest<'text> {
     pub(crate) fn new(
-        text: &'text [u8],
+        text: EmacsTextSlice<'text>,
         byte_idx: usize,
         range: DisplaySourceTextRange,
         cluster: DisplaySourceClusterState,
@@ -1993,7 +2141,7 @@ impl<'text> DisplaySourceRenderPlanRequest<'text> {
         }
     }
 
-    pub(crate) fn text(self) -> &'text [u8] {
+    pub(crate) fn text(self) -> EmacsTextSlice<'text> {
         self.text
     }
 
@@ -2452,7 +2600,9 @@ impl DisplaySpaceGeometry {
         } else {
             default_height
         };
-        let Some(items) = list_to_vec(spec) else {
+        let Some(items) =
+            crate::cursor_source_dependencies::observe_heap_projection(*spec, || list_to_vec(spec))
+        else {
             return Self {
                 width: default_width,
                 height: default_height,
@@ -3000,6 +3150,10 @@ impl<S: DisplayItemSource> DisplayItemSource for BufferDisplayReplacementStringS
                 .item_from_replacement_string_item(item),
         )
     }
+
+    fn min_width_scope(&self) -> crate::display_min_width::MinWidthSourceScope {
+        self.source.min_width_scope()
+    }
 }
 
 /// Raw prefix properties of the active pushed string. Nil is deliberately
@@ -3029,6 +3183,7 @@ impl LispStringPrefixPosition {
 pub(crate) struct LispStringSourceCursor {
     stack: LispStringSourceStack,
     last_row_break_source: Option<(u64, u32)>,
+    min_width_scope: crate::display_min_width::MinWidthSourceScope,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3165,6 +3320,7 @@ impl LispStringSourceCursor {
         Some(Self {
             stack: LispStringSourceStack::with_root(source_id, value, base_face, origin, scope)?,
             last_row_break_source: None,
+            min_width_scope: crate::display_min_width::MinWidthSourceScope::LispString,
         })
     }
 
@@ -3186,6 +3342,7 @@ impl LispStringSourceCursor {
                 scope,
             )?,
             last_row_break_source: None,
+            min_width_scope: crate::display_min_width::MinWidthSourceScope::LispString,
         })
     }
 
@@ -3210,6 +3367,16 @@ impl LispStringSourceCursor {
     /// `(when FORM . SPEC)` results.
     pub(crate) fn with_display_when(mut self, display_when: DisplayWhenConditions) -> Self {
         self.stack = self.stack.with_display_when(display_when);
+        self
+    }
+
+    /// Declare who pads this string's `min-width` runs; see
+    /// [`crate::display_origin::DisplayOrigin::lisp_string_min_width_scope`].
+    pub(crate) fn with_min_width_scope(
+        mut self,
+        scope: crate::display_min_width::MinWidthSourceScope,
+    ) -> Self {
+        self.min_width_scope = scope;
         self
     }
 
@@ -3251,6 +3418,10 @@ impl DisplayItemSource for LispStringSourceCursor {
             };
         }
         Some(item)
+    }
+
+    fn min_width_scope(&self) -> crate::display_min_width::MinWidthSourceScope {
+        self.min_width_scope
     }
 }
 
@@ -3814,7 +3985,8 @@ impl LispStringSourceFrame {
         let span = self.span(start, property_end);
 
         let mut item_layout = DisplayItemLayout::default();
-        if let Some(display_prop) = self.display_prop_at(start) {
+        let mut item_min_width = None;
+        if let Some(display_prop) = self.display_prop_at(start, context) {
             // The two policies differ only here, and only the `Handle` arm may
             // return: the `ModifiersOnly` arm falls through to
             // `resolved_action`, whose type has no `PushReplacement`, so the
@@ -3822,12 +3994,14 @@ impl LispStringSourceFrame {
             // than of a check someone has to remember to keep.
             if self.nested_display_policy == NestedDisplayPolicy::ModifiersOnly {
                 self.char_index = property_end;
-                item_layout = classify_display_property_modifiers_only(
+                let mods = classify_display_property_modifiers_only(
                     display_prop,
                     &self.display_when,
                     context.display_target(),
                     self.display_when_lookup(start),
                 );
+                item_layout = mods.layout;
+                item_min_width = mods.min_width;
             } else {
                 let display_property = DisplayPropertySourcePlan::new_at(
                     display_prop,
@@ -3837,7 +4011,7 @@ impl LispStringSourceFrame {
                     self.display_when_lookup(start),
                 );
                 let display_end = if display_property.replacement().is_some() {
-                    self.display_value_extent(display_prop, property_end)
+                    self.display_value_extent(display_prop, property_end, context)
                 } else {
                     property_end
                 };
@@ -3886,9 +4060,10 @@ impl LispStringSourceFrame {
                         // `(left-fringe …)`: the covered chars produce no glyph.
                         return LispStringAction::Skip;
                     }
-                    DisplayPropertySourceCursorAction::FallThrough { layout } => {
+                    DisplayPropertySourceCursorAction::FallThrough { layout, min_width } => {
                         self.char_index = property_end;
                         item_layout = layout;
+                        item_min_width = min_width;
                     }
                 }
             }
@@ -3898,7 +4073,7 @@ impl LispStringSourceFrame {
         // invisible before composition. Once hidden, the string iterator
         // advances across invisible property changes until it reaches visible
         // text (xdisp.c:1012, 5206, 5363).
-        if let Some((end, ellipsis)) = self.hidden_run(start, invisibility.spec) {
+        if let Some((end, ellipsis)) = self.hidden_run(start, invisibility.spec, context) {
             self.char_index = end;
             if !ellipsis {
                 return LispStringAction::Skip;
@@ -3919,7 +4094,7 @@ impl LispStringSourceFrame {
             );
         }
 
-        let action = self.resolved_action(
+        let mut action = self.resolved_action(
             LispStringResolvedSpan {
                 start,
                 property_end,
@@ -3930,34 +4105,40 @@ impl LispStringSourceFrame {
             context,
             tty_glyphless_char_display,
         );
-        if let LispStringResolvedAction::Emit(item) = &action {
+        if let LispStringResolvedAction::Emit(item) = &mut action {
+            item.min_width = item_min_width;
             self.preceding_face = item.face;
         }
         action.into()
     }
 
-    fn hidden_run(&self, start: usize, spec: Value) -> Option<(usize, bool)> {
+    fn hidden_run(
+        &self,
+        start: usize,
+        spec: Value,
+        context: &DisplaySourceContext<'_>,
+    ) -> Option<(usize, bool)> {
         if spec.is_nil() {
             return None;
         }
-        let props = self.props.as_ref()?;
         let property = Value::symbol(&INVISIBLE_PROPERTY);
         let mut position = CharPos0::new(start);
         let limit = CharPos0::new(self.char_count());
         let mut ellipsis = false;
         while position < limit {
-            let value = props
-                .get_property_at_char_pos(position, property)
+            let value = context
+                .resolve_string_text_property(self.props.as_ref(), position, property)
                 .unwrap_or(Value::NIL);
             match text_prop_means_invisible(value, spec) {
                 Invisibility::Visible => break,
                 Invisibility::HiddenWithEllipsis => ellipsis = true,
                 Invisibility::Hidden => {}
             }
-            position = props
-                .next_single_property_change_after_char_pos(position, property)
-                .unwrap_or(limit)
-                .min(limit);
+            let next = self
+                .next_property_change(position.get())
+                .max(position.get() + 1)
+                .min(limit.get());
+            position = CharPos0::new(next);
         }
         (position.get() > start).then_some((position.get(), ellipsis))
     }
@@ -4011,7 +4192,7 @@ impl LispStringSourceFrame {
         if let Some(end) = self.automatic_composition_end(
             CharPos0::new(start),
             CharPos0::new(property_end),
-            context.display_target(),
+            context,
         ) {
             let end = end.get();
             self.char_index = end;
@@ -4037,9 +4218,13 @@ impl LispStringSourceFrame {
         ) {
             if let DisplayItemKind::RowBreak(row_break) = &mut kind {
                 let property = |name: &WellKnown| {
-                    self.props.as_ref().and_then(|props| {
-                        props.get_property_at_char_pos(CharPos0::new(start), Value::symbol(name))
-                    })
+                    context
+                        .resolve_string_text_property(
+                            self.props.as_ref(),
+                            CharPos0::new(start),
+                            Value::symbol(name),
+                        )
+                        .filter(|value| !value.is_nil())
                 };
                 *row_break = row_break
                     .with_line_height(DisplayLineHeightPolicy::from_property(property(
@@ -4141,7 +4326,7 @@ impl LispStringSourceFrame {
         &self,
         start: CharPos0,
         property_end: CharPos0,
-        target: crate::display_property::DisplayPropertyTarget,
+        context: &DisplaySourceContext<'_>,
     ) -> Option<CharPos0> {
         let end = CharPos0::new(self.automatic_composition_at(start.get())?);
         if end <= property_end {
@@ -4150,11 +4335,11 @@ impl LispStringSourceFrame {
         // A terminal cluster belongs to its base cell's face. A face-only
         // boundary cannot split its zero-width extenders. GUI font boundaries
         // and every non-face property retain the existing conservative stop.
-        match target {
+        match context.display_target() {
             crate::display_property::DisplayPropertyTarget::Graphical => return None,
             crate::display_property::DisplayPropertyTarget::Terminal => {}
         }
-        if self.composition_prop_at(start.get()).is_some() {
+        if self.composition_prop_at(start.get(), context).is_some() {
             return None;
         }
         let props = self.props.as_ref()?;
@@ -4315,23 +4500,43 @@ impl LispStringSourceFrame {
         }
     }
 
-    fn display_prop_at(&self, char_index: usize) -> Option<Value> {
-        self.props
-            .as_ref()?
-            .get_property_at_char_pos(CharPos0::new(char_index), Value::symbol(&DISPLAY_PROPERTY))
+    fn display_prop_at(
+        &self,
+        char_index: usize,
+        context: &DisplaySourceContext<'_>,
+    ) -> Option<Value> {
+        context
+            .resolve_string_text_property(
+                self.props.as_ref(),
+                CharPos0::new(char_index),
+                Value::symbol(&DISPLAY_PROPERTY),
+            )
+            .filter(|value| !value.is_nil())
     }
 
-    fn composition_prop_at(&self, char_index: usize) -> Option<Value> {
-        self.props.as_ref()?.get_property_at_char_pos(
-            CharPos0::new(char_index),
-            Value::symbol(&COMPOSITION_PROPERTY),
-        )
+    fn composition_prop_at(
+        &self,
+        char_index: usize,
+        context: &DisplaySourceContext<'_>,
+    ) -> Option<Value> {
+        context
+            .resolve_string_text_property(
+                self.props.as_ref(),
+                CharPos0::new(char_index),
+                Value::symbol(&COMPOSITION_PROPERTY),
+            )
+            .filter(|value| !value.is_nil())
     }
 
-    fn display_value_extent(&self, value: Value, mut extent: usize) -> usize {
+    fn display_value_extent(
+        &self,
+        value: Value,
+        mut extent: usize,
+        context: &DisplaySourceContext<'_>,
+    ) -> usize {
         let char_count = self.char_count();
         while extent < char_count {
-            match self.display_prop_at(extent) {
+            match self.display_prop_at(extent, context) {
                 Some(next) if next.bits() == value.bits() => {
                     extent = self
                         .next_property_change(extent)
@@ -4345,17 +4550,25 @@ impl LispStringSourceFrame {
     }
 
     fn face_at(&self, char_index: usize, context: &mut DisplaySourceContext<'_>) -> RenderFaceRef {
-        let Some(props) = self.props.as_ref() else {
-            return self.base_face;
-        };
         let char_pos = CharPos0::new(char_index);
-        let face = props
-            .get_property_at_char_pos(char_pos, Value::symbol(&FACE_PROPERTY))
-            .or_else(|| {
-                props.get_property_at_char_pos(char_pos, Value::symbol(&FONT_LOCK_FACE_PROPERTY))
-            });
-        face.map(|value| context.resolve_face_ref(self.base_face, value))
-            .unwrap_or(self.base_face)
+        let face = context
+            .resolve_string_text_property(
+                self.props.as_ref(),
+                char_pos,
+                Value::symbol(&FACE_PROPERTY),
+            )
+            .filter(|value| !value.is_nil());
+        let face_ref = face
+            .map(|value| context.resolve_face_ref(self.base_face, value))
+            .unwrap_or(self.base_face);
+        let charset_prop = context
+            .resolve_string_text_property(
+                self.props.as_ref(),
+                char_pos,
+                Value::symbol(CHARSET_PROPERTY),
+            )
+            .filter(|value| !value.is_nil());
+        context.resolve_charset_property_ref(face_ref, charset_prop)
     }
 
     fn box_vertical_edges_for_range(
@@ -4409,28 +4622,50 @@ impl LispStringSourceFrame {
     fn pointer_appearance_at(
         &self,
         char_index: usize,
-        _property_end: usize,
+        property_end: usize,
         face: RenderFaceRef,
         context: &mut DisplaySourceContext<'_>,
     ) -> Option<DisplayPointerAppearance> {
-        let props = self.props.as_ref()?;
         let property = Value::symbol(&MOUSE_FACE_PROPERTY);
         let char_pos = CharPos0::new(char_index);
-        let value = props.get_property_at_char_pos(char_pos, property)?;
-        if value.is_nil() {
-            return None;
-        }
+        let value = context
+            .resolve_string_text_property(self.props.as_ref(), char_pos, property)
+            .filter(|value| !value.is_nil())?;
         let pointer_face = context.resolve_pointer_face_ref(face, value)?;
-        let range_start = props
-            .previous_single_property_change_before_char_pos(char_pos, property)
-            .unwrap_or(CharPos0::ZERO);
-        let range_end = props
-            .next_single_property_change_after_char_pos(char_pos, property)
-            .unwrap_or_else(|| CharPos0::new(self.char_count()));
+        let char_count = self.char_count();
+        let (range_start, range_end) = match self.props.as_ref() {
+            None => (0, char_count),
+            Some(props) => {
+                let mut start = char_index;
+                while start > 0 {
+                    let prev_pos = CharPos0::new(start - 1);
+                    let matches = context
+                        .resolve_string_text_property(Some(props), prev_pos, property)
+                        .is_some_and(|prev| prev.bits() == value.bits());
+                    if !matches {
+                        break;
+                    }
+                    start = props
+                        .previous_property_boundary_before_char_pos(CharPos0::new(start))
+                        .map_or(0, CharPos0::get);
+                }
+                let mut end = property_end.min(char_count);
+                while end < char_count {
+                    let matches = context
+                        .resolve_string_text_property(Some(props), CharPos0::new(end), property)
+                        .is_some_and(|next| next.bits() == value.bits());
+                    if !matches {
+                        break;
+                    }
+                    end = self.next_property_change(end).max(end + 1).min(char_count);
+                }
+                (start, end)
+            }
+        };
         let source = DisplayPointerSourceRange::effective(
             DisplaySourcePosition::lisp_string(self.source_id, 0, 0),
-            range_start.get(),
-            range_end.get(),
+            range_start,
+            range_end,
             None,
         )
         .in_occurrence(self.pointer_occurrence);
@@ -4452,6 +4687,7 @@ pub(crate) enum DisplayPropertySourceAction {
     Skip,
     Ignore {
         layout: DisplayItemLayout,
+        min_width: Option<neovm_core::emacs_core::display_spec::DisplayMinWidthSpec>,
     },
 }
 
@@ -4468,6 +4704,7 @@ pub(crate) enum DisplayPropertySourceCursorAction {
     Skip,
     FallThrough {
         layout: DisplayItemLayout,
+        min_width: Option<neovm_core::emacs_core::display_spec::DisplayMinWidthSpec>,
     },
 }
 
@@ -4577,6 +4814,7 @@ impl DisplayPropertySourcePlan {
             DisplayPropertySourceReplacement::Empty => DisplayPropertySourceAction::Skip,
             DisplayPropertySourceReplacement::Unresolved => DisplayPropertySourceAction::Ignore {
                 layout: self.classification.modifiers(),
+                min_width: self.classification.min_width(),
             },
         }
     }
@@ -4607,7 +4845,9 @@ impl DisplayPropertySourceAction {
                 DisplayItem::new(span, face, kind).with_layout(layout),
             ),
             Self::Skip => DisplayPropertySourceCursorAction::Skip,
-            Self::Ignore { layout } => DisplayPropertySourceCursorAction::FallThrough { layout },
+            Self::Ignore { layout, min_width } => {
+                DisplayPropertySourceCursorAction::FallThrough { layout, min_width }
+            }
         }
     }
 }

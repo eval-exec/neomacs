@@ -11,7 +11,7 @@
 //! | D1 | unibyte buffer, `\w` on raw byte 0xA9 | fixed |
 //! | D2 | unibyte `"\351\200y"`, backward POSIX `\b\(\w\)` | fixed |
 //! | D3 | failed `string-match` after a buffer search, `(match-data t)` | fixed |
-//! | D4 | `[[:upper:]]` on U+01C5 (a titlecase digraph) | open |
+//! | D4 | `[[:upper:]]` on U+01C5 (a titlecase digraph) | fixed |
 //! | D5 | `\(?:a?\)*?b` never terminates (no `CHECK_INFINITE_LOOP` for `on_failure_jump_nastyloop`) | fixed (U0.5) |
 //! | D6 | `\(a\|\)+?x` signals a spurious "Stack overflow in regexp matcher" | fixed (U0.5) |
 //! | D7 | the Pike fallback masks GNU's "Stack overflow in regexp matcher" | fixed (U0.5) |
@@ -19,12 +19,8 @@
 //! A fixed divergence keeps its test as a parity regression guard
 //! (`assert_oracle_parity_expect`, same GNU expectation).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_pin_regexp_d1_unibyte_word_on_raw_byte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (set-buffer-multibyte nil)
       (insert #xc3 #xa9)
@@ -36,8 +32,6 @@ fn oracle_pin_regexp_d1_unibyte_word_on_raw_byte() {
 
 #[test]
 fn oracle_pin_regexp_d2_posix_backward_word_boundary_on_eight_bit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (set-buffer-multibyte nil)
       (insert "\351\200y")
@@ -50,8 +44,6 @@ fn oracle_pin_regexp_d2_posix_backward_word_boundary_on_eight_bit() {
 
 #[test]
 fn oracle_pin_regexp_d3_failed_string_match_after_buffer_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "abc")
       (goto-char 1)
@@ -65,8 +57,6 @@ fn oracle_pin_regexp_d3_failed_string_match_after_buffer_search() {
 
 #[test]
 fn oracle_pin_regexp_failed_string_match_preserves_registers_and_inhibition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU search.c:422-427 changes the source after a failed search, but
     // retains numeric registers and honors both inhibition mechanisms.
     let form = r#"(let (out)
@@ -92,7 +82,6 @@ fn oracle_pin_regexp_failed_string_match_preserves_registers_and_inhibition() {
 
 #[test]
 fn oracle_pin_regexp_failed_string_match_retains_indices_for_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
       (insert "aébc") (goto-char 1) (re-search-forward "\\(éb\\)")
       (string-match "zzz" "q")
@@ -105,8 +94,6 @@ fn oracle_pin_regexp_failed_string_match_retains_indices_for_extraction() {
 
 #[test]
 fn oracle_pin_regexp_replace_match_ampersand_uses_selected_subexpression() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Already agrees with GNU on the lane's base; retain this historical
     // divergence as a regression guard (search.c:2544-2547, 2685-2686).
     let form = r#"(with-temp-buffer
@@ -121,19 +108,15 @@ fn oracle_pin_regexp_replace_match_ampersand_uses_selected_subexpression() {
 
 #[test]
 fn oracle_pin_regexp_d4_upper_class_on_titlecase_digraph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((case-fold-search nil))
       (list (string-match "[[:upper:]]" "ǅ")
             (string-match "[[:lower:]]" "ǅ")))"#;
     let expect = expect_test::expect![[r#""OK (0 nil)""#]];
-    crate::common::assert_oracle_divergence_expect(form, expect);
+    crate::common::assert_oracle_parity_expect(form, expect);
 }
 
 #[test]
 fn oracle_pin_regexp_d5_nullable_nongreedy_star_terminates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (string-match "\\(?:a?\\)*?b" "aaaac")
             (string-match "\\(?:a?\\)*?b" "c")
             (string-match "\\(?:a?\\)*?b" "aaab")
@@ -144,8 +127,6 @@ fn oracle_pin_regexp_d5_nullable_nongreedy_star_terminates() {
 
 #[test]
 fn oracle_pin_regexp_d6_nullable_nongreedy_plus_has_no_spurious_overflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (condition-case err (string-match "\\(a\\|\\)+?x" "aaaay")
               (error (list 'error err)))
             (condition-case err
@@ -157,8 +138,6 @@ fn oracle_pin_regexp_d6_nullable_nongreedy_plus_has_no_spurious_overflow() {
 
 #[test]
 fn oracle_pin_regexp_d7_pike_fallback_masks_overflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s (apply #'concat (make-list 150000 "ab"))))
       (condition-case err (string-match "\\(?:a\\|b\\)*c" s)
         (error (list 'error err))))"#;
@@ -169,8 +148,6 @@ fn oracle_pin_regexp_d7_pike_fallback_masks_overflow() {
 
 #[test]
 fn oracle_pin_regexp_d7_pike_fallback_masks_overflow_at_one_candidate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Only position 0 can start a match, so the whole search is one candidate:
     // GNU's backtracker runs out of fail stack; Neomacs's budgeted one hands
     // the candidate to the Pike VM, which cannot overflow, so the Pike run's
@@ -193,8 +170,6 @@ fn oracle_pin_regexp_d7_pike_fallback_masks_overflow_at_one_candidate() {
 /// literal prefilter nor an edit may change the match or move the gap.
 #[test]
 fn oracle_pin_regexp_mixed_representation_prefixes_preserve_gap_and_matches() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let (results)
   (dolist (representation '(u2m m2u))
     (let* ((bytes (concat (unibyte-string 65 65 255) "[0-9]*Z"))

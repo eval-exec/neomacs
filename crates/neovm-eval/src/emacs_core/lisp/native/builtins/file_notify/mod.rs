@@ -49,7 +49,9 @@ std::cfg_select! {
         pub(crate) use platform::macos::{kqueue_add_watch, kqueue_rm_watch, kqueue_valid_p};
     }
     target_os = "windows" => {
-        pub(crate) use platform::windows::{w32notify_add_watch, w32notify_rm_watch, w32notify_valid_p};
+        pub(crate) use platform::windows::{
+            w32notify_add_watch, w32notify_rm_watch, w32notify_valid_p,
+        };
     }
     _ => {}
 }

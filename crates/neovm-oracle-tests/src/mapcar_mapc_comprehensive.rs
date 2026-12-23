@@ -4,8 +4,6 @@
 //! lists, cl-mapc with multiple lists, cl-mapcan, mapping over empty lists,
 //! mapping with index tracking, nested maps, map with error handling.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_mapcar_mapc_comp_mapcar_function_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; mapcar with a lambda
   (mapcar (lambda (x) (* x x x)) '(1 2 3 4 5))
@@ -51,8 +47,6 @@ fn oracle_prop_mapcar_mapc_comp_mapcar_function_types() {
 
 #[test]
 fn oracle_prop_mapcar_mapc_comp_mapc_return_and_side_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; mapc returns the input list, not mapped results
   (let ((input '(1 2 3)))
@@ -89,8 +83,6 @@ fn oracle_prop_mapcar_mapc_comp_mapc_return_and_side_effects() {
 
 #[test]
 fn oracle_prop_mapcar_mapc_comp_mapcan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; mapcan basic: flatten by returning lists
   (mapcan (lambda (x) (list x (* x 10))) '(1 2 3))
@@ -119,8 +111,6 @@ fn oracle_prop_mapcar_mapc_comp_mapcan() {
 
 #[test]
 fn oracle_prop_mapcar_mapc_comp_mapconcat_separators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; mapconcat with comma-space separator
   (mapconcat #'number-to-string '(1 2 3 4 5) ", ")
@@ -153,8 +143,6 @@ fn oracle_prop_mapcar_mapc_comp_mapconcat_separators() {
 
 #[test]
 fn oracle_prop_mapcar_mapc_comp_cl_mapcar_multi_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -188,8 +176,6 @@ fn oracle_prop_mapcar_mapc_comp_cl_mapcar_multi_list() {
 
 #[test]
 fn oracle_prop_mapcar_mapc_comp_cl_mapc_multi_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -221,8 +207,6 @@ fn oracle_prop_mapcar_mapc_comp_cl_mapc_multi_list() {
 
 #[test]
 fn oracle_prop_mapcar_mapc_comp_cl_mapcan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -250,8 +234,6 @@ fn oracle_prop_mapcar_mapc_comp_cl_mapcan() {
 
 #[test]
 fn oracle_prop_mapcar_mapc_comp_empty_list_mapping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; mapcar on nil
   (mapcar #'1+ nil)
@@ -279,8 +261,6 @@ fn oracle_prop_mapcar_mapc_comp_empty_list_mapping() {
 
 #[test]
 fn oracle_prop_mapcar_mapc_comp_index_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Track index via closure counter
   (let ((idx 0))
@@ -321,8 +301,6 @@ fn oracle_prop_mapcar_mapc_comp_index_tracking() {
 
 #[test]
 fn oracle_prop_mapcar_mapc_comp_nested_maps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; mapcar inside mapcar: matrix operations
   (mapcar (lambda (row) (mapcar #'1+ row))
@@ -359,8 +337,6 @@ fn oracle_prop_mapcar_mapc_comp_nested_maps() {
 
 #[test]
 fn oracle_prop_mapcar_mapc_comp_error_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; mapcar with condition-case: safe division
   (mapcar (lambda (x)

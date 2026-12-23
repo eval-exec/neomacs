@@ -4,8 +4,6 @@
 //! elimination (CSE), strength reduction, peephole optimization, basic
 //! block construction, and data flow analysis for live variables.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_compiler_opt_constant_folding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An AST is represented as nested lists:
     //   (const N), (var NAME), (binop OP L R), (if COND THEN ELSE)
     // Constant folding rewrites (binop OP (const A) (const B)) -> (const result).
@@ -88,8 +84,6 @@ fn oracle_prop_compiler_opt_constant_folding() {
 
 #[test]
 fn oracle_prop_compiler_opt_dead_code_elimination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Instruction representation: (assign VAR EXPR) | (return EXPR) | (print EXPR)
     // An assignment is dead if VAR is never read in any subsequent instruction.
     let form = r#"
@@ -187,8 +181,6 @@ fn oracle_prop_compiler_opt_dead_code_elimination() {
 
 #[test]
 fn oracle_prop_compiler_opt_cse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find instructions that compute the same expression and reuse the result.
     let form = r#"
 (progn
@@ -271,8 +263,6 @@ fn oracle_prop_compiler_opt_cse() {
 
 #[test]
 fn oracle_prop_compiler_opt_strength_reduction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Replace patterns:
     //   x * 2 => x + x (or x << 1)
     //   x * power-of-2 => x << log2(n)
@@ -386,8 +376,6 @@ fn oracle_prop_compiler_opt_strength_reduction() {
 
 #[test]
 fn oracle_prop_compiler_opt_peephole() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Peephole patterns on a stack-machine instruction set:
     //   (push X) (pop) => eliminated (push-pop pair)
     //   (push X) (push Y) (add) => (push (+ X Y)) if both constant
@@ -493,8 +481,6 @@ fn oracle_prop_compiler_opt_peephole() {
 
 #[test]
 fn oracle_prop_compiler_opt_basic_blocks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build basic blocks: maximal sequences of straight-line code.
     // Block starts: program entry, jump target labels, instruction after branch.
     // Block ends: jump/branch instructions, instruction before a label.
@@ -626,8 +612,6 @@ fn oracle_prop_compiler_opt_basic_blocks() {
 
 #[test]
 fn oracle_prop_compiler_opt_liveness_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute live variables at each program point using backward analysis.
     // A variable is live at a point if it may be used before being redefined.
     // live_in = (live_out - defs) | uses

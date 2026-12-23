@@ -31,7 +31,7 @@ use neovm_value::value::*;
 /// with `locale-coding-system` (`src/timefns.c:1411`).
 pub(crate) fn builtin_format_time_string_in_context(
     ctx: &mut Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("format-time-string", &args, 1)?;
     if args.len() > 3 {

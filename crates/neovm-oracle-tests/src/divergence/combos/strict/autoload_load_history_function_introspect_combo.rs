@@ -3,11 +3,8 @@
 //! find-function-search-for-symbol, and subrp / byte-code-function-p shape.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_autoloadp_do_load_introspect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (autoloadp (symbol-function 'find-file))
       (autoloadp (symbol-function 'car))
@@ -26,7 +23,6 @@ fn div_v8_autoloadp_do_load_introspect() {
 
 #[test]
 fn div_v8_load_history_feature_file_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'loadhist)
 (list (consp load-history)
@@ -43,7 +39,6 @@ fn div_v8_load_history_feature_file_lookup() {
 
 #[test]
 fn div_v8_function_documentation_arglist_help() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (defun probe-ahd (a b &optional c) "Probe with optional." (+ a b (or c 0)))

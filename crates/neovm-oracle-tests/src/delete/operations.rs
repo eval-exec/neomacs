@@ -2,8 +2,6 @@
 //! `delete-backward-char`, `delete-region`, `erase-buffer`,
 //! `delete-and-extract-region`, and complex deletion patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_delete_char_forward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "abcdefgh")
                     (goto-char (point-min))
@@ -25,8 +21,6 @@ fn oracle_prop_delete_char_forward() {
 
 #[test]
 fn oracle_prop_delete_char_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "abcdefgh")
                     (goto-char (point-max))
@@ -38,8 +32,6 @@ fn oracle_prop_delete_char_backward() {
 
 #[test]
 fn oracle_prop_delete_char_middle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "hello world")
                     (goto-char 6)  ;; before "world"
@@ -55,8 +47,6 @@ fn oracle_prop_delete_char_middle() {
 
 #[test]
 fn oracle_prop_delete_region_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "0123456789")
                     (delete-region 4 8)
@@ -67,8 +57,6 @@ fn oracle_prop_delete_region_basic() {
 
 #[test]
 fn oracle_prop_delete_region_entire() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "hello world")
                     (delete-region (point-min) (point-max))
@@ -83,8 +71,6 @@ fn oracle_prop_delete_region_entire() {
 
 #[test]
 fn oracle_prop_delete_and_extract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "hello beautiful world")
                     (let ((extracted (delete-and-extract-region 6 16)))
@@ -101,8 +87,6 @@ fn oracle_prop_delete_and_extract() {
 
 #[test]
 fn oracle_prop_erase_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "lots of content here\nmore lines\nand more\n")
                     (let ((before-size (buffer-size)))
@@ -121,8 +105,6 @@ fn oracle_prop_erase_buffer() {
 
 #[test]
 fn oracle_prop_delete_selective_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Delete lines matching a pattern
     let form = r####"(with-temp-buffer
                     (insert "keep this\n")
@@ -147,8 +129,6 @@ fn oracle_prop_delete_selective_lines() {
 
 #[test]
 fn oracle_prop_delete_extract_restructure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract tagged sections and reassemble
     let form = r####"(with-temp-buffer
                     (insert "HEADER: Title\n")
@@ -187,8 +167,6 @@ fn oracle_prop_delete_extract_restructure() {
 
 #[test]
 fn oracle_prop_delete_word_by_word() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "the quick brown fox")
                     (let ((deleted-words nil))

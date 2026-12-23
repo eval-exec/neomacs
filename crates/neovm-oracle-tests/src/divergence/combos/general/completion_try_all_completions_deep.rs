@@ -2,12 +2,9 @@
 //! Tests completion system with various collection types.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_try_completion_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"alpha\" \"bravo\" nil \"alpha\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -22,8 +19,6 @@ fn deficiency_try_completion_basic() {
 
 #[test]
 fn deficiency_all_completions_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"apple\" \"apricot\") (\"banana\") nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -37,8 +32,6 @@ fn deficiency_all_completions_basic() {
 
 #[test]
 fn deficiency_test_completion_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -53,8 +46,6 @@ fn deficiency_test_completion_predicate() {
 
 #[test]
 fn completion_with_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"compute-\" (\"compute-result\" \"compute-value\") (\"calculate-value\"))""#
     ]];
@@ -73,8 +64,6 @@ fn completion_with_obarray() {
 
 #[test]
 fn completion_with_lambda_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"file1.txt\" \"file4.txt\") \"file2.el\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -89,8 +78,6 @@ fn completion_with_lambda_predicate() {
 
 #[test]
 fn completion_with_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"ap\" (\"banana\" \"broccoli\") t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -105,8 +92,6 @@ fn completion_with_alist() {
 
 #[test]
 fn completion_case_sensitivity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hello\" (\"hello\") \"HELLO\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -120,8 +105,6 @@ fn completion_case_sensitivity() {
 
 #[test]
 fn completion_unique_vs_ambiguous() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"uni\" \"unique\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -135,8 +118,6 @@ fn completion_unique_vs_ambiguous() {
 
 #[test]
 fn completion_with_hyphenated_names() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"my-\" (\"my-function\" \"my-variable\" \"my-constant\") (\"other-function\" \"other-variable\"))""#
     ]];
@@ -153,8 +134,6 @@ fn completion_with_hyphenated_names() {
 
 #[test]
 fn completion_empty_and_full_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"a\" \"a\" \"ab\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

@@ -10,7 +10,7 @@ use neomacs_melpa_test_support::{CommandError, MelpaSandbox};
 
 use crate::{ArtifactFile, ArtifactKind, Frontend};
 
-use super::dispatch::PreparedScenario;
+use super::prepared::PreparedScenario;
 use super::{PerfError, RunRequest};
 
 /// How many times a GUI scenario may retry a failed LAUNCH on a fresh

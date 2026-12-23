@@ -11,7 +11,7 @@ fn gc_collection_epoch_literal_translation_discards_memo_before_address_reuse() 
     neovm_eval::test_support::authority::enter_gc_inhibit_depth_for_test(&mut ctx);
     let old_case = Value::make_char_table(Value::symbol("case-table"), Value::NIL, 3);
     neovm_text::emacs_core::chartable::builtin_set_char_table_range(
-        vec![
+        &[
             old_case,
             Value::fixnum(b'[' as i64),
             Value::fixnum(b']' as i64),
@@ -19,7 +19,7 @@ fn gc_collection_epoch_literal_translation_discards_memo_before_address_reuse() 
         None,
     )
     .unwrap();
-    crate::emacs_core::casetab_entries::builtin_set_case_table(&mut ctx, vec![old_case]).unwrap();
+    crate::emacs_core::casetab_entries::builtin_set_case_table(&mut ctx, &[old_case]).unwrap();
     let old_canon = neovm_text::emacs_core::casetab::buffer_case_canon_table(
         ctx.edit.buffers.current_buffer().unwrap(),
     )
@@ -56,7 +56,7 @@ fn gc_collection_epoch_literal_translation_discards_memo_before_address_reuse() 
     }
     if let Some(canon) = reused {
         neovm_text::emacs_core::chartable::builtin_set_char_table_range(
-            vec![
+            &[
                 canon,
                 Value::fixnum(b'[' as i64),
                 Value::fixnum(b'~' as i64),
@@ -65,13 +65,13 @@ fn gc_collection_epoch_literal_translation_discards_memo_before_address_reuse() 
         )
         .unwrap();
         let case = Value::make_char_table(Value::symbol("case-table"), Value::NIL, 3);
-        neovm_text::emacs_core::chartable::builtin_set_char_table_extra_slot(vec![
+        neovm_text::emacs_core::chartable::builtin_set_char_table_extra_slot(&[
             case,
             Value::fixnum(1),
             canon,
         ])
         .unwrap();
-        crate::emacs_core::casetab_entries::builtin_set_case_table(&mut ctx, vec![case]).unwrap();
+        crate::emacs_core::casetab_entries::builtin_set_case_table(&mut ctx, &[case]).unwrap();
         assert_eq!(
             neovm_text::emacs_core::casetab::buffer_case_canon_table(
                 ctx.edit.buffers.current_buffer().unwrap()

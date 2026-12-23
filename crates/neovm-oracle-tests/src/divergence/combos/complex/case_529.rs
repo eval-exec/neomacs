@@ -1,10 +1,8 @@
 /// Batch 529: buffer-local variables deep, marker with kill buffer, indirect buffer.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx529_buffer_local_set_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"test-val\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -17,7 +15,6 @@ fn div_cx529_buffer_local_set_basic() {
 
 #[test]
 fn div_cx529_buffer_local_kill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable cx529-kv)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -32,7 +29,6 @@ fn div_cx529_buffer_local_kill() {
 
 #[test]
 fn div_cx529_marker_kill_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((buf (get-buffer-create " *cx529-mkb*"))
@@ -47,7 +43,6 @@ fn div_cx529_marker_kill_buffer() {
 
 #[test]
 fn div_cx529_marker_insertion_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -63,7 +58,6 @@ fn div_cx529_marker_insertion_type() {
 
 #[test]
 fn div_cx529_indirect_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (#<buffer  *cx529-base*> \"base-text\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((base (get-buffer-create " *cx529-base*"))
@@ -77,7 +71,6 @@ fn div_cx529_indirect_buffer() {
 
 #[test]
 fn div_cx529_indirect_buffer_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"indirect-insert\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((base (get-buffer-create " *cx529-base2*"))
@@ -91,7 +84,6 @@ fn div_cx529_indirect_buffer_modify() {
 
 #[test]
 fn div_cx529_buffer_local_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -104,7 +96,6 @@ fn div_cx529_buffer_local_multiple() {
 
 #[test]
 fn div_cx529_buffer_local_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (global local)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((v (make-local-variable 'cx529-dv)))
@@ -118,7 +109,6 @@ fn div_cx529_buffer_local_default() {
 
 #[test]
 fn div_cx529_buffer_local_permanent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cx529-pm)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -133,7 +123,6 @@ fn div_cx529_buffer_local_permanent() {
 
 #[test]
 fn div_cx529_marker_before_after_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -151,7 +140,6 @@ fn div_cx529_marker_before_after_insert() {
 
 #[test]
 fn div_cx529_buffer_clone() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((buf (get-buffer-create " *cx529-clone*")))
@@ -165,7 +153,6 @@ fn div_cx529_buffer_clone() {
 
 #[test]
 fn div_cx529_buffer_name_reuse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"*cx529-rn*\" \"*cx529-rn*<2>\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((b1 (get-buffer-create "*cx529-rn*"))
@@ -178,7 +165,6 @@ fn div_cx529_buffer_name_reuse() {
 
 #[test]
 fn div_cx529_buffer_local_variable_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (buffer-undo-list buffer-display-time buffer-display-count buffer-invisibility-spec buffer-file-truename point-before-scroll buffer-auto-save-file-format buffer-file-format enable-multibyte-characters mark-active mode-name local-minor-modes major-mode buffer-read-only buffer-auto-save-file-name buffer-saved-size buffer-backed-up default-directory buffer-file-name a b c)""#
     ]];
@@ -193,7 +179,6 @@ fn div_cx529_buffer_local_variable_list() {
 
 #[test]
 fn div_cx529_marker_delete_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -208,7 +193,6 @@ fn div_cx529_marker_delete_region() {
 
 #[test]
 fn div_cx529_buffer_swap_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments buffer-swap-text 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((a (get-buffer-create " *cx529-swap-a*"))

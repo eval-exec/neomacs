@@ -3,11 +3,8 @@
 //! multiple accumulators, and minimize/maximize into.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_loop_destructuring_pairs_accumulate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-loop for (k . v) in '((a . 1) (b . 2) (c . 3))
@@ -27,7 +24,6 @@ fn div_v8_cl_loop_destructuring_pairs_accumulate() {
 
 #[test]
 fn div_v8_cl_loop_append_concat_nconc_accumulate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-loop for x in '((1 2) (3 4) (5 6)) append x)
@@ -42,7 +38,6 @@ fn div_v8_cl_loop_append_concat_nconc_accumulate() {
 
 #[test]
 fn div_v8_cl_loop_while_until_for_parallel_conditional() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-loop for x in '(1 2 3 4 5 6) while (< x 4) collect x)

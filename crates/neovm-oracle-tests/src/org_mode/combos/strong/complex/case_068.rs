@@ -5,11 +5,10 @@
 //! string, org-entities with replace, org-insert-heading with
 //! force-heading, and org-babel-get-src-block-info edge cases.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn combo68_capture_finalize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:finalize-fbound t :capture-get-fbound t :capture-put-fbound t :capture-kill-fbound t)""#
     ]];
@@ -28,7 +27,6 @@ fn combo68_capture_finalize() {
 
 #[test]
 fn combo68_table_named_formula_cross_ref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK ((:after-recalc \"#+name: rates\\n| item | price |\\n|------+-------|\\n| A    |    10 |\\n| B    |    25 |\\n\\n#+name: orders\\n| item | qty | total |\\n|------+-----+-------|\\n| A    |   3 |     0 |\\n| B    |   2 |     0 |\\n#+TBLFM: $3=$2*remote(rates,@@#$3)\\n\") (:table-count 2))""##
     ]];
@@ -54,7 +52,6 @@ fn combo68_table_named_formula_cross_ref() {
 
 #[test]
 fn combo68_babel_results_html() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"<b>bold</b>\" (:result-count 0) (:buffer \"#+begin_src emacs-lisp :results html\\n\\\"<b>bold</b>\\\"\\n#+end_src\\n\\n#+RESULTS:\\n#+begin_export html\\n<b>bold</b>\\n#+end_export\\n\"))""##
     ]];
@@ -77,7 +74,6 @@ fn combo68_babel_results_html() {
 
 #[test]
 fn combo68_export_body_only_all_backends() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:error t) (:error t) (:error t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -100,7 +96,6 @@ fn combo68_export_body_only_all_backends() {
 
 #[test]
 fn combo68_element_parse_secondary_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:error t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -118,7 +113,6 @@ fn combo68_element_parse_secondary_string() {
 
 #[test]
 fn combo68_entities_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:full \"α\" :ascii \"\\\\alpha\" :latex t :html \"&alpha;\") (:sum-ascii \"\\\\sum\" :sum-latex t))""#
     ]];
@@ -143,7 +137,6 @@ fn combo68_entities_replace() {
 
 #[test]
 fn combo68_insert_heading_force_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:after-insert \"- item 1\\n- item 2\\n* New heading\\n\"))""#
     ]];
@@ -167,7 +160,6 @@ fn combo68_insert_heading_force_mode() {
 
 #[test]
 fn combo68_babel_get_src_block_info() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:info-not-nil t) (:language \"emacs-lisp\") (:body \"(+ x 10)\") (:var-param (x . 5)))""#
     ]];
@@ -194,7 +186,6 @@ fn combo68_babel_get_src_block_info() {
 
 #[test]
 fn combo68_agenda_file_skip_archive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:skip-archived-trees-fbound t :skip-comment-trees-fbound t :skip-function-fbound t :skip-scheduled-if-done t)""#
     ]];
@@ -213,7 +204,6 @@ fn combo68_agenda_file_skip_archive() {
 
 #[test]
 fn combo68_org_table_goto_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:goto-line-fbound t) (:current-line-fbound t) (:goto-col-fbound t) (:current-cell \"1\"))""#
     ]];

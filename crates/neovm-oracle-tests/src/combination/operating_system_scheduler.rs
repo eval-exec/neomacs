@@ -5,8 +5,6 @@
 //! CPU utilization calculation, starvation detection, and fair-share
 //! scheduling between process groups.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_combination_os_scheduler_mlfq_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Processes start at highest priority (queue 0). If they use their
     // entire time quantum they drop to the next lower queue. I/O-bound
     // processes that yield early stay at their current level.
@@ -115,8 +111,6 @@ fn oracle_prop_combination_os_scheduler_mlfq_basic() {
 
 #[test]
 fn oracle_prop_combination_os_scheduler_priority_aging() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Processes that wait too long at low priority get boosted back up
     let form = r#"(progn (require (quote cl-lib))
 (progn
@@ -188,8 +182,6 @@ fn oracle_prop_combination_os_scheduler_priority_aging() {
 
 #[test]
 fn oracle_prop_combination_os_scheduler_io_burst() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // I/O-bound processes voluntarily yield before their quantum expires.
     // They should keep their current priority level (not be demoted).
     let form = r#"(progn (require (quote cl-lib))
@@ -262,8 +254,6 @@ fn oracle_prop_combination_os_scheduler_io_burst() {
 
 #[test]
 fn oracle_prop_combination_os_scheduler_context_switch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Track the overhead of context switches in a round-robin scheduler
     let form = r#"(progn (require (quote cl-lib))
 (progn
@@ -332,8 +322,6 @@ fn oracle_prop_combination_os_scheduler_context_switch() {
 
 #[test]
 fn oracle_prop_combination_os_scheduler_cpu_utilization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Track CPU busy vs idle time over a scheduling window
     let form = r#"(progn (require (quote cl-lib))
 (progn
@@ -420,8 +408,6 @@ fn oracle_prop_combination_os_scheduler_cpu_utilization() {
 
 #[test]
 fn oracle_prop_combination_os_scheduler_starvation_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Detect starvation: a process waiting longer than a threshold
     let form = r#"(progn (require (quote cl-lib))
 (progn
@@ -483,8 +469,6 @@ fn oracle_prop_combination_os_scheduler_starvation_detection() {
 
 #[test]
 fn oracle_prop_combination_os_scheduler_fair_share() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Groups get proportional CPU shares. Within a group, round-robin.
     let form = r#"(progn (require (quote cl-lib))
 (progn

@@ -6,11 +6,9 @@
 //! completion-boundaries. Self-contained, deterministic.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_comp_try_completion_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"ab\" \"ab\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_comp_try_completion_list() {
 
 #[test]
 fn div_comp_try_completion_nomatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -37,7 +34,6 @@ fn div_comp_try_completion_nomatch() {
 
 #[test]
 fn div_comp_all_completions_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"abc\" \"abd\" \"axy\") 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -50,7 +46,6 @@ fn div_comp_all_completions_list() {
 
 #[test]
 fn div_comp_test_completion_exact() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -63,7 +58,6 @@ fn div_comp_test_completion_exact() {
 
 #[test]
 fn div_comp_alist_collection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"alpha\" (\"beta\") t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -78,7 +72,6 @@ fn div_comp_alist_collection() {
 
 #[test]
 fn div_comp_obarray_collection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function obarray)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -95,7 +88,6 @@ fn div_comp_obarray_collection() {
 
 #[test]
 fn div_comp_predicate_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil \"abx\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -109,7 +101,6 @@ fn div_comp_predicate_filter() {
 
 #[test]
 fn div_comp_ignore_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"AB\" (\"apple\" \"APPLE\" \"apricot\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -123,7 +114,6 @@ fn div_comp_ignore_case() {
 
 #[test]
 fn div_comp_style_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"ab\" (\"abc\" \"abd\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -137,7 +127,6 @@ fn div_comp_style_basic() {
 
 #[test]
 fn div_comp_style_partial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -150,7 +139,6 @@ fn div_comp_style_partial() {
 
 #[test]
 fn div_comp_style_substring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -163,7 +151,6 @@ fn div_comp_style_substring() {
 
 #[test]
 fn div_comp_style_flex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -176,7 +163,6 @@ fn div_comp_style_flex() {
 
 #[test]
 fn div_comp_style_initials() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -189,7 +175,6 @@ fn div_comp_style_initials() {
 
 #[test]
 fn div_comp_styles_fallthrough() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"abcdef\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -202,7 +187,6 @@ fn div_comp_styles_fallthrough() {
 
 #[test]
 fn div_comp_completion_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 . 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -215,7 +199,6 @@ fn div_comp_completion_boundaries() {
 
 #[test]
 fn div_comp_hash_table_collection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"alpha\" (\"alpha\" \"beta\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -231,7 +214,6 @@ fn div_comp_hash_table_collection() {
 
 #[test]
 fn div_comp_uniquify_common_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"apple-\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

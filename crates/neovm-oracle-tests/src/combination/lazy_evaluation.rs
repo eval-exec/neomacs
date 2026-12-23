@@ -3,8 +3,6 @@
 //! (naturals, fibonacci, primes), stream operations (map, filter,
 //! take, zip), merging sorted streams, and stream memoization.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_lazy_delay_force_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement delay/force using cons cells with a lambda.
     // A lazy value is (promise . (lambda () value)) initially,
     // becomes (forced . value) after first force.
@@ -95,8 +91,6 @@ fn oracle_prop_lazy_delay_force_basics() {
 
 #[test]
 fn oracle_prop_lazy_infinite_streams() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build infinite streams of natural numbers and fibonacci numbers,
     // then take finite prefixes.
     let form = r#"(progn
@@ -174,8 +168,6 @@ fn oracle_prop_lazy_infinite_streams() {
 
 #[test]
 fn oracle_prop_lazy_prime_sieve() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement the Sieve of Eratosthenes lazily: filter out multiples
     // from an infinite stream of naturals.
     let form = r#"(progn
@@ -257,8 +249,6 @@ fn oracle_prop_lazy_prime_sieve() {
 
 #[test]
 fn oracle_prop_lazy_stream_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement map, filter, zip on lazy streams and compose them.
     let form = r#"(progn
   (fset 'neovm--lz4-cons
@@ -375,8 +365,6 @@ fn oracle_prop_lazy_stream_operations() {
 
 #[test]
 fn oracle_prop_lazy_merge_sorted_streams() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Merge two sorted infinite streams into a single sorted stream,
     // removing duplicates.
     let form = r#"(progn
@@ -472,8 +460,6 @@ fn oracle_prop_lazy_merge_sorted_streams() {
 
 #[test]
 fn oracle_prop_lazy_memoized_streams() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement memoized streams where forcing the tail records the result
     // so subsequent accesses don't recompute. Use a side-effect counter
     // to verify memoization works.

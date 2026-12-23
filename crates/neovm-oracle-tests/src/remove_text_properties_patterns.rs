@@ -3,8 +3,6 @@
 //! return value semantics, interaction with propertize, stripping all
 //! formatting, and selective property removal.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_remove_text_properties_single() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s (propertize "hello" 'face 'bold)))
   (let ((before (get-text-property 0 'face s)))
     (remove-text-properties 0 5 '(face nil) s)
@@ -30,8 +26,6 @@ fn oracle_prop_remove_text_properties_single() {
 
 #[test]
 fn oracle_prop_remove_text_properties_return_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s1 (propertize "abc" 'face 'bold))
                         (s2 (copy-sequence "abc")))
   ;; s1 has face, so removing it should return t
@@ -52,8 +46,6 @@ fn oracle_prop_remove_text_properties_return_value() {
 
 #[test]
 fn oracle_prop_remove_text_properties_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s (propertize "hello world" 'face 'bold 'help-echo "tip"
                                         'mouse-face 'highlight 'category 'my-cat)))
   ;; Remove face and help-echo in one call
@@ -78,8 +70,6 @@ fn oracle_prop_remove_text_properties_multiple() {
 
 #[test]
 fn oracle_prop_remove_text_properties_partial_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s (propertize "0123456789" 'face 'bold)))
   ;; Remove face from positions 3..7 only
   (remove-text-properties 3 7 '(face nil) s)
@@ -106,8 +96,6 @@ fn oracle_prop_remove_text_properties_partial_range() {
 
 #[test]
 fn oracle_prop_remove_text_properties_then_readd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s (propertize "abcdef" 'face 'bold 'help-echo "tip")))
   ;; Remove all properties
   (remove-text-properties 0 6 '(face nil help-echo nil) s)
@@ -134,8 +122,6 @@ fn oracle_prop_remove_text_properties_then_readd() {
 
 #[test]
 fn oracle_prop_remove_text_properties_strip_all_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   ;; Insert richly formatted text
   (insert (propertize "bold" 'face 'bold))
@@ -173,8 +159,6 @@ fn oracle_prop_remove_text_properties_strip_all_in_buffer() {
 
 #[test]
 fn oracle_prop_remove_text_properties_selective_walk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Walk a string, remove 'face only where it's 'bold, leave 'italic alone
     let form = r#"(let ((s (concat (propertize "AAA" 'face 'bold)
                                     (propertize "BBB" 'face 'italic)
@@ -216,8 +200,6 @@ fn oracle_prop_remove_text_properties_selective_walk() {
 
 #[test]
 fn oracle_prop_remove_text_properties_double_removal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s (propertize "test" 'face 'bold)))
   (let ((r1 (remove-text-properties 0 4 '(face nil) s))
         (r2 (remove-text-properties 0 4 '(face nil) s)))
@@ -237,8 +219,6 @@ fn oracle_prop_remove_text_properties_double_removal() {
 
 #[test]
 fn oracle_prop_remove_text_properties_edge_ranges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s (propertize "abcdef" 'face 'bold)))
   ;; Zero-length range: START = END
   (let ((r-zero (remove-text-properties 3 3 '(face nil) s)))

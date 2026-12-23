@@ -27,6 +27,9 @@ use super::buffer_text::{
 };
 use super::manager_view::BufferManagerMut;
 use super::marker_data::{marker_data_anchor, positioned_marker_data, set_marker_data_anchor};
+use super::minibuffer_pool::{
+    MinibufferAcquisition, MinibufferDepth, MinibufferPool, PooledMinibuffer,
+};
 use super::position::{
     AccessibleCharRange, AccessibleEmacsByteRange, BufferLispPos, CharLen, CharPos0, CharRange,
     EmacsByteLen, EmacsBytePos, EmacsByteRange, FullBufferLispCharRange, LispCharPos1,
@@ -1420,9 +1423,10 @@ fn buffer_slot_info_by_offset(offset: BufferSlot) -> Option<&'static BufferSlotI
 /// [`SharedUndoState`], not the plain slot array (see `buffer_local_value`).
 pub(crate) const BUFFER_UNDO_LIST_NAME: &str = "buffer-undo-list";
 
+static BUFFER_UNDO_LIST_SYM: OnceLock<SymId> = OnceLock::new();
+
 fn buffer_undo_list_sym() -> SymId {
-    static SYM: OnceLock<SymId> = OnceLock::new();
-    *SYM.get_or_init(|| intern(BUFFER_UNDO_LIST_NAME))
+    *BUFFER_UNDO_LIST_SYM.get_or_init(|| intern(BUFFER_UNDO_LIST_NAME))
 }
 
 /// A Lisp-visible buffer local whose backing store is neither a generic
@@ -1445,6 +1449,19 @@ impl DedicatedBufferLocal {
     #[doc(hidden)]
     pub fn from_sym_id(sym_id: SymId) -> Option<Self> {
         (sym_id == buffer_undo_list_sym()).then_some(Self::UndoList)
+    }
+
+    /// Call-free fast predicate: returns `true` only when `buffer-undo-list`
+    /// has already been interned AND `sym_id` is proven not to be it. Callers
+    /// that receive `false` fall back to [`Self::from_sym_id`]. Keeping the
+    /// `OnceLock` initialization out of the caller lets leaf readers such as
+    /// `Vm::fast_path_var_ref` stay push-free and frame-free.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn is_not_dedicated_fast(sym_id: SymId) -> bool {
+        BUFFER_UNDO_LIST_SYM
+            .get()
+            .is_some_and(|&undo_id| sym_id != undo_id)
     }
 
     #[inline]
@@ -2434,6 +2451,16 @@ impl SavedRestrictionState {
             }
         }
     }
+}
+
+/// Outcome of attempting a hook-free single-borrow point move within `[BEGV, ZV]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FastPointMoveResult {
+    /// Point was updated directly; no hooks, intangible adjustment, state
+    /// markers, or boundary signals apply.
+    Moved,
+    /// Point was left unchanged; caller must run the full motion path.
+    NeedsSlowPath,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -3901,6 +3928,11 @@ impl Buffer {
     }
 
     #[doc(hidden)]
+    pub fn dump_gap_state(&self) -> (usize, usize) {
+        self.text.dump_gap_state()
+    }
+
+    #[doc(hidden)]
     pub fn convert_text_backend_kind(&mut self, kind: ImplementedBufferTextBackendKind) {
         self.text.convert_backend_kind(kind);
     }
@@ -4050,6 +4082,106 @@ impl Buffer {
         self.set_point_anchor_unchecked(self.accessible_anchor_for_emacs_byte_pos(pos));
     }
 
+    /// Advance point by `displacement` characters in a single storage borrow
+    /// when within `[BEGV, ZV]` and free of text properties, overlays, and
+    /// indirect-buffer state markers.
+    ///
+    /// Returns [`FastPointMoveResult::NeedsSlowPath`] without mutating point
+    /// whenever hooks, intangible adjustments, state markers, or boundary
+    /// signals may apply.
+    #[inline]
+    pub fn step_point_by_chars_fast(&mut self, displacement: i64) -> FastPointMoveResult {
+        if self.state_markers.is_some() || !self.overlays.is_empty() {
+            return FastPointMoveResult::NeedsSlowPath;
+        }
+        let cur_char = self.point.char_pos().get() as i64;
+        let Some(desired) = cur_char.checked_add(displacement) else {
+            return FastPointMoveResult::NeedsSlowPath;
+        };
+        if desired < self.accessible_start.char_pos().get() as i64
+            || desired > self.accessible_end.char_pos().get() as i64
+        {
+            return FastPointMoveResult::NeedsSlowPath;
+        }
+        let Some(new_anchor) =
+            self.text
+                .step_anchor_if_no_text_props(self.point, displacement, self.get_multibyte())
+        else {
+            return FastPointMoveResult::NeedsSlowPath;
+        };
+        self.set_point_anchor_unchecked(new_anchor);
+        FastPointMoveResult::Moved
+    }
+
+    /// Move point to 1-based `lisp_pos` (clamped to `[BEGV, ZV]`) in a single
+    /// storage borrow when free of text properties, overlays, and
+    /// indirect-buffer state markers.
+    ///
+    /// Returns [`FastPointMoveResult::NeedsSlowPath`] without mutating point
+    /// whenever hooks, intangible adjustments, or state markers may apply.
+    #[inline]
+    pub fn goto_lisp_char_fast(&mut self, lisp_pos: LispCharPos1) -> FastPointMoveResult {
+        if self.state_markers.is_some() || !self.overlays.is_empty() {
+            return FastPointMoveResult::NeedsSlowPath;
+        }
+        let clamped_char = lisp_pos
+            .to_char_pos()
+            .clamp(self.point_min_char_pos(), self.point_max_char_pos());
+        let Some(new_anchor) = self.text.anchor_for_char_pos_if_no_text_props(clamped_char) else {
+            return FastPointMoveResult::NeedsSlowPath;
+        };
+        self.set_point_anchor_unchecked(new_anchor);
+        FastPointMoveResult::Moved
+    }
+
+    /// Move point to 1-based `lisp_pos` (clamped to `[BEGV, ZV]`) when the
+    /// caller has already proven no point-motion hooks or intangible properties
+    /// can fire (even when unrelated text properties or overlays exist).
+    #[inline]
+    pub(crate) fn goto_lisp_char_without_motion_hooks(
+        &mut self,
+        lisp_pos: LispCharPos1,
+    ) -> FastPointMoveResult {
+        if self.state_markers.is_some() {
+            return FastPointMoveResult::NeedsSlowPath;
+        }
+        let clamped_char = lisp_pos
+            .to_char_pos()
+            .clamp(self.point_min_char_pos(), self.point_max_char_pos());
+        let new_anchor = self.text.anchor_for_char_pos(clamped_char);
+        self.set_point_anchor_unchecked(new_anchor);
+        FastPointMoveResult::Moved
+    }
+
+    /// Advance point by `displacement` characters when the caller has already
+    /// proven no point-motion hooks or intangible properties can fire and
+    /// `self.state_markers.is_none()`.
+    #[inline]
+    pub(crate) fn step_point_by_chars_without_motion_hooks(
+        &mut self,
+        displacement: i64,
+    ) -> FastPointMoveResult {
+        if self.state_markers.is_some() {
+            return FastPointMoveResult::NeedsSlowPath;
+        }
+        let cur_char = self.point.char_pos().get() as i64;
+        let Some(desired) = cur_char.checked_add(displacement) else {
+            return FastPointMoveResult::NeedsSlowPath;
+        };
+        if desired < self.accessible_start.char_pos().get() as i64
+            || desired > self.accessible_end.char_pos().get() as i64
+        {
+            return FastPointMoveResult::NeedsSlowPath;
+        }
+        let new_anchor = self.text.step_anchor_without_motion_hooks(
+            self.point,
+            displacement,
+            self.get_multibyte(),
+        );
+        self.set_point_anchor_unchecked(new_anchor);
+        FastPointMoveResult::Moved
+    }
+
     // -- Undo helpers --------------------------------------------------------
 
     /// Get the current `buffer-undo-list` value from buffer-local properties.
@@ -4157,7 +4289,7 @@ impl Buffer {
         self.text.with_point_text_property_read(pos, read)
     }
 
-    pub(crate) fn text_props_can_prove_name_absent_without_plist_read(&self, name: Value) -> bool {
+    pub fn text_props_can_prove_name_absent_without_plist_read(&self, name: Value) -> bool {
         self.text
             .text_props_can_prove_name_absent_without_plist_read(name)
     }
@@ -4203,6 +4335,36 @@ impl Buffer {
         self.text.with_interval_plist_run_at_char_pos(pos, f)
     }
 
+    /// Single-descent display-stop probe at `pos` on the buffer's text-property
+    /// interval tree.
+    #[inline]
+    pub fn display_stop_probe_at_char_pos(
+        &self,
+        pos: CharPos0,
+    ) -> neovm_value::value::text_props::DirectDisplayStop {
+        self.text.display_stop_probe_at_char_pos(pos)
+    }
+
+    /// See [`BufferText::run_end_while_property_char_pos`].
+    pub fn run_end_while_property_char_pos(
+        &self,
+        start: CharPos0,
+        limit: CharPos0,
+        name: Value,
+        category_sym: Value,
+        resolve_category: impl FnMut(Value) -> Option<Value>,
+        predicate: impl FnMut(Value) -> bool,
+    ) -> Option<CharPos0> {
+        self.text.run_end_while_property_char_pos(
+            start,
+            limit,
+            name,
+            category_sym,
+            resolve_category,
+            predicate,
+        )
+    }
+
     /// Next char position in `(pos, cap)` where any of `keys` changes value.
     /// See [`text_props::TextPropertyTable::next_watched_property_change`].
     pub fn next_watched_property_change_at_char_pos(
@@ -4230,6 +4392,17 @@ impl Buffer {
             .next_watched_property_state_change_after_emacs_byte_pos(pos, keys)
     }
 
+    /// See [`buffer_text::BufferText::next_watched_property_state_change_after_emacs_byte_pos_bounded`].
+    pub(crate) fn next_watched_property_state_change_after_emacs_byte_pos_bounded(
+        &self,
+        pos: EmacsBytePos,
+        limit: EmacsBytePos,
+        keys: &[Value],
+    ) -> Option<EmacsBytePos> {
+        self.text
+            .next_watched_property_state_change_after_emacs_byte_pos_bounded(pos, limit, keys)
+    }
+
     /// See [`buffer_text::BufferText::previous_watched_property_state_change_before_emacs_byte_pos`].
     pub fn previous_watched_property_state_change_before_emacs_byte_pos(
         &self,
@@ -4238,6 +4411,17 @@ impl Buffer {
     ) -> Option<EmacsBytePos> {
         self.text
             .previous_watched_property_state_change_before_emacs_byte_pos(pos, keys)
+    }
+
+    /// See [`buffer_text::BufferText::previous_watched_property_state_change_before_emacs_byte_pos_bounded`].
+    pub(crate) fn previous_watched_property_state_change_before_emacs_byte_pos_bounded(
+        &self,
+        pos: EmacsBytePos,
+        limit: EmacsBytePos,
+        keys: &[Value],
+    ) -> Option<EmacsBytePos> {
+        self.text
+            .previous_watched_property_state_change_before_emacs_byte_pos_bounded(pos, limit, keys)
     }
 
     /// See [`text_props::TextPropertyTable::syntax_prop_free_run_end`].
@@ -4539,6 +4723,20 @@ impl Buffer {
         )
     }
 
+    pub fn text_props_apply_property_plist_in_emacs_byte_range(
+        &mut self,
+        range: EmacsByteRange,
+        properties: &[(Value, Value)],
+        application: crate::buffer::text_props::PropertyPlistApplication,
+    ) -> bool {
+        self.text
+            .text_props_apply_property_plist_in_emacs_byte_range(
+                self.clamped_emacs_byte_range(range),
+                properties,
+                application,
+            )
+    }
+
     pub(crate) fn text_props_remove_properties_in_emacs_byte_range(
         &mut self,
         range: EmacsByteRange,
@@ -4719,7 +4917,7 @@ impl Buffer {
     }
 
     /// See `TextPropertyTable::for_each_interval_from_char_pos`.
-    pub(crate) fn text_props_for_each_interval_from_char_pos<F>(&self, pos: CharPos0, f: F)
+    pub fn text_props_for_each_interval_from_char_pos<F>(&self, pos: CharPos0, f: F)
     where
         F: FnMut(CharPos0, CharPos0, BorrowedIntervalPlist<'_>) -> bool,
     {
@@ -5023,6 +5221,17 @@ impl Buffer {
         self.text.prev_newline_emacs_byte(from, floor)
     }
 
+    /// Byte position of the last line terminator strictly before `from` at or
+    /// after `floor`, honoring `line_end`.
+    pub(crate) fn prev_line_end_emacs_byte(
+        &self,
+        from: EmacsBytePos,
+        floor: EmacsBytePos,
+        line_end: crate::buffer::buffer_text::LineEnd,
+    ) -> Option<EmacsBytePos> {
+        self.text.prev_line_end_emacs_byte(from, floor, line_end)
+    }
+
     /// What ends a line when this buffer's lines are counted: GNU
     /// `display_count_lines` also stops at `\r` while `selective-display` is
     /// non-nil and not an integer.
@@ -5124,6 +5333,55 @@ impl Buffer {
             return Some(u32::from(self.text.byte_at_emacs_byte_pos(pos)));
         }
         self.text.char_code_at_emacs_byte_pos(pos)
+    }
+
+    /// Single-borrow Emacs character code at point within `[BEGV, ZV)`, or `None`.
+    #[inline]
+    pub fn char_code_after_point(&self) -> Option<u32> {
+        let point = self.point.emacs_byte_pos();
+        if point < self.accessible_start.emacs_byte_pos()
+            || point >= self.accessible_end.emacs_byte_pos()
+        {
+            return None;
+        }
+        if !self.get_multibyte() {
+            return Some(u32::from(self.text.byte_at_emacs_byte_pos(point)));
+        }
+        self.text.char_code_at_emacs_byte_pos(point)
+    }
+
+    /// Single-borrow Emacs character code immediately before point within
+    /// `(BEGV, ZV]`, or `None`.
+    #[inline]
+    pub fn char_code_before_point(&self) -> Option<u32> {
+        let point = self.point.emacs_byte_pos();
+        if point <= self.accessible_start.emacs_byte_pos()
+            || point > self.accessible_end.emacs_byte_pos()
+        {
+            return None;
+        }
+        self.text
+            .char_code_before_emacs_byte_pos(point, self.get_multibyte())
+    }
+
+    /// Emacs character code at 1-based Lisp character position `lisp_pos`
+    /// within `[BEGV, ZV)`, or `None` if out of the accessible range.
+    #[inline]
+    pub fn char_code_after_lisp_char_pos(&self, lisp_pos: LispCharPos1) -> Option<u32> {
+        let raw = lisp_pos.as_i64();
+        if raw <= 0 {
+            return None;
+        }
+        let Ok(char0) = usize::try_from(raw - 1) else {
+            return None;
+        };
+        if char0 < self.accessible_start.char_pos().get()
+            || char0 >= self.accessible_end.char_pos().get()
+        {
+            return None;
+        }
+        self.text
+            .char_code_at_char_pos(CharPos0::new(char0), self.get_multibyte())
     }
 
     /// Read at a marker byte coordinate originating in another buffer.
@@ -5666,6 +5924,15 @@ impl Buffer {
         self.text.changed_char_range(current_z)
     }
 
+    /// Lower bound on the earliest 0-based character position whose text or
+    /// text properties changed since the last [`Self::reset_unchanged_region`],
+    /// covering both tracked edits/property builtins and direct interval-tree
+    /// writes (`text_props_put_property_in_emacs_byte_range`).
+    pub fn effective_dirty_char_start(&self) -> Option<i64> {
+        let current_z = self.text.char_count().get() as i64;
+        self.text.effective_dirty_char_start(current_z)
+    }
+
     /// Reset the unchanged-region accumulator — the redisplay ack, performed at
     /// the committed (accepted) layout break.
     pub fn reset_unchanged_region(&self) {
@@ -5678,6 +5945,19 @@ impl Buffer {
     /// tick. Source-of-truth signal for incremental redisplay invalidation.
     pub fn props_modified_tick(&self) -> i64 {
         self.text.props_modified_tick()
+    }
+
+    /// Monotonic interval-tree mutation tick for this buffer's text properties.
+    /// Advances on every interval write, including internal/test helpers that
+    /// bypass Lisp `modify_text_properties` tick accounting.
+    pub fn text_props_mutation_tick(&self) -> u64 {
+        self.text.text_props_mutation_tick()
+    }
+
+    /// `text_props_mutation_tick()` snapped at the last
+    /// [`Self::reset_unchanged_region`].
+    pub fn unchanged_text_props_mutation_tick(&self) -> u64 {
+        self.text.unchanged_text_props_mutation_tick()
     }
 
     /// Record a text-property modification on this buffer (advances
@@ -7180,6 +7460,16 @@ pub struct BufferStorage {
     /// `QSFundamental` mode name (`buffer.c:1146`). GC-rooted with
     /// `buffer_defaults`.
     slot_seeds: [neovm_value::value::Value; BUFFER_SLOT_COUNT],
+    /// GNU `Vminibuffer_list` (`src/minibuf.c:47`): the buffer serving each
+    /// minibuffer depth, by identity. Not dumped: GNU clears the list after
+    /// a pdump load (`init_minibuf_once_for_pdumper`, `src/minibuf.c:2275`),
+    /// and the next `get_minibuffer` adopts the dumped ` *Minibuf-N*` by
+    /// name.
+    minibuffer_pool: MinibufferPool,
+    /// Killed buffers currently armed as GC ephemerons. Records stay in
+    /// `dead_buffers` so Lisp accessors resolve during a concurrent mark;
+    /// only armed ids are skipped by the ordinary root walk.
+    armed_killed_buffers: rustc_hash::FxHashSet<BufferId>,
 }
 
 /// Cold ownership is separate from the common hot storage pointer.
@@ -7459,6 +7749,8 @@ impl BufferStorage {
             buffer_defaults: self.buffer_defaults,
             saved_point_before_command: self.saved_point_before_command.clone(),
             slot_seeds: self.slot_seeds,
+            minibuffer_pool: self.minibuffer_pool.clone(),
+            armed_killed_buffers: rustc_hash::FxHashSet::default(),
         }
     }
 }
@@ -7793,6 +8085,8 @@ impl BufferManager {
             buffer_defaults: materialize_slot_defaults(),
             saved_point_before_command: SavedPointBeforeCommand::new_editor_global(),
             slot_seeds,
+            minibuffer_pool: MinibufferPool::default(),
+            armed_killed_buffers: rustc_hash::FxHashSet::default(),
         };
         let scratch = storage.create_buffer(None, "*scratch*", BufferCreationHooks::Enabled);
         if let Some(buf) = storage.buffers.get_mut(&scratch) {
@@ -7811,6 +8105,101 @@ impl BufferManager {
     /// Allocate a new buffer with the given name and return its id.
     pub fn create_buffer(&mut self, name: &str) -> BufferId {
         self.create_buffer_with_hook_inhibition(name, false)
+    }
+
+    /// GNU `get_minibuffer (DEPTH)` (`src/minibuf.c:1031-1066`): the buffer
+    /// serving DEPTH. A live buffer already in the slot is reused; otherwise
+    /// the buffer named ` *Minibuf-DEPTH*` is looked up or created
+    /// (`Fget_buffer_create`) and installed in the slot.
+    pub fn acquire_minibuffer(&mut self, depth: MinibufferDepth) -> MinibufferAcquisition {
+        if let Some(buffer) = self
+            .minibuffer_pool
+            .slot(depth)
+            .filter(|buffer| self.buffers.contains_key(buffer))
+        {
+            return MinibufferAcquisition::Reused(PooledMinibuffer::new(depth, buffer));
+        }
+        let name = depth.buffer_name();
+        let buffer = self
+            .find_buffer_by_name(&name)
+            .unwrap_or_else(|| self.create_buffer(&name));
+        MinibufferAcquisition::Installed(self.storage_mut().minibuffer_pool.install(depth, buffer))
+    }
+
+    /// The minibuffer a new mini-window shows: GNU `make_frame` and
+    /// `make_minibuffer_frame`'s `NILP (Vminibuffer_list) ? get_minibuffer
+    /// (0) : Fcar (Vminibuffer_list)` (`src/frame.c:1293-1298, 1395-1399`).
+    /// An existing ` *Minibuf-0*` is taken as is, without the reset a reuse
+    /// through `get_minibuffer` performs. Where GNU would take a killed
+    /// ` *Minibuf-0*` from the list, a live replacement is installed instead,
+    /// so a window never shows a dead buffer.
+    pub fn inactive_minibuffer(&mut self) -> PooledMinibuffer {
+        let depth = MinibufferDepth::INACTIVE;
+        match self
+            .minibuffer_pool
+            .slot(depth)
+            .filter(|buffer| self.buffers.contains_key(buffer))
+        {
+            Some(buffer) => PooledMinibuffer::new(depth, buffer),
+            None => self.acquire_minibuffer(depth).minibuffer(),
+        }
+    }
+
+    /// Install BUFFER as DEPTH's minibuffer: a test fixture standing in for
+    /// `get_minibuffer` on a buffer the test built itself.
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn install_minibuffer_for_test(
+        &mut self,
+        depth: MinibufferDepth,
+        buffer: BufferId,
+    ) -> PooledMinibuffer {
+        // One buffer serves one depth. A fixture that hands the pool a buffer
+        // it already holds elsewhere (typically ` *Minibuf-0*` for a depth-1
+        // session) builds a state `get_minibuffer` never would.
+        let held = self.minibuffer_pool.depth_of(buffer);
+        assert!(
+            held.is_none_or(|held| held == depth),
+            "fixture buffer {buffer:?} already serves minibuffer depth {held:?}, not {depth:?}"
+        );
+        self.storage_mut().minibuffer_pool.install(depth, buffer)
+    }
+
+    /// GNU `this_minibuffer_depth` (`src/minibuf.c:457-470`): the active
+    /// session BUFFER serves, at a depth in `1..=innermost`.
+    pub fn active_minibuffer(
+        &self,
+        buffer: BufferId,
+        innermost: MinibufferDepth,
+    ) -> Option<PooledMinibuffer> {
+        self.minibuffer_pool
+            .active_depth_of(buffer, innermost)
+            .map(|depth| PooledMinibuffer::new(depth, buffer))
+    }
+
+    /// GNU `live_minibuffer_p` (`src/minibuf.c:387-400`): BUFFER serves an
+    /// active depth. ` *Minibuf-0*` is never live, even if it also fills an
+    /// active slot.
+    pub fn is_live_minibuffer(&self, buffer: BufferId, innermost: MinibufferDepth) -> bool {
+        self.minibuffer_pool.slot(MinibufferDepth::INACTIVE) != Some(buffer)
+            && self.active_minibuffer(buffer, innermost).is_some()
+    }
+
+    /// `(nth DEPTH Vminibuffer_list)`: the buffer in DEPTH's slot, live or
+    /// killed, if the pool has reached that depth.
+    pub fn minibuffer_at(&self, depth: MinibufferDepth) -> Option<PooledMinibuffer> {
+        self.minibuffer_pool
+            .slot(depth)
+            .map(|buffer| PooledMinibuffer::new(depth, buffer))
+    }
+
+    /// `(memq BUFFER Vminibuffer_list)`: the depth BUFFER serves, if it is a
+    /// minibuffer. Membership is by identity, so a renamed minibuffer stays
+    /// one and a buffer merely named ` *Minibuf-N*` is not.
+    pub fn pooled_minibuffer(&self, buffer: BufferId) -> Option<PooledMinibuffer> {
+        self.minibuffer_pool
+            .depth_of(buffer)
+            .map(|depth| PooledMinibuffer::new(depth, buffer))
     }
 
     /// Allocate a new buffer with the given name and hook-inhibition state.
@@ -8536,56 +8925,74 @@ impl BufferManager {
         Some(killed_ids)
     }
 
-    /// Take killed buffers out of the root walk for an explicit full
-    /// collection. Returns the Lisp values each one holds, keyed by id, for
-    /// the heap to mark only once the buffer object is reached, and the
-    /// records to hand back to [`Self::restore_reached_killed_buffers`].
+    /// Arm killed buffers as GC ephemerons for the next major collection.
+    ///
+    /// Records stay in `dead_buffers` so Lisp accessors (`buffer-last-name`,
+    /// `buffer-live-p`, `prin1-to-string`, etc.) keep resolving during an
+    /// in-flight concurrent mark; only armed ids are skipped by
+    /// [`BufferStorage::trace_roots_with`] and `GcTrace for BufferManager` so
+    /// reachability is decided solely through the heap's ephemeron fixpoint.
     ///
     /// A killed buffer an active buffer-list cursor can still step onto
-    /// stays a root: the cursor holds its id, not its object, where GNU's
-    /// walk holds the removed cons and so the buffer.
+    /// stays an ordinary root: the cursor holds its id, not its object, where
+    /// GNU's walk holds the removed cons and so the buffer.
     #[doc(hidden)]
-    pub fn take_killed_buffers_for_gc(
-        &mut self,
-    ) -> (Vec<(BufferId, Vec<Value>)>, Vec<(BufferId, Buffer)>) {
+    pub fn arm_killed_buffers_for_gc(&mut self) -> (Vec<(BufferId, Vec<Value>)>, Vec<BufferId>) {
         let storage = self.storage_mut();
+        debug_assert!(
+            storage.armed_killed_buffers.is_empty(),
+            "previous killed-buffer ephemeron arm must be settled before re-arming"
+        );
         let links = storage
             .buffer_order_observer
             .as_ref()
             .and_then(Weak::upgrade);
-        let (cursor_held, killed): (Vec<(BufferId, Buffer)>, Vec<(BufferId, Buffer)>) =
-            mem::take(&mut storage.dead_buffers)
-                .into_iter()
-                .partition(|(id, _)| {
-                    links
-                        .as_ref()
-                        .is_some_and(|links| links.borrow().retains(*id))
-                });
-        storage.dead_buffers.extend(cursor_held);
-        let ephemerons = killed
-            .iter()
-            .map(|(id, buffer)| {
-                let mut values = Vec::new();
-                buffer.trace_killed_roots_with(&mut |value| values.push(value));
-                (*id, values)
-            })
-            .collect();
-        (ephemerons, killed)
+        let links_ref = links.as_ref().map(|links| links.borrow());
+        let mut ephemerons = Vec::new();
+        let mut armed_ids = Vec::new();
+        for (&id, buffer) in &storage.dead_buffers {
+            if links_ref.as_ref().is_some_and(|links| links.retains(id)) {
+                continue;
+            }
+            let mut values = Vec::new();
+            buffer.trace_killed_roots_with(&mut |value| values.push(value));
+            ephemerons.push((id, values));
+            armed_ids.push(id);
+        }
+        storage
+            .armed_killed_buffers
+            .extend(armed_ids.iter().copied());
+        (ephemerons, armed_ids)
     }
 
-    /// Put back the killed buffers the collection reached and drop the ones
-    /// whose buffer object it freed.
+    /// Re-snapshot the GC-visible fields of one armed killed buffer before a
+    /// concurrent mark terminates.
     #[doc(hidden)]
-    pub fn restore_reached_killed_buffers(
-        &mut self,
-        killed: Vec<(BufferId, Buffer)>,
-        reclaimed: &[BufferId],
-    ) {
-        let dead_buffers = &mut self.storage_mut().dead_buffers;
-        dead_buffers.extend(killed);
+    pub fn killed_buffer_fields(&self, id: BufferId) -> Option<Vec<Value>> {
+        self.dead_buffers.get(&id).map(|buffer| {
+            let mut values = Vec::new();
+            buffer.trace_killed_roots_with(&mut |value| values.push(value));
+            values
+        })
+    }
+
+    /// Drop the killed buffers whose heap objects this collection reclaimed,
+    /// and disarm every remaining armed id.
+    #[doc(hidden)]
+    pub fn commit_reclaimed_killed_buffers(&mut self, reclaimed: &[BufferId]) {
+        let storage = self.storage_mut();
         for id in reclaimed {
-            dead_buffers.remove(id);
+            storage.dead_buffers.remove(id);
         }
+        storage.armed_killed_buffers.clear();
+    }
+
+    /// Disarm without reclaiming: an abandoned or unwinding collection leaves
+    /// every killed buffer in `dead_buffers` and restores ordinary root
+    /// tracing on the next cycle.
+    #[doc(hidden)]
+    pub fn abandon_armed_killed_buffers(&mut self) {
+        self.storage_mut().armed_killed_buffers.clear();
     }
 
     /// Return the last known name for a dead buffer id, if available.
@@ -8629,6 +9036,39 @@ impl BufferManager {
         for buffer in self.dead_buffers.values() {
             buffer.store_word_wrap_policy_cache(None);
         }
+    }
+
+    /// Find the first live buffer in `buffer_list()` order matching `predicate`
+    /// without allocating a temporary `Vec<BufferId>`.
+    pub fn find_live_buffer_in_order(
+        &self,
+        mut predicate: impl FnMut(&Buffer) -> bool,
+    ) -> Option<BufferId> {
+        let mut visited = 0usize;
+        for id in &self.buffer_order {
+            if let Some(buf) = self.buffers.get(id) {
+                visited += 1;
+                if predicate(buf) {
+                    return Some(*id);
+                }
+            }
+        }
+        if visited < self.buffers.len() {
+            let mut missing: Vec<BufferId> = self
+                .buffers
+                .keys()
+                .filter(|id| !self.buffer_order.contains(id))
+                .collect();
+            missing.sort_by_key(|id| id.0);
+            for id in missing {
+                if let Some(buf) = self.buffers.get(&id)
+                    && predicate(buf)
+                {
+                    return Some(id);
+                }
+            }
+        }
+        None
     }
 
     /// List all live buffer ids in buffer-list order, with the most recently
@@ -9190,6 +9630,87 @@ impl BufferManager {
             .collect();
         record_buffer_text_property_undo_entries(buf, entries);
         Some(buf.text_props_put_property_in_emacs_byte_range(byte_range, name, value))
+    }
+
+    pub(crate) fn apply_buffer_text_property_plist_in_emacs_byte_range(
+        &mut self,
+        id: BufferId,
+        byte_range: EmacsByteRange,
+        properties: &[(Value, Value)],
+        application: crate::buffer::text_props::PropertyPlistApplication,
+    ) -> Option<bool> {
+        if properties.is_empty() {
+            return Some(false);
+        }
+        if properties.len() == 1 {
+            let (name, value) = properties[0];
+            return self.put_buffer_text_property_in_emacs_byte_range(id, byte_range, name, value);
+        }
+        let has_duplicate_key = properties.len() > 32
+            || properties.iter().enumerate().any(|(i, &(name, _))| {
+                properties[i + 1..]
+                    .iter()
+                    .any(|&(other, _)| eq_value(&name, &other))
+            });
+        if has_duplicate_key {
+            let mut any_changed = false;
+            match application {
+                crate::buffer::text_props::PropertyPlistApplication::AddProperties => {
+                    for &(name, value) in properties {
+                        any_changed |= self.put_buffer_text_property_in_emacs_byte_range(
+                            id, byte_range, name, value,
+                        )?;
+                    }
+                }
+                crate::buffer::text_props::PropertyPlistApplication::PreserveSuppliedOrder => {
+                    for &(name, value) in properties.iter().rev() {
+                        any_changed |= self.put_buffer_text_property_in_emacs_byte_range(
+                            id, byte_range, name, value,
+                        )?;
+                    }
+                }
+            }
+            return Some(any_changed);
+        }
+        let buf = self.storage_mut().buffers.get_mut(&id)?;
+        let runs = buffer_text_property_undo_runs(buf, byte_range);
+        if !runs.is_empty() {
+            let record_one = |buf: &mut Buffer, name: Value, value: Value| {
+                let entries = runs
+                    .iter()
+                    .filter_map(|run| {
+                        let old_value = plist_get_eq(&run.plist, name);
+                        if old_value.is_some_and(|old_value| eq_value(&old_value, &value)) {
+                            None
+                        } else {
+                            Some(TextPropertyUndoEntry::new(
+                                name,
+                                old_value.unwrap_or(Value::NIL),
+                                run.range,
+                            ))
+                        }
+                    })
+                    .collect();
+                record_buffer_text_property_undo_entries(buf, entries);
+            };
+            match application {
+                crate::buffer::text_props::PropertyPlistApplication::AddProperties => {
+                    for &(name, value) in properties {
+                        record_one(buf, name, value);
+                    }
+                }
+                crate::buffer::text_props::PropertyPlistApplication::PreserveSuppliedOrder => {
+                    for &(name, value) in properties.iter().rev() {
+                        record_one(buf, name, value);
+                    }
+                }
+            }
+        }
+        Some(buf.text_props_apply_property_plist_in_emacs_byte_range(
+            byte_range,
+            properties,
+            application,
+        ))
     }
 
     pub(crate) fn append_buffer_text_properties(
@@ -10279,6 +10800,8 @@ impl BufferManager {
             buffer_defaults,
             saved_point_before_command,
             slot_seeds,
+            minibuffer_pool: MinibufferPool::default(),
+            armed_killed_buffers: rustc_hash::FxHashSet::default(),
         });
         manager.set_current_id(current);
         if let Some(dumped_order) = dumped_buffer_order {
@@ -10375,8 +10898,10 @@ impl GcTrace for BufferManager {
                 }
             }
         }
-        for buffer in self.dead_buffers.values() {
-            buffer.trace_killed_roots_with(visit);
+        for (id, buffer) in &self.dead_buffers {
+            if !self.armed_killed_buffers.contains(id) {
+                buffer.trace_killed_roots_with(visit);
+            }
         }
         // Phase 10D: `buffer_defaults` holds the global default
         // values for every per-buffer slot. Mirrors GNU's
@@ -10430,8 +10955,12 @@ impl BufferLocalView for Buffer {
     }
 
     #[inline]
-    fn local_binding(&self, id: SymId, localized: bool) -> Option<Value> {
-        self.get_buffer_local_by_sym_id_gated(id, localized)
+    fn local_binding(
+        &self,
+        id: SymId,
+        localized: bool,
+    ) -> Option<neovm_value::value::RuntimeBindingValue> {
+        self.get_buffer_local_binding_by_sym_id_gated(id, localized)
     }
 
     #[inline]
@@ -10445,6 +10974,11 @@ impl Buffer {
     #[inline]
     pub fn slots(&self) -> &[neovm_value::value::Value; BUFFER_SLOT_COUNT] {
         &self.slots
+    }
+    /// Direct O(1) read of `buffer-invisibility-spec` (always-local slot 17).
+    #[inline]
+    pub fn invisibility_spec_slot_value(&self) -> Value {
+        self.slots[BUFFER_SLOT_INVISIBILITY_SPEC.index()]
     }
     #[inline]
     pub fn slots_mut(&mut self) -> &mut [neovm_value::value::Value; BUFFER_SLOT_COUNT] {

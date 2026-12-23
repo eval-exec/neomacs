@@ -138,7 +138,13 @@ neo-term = [
 ]
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Graphics_Gdi"] }
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_RemoteDesktop",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
 winreg.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -157,6 +163,7 @@ objc2-foundation = { workspace = true, features = [
     "objc2-core-foundation",
 ] }
 objc2-app-kit = { workspace = true, features = [
+    "NSAppearance",
     "NSApplication",
     "NSAlert",
     "NSBitmapImageRep",

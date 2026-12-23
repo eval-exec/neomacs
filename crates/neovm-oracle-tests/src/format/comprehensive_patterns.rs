@@ -2,8 +2,6 @@
 //! width/precision/padding combinations, edge cases with argument count
 //! mismatches, nested format calls, and complex multi-spec strings.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_format_comprehensive_percent_s_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       (format "%s" "hello world")
       (format "%s" "")
@@ -43,8 +39,6 @@ fn oracle_prop_format_comprehensive_percent_s_types() {
 
 #[test]
 fn oracle_prop_format_comprehensive_percent_d() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       (format "%d" 0)
       (format "%d" 1)
@@ -72,8 +66,6 @@ fn oracle_prop_format_comprehensive_percent_d() {
 
 #[test]
 fn oracle_prop_format_comprehensive_octal_hex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; Octal
       (format "%o" 0)
@@ -115,8 +107,6 @@ fn oracle_prop_format_comprehensive_octal_hex() {
 
 #[test]
 fn oracle_prop_format_comprehensive_float_specs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; %f basic
       (format "%f" 0.0)
@@ -162,8 +152,6 @@ fn oracle_prop_format_comprehensive_float_specs() {
 
 #[test]
 fn oracle_prop_format_comprehensive_percent_c() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       (format "%c" 65)
       (format "%c" 90)
@@ -197,8 +185,6 @@ fn oracle_prop_format_comprehensive_percent_c() {
 
 #[test]
 fn oracle_prop_format_comprehensive_width_precision() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; Right-aligned integers with width
       (format "%5d" 42)
@@ -252,8 +238,6 @@ fn oracle_prop_format_comprehensive_width_precision() {
 
 #[test]
 fn oracle_prop_format_comprehensive_multi_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       (format "%s is %d years old and scores %.1f%%" "Alice" 30 95.5)
       (format "0x%04X = %d = 0%o" 255 255 255)
@@ -279,8 +263,6 @@ fn oracle_prop_format_comprehensive_multi_spec() {
 
 #[test]
 fn oracle_prop_format_comprehensive_literal_percent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       (format "100%%")
       (format "%d%%" 42)
@@ -303,8 +285,6 @@ fn oracle_prop_format_comprehensive_literal_percent() {
 
 #[test]
 fn oracle_prop_format_comprehensive_arg_count_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; No format specs, no extra args
       (format "plain text")
@@ -334,8 +314,6 @@ fn oracle_prop_format_comprehensive_arg_count_edge_cases() {
 
 #[test]
 fn oracle_prop_format_comprehensive_algorithmic_usage() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Build a multiplication table using format
   (fset 'neovm--fmt-mul-table
@@ -396,8 +374,6 @@ fn oracle_prop_format_comprehensive_algorithmic_usage() {
 
 #[test]
 fn oracle_prop_format_comprehensive_S_vs_s_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; Strings: %s strips quotes, %S keeps them
       (format "%s" "hello")

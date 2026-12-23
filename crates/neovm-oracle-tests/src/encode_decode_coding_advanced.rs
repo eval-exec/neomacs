@@ -4,8 +4,6 @@
 //! Covers diverse coding systems, roundtrip consistency, byte length comparisons,
 //! unmappable characters, and complex encode-manipulate-decode pipelines.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_encode_decode_coding_many_systems() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Encode the same string under many coding systems and compare
     // byte lengths, then roundtrip each to verify decode restores original.
     let form = r#"(let ((s "Hello\u00e9\u00f1")
@@ -43,8 +39,6 @@ fn oracle_prop_encode_decode_coding_many_systems() {
 
 #[test]
 fn oracle_prop_encode_decode_nocopy_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // NOCOPY=t may return the same object if no conversion needed.
     // NOCOPY=nil always copies. Test both paths for encode and decode.
     let form = r#"(let ((results nil))
@@ -100,8 +94,6 @@ fn oracle_prop_encode_decode_nocopy_comprehensive() {
 
 #[test]
 fn oracle_prop_decode_coding_buffer_param() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The 4th arg BUFFER of decode-coding-string, when non-nil, inserts the
     // decoded string into the current buffer and returns the number of chars.
     // When nil (default), returns the decoded string.
@@ -139,8 +131,6 @@ fn oracle_prop_decode_coding_buffer_param() {
 
 #[test]
 fn oracle_prop_encode_decode_roundtrip_diverse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((strings '(""
                         "a"
                         "Hello, World!"
@@ -174,8 +164,6 @@ fn oracle_prop_encode_decode_roundtrip_diverse() {
 
 #[test]
 fn oracle_prop_encode_byte_length_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Same string, different coding systems produce different byte lengths.
     // UTF-8 is variable-width, latin-1 is 1 byte per char (for <= 0xFF).
     let form = r#"(let ((tests '(("A" . (1 1))
@@ -214,8 +202,6 @@ fn oracle_prop_encode_byte_length_comparison() {
 
 #[test]
 fn oracle_prop_encode_unmappable_characters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // latin-1 can only encode U+0000..U+00FF. Trying to encode CJK or
     // other chars outside that range triggers charset-based substitution
     // or an error depending on the coding system configuration.
@@ -246,8 +232,6 @@ fn oracle_prop_encode_unmappable_characters() {
 
 #[test]
 fn oracle_prop_encode_decode_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a pipeline: encode multiple strings, concatenate their bytes,
     // decode the whole thing, and verify it matches the original concatenation.
     let form = r#"(progn
@@ -291,8 +275,6 @@ fn oracle_prop_encode_decode_pipeline() {
 
 #[test]
 fn oracle_prop_encode_decode_batch_categorize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Categorize strings by their encoding expansion ratio and byte structure.
     let form = r#"(progn
   (fset 'neovm--edca-categorize
@@ -333,8 +315,6 @@ fn oracle_prop_encode_decode_batch_categorize() {
 
 #[test]
 fn oracle_prop_encode_decode_cross_system_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // For each string, encode with one system, decode with another (where valid).
     // Verify which cross-system pairs preserve the string.
     let form = r#"(let ((ascii-str "ABC")
@@ -368,8 +348,6 @@ fn oracle_prop_encode_decode_cross_system_matrix() {
 
 #[test]
 fn oracle_prop_encode_inspect_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Encode strings and verify specific byte values match UTF-8 spec.
     let form = r#"(list
   ;; "A" -> 0x41

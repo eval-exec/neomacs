@@ -20,7 +20,7 @@ use crate::display_source::{
 use crate::neovm_bridge::{
     LayoutBufferView, LayoutCharPropertyLookup, OverlayDisplayString, RustTextPropAccess,
 };
-use crate::unicode::{EmacsTextStorage, decode_emacs_char, decode_utf8};
+use crate::unicode::{EmacsTextSlice, EmacsTextStorage, decode_emacs_char};
 use neomacs_display_protocol::face::BoxVerticalEdges;
 use neovm_core::buffer::{BufferId, CharLen, CharPos0, EmacsBytePos, EmacsByteRange};
 use neovm_core::emacs_core::Value;
@@ -104,17 +104,15 @@ impl BufferOverlayStringsItem {
         let mut last = None;
         for entry in &self.strings {
             let string = entry.string.as_lisp_string()?;
-            let bytes = string.as_bytes();
-            let mut offset = 0;
-            while offset < bytes.len() {
-                let (ch, len) = decode_utf8(&bytes[offset..]);
-                if len == 0 {
-                    break;
-                }
-                first.get_or_insert(ch);
-                last = Some(ch);
-                offset = offset.saturating_add(len);
-            }
+            let Some((string_first, string_last)) =
+                EmacsTextSlice::from_lisp_string(string).first_and_last_char()
+            else {
+                continue;
+            };
+            // Raw eight-bit bytes render as octal escapes (`\NNN`), never as
+            // Unicode whitespace/hyphen break points.
+            first.get_or_insert(string_first.as_rust_char().unwrap_or('\\'));
+            last = Some(string_last.as_rust_char().unwrap_or('0'));
         }
         Some(BufferOverlayStringWordWrapBoundary {
             first: first?,
@@ -229,13 +227,21 @@ pub(crate) struct BufferTextSourceCursor<'a, B: LayoutBufferView + ?Sized> {
     /// Stop position within this immutable view. Valid only for queries in
     /// [start, end): wrap rewinds and replacement lookahead may query elsewhere.
     property_boundary_run: Cell<Option<(CharPos0, CharPos0)>>,
+    /// Cached next overlay endpoint boundary `(query_byte, next_overlay_char)`
+    /// kept separately from `property_boundary_run` so frequent text-property
+    /// face changes (e.g. 2-char graph lanes) do not re-walk the buffer overlay
+    /// B+ tree while staying inside the same overlay-free span.
+    overlay_boundary_run: Cell<Option<(EmacsBytePos, CharPos0)>>,
     #[cfg(test)]
     property_boundary_queries: Cell<usize>,
+    #[cfg(test)]
+    overlay_boundary_queries: Cell<usize>,
     #[cfg(test)]
     text_slice_queries: Cell<usize>,
     #[cfg(test)]
     byte_position_queries: Cell<usize>,
     face_property: LayoutCharPropertyLookup,
+    charset_property: LayoutCharPropertyLookup,
     display_property: LayoutCharPropertyLookup,
     /// The walk's evaluated `(when FORM . SPEC)` results (from the view).
     display_when: crate::display_when::DisplayWhenConditions,
@@ -317,8 +323,11 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
                 window_id,
             ),
             property_boundary_run: Cell::new(None),
+            overlay_boundary_run: Cell::new(None),
             #[cfg(test)]
             property_boundary_queries: Cell::new(0),
+            #[cfg(test)]
+            overlay_boundary_queries: Cell::new(0),
             #[cfg(test)]
             text_slice_queries: Cell::new(0),
             #[cfg(test)]
@@ -326,6 +335,10 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             face_property: LayoutCharPropertyLookup::new(
                 buffer,
                 Value::symbol(&crate::fixed_symbols::FACE),
+            ),
+            charset_property: LayoutCharPropertyLookup::new(
+                buffer,
+                Value::symbol(crate::fixed_symbols::CHARSET),
             ),
             display_property: LayoutCharPropertyLookup::new(
                 buffer,
@@ -408,10 +421,13 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
     /// alone cannot certify a restart in pushed replacement text.
     pub(crate) fn can_restart_after_buffer_newline(&self, char_pos: CharPos0) -> bool {
         if self.char_pos != char_pos
-            // At EOB no next source item refreshes the active face. The tail
-            // can retain the preceding newline's metrics, while a fresh EOB
-            // walk starts with default metrics, so it is not a restart seam.
-            || char_pos >= self.end
+            // At real EOB (`ZV`) no next source item refreshes the active face.
+            // The tail can retain the preceding newline's metrics, while a fresh
+            // EOB walk starts with default metrics, so it is not a restart seam.
+            // Checking `layout_point_max_char_pos()` rather than `self.end` lets
+            // subrange measurements (`TextExtentGeometry`) certify a clean seam
+            // at `measurement_end < ZV` under the exact same producer contract.
+            || char_pos >= self.buffer.layout_point_max_char_pos()
             || !self.replacement_strings.is_empty()
             || self.overlay_strings_produced_at == Some(char_pos)
             || self.produces_single_chars_at(char_pos)
@@ -635,6 +651,11 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         self.property_boundary_queries.get()
     }
 
+    #[cfg(test)]
+    pub(crate) fn overlay_boundary_queries(&self) -> usize {
+        self.overlay_boundary_queries.get()
+    }
+
     /// neomacs equivalent of GNU `compute_stop_pos`: the next position at which
     /// the face/display can change, i.e. where the current text run must end.
     /// GNU folds the next text-property change AND the next *overlay* change
@@ -660,12 +681,26 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             .layout_next_text_prop_boundary_after_emacs_byte_pos(byte)
             .map(|byte_pos| self.buffer.layout_emacs_byte_pos_to_char_pos(byte_pos))
             .unwrap_or(self.end);
-        let overlay_change = self
-            .buffer
-            .layout_overlays()
-            .next_boundary_after_emacs_byte_pos(byte)
-            .map(|byte_pos| self.buffer.layout_emacs_byte_pos_to_char_pos(byte_pos))
-            .unwrap_or(self.end);
+        let overlay_change = if let Some((cached_start_byte, cached_end_char)) =
+            self.overlay_boundary_run.get()
+            && cached_start_byte <= byte
+            && char_pos < cached_end_char
+        {
+            cached_end_char
+        } else {
+            #[cfg(test)]
+            self.overlay_boundary_queries
+                .set(self.overlay_boundary_queries.get() + 1);
+            let next_overlay = self
+                .buffer
+                .layout_overlays()
+                .next_boundary_after_emacs_byte_pos(byte)
+                .map(|byte_pos| self.buffer.layout_emacs_byte_pos_to_char_pos(byte_pos))
+                .unwrap_or(self.end)
+                .min(self.end);
+            self.overlay_boundary_run.set(Some((byte, next_overlay)));
+            next_overlay
+        };
         let end = prop_change.min(overlay_change).min(self.end);
         self.property_boundary_run.set(Some((char_pos, end)));
         end
@@ -753,7 +788,14 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             .face_property
             .overlay_faces_at(self.buffer, bytepos, self.window_id)
             .into_sources(text_face);
-        context.resolve_face_sources(self.base_face, &sources)
+        let face = context.resolve_face_sources(self.base_face, &sources);
+        let charset_prop = if self.charset_property.may_exist_at(self.buffer, bytepos) {
+            self.charset_property
+                .overlay_or_text_value_at(self.buffer, bytepos, None)
+        } else {
+            None
+        };
+        context.resolve_charset_property_ref(face, charset_prop)
     }
 
     /// GNU box-run terminals are properties of adjacent source faces, not of
@@ -967,6 +1009,10 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         context: &mut DisplaySourceContext<'_>,
     ) {
         let box_boundaries = self.source_box_boundaries(start, end, context);
+        // GNU `xdisp.c:8714-8733` + `fontset.c:991`: a display replacement
+        // string resolves `charset` from the string itself, never from the
+        // covered buffer anchor's `charset` property.
+        let base_face = context.resolve_preferred_charset_ref(base_face, None);
         self.replacement_strings.push_with_replacement_source(
             value,
             base_face,
@@ -1228,15 +1274,28 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
                     },
                 ));
             }
-            let property_end = self
-                .next_property_change(start)
-                .max(start.add_len(CharLen::new(1)))
-                .min(self.end);
+            let start_byte = self.byte_pos(start);
+            let plain_newline = source_char == EmacsChar::from_char('\n')
+                && dpvec_index == 0
+                && !self.display_property.may_exist_at(self.buffer, start_byte)
+                && !self.mouse_faces.may_exist_at(start_byte);
+            let property_end = if plain_newline {
+                start.add_len(CharLen::new(1)).min(self.end)
+            } else {
+                self.next_property_change(start)
+                    .max(start.add_len(CharLen::new(1)))
+                    .min(self.end)
+            };
             let face = self.face_at(start, context);
-            let pointer_appearance = self.pointer_appearance_at(start, property_end, face, context);
+            let pointer_appearance = if plain_newline {
+                None
+            } else {
+                self.pointer_appearance_at(start, property_end, face, context)
+            };
             let span = self.span(start, property_end);
 
             if dpvec_index == 0
+                && !plain_newline
                 && let Some(display_source) = self.display_prop_source_at(start)
             {
                 let display_prop = display_source.value;
@@ -1279,7 +1338,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
                     ));
                 }
                 self.char_pos = property_end;
-                let item_layout = match self.display_property_cursor_action(
+                let (item_layout, item_min_width) = match self.display_property_cursor_action(
                     context,
                     &display_property,
                     face,
@@ -1330,7 +1389,9 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
                         // (char_pos advanced to property_end); emit no glyph.
                         continue;
                     }
-                    DisplayPropertySourceCursorAction::FallThrough { layout } => layout,
+                    DisplayPropertySourceCursorAction::FallThrough { layout, min_width } => {
+                        (layout, min_width)
+                    }
                 };
                 return self
                     .next_text_item_with_layout(
@@ -1341,7 +1402,10 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
                         context,
                         dpvec_index,
                     )
-                    .map(|item| item.with_pointer_appearance(pointer_appearance))
+                    .map(|item| {
+                        item.with_min_width(item_min_width)
+                            .with_pointer_appearance(pointer_appearance)
+                    })
                     .map(BufferTextCursorItem::Item);
             }
 
@@ -1374,6 +1438,10 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
 impl<B: LayoutBufferView + ?Sized> DisplayItemSource for BufferTextSourceCursor<'_, B> {
     fn next_item(&mut self, context: &mut DisplaySourceContext<'_>) -> Option<DisplayItem> {
         self.next_display_item(context, BufferTextDisplayReplacementMode::InlineSourceItems)
+    }
+
+    fn min_width_scope(&self) -> crate::display_min_width::MinWidthSourceScope {
+        crate::display_min_width::MinWidthSourceScope::Buffer
     }
 }
 

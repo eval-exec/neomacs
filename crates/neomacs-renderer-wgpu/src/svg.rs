@@ -12,7 +12,7 @@ use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use crate::image_cache::constrain_raster_extent;
 use neomacs_display_protocol::{
@@ -138,8 +138,7 @@ fn decode_inner(
     let loaded = load(data, resources, SvgColorMode::Face(colors), font)?;
     // A vector document rasterizes straight to the requested size, so GNU's
     // `compute_image_size` is applied against its natural extent here rather
-    // than by resampling afterwards. Pixel extents use layout×report scale so
-    // `:scale default` on HiDPI recovers img->width without inverting ceil.
+    // than by resampling afterwards.
     let geometry = realization.resolve_geometry(size, loaded.intrinsic, ImageRotation::None);
     // Match GNU `scale_image_size`: ceil so fractional device scales never
     // discard a partial SVG pixel. Constrain once more to the GPU limit.
@@ -730,9 +729,8 @@ fn svg_options(
     } else {
         defaults.default_size
     };
-    usvg::Options {
+    let mut options = usvg::Options {
         dpi: DEFAULT_DPI as f32,
-        fontdb: shared_font_database(),
         image_href_resolver: restricted_image_href_resolver(resources),
         default_size,
         // GNU image.c installs this same face rule before both intrinsic
@@ -755,16 +753,12 @@ fn svg_options(
             format!("svg{{font-family:\"{escaped_family}\";font-size:{pixel_size}px;}}")
         }),
         ..defaults
-    }
-}
-
-fn shared_font_database() -> Arc<usvg::fontdb::Database> {
-    static FONT_DATABASE: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
-    Arc::clone(FONT_DATABASE.get_or_init(|| {
-        let mut database = usvg::fontdb::Database::new();
-        neomacs_font_materializer::reset_system_font_database(&mut database);
-        Arc::new(database)
-    }))
+    };
+    // The current native catalog publication's database. A font installed
+    // while Neomacs runs reaches SVG text on the next render after the
+    // monitor publishes it.
+    neomacs_font_materializer::share_system_font_database(&mut options.fontdb);
+    options
 }
 
 fn restricted_image_href_resolver(

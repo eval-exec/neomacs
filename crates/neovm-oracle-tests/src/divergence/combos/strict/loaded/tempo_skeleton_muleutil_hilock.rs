@@ -7,11 +7,9 @@
 
 use crate::common::assert_oracle_parity;
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_h9_tempo_define_expand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable tempo-probe-tp)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -27,7 +25,6 @@ fn div_h9_tempo_define_expand() {
 
 #[test]
 fn div_h9_skeleton_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp \"wrap\")""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -44,7 +41,6 @@ fn div_h9_skeleton_insert() {
 
 #[test]
 fn div_h9_mule_util_string_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"abc  \" \"abc--\" \"  abc\" \"abc\" \"...g\")""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -61,7 +57,6 @@ fn div_h9_mule_util_string_ops() {
 
 #[test]
 fn div_h9_hi_lock_highlight_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     // Divergence surfaced 2026-06-27:
     // Loading hi-lock.el and calling highlight-regexp errors in Neomacs with
@@ -85,7 +80,6 @@ fn div_h9_hi_lock_highlight_error() {
 
 #[test]
 fn div_h9_search_spaces_regexp_missing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK (t t)
@@ -104,7 +98,6 @@ fn div_h9_search_spaces_regexp_missing() {
 
 #[test]
 fn div_h9_mule_util_truncate_cjk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"日本\" \"日本…\" 0)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"

@@ -176,7 +176,7 @@ fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
     }));
 
     assert_eq!(
-        builtin_x_open_connection(&mut eval, vec![Value::string("w32")]).unwrap(),
+        builtin_x_open_connection(&mut eval, &[Value::string("w32")]).unwrap(),
         Value::NIL
     );
     assert_eq!(
@@ -231,41 +231,32 @@ fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
     assert_eq!(
         crate::emacs_core::xfaces::builtin_xw_color_values_ctx(
             &eval,
-            vec![Value::string("#000100020003")],
+            &[Value::string("#000100020003")],
         )
         .unwrap(),
         Value::list(vec![Value::fixnum(0), Value::fixnum(0), Value::fixnum(0)])
     );
     assert_eq!(
-        crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
-            &eval,
-            vec![Value::string("red7")],
-        )
-        .unwrap(),
+        crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(&eval, &[Value::string("red7")],)
+            .unwrap(),
         Value::T
     );
     assert_eq!(
         crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
             &eval,
-            vec![Value::string("SystemWindow2")],
+            &[Value::string("SystemWindow2")],
         )
         .unwrap(),
         Value::T
     );
     assert_eq!(
-        crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
-            &eval,
-            vec![Value::string(" red")],
-        )
-        .unwrap(),
+        crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(&eval, &[Value::string(" red")],)
+            .unwrap(),
         Value::NIL
     );
     assert_eq!(
-        crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
-            &eval,
-            vec![Value::string("red ")],
-        )
-        .unwrap(),
+        crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(&eval, &[Value::string("red ")],)
+            .unwrap(),
         Value::NIL
     );
 
@@ -278,7 +269,7 @@ fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
     assert_eq!(
         crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
             &eval,
-            vec![Value::string("UserCustom")],
+            &[Value::string("UserCustom")],
         )
         .unwrap(),
         Value::T,
@@ -287,7 +278,7 @@ fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
     assert_eq!(
         crate::emacs_core::xfaces::builtin_xw_color_values_ctx(
             &eval,
-            vec![Value::string("usercustom2")],
+            &[Value::string("usercustom2")],
         )
         .unwrap(),
         Value::list(vec![
@@ -298,7 +289,7 @@ fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
         "live edit to w32-color-map must support case-insensitive + trailing-digit lookup"
     );
     assert_eq!(
-        builtin_x_open_connection(&mut eval, vec![Value::string("w32")]).unwrap(),
+        builtin_x_open_connection(&mut eval, &[Value::string("w32")]).unwrap(),
         Value::NIL
     );
     assert_eq!(
@@ -317,7 +308,7 @@ fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
     assert_eq!(
         crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
             &eval,
-            vec![Value::string("SystemWindowText")],
+            &[Value::string("SystemWindowText")],
         )
         .unwrap(),
         Value::T
@@ -325,7 +316,7 @@ fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
     assert_eq!(
         crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
             &eval,
-            vec![Value::string("systemwindowtext")],
+            &[Value::string("systemwindowtext")],
         )
         .unwrap(),
         Value::T
@@ -333,7 +324,7 @@ fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
     assert_eq!(
         crate::emacs_core::xfaces::builtin_xw_color_values_ctx(
             &eval,
-            vec![Value::string("systemwindowtext")],
+            &[Value::string("systemwindowtext")],
         )
         .unwrap(),
         Value::list(vec![
@@ -345,7 +336,7 @@ fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
     assert_eq!(
         crate::emacs_core::xfaces::builtin_color_supported_p(
             &eval,
-            vec![Value::string("SystemWindowText")],
+            &[Value::string("SystemWindowText")],
         )
         .unwrap(),
         Value::T
@@ -353,7 +344,7 @@ fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
     assert_eq!(
         crate::emacs_core::xfaces::builtin_color_gray_p(
             &mut eval,
-            vec![Value::string("SystemInfoText")],
+            &[Value::string("SystemInfoText")],
         )
         .unwrap(),
         Value::T
@@ -361,7 +352,7 @@ fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
     assert!(
         crate::emacs_core::xfaces::builtin_color_distance(
             &mut eval,
-            vec![
+            &[
                 Value::string("SystemWindowText"),
                 Value::string("SystemWindow"),
             ],
@@ -503,7 +494,7 @@ fn x11_open_connection_skips_platform_logical_color_host_roundtrip_and_invalidat
 
     let before_table = eval.face_table().clone();
     assert_eq!(
-        builtin_x_open_connection(&mut eval, vec![Value::string(":77")]).unwrap(),
+        builtin_x_open_connection(&mut eval, &[Value::string(":77")]).unwrap(),
         Value::NIL
     );
     assert_eq!(
@@ -606,7 +597,7 @@ fn cocoa_open_connection_selects_ns_color_policy_without_logical_color_roundtrip
     }));
 
     assert_eq!(
-        builtin_x_open_connection(&mut eval, vec![Value::string("macmini.local")]).unwrap(),
+        builtin_x_open_connection(&mut eval, &[Value::string("macmini.local")]).unwrap(),
         Value::NIL
     );
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
@@ -617,7 +608,7 @@ fn cocoa_open_connection_selects_ns_color_policy_without_logical_color_roundtrip
     assert_eq!(
         crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
             &eval,
-            vec![Value::string("RGB:ff/00/00")],
+            &[Value::string("RGB:ff/00/00")],
         )
         .unwrap(),
         Value::NIL,
@@ -626,7 +617,7 @@ fn cocoa_open_connection_selects_ns_color_policy_without_logical_color_roundtrip
     assert_eq!(
         crate::emacs_core::xfaces::builtin_xw_color_values_ctx(
             &eval,
-            vec![Value::string(".5 .5 .5")],
+            &[Value::string(".5 .5 .5")],
         )
         .unwrap(),
         Value::list(vec![
@@ -642,7 +633,7 @@ fn cocoa_open_connection_selects_ns_color_policy_without_logical_color_roundtrip
     assert_eq!(
         crate::emacs_core::xfaces::builtin_color_distance(
             &mut eval,
-            vec![Value::string(".5 .5 .5"), Value::string("black")],
+            &[Value::string(".5 .5 .5"), Value::string("black")],
         )
         .unwrap(),
         Value::fixnum(147446),
@@ -652,7 +643,7 @@ fn cocoa_open_connection_selects_ns_color_policy_without_logical_color_roundtrip
     // distinct `Fxw_color_values` (`lrint`) vs `ns_query_color` (truncation)
     // 16-bit channels.
     assert_eq!(
-        crate::emacs_core::xfaces::builtin_xw_color_values_ctx(&eval, vec![Value::string("Red")])
+        crate::emacs_core::xfaces::builtin_xw_color_values_ctx(&eval, &[Value::string("Red")])
             .unwrap(),
         Value::list(vec![
             Value::fixnum(65535),
@@ -663,7 +654,7 @@ fn cocoa_open_connection_selects_ns_color_policy_without_logical_color_roundtrip
     assert_eq!(
         crate::emacs_core::xfaces::builtin_color_distance(
             &mut eval,
-            vec![Value::string("light blue"), Value::string("black")],
+            &[Value::string("light blue"), Value::string("black")],
         )
         .unwrap(),
         Value::fixnum(400485)
@@ -779,7 +770,7 @@ fn windows_empty_home_rgb_txt_falls_back_to_w32_default_color_map() {
     eval.set_display_host(Box::new(StubWinHost));
 
     assert_eq!(
-        builtin_x_open_connection(&mut eval, vec![Value::string("w32")]).unwrap(),
+        builtin_x_open_connection(&mut eval, &[Value::string("w32")]).unwrap(),
         Value::NIL
     );
 
@@ -803,7 +794,7 @@ fn windows_empty_home_rgb_txt_falls_back_to_w32_default_color_map() {
     assert_eq!(
         crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
             &eval,
-            vec![Value::string("crimson")],
+            &[Value::string("crimson")],
         )
         .unwrap(),
         Value::NIL,
@@ -813,11 +804,8 @@ fn windows_empty_home_rgb_txt_falls_back_to_w32_default_color_map() {
     // stripping resolves it to `gray` (190, 190, 190), NOT `etc/rgb.txt`'s
     // `gray50` (127, 127, 127).
     assert_eq!(
-        crate::emacs_core::xfaces::builtin_xw_color_values_ctx(
-            &eval,
-            vec![Value::string("gray50")],
-        )
-        .unwrap(),
+        crate::emacs_core::xfaces::builtin_xw_color_values_ctx(&eval, &[Value::string("gray50")],)
+            .unwrap(),
         Value::list(vec![
             Value::fixnum(190 * 257),
             Value::fixnum(190 * 257),
@@ -860,6 +848,7 @@ fn windows_display_supports_face_attributes_and_remapping_resolve_platform_color
 
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("noninteractive", Value::NIL);
     eval.set_display_host(Box::new(ColorCapabilityHost));
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
     eval.frame_manager_mut()
@@ -887,7 +876,7 @@ fn windows_display_supports_face_attributes_and_remapping_resolve_platform_color
     assert_eq!(
         builtin_display_supports_face_attributes_p(
             &mut eval,
-            vec![Value::list(vec![
+            &[Value::list(vec![
                 Value::keyword("foreground"),
                 Value::string("SystemHighlight"),
             ])],
@@ -899,7 +888,7 @@ fn windows_display_supports_face_attributes_and_remapping_resolve_platform_color
     assert_eq!(
         builtin_display_supports_face_attributes_p(
             &mut eval,
-            vec![Value::list(vec![
+            &[Value::list(vec![
                 Value::keyword("foreground"),
                 Value::string("SystemWindowText"),
             ])],
@@ -911,7 +900,7 @@ fn windows_display_supports_face_attributes_and_remapping_resolve_platform_color
     assert_eq!(
         builtin_display_supports_face_attributes_p(
             &mut eval,
-            vec![Value::list(vec![
+            &[Value::list(vec![
                 Value::keyword("background"),
                 Value::string("SystemHighlight"),
             ])],
@@ -923,7 +912,7 @@ fn windows_display_supports_face_attributes_and_remapping_resolve_platform_color
     assert_eq!(
         builtin_display_supports_face_attributes_p(
             &mut eval,
-            vec![Value::list(vec![
+            &[Value::list(vec![
                 Value::keyword("background"),
                 Value::string("SystemWindow"),
             ])],
@@ -995,7 +984,7 @@ fn windows_display_supports_face_attributes_and_remapping_resolve_platform_color
     assert_eq!(
         builtin_display_supports_face_attributes_p(
             &mut eval,
-            vec![Value::list(vec![
+            &[Value::list(vec![
                 Value::keyword("foreground"),
                 Value::string("LiveCustomFg"),
             ])],

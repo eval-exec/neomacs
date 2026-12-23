@@ -2,12 +2,9 @@
 //! Tests tagbody/go with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_cl_tagbody_go_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-tagbody)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -45,8 +42,6 @@ fn combo_cl_tagbody_go_marker_overlay_undo() {
 
 #[test]
 fn combo_cl_tagbody_go_narrow_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-tagbody)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -86,8 +81,6 @@ fn combo_cl_tagbody_go_narrow_marker() {
 
 #[test]
 fn combo_cl_tagbody_go_clone_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-tagbody)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -127,8 +120,6 @@ fn combo_cl_tagbody_go_clone_overlay() {
 
 #[test]
 fn combo_cl_tagbody_multi_tag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-tagbody)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -174,8 +165,6 @@ fn combo_cl_tagbody_multi_tag() {
 
 #[test]
 fn combo_cl_tagbody_overlay_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-tagbody)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

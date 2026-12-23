@@ -13,11 +13,15 @@ mod match_strict_edge_semantics;
 mod operations;
 mod operations_advanced;
 mod opt_semantics;
+mod posix_case_class;
 mod quote_advanced;
 mod quote_patterns;
 mod replace_advanced;
 mod replace_comprehensive;
 mod replace_match_strict_edge_semantics;
+mod scan_fast_paths;
+mod search_spaces_regexp;
+mod unibyte_trivial_regexp;
 mod unicode_case_fold_paths;
 
 #[cfg(test)]

@@ -10,11 +10,10 @@
 //!   the error then clearing it (`src/thread.c:754-758, 818, 1118-1143`).
 //!
 //! Run against attested GNU Emacs 31.1 with:
-//! `NEOVM_ORACLE_MODE=verify NEOVM_FORCE_ORACLE_PATH=<prefix>/bin/emacs \
+//! `NEOVM_ORACLE_MODE=verify GNU_EMACS_ORACLE_BIN=<prefix>/bin/emacs \
 //!   cargo nextest run -p neovm-oracle-tests --test oracle -E 'test(oracle_phase2_p1)'`
 
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 const PARALLEL_HOSTED_ENVS: &[&[(&str, &str)]] = &[&[], &[("NEOVM_THREADS", "green")]];
 
@@ -24,7 +23,6 @@ fn assert_p1_oracle(form: &str, expected: expect_test::Expect) {
 
 #[test]
 fn p1_display_images_p_and_display_graphic_p_parity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_p1_oracle(
         r##"
 (list (display-images-p)
@@ -40,7 +38,6 @@ fn p1_display_images_p_and_display_graphic_p_parity() {
 
 #[test]
 fn p1_mutex_synchronized_counter_200000_parity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_p1_oracle(
         r##"
 (progn
@@ -67,7 +64,6 @@ fn p1_mutex_synchronized_counter_200000_parity() {
 
 #[test]
 fn p1_dynamic_buffer_kill_buffer_defconst_parity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_p1_oracle(
         r##"
 (progn
@@ -93,7 +89,6 @@ fn p1_dynamic_buffer_kill_buffer_defconst_parity() {
 
 #[test]
 fn p1_uncaught_thread_error_and_thread_join_parity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_p1_oracle(
         r##"
 (progn
@@ -110,7 +105,6 @@ fn p1_uncaught_thread_error_and_thread_join_parity() {
 
 #[test]
 fn p1_thread_signal_to_main_enqueues_thread_event_parity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_p1_oracle(
         r##"
 (let ((special-event-map (make-sparse-keymap)))

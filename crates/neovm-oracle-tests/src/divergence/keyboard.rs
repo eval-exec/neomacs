@@ -6,11 +6,9 @@
 //! (blocks on EOF) and interactive input.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_kb_kbd_parse_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil nil nil 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -27,7 +25,6 @@ fn div_kb_kbd_parse_variants() {
 
 #[test]
 fn div_kb_key_description() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"C-c C-x\" \"a RET\" \"M-x\" \"p r e f i x C-c C-c\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -43,7 +40,6 @@ fn div_kb_key_description() {
 
 #[test]
 fn div_kb_single_key_description() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"a\" \"C-a\" \"M-a\" \"RET\" \"C-M-a\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -59,7 +55,6 @@ fn div_kb_single_key_description() {
 
 #[test]
 fn div_kb_event_modifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((control) (meta) (control meta) nil (click))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -75,7 +70,6 @@ fn div_kb_event_modifiers() {
 
 #[test]
 fn div_kb_event_basic_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (97 97 97 mouse-1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -90,7 +84,6 @@ fn div_kb_event_basic_type() {
 
 #[test]
 fn div_kb_event_convert_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable control)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -104,7 +97,6 @@ fn div_kb_event_convert_list() {
 
 #[test]
 fn div_kb_key_valid_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -117,7 +109,6 @@ fn div_kb_key_valid_p() {
 
 #[test]
 fn div_kb_kmacro_construct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -133,7 +124,6 @@ fn div_kb_kmacro_construct() {
 
 #[test]
 fn div_kb_kmacro_counter_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -149,7 +139,6 @@ fn div_kb_kmacro_counter_format() {
 
 #[test]
 fn div_kb_kmacro_definition_and_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -167,7 +156,6 @@ fn div_kb_kmacro_definition_and_keys() {
 
 #[test]
 fn div_kb_event_symbol_and_mouse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((down) (shift click) mouse-1 mouse-3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -182,7 +170,6 @@ fn div_kb_event_symbol_and_mouse() {
 
 #[test]
 fn div_kb_describe_bindings_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

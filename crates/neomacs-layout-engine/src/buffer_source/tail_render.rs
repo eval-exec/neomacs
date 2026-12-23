@@ -214,7 +214,7 @@ impl<'a> BufferSourceTailRequestContext<'a> {
 
     pub(crate) fn tail_finalize_request<'request>(
         &'request self,
-        text: &'request [u8],
+        text: crate::unicode::EmacsTextSlice<'request>,
         charpos: i64,
         point_is_visible_eob: bool,
         preceding_zv_byte: crate::window_output::MiniPrecedingZvByte,
@@ -399,8 +399,10 @@ where
         // Query completion and a selected edit frontier both stop before
         // unconsumed source. Publish the captured cursor and canonically
         // discard an empty begun row, without EOB anchors or after-strings.
+        let typed_text =
+            crate::unicode::EmacsTextSlice::new(text, buf_access.view().layout_text_storage());
         let finalized = tail_context
-            .tail_finalize_request(text, charpos, false, MiniPrecedingZvByte::Unknown)
+            .tail_finalize_request(typed_text, charpos, false, MiniPrecedingZvByte::Unknown)
             .finalize_and_apply(TextWindowTailFinalizeState::new(
                 cursor_info,
                 row_geometry,
@@ -449,7 +451,7 @@ where
         && row_source_start.covers(charpos)
         && !row_source_start.covers(charpos.saturating_sub(1))
         && source_render.output_rows().last().is_some_and(|row| {
-            row.end_source == neovm_core::window::DisplayRowEndSource::Buffer
+            row.end_source.is_buffer()
                 && row.end_buffer_pos == Some(neovm_core::buffer::LispCharPos1::new(charpos))
         }) {
         GnuMiniEobSourceBoundary::FreshLineAfterBufferNewline
@@ -514,8 +516,10 @@ where
         }
     };
 
+    let typed_text =
+        crate::unicode::EmacsTextSlice::new(text, buf_access.view().layout_text_storage());
     let finalized = tail_context
-        .tail_finalize_request(text, charpos, point_is_visible_eob, preceding_zv_byte)
+        .tail_finalize_request(typed_text, charpos, point_is_visible_eob, preceding_zv_byte)
         .finalize_and_apply(TextWindowTailFinalizeState::new(
             cursor_info,
             row_geometry,
@@ -585,7 +589,7 @@ where
         && source_render
             .output_rows()
             .iter()
-            .all(|row| row.end_source == neovm_core::window::DisplayRowEndSource::Buffer)
+            .all(|row| row.end_source.is_buffer())
     {
         let point = crate::coords::layout_i64_char_pos_to_lisp_char_pos(
             tail_context.params.point_charpos().get(),

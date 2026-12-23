@@ -5,8 +5,6 @@
 //! window-parameter, set-window-parameter, window-parameters,
 //! window-live-p, window-width, window-height, and combinations thereof.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_window_selected_window_basic_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((w (selected-window))
        (is-window (windowp w))
@@ -38,8 +34,6 @@ fn oracle_prop_window_selected_window_basic_properties() {
 
 #[test]
 fn oracle_prop_window_buffer_interactions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "temp content for window-buffer test")
@@ -67,8 +61,6 @@ fn oracle_prop_window_buffer_interactions() {
 
 #[test]
 fn oracle_prop_window_point_set_and_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdefghijklmnopqrstuvwxyz\nline two\nline three\nline four")
@@ -104,8 +96,6 @@ fn oracle_prop_window_point_set_and_query() {
 
 #[test]
 fn oracle_prop_window_start_end_relationship() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "first line\nsecond line\nthird line\nfourth line\nfifth line")
@@ -125,8 +115,6 @@ fn oracle_prop_window_start_end_relationship() {
 
 #[test]
 fn oracle_prop_window_end_never_exceeds_point_max() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (save-window-excursion
   (with-temp-buffer
@@ -145,8 +133,6 @@ fn oracle_prop_window_end_never_exceeds_point_max() {
 
 #[test]
 fn oracle_prop_window_end_uses_character_positions_for_multibyte_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (save-window-excursion
   (with-temp-buffer
@@ -171,8 +157,6 @@ fn oracle_prop_window_end_uses_character_positions_for_multibyte_text() {
 
 #[test]
 fn oracle_prop_window_list_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((wl (window-list))
        (is-list (listp wl))
@@ -207,8 +191,6 @@ fn oracle_prop_window_list_properties() {
 
 #[test]
 fn oracle_prop_window_dedicated_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((w (selected-window))
        (ded (window-dedicated-p w))
@@ -226,8 +208,6 @@ fn oracle_prop_window_dedicated_default() {
 
 #[test]
 fn oracle_prop_window_parameters_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((w (selected-window))
        ;; Save original parameters to restore later
@@ -269,8 +249,6 @@ fn oracle_prop_window_parameters_round_trip() {
 
 #[test]
 fn oracle_prop_window_dimensions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((w (selected-window))
        (width (window-width w))
@@ -300,8 +278,6 @@ fn oracle_prop_window_dimensions() {
 
 #[test]
 fn oracle_prop_window_live_p_type_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list (window-live-p (selected-window))
       (window-live-p nil)
@@ -324,8 +300,6 @@ fn oracle_prop_window_live_p_type_dispatch() {
 
 #[test]
 fn oracle_prop_window_buffer_switch_point_preservation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((orig-buf (current-buffer))
        (orig-point (point))
@@ -351,8 +325,6 @@ fn oracle_prop_window_buffer_switch_point_preservation() {
 
 #[test]
 fn oracle_prop_window_point_nested_save_excursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "0123456789abcdefghijklmnopqrstuvwxyz")
@@ -384,8 +356,6 @@ fn oracle_prop_window_point_nested_save_excursion() {
 
 #[test]
 fn oracle_prop_window_all_windows_have_valid_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((results nil))
   (dolist (w (window-list))
@@ -418,8 +388,6 @@ fn oracle_prop_window_all_windows_have_valid_buffers() {
 
 #[test]
 fn oracle_prop_window_parameters_as_kv_store() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((w (selected-window))
       (keys '(neovm-kv-a neovm-kv-b neovm-kv-c neovm-kv-d neovm-kv-e))

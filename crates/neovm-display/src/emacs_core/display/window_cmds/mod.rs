@@ -7,12 +7,19 @@
 //! handles, while legacy integer designators are still accepted in resolver
 //! paths for compatibility.
 
+mod frame_minibuffer;
 mod split_request;
+mod window_cycle;
+pub(crate) use frame_minibuffer::{
+    FrameMinibuffer, hand_over_default_minibuffer_frame, register_default_minibuffer_frame,
+    resolve_gui_frame_minibuffer, store_minibuffer_parameter,
+};
 pub(crate) use split_request::SiblingResize;
 
 use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerCrateExt;
 use crate::window::DisplayFrameManagerExt;
+use crate::window::FreshWindowDisplay;
 use crate::window::WindowChromeLine;
 use crate::window::body::{WindowBodyAxis, WindowBodyCellSize, WindowBodyUnit};
 
@@ -74,7 +81,7 @@ fn lisp_char_pos_from_one_based_usize(pos: usize) -> LispCharPos1 {
 #[doc(hidden)]
 pub fn builtin_resize_mini_window_internal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("resize-mini-window-internal", &args, 1)?;
     // GNU spells this `CHECK_LIVE_WINDOW (window)' (`src/window.c'): WINDOW is
@@ -219,7 +226,7 @@ pub(crate) fn validate_split_window_target(
 #[doc(hidden)]
 pub fn builtin_split_window_internal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("split-window-internal", &args, 4, 5)?;
     // GNU checks OLD before PIXEL-SIZE (`src/window.c`):
@@ -375,7 +382,7 @@ fn decode_valid_window_id(
 #[doc(hidden)]
 pub fn builtin_coordinates_in_window_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("coordinates-in-window-p", &args, 2)?;
     // GNU decodes WINDOW before it `CHECK_CONS`es COORDINATES.
@@ -479,7 +486,7 @@ pub fn builtin_coordinates_in_window_p(
 #[doc(hidden)]
 pub fn builtin_window_old_body_pixel_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-old-body-pixel-width", &args, 1)?;
     let _ = decode_live_window_id(eval, args.first())?;
@@ -490,7 +497,7 @@ pub fn builtin_window_old_body_pixel_width(
 #[doc(hidden)]
 pub fn builtin_window_old_body_pixel_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-old-body-pixel-height", &args, 1)?;
     let _ = decode_live_window_id(eval, args.first())?;
@@ -502,7 +509,7 @@ pub fn builtin_window_old_body_pixel_height(
 #[doc(hidden)]
 pub fn builtin_window_old_pixel_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-old-pixel-width", &args, 1)?;
     let _ = decode_valid_window_id(eval, args.first())?;
@@ -513,7 +520,7 @@ pub fn builtin_window_old_pixel_width(
 #[doc(hidden)]
 pub fn builtin_window_old_pixel_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-old-pixel-height", &args, 1)?;
     let _ = decode_valid_window_id(eval, args.first())?;
@@ -549,7 +556,7 @@ pub fn builtin_window_old_pixel_height(
 #[doc(hidden)]
 pub fn builtin_window_lines_pixel_dimensions(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("window-lines-pixel-dimensions", &args, 0, 6)?;
     // GNU decodes WINDOW before it looks at any other argument, so a dead or
@@ -745,7 +752,7 @@ fn check_row_index(value: &Value, range: std::ops::RangeInclusive<i64>) -> Resul
 #[doc(hidden)]
 pub fn builtin_window_new_pixel(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-new-pixel", &args, 1)?;
     let window = decode_valid_window_id(eval, args.first())?;
@@ -758,7 +765,7 @@ pub fn builtin_window_new_pixel(
 #[doc(hidden)]
 pub fn builtin_window_new_total(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-new-total", &args, 1)?;
     let window = decode_valid_window_id(eval, args.first())?;
@@ -771,7 +778,7 @@ pub fn builtin_window_new_total(
 #[doc(hidden)]
 pub fn builtin_window_new_normal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-new-normal", &args, 1)?;
     let window = decode_valid_window_id(eval, args.first())?;
@@ -785,7 +792,7 @@ pub fn builtin_window_new_normal(
 #[doc(hidden)]
 pub fn builtin_set_window_new_pixel(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-window-new-pixel", &args, 2)?;
     expect_max_args("set-window-new-pixel", &args, 3)?;
@@ -844,7 +851,7 @@ pub fn builtin_set_window_new_pixel(
 #[doc(hidden)]
 pub fn builtin_set_window_new_total(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-window-new-total", &args, 2)?;
     expect_max_args("set-window-new-total", &args, 3)?;
@@ -879,7 +886,7 @@ pub fn builtin_set_window_new_total(
 #[doc(hidden)]
 pub fn builtin_set_window_new_normal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-window-new-normal", &args, 1)?;
     expect_max_args("set-window-new-normal", &args, 2)?;
@@ -1643,9 +1650,7 @@ fn ensure_selected_frame_id_in_state_with_policy(
     // so that `recalculate_minibuffer_bounds()` correctly computes
     // max_root_h = 25 - 1 = 24 instead of clamping the root to 23.
     let fid = frames.create_frame("F1", 80, 25, buf_id);
-    let minibuffer_buf_id = buffers
-        .find_buffer_by_name(" *Minibuf-0*")
-        .unwrap_or_else(|| buffers.create_buffer(" *Minibuf-0*"));
+    let minibuffer_buf_id = buffers.inactive_minibuffer().buffer();
     if let Some(frame) = frames.get_mut(fid) {
         frame.initial = true;
         frame.char_width = 1.0;
@@ -1770,16 +1775,21 @@ pub(crate) fn window_line_wrap(
             &symbol,
         )
     };
-    // GNU's wrapping method when the window does not truncate.  The buffer
-    // asks for word wrapping; the engine decides whether that request can be
-    // honoured at all.
-    let wrapped = engine.continuation_wrap(
-        read(neovm_value::intern::WellKnown::WordWrap).is_some_and(|value| !value.is_nil()),
-    );
-
+    // Check `truncate-lines` first (direct buffer slot): when non-nil, we
+    // immediately know the row truncates without reading `word-wrap` or
+    // checking hscroll/partial-width windows. Under `MotionEngine::ComputeMotion`
+    // (`--batch`), `continuation_wrap` always returns `WindowWrap`, so skip the
+    // `word-wrap` lookup there too.
     if read(neovm_value::intern::WellKnown::TruncateLines).is_some_and(|value| !value.is_nil()) {
         return LineWrap::Truncate;
     }
+    let wrapped = if engine == MotionEngine::ComputeMotion {
+        LineWrap::WindowWrap
+    } else {
+        engine.continuation_wrap(
+            read(neovm_value::intern::WellKnown::WordWrap).is_some_and(|value| !value.is_nil()),
+        )
+    };
     let hscroll_nonzero = eval
         .frame_manager()
         .get(fid)
@@ -1794,12 +1804,12 @@ pub(crate) fn window_line_wrap(
         None => return wrapped,
     };
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let window_cols = window_total_width_impl(frames, &mut buffers, vec![window_value(wid)])
+    let window_cols = window_total_width_impl(frames, &mut buffers, &[window_value(wid)])
         .ok()
         .and_then(|value| value.as_fixnum())
         .unwrap_or(0);
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let root_cols = window_total_width_impl(frames, &mut buffers, vec![window_value(root_wid)])
+    let root_cols = window_total_width_impl(frames, &mut buffers, &[window_value(root_wid)])
         .ok()
         .and_then(|value| value.as_fixnum())
         .unwrap_or(window_cols);
@@ -1905,7 +1915,9 @@ fn should_record_window_history_buffer(
     buffer_id: BufferId,
 ) -> bool {
     if is_minibuffer_window(frames, fid, wid) {
-        return minibuffers.has_buffer(buffer_id);
+        // GNU `record-window-buffer` (`lisp/window.el:4615-4619`):
+        // `(minibufferp buffer t)`.
+        return buffers.is_live_minibuffer(buffer_id, minibuffers.innermost_depth());
     }
     buffers
         .get(buffer_id)
@@ -1999,7 +2011,7 @@ pub fn builtin_selected_window(
 #[doc(hidden)]
 pub fn builtin_old_selected_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("old-selected-window", &args, 0)?;
     let fid = ensure_selected_frame_id(eval);
@@ -2032,7 +2044,7 @@ pub fn builtin_old_selected_window(
 #[doc(hidden)]
 pub fn builtin_frame_selected_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("frame-selected-window", &args, 1)?;
@@ -2062,7 +2074,7 @@ pub fn builtin_frame_selected_window(
 #[doc(hidden)]
 pub fn builtin_frame_old_selected_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("frame-old-selected-window", &args, 1)?;
@@ -2113,7 +2125,7 @@ fn tty_frame_edges_value(frame: &crate::window::Frame) -> Value {
 #[doc(hidden)]
 pub fn builtin_tty_frame_edges(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("tty-frame-edges", &args, 2)?;
     let fid = resolve_frame_id(
@@ -2143,6 +2155,72 @@ pub fn builtin_tty_frame_edges(
 /// live frame and answers the edge list.  The native edges exclude the
 /// external menu/tool bar band, which Neomacs draws inside its own window;
 /// the inner edges also exclude the internal border and the tab bar.
+/// Display-relative origins of a live GUI frame: its client/native surface
+/// origin (`native_x`, `native_y`) and its WM outer container origin
+/// (`outer_left`, `outer_top`).
+///
+/// For child frames, both origins equal the root ancestor's live display
+/// origin plus all ancestor native-origin offsets (menu/tool/compact bar band,
+/// excluding tab bar), OS decoration insets (e.g. macOS titlebar/toolbar), and
+/// parent-relative child positions (GNU `src/xfns.c:6814-6900`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct GuiFrameDisplayOrigins {
+    native_x: i64,
+    native_y: i64,
+    outer_left: i64,
+    outer_top: i64,
+}
+
+fn gui_frame_display_origins(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+) -> Result<GuiFrameDisplayOrigins, Flow> {
+    let offset = eval
+        .frame_manager()
+        .frame_child_offset_in_root(fid)
+        .ok_or_else(|| {
+            signal(
+                "error",
+                vec![Value::string("Frame origin unavailable for frame edges")],
+            )
+        })?;
+    if offset.root_id == fid {
+        let native_origin = super::display::gui_frame_native_root_position(eval, fid)?;
+        let outer_origin = super::display::gui_frame_outer_root_position(eval, fid)?;
+        let frame = eval
+            .frame_manager()
+            .get(fid)
+            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+        let (native_x, native_y) = native_origin
+            .map(|(x, y)| (x.round() as i64, y.round() as i64))
+            .unwrap_or((frame.left_pos, frame.top_pos));
+        let (outer_left, outer_top) = outer_origin
+            .map(|(x, y)| (x.round() as i64, y.round() as i64))
+            .unwrap_or((native_x, native_y));
+        return Ok(GuiFrameDisplayOrigins {
+            native_x,
+            native_y,
+            outer_left,
+            outer_top,
+        });
+    }
+    let root_native = super::display::gui_frame_native_root_position(eval, offset.root_id)?;
+    let root = eval
+        .frame_manager()
+        .get(offset.root_id)
+        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+    let root_origin = root_native
+        .map(|(x, y)| (x.round() as i64, y.round() as i64))
+        .unwrap_or((root.left_pos, root.top_pos));
+    let (x, y) = offset.display_origin(root_origin);
+    Ok(GuiFrameDisplayOrigins {
+        native_x: x,
+        native_y: y,
+        outer_left: x,
+        outer_top: y,
+    })
+}
+
 pub(crate) fn gui_frame_edges_value(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame: Option<&Value>,
@@ -2154,63 +2232,43 @@ pub(crate) fn gui_frame_edges_value(
         frame,
         crate::emacs_core::window_cmds::FrameDomain::Live,
     )?;
+    {
+        let frame = eval
+            .frame_manager()
+            .get(fid)
+            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+        if frame.initial || frame.effective_window_system().is_none() {
+            return Ok(Value::NIL);
+        }
+    }
+
+    let origins = gui_frame_display_origins(eval, fid)?;
     let frame = eval
         .frame_manager()
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    if frame.initial || frame.effective_window_system().is_none() {
-        return Ok(Value::NIL);
-    }
 
-    let (left, top) = eval
-        .frame_manager()
-        .frame_origin_in_root(fid)
-        .ok_or_else(|| {
-            signal(
-                "error",
-                vec![Value::string("Frame origin unavailable for frame edges")],
-            )
-        })?;
-    // `frame_origin_in_root` stays surface-content-relative for rendering
-    // (`render_frame_tree`), where the compositor applies `content_insets`.
-    // Display-relative `frame-edges` for a child frame must also shift by any
-    // ancestor's native decoration insets (e.g. macOS 32 px overlay title bar)
-    // so the child sits relative to the parent's `native-edges` (GNU
-    // `src/xfns.c:6814-6835`).
-    let mut ancestor_left_inset = 0_i64;
-    let mut ancestor_top_inset = 0_i64;
-    let mut ancestor = eval.frame_manager().frame_parent_id(fid);
-    let mut seen = HashSet::new();
-    seen.insert(fid);
-    while let Some(parent_id) = ancestor {
-        if !seen.insert(parent_id) {
-            break;
-        }
-        if let Some(parent) = eval.frame_manager().get(parent_id) {
-            ancestor_left_inset =
-                ancestor_left_inset.saturating_add(i64::from(parent.native_frame_insets.left));
-            ancestor_top_inset =
-                ancestor_top_inset.saturating_add(i64::from(parent.native_frame_insets.top));
-        }
-        ancestor = eval.frame_manager().frame_parent_id(parent_id);
-    }
-
+    let regions = frame.surface_regions();
     let insets = frame.native_frame_insets;
-    let outer_left = (left.round() as i64).saturating_add(ancestor_left_inset);
-    let outer_top = (top.round() as i64).saturating_add(ancestor_top_inset);
+    let native_x = origins.native_x;
+    let native_y = origins.native_y;
+    let outer_left = origins.outer_left;
+    let outer_top = origins.outer_top;
     let outer_right = outer_left
         .saturating_add(i64::from(insets.left))
-        .saturating_add(i64::from(frame.width))
+        .saturating_add(i64::from(regions.surface_width))
         .saturating_add(i64::from(insets.right));
     let outer_bottom = outer_top
         .saturating_add(i64::from(insets.top))
-        .saturating_add(i64::from(frame.height))
+        .saturating_add(i64::from(regions.surface_height))
         .saturating_add(i64::from(insets.bottom));
     // `FRAME_TOOLBAR_HEIGHT` is 0 until the bar is packed (xfns.c:6884-6886).
-    // That reserved height is `external_bar_height`, not the stored pixels.
-    let external_bar_height = i64::from(frame.external_bar_height());
-    let border = frame.internal_border_width().max(0);
-    let native_left = outer_left.saturating_add(i64::from(insets.left));
+    // That reserved height is `regions.external_bars.top`, not stored pixels.
+    let external_bar_height = i64::from(regions.external_bars.top);
+    let border = i64::from(regions.internal_border_width);
+    let native_left = native_x
+        .saturating_add(i64::from(insets.left))
+        .saturating_add(i64::from(regions.external_bars.left));
     // GNU `src/nsfns.m:3568-3589` (`frame_geometry` on macOS NS):
     // `native_top` excludes only `border + title_height` (keeping the external
     // `NSToolbar` inside `native-edges`), while `inner_top` additionally skips
@@ -2220,11 +2278,20 @@ pub(crate) fn gui_frame_edges_value(
     } else {
         0
     };
-    let native_top = outer_top
+    let native_top = native_y
         .saturating_add(i64::from(insets.top).saturating_sub(native_tool_bar_h))
         .saturating_add(external_bar_height);
-    let native_right = outer_right.saturating_sub(i64::from(insets.right));
-    let native_bottom = outer_bottom.saturating_sub(i64::from(insets.bottom));
+    // Both native endpoints use the native (client-window) origin; a
+    // reparenting WM can place the client at an offset inside its container,
+    // so mixing the container's right/bottom with the client's left/top
+    // would inflate the reported native width/height.
+    let native_right = native_left.saturating_add(i64::from(regions.native_width()));
+    // `native_top` subtracts a native macOS toolbar height; restore it for the
+    // bottom edge so `native-edges` spans the full native frame (GNU
+    // `src/nsfns.m:3568-3589`).  Frames without a native toolbar are unchanged.
+    let native_bottom = native_top
+        .saturating_add(i64::from(regions.native_height()))
+        .saturating_add(native_tool_bar_h);
 
     if requested.is_some_and(|value| value.is_symbol_named("outer-edges", symbol_mode)) {
         return Ok(Value::list(vec![
@@ -2266,7 +2333,7 @@ pub(crate) fn gui_frame_edges_value(
 #[doc(hidden)]
 pub fn builtin_neomacs_frame_edges(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("neomacs-frame-edges", &args, 2)?;
     gui_frame_edges_value(eval, args.first(), args.get(1))
@@ -2298,11 +2365,9 @@ fn native_edge_origin(edges: Value) -> Option<(i64, i64)> {
 fn frame_native_origin(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame: Option<&Value>,
-) -> (i64, i64) {
-    match gui_frame_edges_value(eval, frame, None) {
-        Ok(edges) => native_edge_origin(edges).unwrap_or((0, 0)),
-        Err(_) => (0, 0),
-    }
+) -> Result<(i64, i64), Flow> {
+    let edges = gui_frame_edges_value(eval, frame, None)?;
+    Ok(native_edge_origin(edges).unwrap_or((0, 0)))
 }
 
 fn absolute_from_frame_local(origin_x: i64, origin_y: i64, x: i64, y: i64) -> Value {
@@ -2314,18 +2379,26 @@ fn absolute_from_frame_local(origin_x: i64, origin_y: i64, x: i64, y: i64) -> Va
 
 /// `(neomacs-mouse-absolute-pixel-position)` -> display coordinates.
 ///
-/// GNU reads the host pointer in root coordinates (`src/xfns.c:7205-7228`,
-/// `src/w32fns.c:9697-9712`). This port has one pointer owner, the
-/// frame-local snapshot `mouse-pixel-position` already reads. Display
-/// coordinates are that snapshot plus the same native-edge origin
-/// `frame-edges` reports. No sample answers `(0 . 0)`, which is what the
-/// batch cluster asserts before any pointer event.
-#[doc(hidden)]
-pub fn builtin_neomacs_mouse_absolute_pixel_position(
+/// GNU reads the live host pointer in display/screen coordinates
+/// (`src/xfns.c:7205-7228`, `src/w32fns.c:9697-9712`, `src/nsfns.m:3726-3743`).
+/// When the live display host supports a direct OS pointer query (e.g. macOS
+/// `[NSEvent mouseLocation]` relative to `[[window] screen]`), that live query
+/// is authoritative — even before the first in-frame motion event or when the
+/// pointer moves outside the frame during a drag. When the host does not
+/// answer (headless/unit hosts, TTY, or backends without a live query), fall
+/// back to the frame-local pointer snapshot plus the same native-edge origin
+/// `frame-edges` reports. No sample answers `(0 . 0)`.
+/// Shared live-host + snapshot fallback reader for both
+/// `neomacs-mouse-absolute-pixel-position` and `x-mouse-absolute-pixel-position`.
+pub(crate) fn query_mouse_absolute_pixel_position_for_gui_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    gui_frame_id: Option<FrameId>,
 ) -> EvalResult {
-    expect_args("neomacs-mouse-absolute-pixel-position", &args, 0)?;
+    if let Some(selected_gui_fid) = gui_frame_id
+        && let Some((x, y)) = eval.platform_mouse_absolute_pixel_position(selected_gui_fid)?
+    {
+        return Ok(Value::cons(Value::fixnum(x), Value::fixnum(y)));
+    }
     let Some(state) = eval.command_loop().keyboard.mouse_pixel_position() else {
         return Ok(Value::cons(Value::fixnum(0), Value::fixnum(0)));
     };
@@ -2337,36 +2410,67 @@ pub fn builtin_neomacs_mouse_absolute_pixel_position(
         },
         None => None,
     };
-    let (origin_x, origin_y) = frame_native_origin(eval, frame.as_ref());
+    let (origin_x, origin_y) = frame_native_origin(eval, frame.as_ref())?;
     Ok(absolute_from_frame_local(
         origin_x, origin_y, state.x, state.y,
     ))
 }
 
-/// `(neomacs-set-mouse-absolute-pixel-position X Y)` -> nil.
-///
-/// GNU warps the host pointer (`src/xfns.c:7230-7267`, `src/w32fns.c:9714-9739`).
-/// There is no pointer-warp host request, so this stores the frame-local
-/// point on the selected frame: display coordinates minus that frame's
-/// native origin. `set-mouse-pixel-position` (`src/frame.c:3457-3498`) is
-/// the frame-relative warp and writes the same snapshot directly.
-#[doc(hidden)]
-pub fn builtin_neomacs_set_mouse_absolute_pixel_position(
+/// Shared snapshot update + live-host warp writer for both
+/// `neomacs-set-mouse-absolute-pixel-position` and
+/// `x-set-mouse-absolute-pixel-position`.
+pub(crate) fn set_mouse_absolute_pixel_position_for_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    frame_id: FrameId,
+    is_gui: bool,
+    x: i64,
+    y: i64,
 ) -> EvalResult {
-    expect_args("neomacs-set-mouse-absolute-pixel-position", &args, 2)?;
-    let x = expect_fixnum(&args[0])?;
-    let y = expect_fixnum(&args[1])?;
-    let frame_id = resolve_frame_id(eval, None, FrameDomain::Live)?;
     let frame = Value::make_frame(frame_id.0);
-    let (origin_x, origin_y) = frame_native_origin(eval, Some(&frame));
+    let (origin_x, origin_y) = frame_native_origin(eval, Some(&frame))?;
     eval.command_loop_mut().keyboard.set_mouse_pixel_position(
         Some(frame_id),
         x.saturating_sub(origin_x),
         y.saturating_sub(origin_y),
     );
+    if is_gui {
+        let _ = eval.platform_set_mouse_absolute_pixel_position(frame_id, x, y)?;
+    }
     Ok(Value::NIL)
+}
+
+#[doc(hidden)]
+pub fn builtin_neomacs_mouse_absolute_pixel_position(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_args("neomacs-mouse-absolute-pixel-position", args, 0)?;
+    let selected_gui_fid = eval.frame_manager().selected_frame().and_then(|frame| {
+        (!frame.initial && frame.effective_window_system().is_some()).then_some(frame.id)
+    });
+    query_mouse_absolute_pixel_position_for_gui_frame(eval, selected_gui_fid)
+}
+
+/// `(neomacs-set-mouse-absolute-pixel-position X Y)` -> nil.
+///
+/// GNU warps the host pointer (`src/xfns.c:7230-7267`, `src/w32fns.c:9714-9739`,
+/// `src/nsfns.m:3684-3724`). Updates the frame-local snapshot (display
+/// coordinates minus the selected frame's native origin) and asks the live
+/// display host to warp the native OS pointer when supported.
+#[doc(hidden)]
+pub fn builtin_neomacs_set_mouse_absolute_pixel_position(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_args("neomacs-set-mouse-absolute-pixel-position", args, 2)?;
+    let x = expect_fixnum(&args[0])?;
+    let y = expect_fixnum(&args[1])?;
+    let frame_id = resolve_frame_id(eval, None, FrameDomain::Live)?;
+    let is_gui = eval
+        .frame_manager()
+        .get(frame_id)
+        .is_some_and(|frame| !frame.initial && frame.effective_window_system().is_some());
+    set_mouse_absolute_pixel_position_for_frame(eval, frame_id, is_gui, x, y)
 }
 
 /// Install the live absolute-pointer pair over the eval stubs.
@@ -2381,11 +2485,29 @@ pub(crate) fn install_neomacs_mouse_absolute_pixel_position() {
     );
 }
 
+/// Display-owned outer origin for the eval `frame-geometry` builder.
+fn frame_geometry_native_origin(
+    ctx: &mut neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+) -> Result<Option<(i64, i64)>, Flow> {
+    // Share one display-origin calculation with `frame-edges` so root WM
+    // container offsets and child-frame parent native-origin offsets stay
+    // identical across `frame-geometry` and `frame-edges` (GNU
+    // `src/xfns.c:6814-6900`).
+    let origins = gui_frame_display_origins(ctx, fid)?;
+    Ok(Some((origins.outer_left, origins.outer_top)))
+}
+
+/// Publish the native frame-origin query alongside the absolute-pointer pair.
+pub(crate) fn install_neomacs_frame_geometry_origin() {
+    neovm_eval::emacs_core::builtins::install_frame_geometry_origin(frame_geometry_native_origin);
+}
+
 /// `(tty-frame-geometry &optional FRAME)` -> terminal frame geometry alist.
 #[doc(hidden)]
 pub fn builtin_tty_frame_geometry(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("tty-frame-geometry", &args, 1)?;
     let fid = resolve_frame_id(
@@ -2421,7 +2543,7 @@ pub fn builtin_tty_frame_geometry(
 #[doc(hidden)]
 pub fn builtin_tty_frame_list_z_order(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("tty-frame-list-z-order", &args, 1)?;
     let fid = resolve_frame_id(
@@ -2445,7 +2567,7 @@ pub fn builtin_tty_frame_list_z_order(
 #[doc(hidden)]
 pub fn builtin_tty_frame_at(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("tty-frame-at", &args, 2)?;
     let (Some(x), Some(y)) = (args[0].as_fixnum(), args[1].as_fixnum()) else {
@@ -2499,7 +2621,7 @@ pub fn builtin_tty_frame_at(
 #[doc(hidden)]
 pub fn builtin_set_frame_selected_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-frame-selected-window", &args, 2)?;
     expect_max_args("set-frame-selected-window", &args, 3)?;
@@ -2542,11 +2664,10 @@ pub fn builtin_set_frame_selected_window(
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let selected_fid = ensure_selected_frame_id_in_state(frames, &mut buffers);
     if fid == selected_fid {
-        let mut select_args = vec![window_value(wid)];
-        if let Some(norecord) = args.get(2) {
-            select_args.push(*norecord);
-        }
-        return builtin_select_window(eval, select_args);
+        return match args.get(2) {
+            Some(&norecord) => builtin_select_window(eval, &[window_value(wid), norecord]),
+            None => builtin_select_window(eval, &[window_value(wid)]),
+        };
     }
 
     let frame = eval
@@ -2566,7 +2687,7 @@ pub fn builtin_set_frame_selected_window(
 #[doc(hidden)]
 pub fn builtin_frame_first_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("frame-first-window", &args, 1)?;
@@ -2609,7 +2730,7 @@ pub fn builtin_frame_root_window(
 #[doc(hidden)]
 pub fn builtin_minibuffer_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("minibuffer-window", &args, 1)?;
@@ -2631,7 +2752,7 @@ pub fn builtin_minibuffer_window(
 #[doc(hidden)]
 pub fn builtin_window_minibuffer_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-minibuffer-p", &args, 1)?;
@@ -2651,7 +2772,7 @@ pub fn builtin_window_minibuffer_p(
 #[doc(hidden)]
 pub fn builtin_minibuffer_selected_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("minibuffer-selected-window", &args, 0)?;
     Ok(eval
@@ -2664,7 +2785,7 @@ pub fn builtin_minibuffer_selected_window(
 #[doc(hidden)]
 pub fn builtin_active_minibuffer_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("active-minibuffer-window", &args, 0)?;
     Ok(active_minibuffer_window_id(eval)
@@ -2742,7 +2863,7 @@ pub fn builtin_window_buffer(
 #[doc(hidden)]
 pub fn builtin_window_display_table(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-display-table", &args, 1)?;
@@ -2759,7 +2880,7 @@ pub fn builtin_window_display_table(
 #[doc(hidden)]
 pub fn builtin_set_window_display_table(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-window-display-table", &args, 2)?;
@@ -2778,7 +2899,7 @@ pub fn builtin_set_window_display_table(
 #[doc(hidden)]
 pub fn builtin_window_cursor_type(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-cursor-type", &args, 1)?;
@@ -2808,7 +2929,7 @@ pub fn builtin_window_cursor_type(
 #[doc(hidden)]
 pub fn builtin_set_window_cursor_type(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-window-cursor-type", &args, 2)?;
@@ -2837,7 +2958,7 @@ pub fn builtin_set_window_cursor_type(
 #[doc(hidden)]
 pub fn builtin_window_cursor_info(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-cursor-info", &args, 1)?;
@@ -2915,7 +3036,7 @@ pub fn builtin_window_parameter(
 #[doc(hidden)]
 pub fn builtin_set_window_parameter(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args("set-window-parameter", &args, 3)?;
@@ -2970,7 +3091,7 @@ pub fn builtin_set_window_parameter(
 #[doc(hidden)]
 pub fn builtin_window_parameters(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-parameters", &args, 1)?;
@@ -2987,7 +3108,7 @@ pub fn builtin_window_parameters(
 #[doc(hidden)]
 pub fn builtin_window_parent(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-parent", &args, 1)?;
@@ -3007,7 +3128,7 @@ pub fn builtin_window_parent(
 #[doc(hidden)]
 pub fn builtin_window_top_child(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-top-child", &args, 1)?;
@@ -3030,7 +3151,7 @@ pub fn builtin_window_top_child(
 #[doc(hidden)]
 pub fn builtin_window_left_child(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-left-child", &args, 1)?;
@@ -3053,7 +3174,7 @@ pub fn builtin_window_left_child(
 #[doc(hidden)]
 pub fn builtin_window_next_sibling(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-next-sibling", &args, 1)?;
@@ -3073,7 +3194,7 @@ pub fn builtin_window_next_sibling(
 #[doc(hidden)]
 pub fn builtin_window_prev_sibling(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-prev-sibling", &args, 1)?;
@@ -3102,7 +3223,7 @@ pub fn builtin_window_prev_sibling(
 #[doc(hidden)]
 pub fn builtin_window_normal_size(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-normal-size", &args, 2)?;
@@ -3236,7 +3357,7 @@ fn query_window_end(
 #[doc(hidden)]
 pub fn builtin_window_end(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-end", &args, 2)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -3257,7 +3378,7 @@ pub fn builtin_window_end(
 #[doc(hidden)]
 pub fn builtin_window_point(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-point", &args, 1)?;
@@ -3289,7 +3410,7 @@ pub fn builtin_window_point(
 #[doc(hidden)]
 pub fn builtin_set_window_start(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-window-start", &args, 2)?;
     expect_max_args("set-window-start", &args, 3)?;
@@ -3377,7 +3498,7 @@ fn set_window_force_start(window: &mut Window, force: bool) {
 #[doc(hidden)]
 pub fn builtin_set_window_point(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-window-point", &args, 2)?;
@@ -3475,7 +3596,7 @@ pub fn builtin_set_window_point(
 #[doc(hidden)]
 pub fn builtin_window_use_time(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-use-time", &args, 1)?;
@@ -3492,7 +3613,7 @@ pub fn builtin_window_use_time(
 #[doc(hidden)]
 pub fn builtin_window_bump_use_time(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-bump-use-time", &args, 1)?;
@@ -3536,7 +3657,7 @@ pub fn builtin_window_bump_use_time(
 #[doc(hidden)]
 pub fn builtin_window_old_point(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-old-point", &args, 1)?;
@@ -3583,7 +3704,7 @@ pub fn builtin_window_old_point(
 #[doc(hidden)]
 pub fn builtin_window_old_buffer(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-old-buffer", &args, 1)?;
@@ -3606,7 +3727,7 @@ pub fn builtin_window_old_buffer(
 #[doc(hidden)]
 pub fn builtin_window_prev_buffers(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-prev-buffers", &args, 1)?;
@@ -3623,7 +3744,7 @@ pub fn builtin_window_prev_buffers(
 #[doc(hidden)]
 pub fn builtin_window_next_buffers(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-next-buffers", &args, 1)?;
@@ -3640,7 +3761,7 @@ pub fn builtin_window_next_buffers(
 #[doc(hidden)]
 pub fn builtin_set_window_prev_buffers(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-window-prev-buffers", &args, 2)?;
@@ -3659,7 +3780,7 @@ pub fn builtin_set_window_prev_buffers(
 #[doc(hidden)]
 pub fn builtin_set_window_next_buffers(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-window-next-buffers", &args, 2)?;
@@ -3679,7 +3800,7 @@ pub fn builtin_set_window_next_buffers(
 #[doc(hidden)]
 pub fn builtin_window_discard_buffer_from_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_min_args("window-discard-buffer-from-window", &args, 2)?;
@@ -3706,7 +3827,7 @@ pub fn builtin_window_discard_buffer_from_window(
 #[doc(hidden)]
 pub fn builtin_combine_windows(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("combine-windows", &args, 2)?;
@@ -3741,7 +3862,7 @@ pub fn builtin_combine_windows(
 #[doc(hidden)]
 pub fn builtin_uncombine_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("uncombine-window", &args, 1)?;
@@ -3769,7 +3890,7 @@ pub fn builtin_uncombine_window(
 #[doc(hidden)]
 pub fn builtin_window_left_column(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-left-column", &args, 1)?;
@@ -3784,7 +3905,7 @@ pub fn builtin_window_left_column(
 #[doc(hidden)]
 pub fn builtin_window_top_line(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-top-line", &args, 1)?;
@@ -3834,8 +3955,8 @@ pub fn builtin_window_pixel_left(
         // from the frame's window area; the internal border is not part of
         // any window's pixel origin (lisp/window.el:3839 `window-edges` adds
         // it separately when it reports body edges).
-        let border = frame.map(window_area_border_offset).unwrap_or(0);
-        (w.bounds().x as i64 - border).max(0)
+        let (left_offset, _) = frame.map(window_area_origin_offset).unwrap_or((0, 0));
+        (w.bounds().x as i64 - left_offset).max(0)
     } else {
         tty_batch_pixel_left(w, cw)
     };
@@ -3855,17 +3976,12 @@ pub fn builtin_window_pixel_left(
 /// bars outside the native frame, while the tab bar is part of the window
 /// area (and therefore part of `FRAME_TOP_MARGIN_HEIGHT`).
 fn window_area_origin_offset(frame: &crate::window::Frame) -> (i64, i64) {
-    let external_bar = if frame.displays_chrome {
-        i64::from(frame.external_bar_height())
-    } else {
-        0
-    };
-    let border = window_area_border_offset(frame);
-    (border, external_bar + border)
-}
-
-fn window_area_border_offset(frame: &crate::window::Frame) -> i64 {
-    frame.internal_border_width().max(0)
+    let regions = frame.displayed_surface_regions();
+    let border = i64::from(regions.internal_border_width);
+    (
+        i64::from(regions.external_bars.left) + border,
+        i64::from(regions.external_bars.top) + border,
+    )
 }
 
 /// `(window-pixel-top &optional WINDOW)` -> integer.
@@ -3923,7 +4039,7 @@ pub fn builtin_window_hscroll(
 #[doc(hidden)]
 pub fn builtin_set_window_hscroll(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-window-hscroll", &args, 2)?;
@@ -3979,7 +4095,7 @@ fn default_scroll_columns_in_state(frames: &FrameManager, fid: FrameId, wid: Win
 #[doc(hidden)]
 pub fn builtin_scroll_left(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("scroll-left", &args, 2)?;
@@ -4032,7 +4148,7 @@ pub fn builtin_scroll_left(
 #[doc(hidden)]
 pub fn builtin_scroll_right(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("scroll-right", &args, 2)?;
@@ -4137,7 +4253,7 @@ pub fn builtin_set_window_vscroll(
 #[doc(hidden)]
 pub fn builtin_set_window_margins(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_min_args("set-window-margins", &args, 2)?;
@@ -4223,7 +4339,7 @@ pub fn builtin_window_fringes(
 #[doc(hidden)]
 pub fn builtin_set_window_fringes(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_min_args("set-window-fringes", &args, 2)?;
@@ -4298,7 +4414,7 @@ pub fn builtin_window_scroll_bars(
 #[doc(hidden)]
 pub fn builtin_set_window_scroll_bars(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_min_args("set-window-scroll-bars", &args, 1)?;
@@ -4346,7 +4462,7 @@ pub fn builtin_set_window_scroll_bars(
 #[doc(hidden)]
 pub fn builtin_window_scroll_bar_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-scroll-bar-width", &args, 1)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -4363,7 +4479,7 @@ pub fn builtin_window_scroll_bar_width(
 #[doc(hidden)]
 pub fn builtin_window_scroll_bar_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-scroll-bar-height", &args, 1)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -4379,7 +4495,7 @@ pub fn builtin_window_scroll_bar_height(
 #[doc(hidden)]
 pub fn builtin_window_mode_line_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-mode-line-height", &args, 1)?;
@@ -4510,7 +4626,7 @@ pub fn builtin_window_body_height(
 fn window_body_height_impl(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-body-height", &args, 2)?;
     let (fid, wid) =
@@ -4610,7 +4726,7 @@ pub fn builtin_window_body_width(
 #[doc(hidden)]
 pub fn builtin_window_text_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     eval.sync_pending_resize_events();
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -4639,7 +4755,7 @@ pub fn builtin_window_text_height(
 #[doc(hidden)]
 pub fn builtin_window_text_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     eval.sync_pending_resize_events();
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -4671,7 +4787,7 @@ pub fn builtin_window_text_width(
 #[doc(hidden)]
 pub fn builtin_window_total_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     window_total_height_impl(frames, &mut buffers, args)
@@ -4680,9 +4796,9 @@ pub fn builtin_window_total_height(
 pub(crate) fn window_total_height_impl(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    expect_max_args("window-total-height", &args, 2)?;
+    expect_max_args("window-total-height", args, 2)?;
     let _ = ensure_selected_frame_id_in_state(frames, buffers);
     let window = decode_valid_window_in_state(frames, buffers, args.first())?;
     let w = get_window(frames, window)?;
@@ -4704,7 +4820,7 @@ pub(crate) fn window_total_height_impl(
 #[doc(hidden)]
 pub fn builtin_window_total_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     window_total_width_impl(frames, &mut buffers, args)
@@ -4713,9 +4829,9 @@ pub fn builtin_window_total_width(
 pub(crate) fn window_total_width_impl(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    expect_max_args("window-total-width", &args, 2)?;
+    expect_max_args("window-total-width", args, 2)?;
     let _ = ensure_selected_frame_id_in_state(frames, buffers);
     let window = decode_valid_window_in_state(frames, buffers, args.first())?;
     let w = get_window(frames, window)?;
@@ -4735,10 +4851,11 @@ pub(crate) fn window_total_width_impl(
 #[doc(hidden)]
 pub fn builtin_window_list(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-list", &args, 3)?;
+    let innermost_depth = neovm_edit::buffer::MinibufferDepth::new(eval.minibuffers().depth());
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let selected_fid = ensure_selected_frame_id_in_state(frames, &mut buffers);
     // GNU validates WINDOW before FRAME mismatch checks.
     let requested_start_window = if args.get(2).is_none_or(|v| v.is_nil()) {
@@ -4808,7 +4925,6 @@ pub fn builtin_window_list(
             }
         }
     };
-    let include_minibuffer = args.get(1).is_some_and(|v| *v == Value::T);
     let frame = frames
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
@@ -4823,15 +4939,15 @@ pub fn builtin_window_list(
     } else {
         frame.selected_window
     };
-    let mut window_ids = frame.window_list();
-    if let Some(pos) = window_ids.iter().position(|wid| *wid == start_wid) {
-        window_ids.rotate_left(pos);
-    }
-    let mut ids: Vec<Value> = window_ids.into_iter().map(window_value).collect();
-    if include_minibuffer && let Some(minibuffer_wid) = frame.minibuffer_window {
-        ids.push(window_value(minibuffer_wid));
-    }
-    Ok(Value::list(ids))
+    Ok(window_cycle::window_list_for_validated_frame(
+        frames,
+        &buffers,
+        innermost_depth,
+        selected_fid,
+        fid,
+        start_wid,
+        args.get(1).copied(),
+    ))
 }
 /// `(window-list-1 &optional WINDOW MINIBUF ALL-FRAMES)` -> list of live windows.
 #[doc(hidden)]
@@ -4839,89 +4955,8 @@ pub fn builtin_window_list_1(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    let active_minibuffer_window = active_minibuffer_window_id(eval);
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-list-1", &args, 3)?;
-    let _ = ensure_selected_frame_id_in_state(frames, &mut buffers);
-    let (fid, start_wid) = if args.first().is_none_or(|v| v.is_nil()) {
-        resolve_window_id_with_pred_in_state(frames, &mut buffers, None, WindowDomain::Live)?
-    } else {
-        let val = args.first().unwrap();
-        if let Some(raw_id) = val.as_window_id() {
-            let wid = WindowId(raw_id);
-            if let Some(fid) = frames.find_window_frame_id(wid) {
-                (fid, wid)
-            } else {
-                return Err(signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("window-live-p"), args[0]],
-                ));
-            }
-        } else {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("window-live-p"), *val],
-            ));
-        }
-    };
-
-    let scope = decode_all_frames_scope(frames, args.get(2).copied())?;
-    let mut frame_ids = frame_ids_for_all_frames_scope(frames, fid, scope);
-    if frame_ids.is_empty() {
-        frame_ids.push(fid);
-    }
-
-    #[derive(Clone, Copy)]
-    enum MinibufferListMode {
-        None,
-        Active(WindowId),
-        All,
-    }
-
-    let minibuffer_list_mode = match args.get(1).copied() {
-        Some(value) if value == Value::T => MinibufferListMode::All,
-        Some(value) if !value.is_nil() => MinibufferListMode::None,
-        _ => active_minibuffer_window
-            .map(MinibufferListMode::Active)
-            .unwrap_or(MinibufferListMode::None),
-    };
-    let mut seen_window_ids: HashSet<u64> = HashSet::new();
-    let mut windows: Vec<Value> = Vec::new();
-
-    for frame_id in frame_ids {
-        let Some(frame) = frames.get(frame_id) else {
-            continue;
-        };
-
-        // GNU Emacs starts traversal at WINDOW when it appears in the returned list.
-        let mut window_ids = frame.window_list();
-        if frame_id == fid
-            && let Some(start_index) = window_ids.iter().position(|wid| *wid == start_wid)
-        {
-            window_ids.rotate_left(start_index);
-        }
-
-        for window_id in window_ids {
-            if seen_window_ids.insert(window_id.0) {
-                windows.push(window_value(window_id));
-            }
-        }
-
-        let minibuffer_wid = match minibuffer_list_mode {
-            MinibufferListMode::None => None,
-            MinibufferListMode::Active(wid) => {
-                (frame.minibuffer_window == Some(wid)).then_some(wid)
-            }
-            MinibufferListMode::All => frame.minibuffer_window,
-        };
-        if let Some(minibuffer_wid) = minibuffer_wid
-            && seen_window_ids.insert(minibuffer_wid.0)
-        {
-            windows.push(window_value(minibuffer_wid));
-        }
-    }
-
-    Ok(Value::list(windows))
+    window_cycle::window_list_1(eval, args)
 }
 
 /// `(get-buffer-window &optional BUFFER-OR-NAME ALL-FRAMES)` -> window or nil.
@@ -4930,7 +4965,7 @@ pub fn builtin_window_list_1(
 #[doc(hidden)]
 pub fn builtin_get_buffer_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("get-buffer-window", &args, 2)?;
     let fid = ensure_selected_frame_id(eval);
@@ -5012,7 +5047,7 @@ pub fn builtin_window_dedicated_p(
 #[doc(hidden)]
 pub fn builtin_set_window_dedicated_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-window-dedicated-p", &args, 2)?;
@@ -5053,7 +5088,7 @@ pub fn builtin_set_window_dedicated_p(
 #[doc(hidden)]
 pub fn builtin_windowp(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let frames = &eval.frame_manager();
     expect_args("windowp", &args, 1)?;
@@ -5095,7 +5130,7 @@ pub fn builtin_window_live_p(
 #[doc(hidden)]
 pub fn builtin_window_at(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_min_args("window-at", &args, 2)?;
@@ -5285,7 +5320,7 @@ pub(crate) fn split_window_internal_impl_in_state_with_normal(
 #[doc(hidden)]
 pub fn builtin_delete_window_internal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("delete-window-internal", &args, 1)?;
@@ -5381,7 +5416,7 @@ pub fn builtin_delete_window_internal(
 #[doc(hidden)]
 pub fn builtin_delete_other_windows_internal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("delete-other-windows-internal", &args, 2)?;
     let (fid, keep_wid, root_wid, explicit_root, is_minibuffer, is_ancestor) = {
@@ -5678,7 +5713,7 @@ fn window_displays_buffer(frames: &FrameManager, window_id: WindowId, buffer_id:
 #[doc(hidden)]
 pub fn builtin_select_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("select-window", &args, 1)?;
     expect_max_args("select-window", &args, 2)?;
@@ -5839,7 +5874,7 @@ pub(crate) fn select_window(
 #[doc(hidden)]
 pub fn builtin_other_window_for_scrolling(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("other-window-for-scrolling", &args, 0)?;
@@ -5865,41 +5900,19 @@ pub fn builtin_other_window_for_scrolling(
 #[doc(hidden)]
 pub fn builtin_next_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("next-window", &args, 3)?;
-    let (fid, wid) = resolve_window_id_in_state(frames, &mut buffers, args.first())?;
-    let frame = frames
-        .get(fid)
-        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    let list = frame.window_list();
-    if list.is_empty() {
-        return Ok(Value::NIL);
-    }
-    let idx = list.iter().position(|w| *w == wid).unwrap_or(0);
-    let next = (idx + 1) % list.len();
-    Ok(window_value(list[next]))
+    window_cycle::cycle_window(eval, args, window_cycle::WindowCycleDirection::Next)
 }
 /// `(previous-window &optional WINDOW MINIBUF ALL-FRAMES)` -> window object.
 #[doc(hidden)]
 pub fn builtin_previous_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("previous-window", &args, 3)?;
-    let (fid, wid) = resolve_window_id_in_state(frames, &mut buffers, args.first())?;
-    let frame = frames
-        .get(fid)
-        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    let list = frame.window_list();
-    if list.is_empty() {
-        return Ok(Value::NIL);
-    }
-    let idx = list.iter().position(|w| *w == wid).unwrap_or(0);
-    let prev = if idx == 0 { list.len() - 1 } else { idx - 1 };
-    Ok(window_value(list[prev]))
+    window_cycle::cycle_window(eval, args, window_cycle::WindowCycleDirection::Previous)
 }
 /// Redisplay obligations produced by one successful `set-window-buffer`.
 ///
@@ -5958,7 +5971,7 @@ impl WindowBufferDisplayEffect {
 #[doc(hidden)]
 pub fn builtin_set_window_buffer(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-window-buffer", &args, 2)?;
     expect_max_args("set-window-buffer", &args, 3)?;
@@ -6153,17 +6166,11 @@ pub fn builtin_set_window_buffer(
                 })
                 .unwrap_or((LispCharPos1::ONE, LispCharPos1::ONE))
         } else {
-            buffers
+            let display = buffers
                 .get(buf_id)
-                .map(|buf| {
-                    (
-                        buf.last_window_start().max(LispCharPos1::ONE),
-                        lisp_char_pos_from_one_based_usize(
-                            buf.point_char_pos().get().saturating_add(1).max(1),
-                        ),
-                    )
-                })
-                .unwrap_or((LispCharPos1::ONE, LispCharPos1::ONE))
+                .map(FreshWindowDisplay::of_buffer)
+                .unwrap_or(FreshWindowDisplay::at_buffer_start(buf_id));
+            (display.window_start(), display.point())
         };
         // GNU `set_window_buffer` order: install, bookkeeping (display
         // count/time, markers, last-selected), then the FALLIBLE chrome
@@ -6244,7 +6251,7 @@ pub fn builtin_set_window_buffer(
 #[doc(hidden)]
 pub fn builtin_neomacs_record_window_navigation_intent(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("neomacs--record-window-navigation-intent", &args, 1)?;
     expect_max_args("neomacs--record-window-navigation-intent", &args, 2)?;
@@ -6259,7 +6266,7 @@ pub fn builtin_neomacs_record_window_navigation_intent(
 #[doc(hidden)]
 pub fn builtin_neomacs_record_frame_navigation_intent(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("neomacs--record-frame-navigation-intent", &args, 1)?;
     expect_max_args("neomacs--record-frame-navigation-intent", &args, 2)?;
@@ -6274,6 +6281,10 @@ pub fn builtin_neomacs_record_frame_navigation_intent(
     Ok(Value::NIL)
 }
 
+/// The terminal `x-create-frame` creates its frames on.  Neomacs's
+/// window-system frames share the initial terminal's id; the minibuffer
+/// window check (`src/frame.c:1322-1324`) compares against the same value.
+const WINDOW_SYSTEM_FRAME_TERMINAL_ID: u64 = crate::emacs_core::terminal::pure::TERMINAL_ID;
 const MIN_FRAME_COLS: i64 = 10;
 pub(crate) const MIN_FRAME_TEXT_LINES: i64 = 5;
 pub(crate) const FRAME_TEXT_LINES_PARAM: &str = "neovm--frame-text-lines";
@@ -6391,23 +6402,6 @@ pub(crate) fn frame_realized_lines(frame: &crate::window::Frame) -> i64 {
     (total - top_margin).max(1)
 }
 
-fn frame_non_text_height_pixels(frame: &crate::window::Frame) -> u32 {
-    // GNU frame text size includes the minibuffer window.  Only true frame
-    // chrome lives outside the text area for sizing math here. The tool bar
-    // contributes the reserved height, which is 0 while an explicit size has
-    // left an unallocated bar out of the window.
-    frame
-        .menu_bar_height
-        .saturating_add(frame.reserved_tool_bar_height())
-        .saturating_add(frame.tab_bar_height)
-}
-
-fn frame_internal_border_total_pixels(frame: &crate::window::Frame) -> u32 {
-    u32::try_from(frame.internal_border_width().max(0))
-        .unwrap_or(u32::MAX / 2)
-        .saturating_mul(2)
-}
-
 pub(crate) fn frame_non_text_total_width_pixels_in_state(
     frames: &FrameManager,
     fid: FrameId,
@@ -6418,13 +6412,14 @@ pub(crate) fn frame_non_text_total_width_pixels_in_state(
         .unwrap_or(0)
 }
 
+/// [`Frame::non_text_width`](crate::window::Frame::non_text_width).
 fn frame_non_text_total_width_pixels(frame: &crate::window::Frame) -> u32 {
-    (frame.horizontal_non_text_width().max(0) as u32)
-        .saturating_add(frame_internal_border_total_pixels(frame))
+    frame.non_text_width()
 }
 
+/// [`Frame::non_text_height`](crate::window::Frame::non_text_height).
 pub(crate) fn frame_non_text_total_height_pixels(frame: &crate::window::Frame) -> u32 {
-    frame_non_text_height_pixels(frame).saturating_add(frame_internal_border_total_pixels(frame))
+    frame.non_text_height()
 }
 
 /// Chrome added above a requested text height when building the host window.
@@ -6479,18 +6474,14 @@ pub(crate) fn frame_text_width_pixels_in_state(frames: &FrameManager, fid: Frame
     frames.get(fid).map(frame_text_width_pixels).unwrap_or(0)
 }
 
+/// GNU `FRAME_TEXT_WIDTH`: the frame's current text width.
 pub(crate) fn frame_text_width_pixels(frame: &crate::window::Frame) -> u32 {
-    frame
-        .width
-        .saturating_sub(frame_non_text_total_width_pixels(frame))
-        .max(1)
+    frame.pixel_to_text_width(frame.width).max(1)
 }
 
+/// GNU `FRAME_TEXT_HEIGHT`: the frame's current text height.
 pub(crate) fn frame_text_height_pixels(frame: &crate::window::Frame) -> u32 {
-    frame
-        .height
-        .saturating_sub(frame_non_text_total_height_pixels(frame))
-        .max(1)
+    frame.pixel_to_text_height(frame.height).max(1)
 }
 
 /// The text size of FRAME once the host has answered its explicit resize
@@ -6512,9 +6503,7 @@ pub(crate) fn frame_text_pixels_after_sent_resize(
             delivery: crate::window::GuiResizeDelivery::Sent { width, height, .. },
             ..
         }) => (
-            width
-                .saturating_sub(frame_non_text_total_width_pixels(frame))
-                .max(1),
+            frame.pixel_to_text_width(width).max(1),
             height
                 .saturating_sub(host_outer_non_text_height_pixels(frame, include_tool_bar))
                 .max(1),
@@ -6642,7 +6631,16 @@ fn live_gui_resize_pixels_from_logical_size(
 /// of the frame model, where the owner cannot park, so the request is sent
 /// over the host-service hop after the borrow ends
 /// ([`with_frame_resize_host`]). An unhosted owner has no native window.
-pub(crate) enum FrameResizeHost<'a> {
+/// Where a frame resize goes, and the resize grid its WM hints use
+/// (`frame-resize-pixelwise`, read once where the evaluator is).
+pub(crate) struct FrameResizeHost<'a> {
+    route: FrameResizeRoute<'a>,
+    grid: crate::window::ResizeGrid,
+}
+
+/// The display host a resize reaches: directly, deferred until a worker's
+/// frame borrow ends, or none.
+pub(crate) enum FrameResizeRoute<'a> {
     Direct(&'a mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)),
     Deferred(&'a mut Vec<DeferredGuiResize>),
     Absent,
@@ -6656,19 +6654,35 @@ pub(crate) struct DeferredGuiResize {
 }
 
 impl<'a> FrameResizeHost<'a> {
+    pub(crate) fn new(route: FrameResizeRoute<'a>, grid: crate::window::ResizeGrid) -> Self {
+        Self { route, grid }
+    }
+
+    /// No host: the model resizes alone.
+    pub(crate) fn absent(grid: crate::window::ResizeGrid) -> Self {
+        Self::new(FrameResizeRoute::Absent, grid)
+    }
+
     /// The display host as it is: direct or absent, never deferred (frame
     /// creation keeps its own split borrow; worker creation is class 3).
     pub(crate) fn from_display_host(
         display_host: Option<&'a mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)>,
+        grid: crate::window::ResizeGrid,
     ) -> Self {
-        match display_host {
-            Some(host) => Self::Direct(host),
-            None => Self::Absent,
-        }
+        let route = match display_host {
+            Some(host) => FrameResizeRoute::Direct(host),
+            None => FrameResizeRoute::Absent,
+        };
+        Self::new(route, grid)
+    }
+
+    /// The grid this resize's WM hints use.
+    pub(crate) fn grid(&self) -> crate::window::ResizeGrid {
+        self.grid
     }
 
     pub(crate) fn is_present(&self) -> bool {
-        !matches!(self, Self::Absent)
+        !matches!(self.route, FrameResizeRoute::Absent)
     }
 
     /// Resize directly, or defer the request. ROLLBACK_PENDING is the
@@ -6679,16 +6693,16 @@ impl<'a> FrameResizeHost<'a> {
         request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
         rollback_pending: Option<Option<crate::window::PendingGuiResize>>,
     ) -> Result<(), String> {
-        match self {
-            Self::Direct(host) => host.resize_gui_frame(request),
-            Self::Deferred(deferred) => {
+        match &mut self.route {
+            FrameResizeRoute::Direct(host) => host.resize_gui_frame(request),
+            FrameResizeRoute::Deferred(deferred) => {
                 deferred.push(DeferredGuiResize {
                     request,
                     rollback_pending,
                 });
                 Ok(())
             }
-            Self::Absent => Ok(()),
+            FrameResizeRoute::Absent => Ok(()),
         }
     }
 }
@@ -6702,14 +6716,16 @@ pub(crate) fn with_frame_resize_host<R>(
     f: impl FnOnce(&mut FrameManager, &BufferManager, &mut FrameResizeHost<'_>) -> Result<R, Flow>,
 ) -> Result<R, Flow> {
     let routed = eval.host_route_tier().is_routed();
+    let grid = eval.resize_grid();
     let mut deferred = Vec::new();
     let value = eval.with_local_display_host_opt(|eval, display_host| {
         let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
-        let mut host = match display_host {
-            Some(host) => FrameResizeHost::Direct(host),
-            None if routed => FrameResizeHost::Deferred(&mut deferred),
-            None => FrameResizeHost::Absent,
+        let route = match display_host {
+            Some(host) => FrameResizeRoute::Direct(host),
+            None if routed => FrameResizeRoute::Deferred(&mut deferred),
+            None => FrameResizeRoute::Absent,
         };
+        let mut host = FrameResizeHost::new(route, grid);
         f(frames, &buffers, &mut host)
     })?;
     send_deferred_gui_resizes(eval, deferred)?;
@@ -6818,7 +6834,7 @@ pub(crate) fn resize_live_gui_frame(
             .get(fid)
             .map(|frame| {
                 (
-                    frame.gui_geometry_hints(),
+                    frame.gui_geometry_hints(host.grid()),
                     frame.visibility,
                     frame
                         .known_parameter(FrameParam::Undecorated)
@@ -6844,6 +6860,8 @@ pub(crate) fn resize_live_gui_frame(
                 visibility,
                 decorated,
                 fullscreen: None,
+                // A resize never recreates the native window.
+                override_redirect: false,
             },
             None,
         )
@@ -6926,7 +6944,7 @@ pub(crate) fn request_live_gui_frame_resize(
             .get(fid)
             .map(|frame| {
                 (
-                    frame.gui_geometry_hints(),
+                    frame.gui_geometry_hints(host.grid()),
                     frame.visibility,
                     frame
                         .known_parameter(FrameParam::Undecorated)
@@ -6945,6 +6963,8 @@ pub(crate) fn request_live_gui_frame_resize(
                 visibility,
                 decorated,
                 fullscreen: None,
+                // A resize never recreates the native window.
+                override_redirect: false,
             },
             None,
         )
@@ -6993,7 +7013,7 @@ fn scroll_lines_in_state(
         && !v.is_nil()
     {
         if neovm_value::value::eq_value(v, &Value::symbol("-")) {
-            let wh = window_body_height_impl(frames, buffers, vec![])
+            let wh = window_body_height_impl(frames, buffers, &[])
                 .ok()
                 .and_then(|v| v.as_fixnum())
                 .unwrap_or(24);
@@ -7005,7 +7025,7 @@ fn scroll_lines_in_state(
         return n.saturating_mul(direction);
     }
     // nil or absent: full window minus context lines.
-    let wh = window_body_height_impl(frames, buffers, vec![])
+    let wh = window_body_height_impl(frames, buffers, &[])
         .ok()
         .and_then(|v| v.as_fixnum())
         .unwrap_or(24);
@@ -7076,7 +7096,7 @@ fn try_scroll_long_lines(
     }
 
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let body_height = window_body_height_impl(frames, &mut buffers, vec![])
+    let body_height = window_body_height_impl(frames, &mut buffers, &[])
         .ok()
         .and_then(|value| value.as_fixnum())
         .unwrap_or(1)
@@ -7108,7 +7128,7 @@ fn try_scroll_long_lines(
     // (src/window.c:6248-6266).  It never starts from point unconditionally.
     let point_visible = super::xdisp::builtin_pos_visible_in_window_p_ctx(
         eval,
-        vec![
+        &[
             Value::fixnum(point_lisp.as_i64()),
             Value::make_window(wid.0),
         ],
@@ -7275,7 +7295,7 @@ fn run_scroll_command(
 #[doc(hidden)]
 pub fn builtin_scroll_up(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("scroll-up", &args, 1)?;
     run_scroll_command(eval, args.first().cloned(), 1)
@@ -7287,7 +7307,7 @@ pub fn builtin_scroll_up(
 #[doc(hidden)]
 pub fn builtin_scroll_down(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("scroll-down", &args, 1)?;
     run_scroll_command(eval, args.first().cloned(), -1)
@@ -7434,7 +7454,7 @@ fn scroll_origin(
     }
     let visible = crate::emacs_core::xdisp::builtin_pos_visible_in_window_p_ctx(
         eval,
-        vec![
+        &[
             Value::fixnum(point_lisp.as_i64()),
             Value::make_window(window_id.0),
         ],
@@ -7650,7 +7670,7 @@ fn capture_line_based_scroll_goal(
     }
     let result = neovm_edit::emacs_core::indent::compute_motion(
         eval,
-        vec![
+        &[
             Value::fixnum(start_lisp.as_i64()),
             Value::cons(Value::fixnum(0), Value::fixnum(0)),
             Value::fixnum(pt_lisp.as_i64()),
@@ -7688,7 +7708,7 @@ fn plan_scroll_by_screen_lines(
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let (fid, wid) = resolve_window_id_in_state(frames, &mut buffers, None)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let body_height = window_body_height_impl(frames, &mut buffers, vec![])
+    let body_height = window_body_height_impl(frames, &mut buffers, &[])
         .ok()
         .and_then(|v| v.as_fixnum())
         .unwrap_or(24)
@@ -8135,7 +8155,7 @@ fn plan_scroll_by_screen_lines(
 #[doc(hidden)]
 pub fn builtin_recenter(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     use crate::emacs_core::xdisp::motion::recenter::{RecenterTarget, resolve};
 
@@ -8339,7 +8359,7 @@ fn recenter_backward_origin(
     let (wh, fid, wid, buffer_id, pt) = {
         let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
 
-        let wh = window_body_height_impl(frames, &mut buffers, vec![])
+        let wh = window_body_height_impl(frames, &mut buffers, &[])
             .ok()
             .and_then(|v| v.as_fixnum())
             .unwrap_or(24)
@@ -8352,16 +8372,9 @@ fn recenter_backward_origin(
                 buffer_id, point, ..
             } => {
                 if buffers.current_buffer_id() != Some(*buffer_id) {
-                    let quoting_style =
-                        neovm_text::emacs_core::coding::effective_text_quoting_style(
-                            eval.variables(),
-                            eval.symbol_mode(),
-                        );
-                    let message = neovm_text::emacs_core::coding::requote_c_error_message(
+                    return Err(eval.signal_c_error(
                         "`recenter'ing a window that does not display current-buffer",
-                        quoting_style,
-                    );
-                    return Err(signal("error", vec![Value::string(message)]));
+                    ));
                 }
                 let point = buffers
                     .get(*buffer_id)
@@ -8416,26 +8429,23 @@ fn recenter_backward_origin(
 pub fn selected_frame_impl(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    expect_args("selected-frame", &args, 0)?;
+    expect_args("selected-frame", args, 0)?;
     let fid = ensure_selected_frame_id_in_state(frames, buffers);
     Ok(Value::make_frame(fid.0))
 }
-#[derive(Clone, Copy)]
-enum ChildMinibuffer {
-    Own,
-    Shared(WindowId),
-    Only,
-}
 
+/// The tty child-frame rule (GNU `make_terminal_frame`, `src/frame.c:1490-1556`):
+/// nil or `none` uses the root frame's minibuffer window, and a window must be
+/// a live minibuffer window under the same root.
 fn resolve_child_shared_minibuffer(
     frames: &FrameManager,
     parent_id: FrameId,
     minibuffer_param: Option<Value>,
-) -> Result<ChildMinibuffer, Flow> {
+) -> Result<FrameMinibuffer, Flow> {
     let Some(minibuffer_param) = minibuffer_param else {
-        return Ok(ChildMinibuffer::Own);
+        return Ok(FrameMinibuffer::Own);
     };
 
     if minibuffer_param.is_nil() || matches!(minibuffer_param.as_bare_symbol_name(), Some("none")) {
@@ -8443,14 +8453,14 @@ fn resolve_child_shared_minibuffer(
             .root_frame_id(parent_id)
             .and_then(|root_id| frames.get(root_id))
             .and_then(|root| root.minibuffer_window)
-            .map_or(ChildMinibuffer::Own, ChildMinibuffer::Shared));
+            .map_or(FrameMinibuffer::Own, FrameMinibuffer::Surrogate));
     }
     if matches!(minibuffer_param.as_bare_symbol_name(), Some("only")) {
-        return Ok(ChildMinibuffer::Only);
+        return Ok(FrameMinibuffer::Only);
     }
 
     let Some(raw_window_id) = minibuffer_param.as_window_id() else {
-        return Ok(ChildMinibuffer::Own);
+        return Ok(FrameMinibuffer::Own);
     };
     let window_id = WindowId(raw_window_id);
     let valid_minibuffer = frames
@@ -8463,7 +8473,7 @@ fn resolve_child_shared_minibuffer(
         })
         .is_some();
     if valid_minibuffer {
-        Ok(ChildMinibuffer::Shared(window_id))
+        Ok(FrameMinibuffer::Surrogate(window_id))
     } else {
         Err(signal(
             "error",
@@ -8474,24 +8484,86 @@ fn resolve_child_shared_minibuffer(
     }
 }
 
+/// Whether a new frame may show a hidden current buffer (one whose name
+/// starts with a space): GNU's buffer-local `expose-hidden-buffer`
+/// (`src/frame.c:7749-7761`), nil by default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HiddenBufferPolicy {
+    /// nil: show another buffer instead.
+    Avoid,
+    /// Non-nil: show the hidden buffer.
+    Expose,
+}
+
+impl HiddenBufferPolicy {
+    /// The value of `expose-hidden-buffer` GNU's C code sees: the dynamic
+    /// binding visible in the current buffer, never a lexical one.
+    pub(crate) fn current(eval: &neovm_eval::emacs_core::eval::Context) -> Self {
+        let exposed = eval
+            .visible_runtime_variable_value_by_id(intern("expose-hidden-buffer"))
+            .ok()
+            .flatten()
+            .is_some_and(|value| value.is_truthy());
+        if exposed { Self::Expose } else { Self::Avoid }
+    }
+}
+
+/// The buffer GNU `make_frame` shows in a new frame's root window
+/// (`src/frame.c:1274-1281`): the current buffer, unless it is hidden and
+/// the policy avoids hidden buffers, in which case `other_buffer_safely`'s
+/// choice.  Every frame-creation path takes this value, so none can show a
+/// hidden buffer by accident.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NewFrameRootBuffer(BufferId);
+
+impl NewFrameRootBuffer {
+    pub(crate) fn choose(
+        buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+        policy: HiddenBufferPolicy,
+    ) -> Self {
+        let current = buffers
+            .current_buffer()
+            .map(|buffer| buffer.id())
+            .unwrap_or_else(|| buffers.create_buffer("*scratch*"));
+        let hidden = neovm_edit::emacs_core::buffer::is_hidden_buffer(buffers, current);
+        Self(match (hidden, policy) {
+            (true, HiddenBufferPolicy::Avoid) => {
+                neovm_edit::emacs_core::buffer::other_candidate_buffer(buffers, Some(current))
+                    .unwrap_or_else(|| {
+                        buffers
+                            .find_buffer_by_name("*scratch*")
+                            .unwrap_or_else(|| buffers.create_buffer("*scratch*"))
+                    })
+            }
+            (false, _) | (true, HiddenBufferPolicy::Expose) => current,
+        })
+    }
+
+    pub(crate) const fn id(self) -> BufferId {
+        self.0
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn make_frame_plain(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    make_frame_plain_on_terminal(frames, buffers, args, 0, 800, 600)
+    let root = NewFrameRootBuffer::choose(buffers, HiddenBufferPolicy::Avoid);
+    make_frame_plain_on_terminal(frames, buffers, &args, root, 0, 800, 600)
 }
 
 pub(crate) fn make_frame_plain_on_terminal(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
+    root: NewFrameRootBuffer,
     terminal_id: u64,
     default_width: u32,
     default_height: u32,
 ) -> EvalResult {
-    expect_max_args("make-frame", &args, 1)?;
+    expect_max_args("make-frame", args, 1)?;
     let mut width = default_width;
     let mut height = default_height;
     let mut requested_width = None;
@@ -8579,7 +8651,7 @@ pub(crate) fn make_frame_plain_on_terminal(
     if let Some(parent_id) = parent_id {
         let metrics = frames.get(parent_id).map(|parent| {
             (
-                parent.terminal_id,
+                parent.terminal_id(),
                 parent.char_width.max(1.0),
                 parent.char_height.max(1.0),
                 parent.font_pixel_size.max(1.0),
@@ -8594,23 +8666,23 @@ pub(crate) fn make_frame_plain_on_terminal(
             }
             width = width.max(1);
             height = height.max(1);
-            let buf_id = buffers
-                .current_buffer()
-                .map(|b| b.id())
-                .unwrap_or(BufferId(0));
-            let fid =
-                frames.create_frame_value_on_terminal(name, terminal_id, width, height, buf_id);
             let child_minibuffer =
                 resolve_child_shared_minibuffer(frames, parent_id, minibuffer_param)?;
-            let minibuffer_buffer_id = if matches!(child_minibuffer, ChildMinibuffer::Only) {
-                Some(
-                    buffers
-                        .find_buffer_by_name(" *Minibuf-0*")
-                        .unwrap_or_else(|| buffers.create_buffer(" *Minibuf-0*")),
-                )
-            } else {
-                None
+            // A minibuffer-only child shows the minibuffer in its root window
+            // (GNU `make_minibuffer_frame`); any other shows the current
+            // buffer.
+            let root_buffer = match child_minibuffer {
+                FrameMinibuffer::Only => Some(buffers.inactive_minibuffer().buffer()),
+                FrameMinibuffer::Own | FrameMinibuffer::Surrogate(_) => Some(root.id()),
             };
+            let display = root_buffer
+                .and_then(|id| buffers.get(id))
+                .map(FreshWindowDisplay::of_buffer)
+                .unwrap_or(FreshWindowDisplay::at_buffer_start(
+                    root_buffer.unwrap_or(BufferId(0)),
+                ));
+            let fid =
+                frames.create_frame_value_on_terminal(name, terminal_id, width, height, display);
             let z_order = 1 + frames.max_child_z_order(parent_id);
             let frame = frames
                 .get_mut(fid)
@@ -8634,22 +8706,16 @@ pub(crate) fn make_frame_plain_on_terminal(
             frame.no_accept_focus = no_accept_focus;
             frame.no_split = no_split;
             match child_minibuffer {
-                ChildMinibuffer::Shared(shared_minibuffer) => {
+                FrameMinibuffer::Surrogate(shared_minibuffer) => {
                     frame.minibuffer_leaf = None;
                     frame.minibuffer_window = Some(shared_minibuffer);
                 }
-                ChildMinibuffer::Only => {
+                FrameMinibuffer::Only => {
                     frame.minibuffer_leaf = None;
                     frame.minibuffer_window = Some(frame.root_window().id());
                     frame.no_split = true;
-                    frame.root_window_mut().reset_mode_line_base();
-                    if let Some(minibuffer_buffer_id) = minibuffer_buffer_id
-                        && let Window::Leaf { buffer_id, .. } = frame.root_window_mut()
-                    {
-                        *buffer_id = minibuffer_buffer_id;
-                    }
                 }
-                ChildMinibuffer::Own => {}
+                FrameMinibuffer::Own => {}
             }
             for (key, value) in all_params {
                 if let Some(param_key) = FrameParamKey::from_symbol_value(key) {
@@ -8660,12 +8726,11 @@ pub(crate) fn make_frame_plain_on_terminal(
             }
             frame.set_parameter(Value::symbol("width"), Value::fixnum(i64::from(width)));
             frame.set_parameter(Value::symbol("height"), Value::fixnum(i64::from(height)));
-            if let ChildMinibuffer::Shared(shared_minibuffer) = child_minibuffer {
-                frame.set_parameter(
-                    Value::symbol("minibuffer"),
-                    Value::make_window(shared_minibuffer.0),
-                );
-            }
+            // GNU stores `t', `only' or the window, not the request.
+            frame.set_parameter(
+                Value::symbol("minibuffer"),
+                child_minibuffer.parameter_value(),
+            );
             frame.set_known_parameter(FrameParam::ParentFrame, parent_frame);
             frame.set_parameter(Value::symbol("left"), Value::fixnum(left));
             frame.set_parameter(Value::symbol("top"), Value::fixnum(top));
@@ -8694,12 +8759,16 @@ pub(crate) fn make_frame_plain_on_terminal(
     if let Some(size) = requested_height {
         height = frame_size_param_to_cells(size, 1.0).max(1) as u32;
     }
-    let buf_id = buffers
-        .current_buffer()
-        .map(|b| b.id())
-        .unwrap_or(BufferId(0));
-    let minibuffer_buffer_id = buffers.find_buffer_by_name(" *Minibuf-0*");
-    let fid = frames.create_frame_value_on_terminal(name, terminal_id, width, height, buf_id);
+    let display = buffers
+        .get(root.id())
+        .map(FreshWindowDisplay::of_buffer)
+        .unwrap_or(FreshWindowDisplay::at_buffer_start(root.id()));
+    let minibuffer_buffer = buffers.inactive_minibuffer().buffer();
+    let minibuffer_display = buffers
+        .get(minibuffer_buffer)
+        .map(FreshWindowDisplay::of_buffer)
+        .unwrap_or(FreshWindowDisplay::at_buffer_start(minibuffer_buffer));
+    let fid = frames.create_frame_value_on_terminal(name, terminal_id, width, height, display);
     if let Some(frame) = frames.get_mut(fid) {
         // This constructor is exclusively for termcap frames.  Their geometry
         // is already expressed in character cells, and GNU initializes both
@@ -8714,9 +8783,7 @@ pub(crate) fn make_frame_plain_on_terminal(
             // mini-window to ` *Minibuf-0*` rather than leaving it on the
             // root window's current buffer (which would double-count `buf_id`
             // in `buffer_window_count`).
-            if let Some(minibuffer_buffer_id) = minibuffer_buffer_id {
-                minibuffer.set_buffer(minibuffer_buffer_id);
-            }
+            minibuffer.show_fresh(minibuffer_display);
             let bounds = *minibuffer.bounds();
             minibuffer.set_bounds(crate::window::Rect::new(
                 bounds.x,
@@ -8914,13 +8981,14 @@ fn current_gui_frame_metrics_in_state(frames: &FrameManager) -> GuiFrameMetrics 
 #[doc(hidden)]
 pub fn builtin_x_create_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    mut args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
-    expect_args("x-create-frame", &args, 1)?;
+    expect_args("x-create-frame", args, 1)?;
+    let mut parameters = args[0];
     // GNU gui_display_get_arg resolves frame alist, default-frame-alist,
     // then the display resource. Keep explicit nil distinct from absence.
-    let explicit = parse_gui_frame_params(args.first());
+    let explicit = parse_gui_frame_params(Some(&parameters));
     let defaults_value = eval.eval_symbol_by_id(intern("default-frame-alist")).ok();
     let defaults = parse_gui_frame_params(defaults_value.as_ref());
     let display = explicit
@@ -8931,7 +8999,7 @@ pub fn builtin_x_create_frame(
     // The parsed parameters are read after this check, which hops on a
     // worker (S3b.1 hop-roots): root their lists.
     eval.routed_host_hop(
-        &[args[0], defaults_value.unwrap_or(Value::NIL)][..],
+        &[parameters, defaults_value.unwrap_or(Value::NIL)][..],
         |eval| super::display::ensure_daemon_graphical_connection(eval, display),
     )?;
     // GNU xfns.c supplies mode-derived defaults through gui_default_parameter
@@ -8948,21 +9016,30 @@ pub fn builtin_x_create_frame(
         if !explicit.all.contains_key(&key) {
             let value = defaults.all.get(&key).copied().unwrap_or_else(|| {
                 let enabled = explicit.parent_frame.is_none()
-                    && explicit.minibuffer != Some(Value::symbol("only"))
+                    && explicit.minibuffer.or(defaults.minibuffer) != Some(Value::symbol("only"))
                     && eval
                         .builtin_var_value(intern(mode))
                         .is_some_and(|value| value.is_truthy());
                 Value::fixnum(i64::from(enabled))
             });
-            args[0] = Value::cons(Value::cons(symbol, value), args[0]);
+            parameters = Value::cons(Value::cons(symbol, value), parameters);
         }
     }
-    for name in ["alpha", "alpha-background"] {
+    // GNU reads these through `gui_display_get_arg`, which falls back to
+    // `default-frame-alist` (`src/frame.c:6367-6403`); `minibuffer` included
+    // (`src/xfns.c:4980-4982`).
+    for name in [
+        "alpha",
+        "alpha-background",
+        "minibuffer",
+        "ns-appearance",
+        "ns-transparent-titlebar",
+    ] {
         let key = intern(name);
         if !explicit.all.contains_key(&key)
             && let Some(value) = defaults.all.get(&key)
         {
-            args[0] = Value::cons(Value::cons(Value::symbol(name), *value), args[0]);
+            parameters = Value::cons(Value::cons(Value::symbol(name), *value), parameters);
         }
     }
     let font_key = intern("font");
@@ -8970,14 +9047,16 @@ pub fn builtin_x_create_frame(
         let default_font = defaults.all.get(&font_key).copied();
         let font = if let Some(font) = default_font {
             Some(font)
-        } else if super::display::x_window_system_active(eval) {
-            // ARGS[0] holds freshly consed defaults across this resource
+        } else if super::display::DisplayConnection::is_open(eval) {
+            // GNU `x_default_font_parameter` reads the `font` resource of the
+            // display the frame opens on (`src/xfns.c`); any open connection
+            // serves the same resource database here.
+            // `parameters` holds freshly consed defaults across this resource
             // query, which hops on a worker (S3b.1 hop-roots).
-            let parameters = args[0];
             let resource = eval.routed_host_hop(&parameters, |eval| {
                 super::display::builtin_x_get_resource(
                     eval,
-                    vec![Value::string("font"), Value::string("Font")],
+                    &[Value::string("font"), Value::string("Font")],
                 )
             })?;
             (!resource.is_nil()).then_some(resource)
@@ -8985,7 +9064,7 @@ pub fn builtin_x_create_frame(
             None
         };
         if let Some(font) = font {
-            args[0] = Value::cons(Value::cons(Value::symbol("font"), font), args[0]);
+            parameters = Value::cons(Value::cons(Value::symbol("font"), font), parameters);
         }
     }
     tracing::debug!(
@@ -8995,11 +9074,21 @@ pub fn builtin_x_create_frame(
     // another frame. Apply them before inheriting geometry. The opening GUI
     // frame obtains its own font and dimensions from the host below.
     eval.sync_pending_resize_events();
-    // ARGS[0] now holds freshly consed defaults: parse and validate alpha ONCE
+    // `parameters` now holds freshly consed defaults: parse and validate alpha ONCE
     // before hopping to the host, and keep `parameters` rooted across all hops.
-    let parameters = args[0];
     let parsed = parse_gui_frame_params(Some(&parameters));
     validate_gui_frame_alpha_params(&parsed)?;
+    // GNU resolves the minibuffer before anything else about the new frame
+    // exists (`src/xfns.c:4980-4992`); `make-initial-minibuffer-frame' may
+    // create a frame of its own here.
+    let minibuffer = eval.routed_host_hop(&parameters, |eval| {
+        resolve_gui_frame_minibuffer(
+            eval,
+            parsed.minibuffer,
+            display.unwrap_or(Value::NIL),
+            WINDOW_SYSTEM_FRAME_TERMINAL_ID,
+        )
+    })?;
     let parent_id = parsed
         .parent_frame
         .filter(|parent_id| eval.frame_manager().get(*parent_id).is_some());
@@ -9012,6 +9101,12 @@ pub fn builtin_x_create_frame(
             .frame_manager()
             .selected_frame()
             .is_some_and(|frame| frame.effective_window_system().is_none());
+    // GNU's `x-no-window-manager`: create the window override-redirect so a
+    // window manager (EXWM) never adopts Neomacs's own frames as clients.
+    // Resolved before the borrow split because the flag is Lisp state.
+    let override_redirect = eval
+        .visible_variable_value_or_nil("x-no-window-manager")
+        .is_truthy();
     let claim = if parent_id.is_none() {
         eval.routed_host_hop(&parameters, |eval| {
             eval.prepare_or_claim_initial_gui_frame_where_hosted(true, need_defaults_if_not_claimed)
@@ -9033,25 +9128,65 @@ pub fn builtin_x_create_frame(
             primary_size,
         } => (None, defaults, primary_size),
     };
+    // GNU registers the port's font drivers and applies `font-backend` while
+    // it builds the frame, and unwinds the frame when that signals
+    // (`src/xfns.c:5070`, `:5130-5150`).  Resolve it before anything is
+    // registered; the commit after creation cannot fail.
+    let font_backend_plan =
+        match creation_display_identity(eval.frame_manager(), parent_id, initial_defaults.as_ref())
+        {
+            crate::window::FrameDisplayIdentity::Graphical(identity) => {
+                super::font::font_driver_port(identity.backend())
+            }
+            crate::window::FrameDisplayIdentity::None => None,
+        }
+        .map(|port| {
+            let font_backend_key = intern("font-backend");
+            let requested = explicit
+                .all
+                .get(&font_backend_key)
+                .or_else(|| defaults.all.get(&font_backend_key))
+                .copied()
+                .unwrap_or(Value::NIL);
+            super::font::FontBackendPlan::prepare(eval, port, requested)
+        })
+        .transpose();
+    let font_backend_plan = match font_backend_plan {
+        Ok(plan) => plan,
+        Err(flow) => {
+            if let Some(token) = opening_claim {
+                let _ = eval.release_opening_gui_frame_claim_where_hosted(token);
+            }
+            return Err(flow);
+        }
+    };
     let has_explicit_icon_type = Value::symbol("icon-type")
         .as_bare_symbol_id()
         .is_some_and(|key| parsed.all.contains_key(&key));
     let needs_graphical_face_defaults = opening_claim.is_some() || need_defaults_if_not_claimed;
     let prepared = PreparedGuiFrameCreation {
+        minibuffer,
         parameters,
         parsed,
         opening_claim,
         initial_defaults,
         primary_size,
+        override_redirect,
     };
     let result = if eval.host_route_tier().is_routed() {
         x_create_frame_routed(eval, prepared)
     } else {
         let result = eval.with_local_display_host_opt(|eval, display_host| {
+            let policy = HiddenBufferPolicy::current(eval);
+            let grid = eval.resize_grid();
             let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+            let root = NewFrameRootBuffer::choose(&mut buffers, policy);
             x_create_frame_impl_prepared(
                 frames,
                 &mut buffers,
+                root,
+                grid,
+                prepared.minibuffer,
                 CreationHost::Direct {
                     host: display_host,
                     opening_claim,
@@ -9060,6 +9195,7 @@ pub fn builtin_x_create_frame(
                 },
                 prepared.parameters,
                 prepared.parsed,
+                prepared.override_redirect,
             )
         });
         if result.is_err()
@@ -9074,6 +9210,12 @@ pub fn builtin_x_create_frame(
         && let Some(id) = value.as_frame_id()
     {
         let frame_id = FrameId(id);
+        register_default_minibuffer_frame(eval, frame_id);
+        if let Some(plan) = font_backend_plan
+            && let Some(frame) = eval.frame_manager_mut().get_mut(frame_id)
+        {
+            plan.commit(frame);
+        }
         if has_explicit_icon_type {
             super::frame::apply_initial_icon_type(eval, frame_id)?;
         }
@@ -9082,7 +9224,6 @@ pub fn builtin_x_create_frame(
                 frame.parent_frame.is_nil()
                     && frame
                         .frame_font
-                        .or_else(|| frame.parameter("font-parameter"))
                         .is_some_and(|font| super::font::is_font_object(&font))
             })
         {
@@ -9091,7 +9232,7 @@ pub fn builtin_x_create_frame(
             // the startup terminal's synthetic "default" family/height here.
             // This seeds only the frame-local face: Lisp's subsequent global
             // merge still applies the user's early-init new-frame overrides.
-            super::font::seed_live_frame_default_face_from_font_parameter(eval, frame_id);
+            super::font::seed_live_frame_default_face_from_frame_font(eval, frame_id);
             eval.initialize_display_faces_for_frame(frame_id);
         }
         // GNU init_frame_faces realizes the default face while x-create-frame
@@ -9118,6 +9259,10 @@ pub fn builtin_x_create_frame(
                 "focus redirects",
                 super::frame::sync_gui_frame_focus_redirects(eval),
             ),
+            (
+                "ns chrome",
+                super::frame::sync_gui_frame_ns_chrome(eval, FrameId(id)),
+            ),
         ] {
             if let Err(err) = sync {
                 tracing::warn!(
@@ -9131,9 +9276,11 @@ pub fn builtin_x_create_frame(
         // visible first frame is already finalized at this boundary, ONLY by
         // the creator that atomically won the host's opening-frame claim.
         if let Some(token) = opening_claim {
+            let grid = eval.resize_grid();
             let request = eval.frame_manager().get(frame_id).and_then(|frame| {
-                (frame.parent_frame.is_nil() && frame.visibility.is_visible())
-                    .then(|| neovm_eval::emacs_core::eval::GuiFrameHostRequest::for_frame(frame))
+                (frame.parent_frame.is_nil() && frame.visibility.is_visible()).then(|| {
+                    neovm_eval::emacs_core::eval::GuiFrameHostRequest::for_frame(frame, grid)
+                })
             });
             if let Some(request) = request {
                 let frame_value = *value;
@@ -9167,12 +9314,32 @@ fn validate_gui_frame_alpha_params(parsed: &ParsedGuiFrameParams) -> Result<(), 
 /// Pre-parsed parameters and host-arbitrated opening-frame claim carried from
 /// `builtin_x_create_frame` into direct or routed frame creation without
 /// re-parsing, re-validating, or re-querying the host.
+/// The display a new GUI frame lands on: the opening frame's host defaults,
+/// else its parent's display, else the selected frame's.
+fn creation_display_identity(
+    frames: &FrameManager,
+    parent_id: Option<FrameId>,
+    initial_defaults: Option<&crate::emacs_core::display_host::InitialGuiFrameDefaults>,
+) -> crate::window::FrameDisplayIdentity {
+    initial_defaults
+        .map(|defaults| crate::window::FrameDisplayIdentity::Graphical(defaults.display.clone()))
+        .or_else(|| {
+            parent_id
+                .and_then(|parent_id| frames.get(parent_id))
+                .or_else(|| frames.selected_frame())
+                .map(|frame| frame.display_identity().clone())
+        })
+        .unwrap_or_default()
+}
+
 struct PreparedGuiFrameCreation {
+    minibuffer: FrameMinibuffer,
     parameters: Value,
     parsed: ParsedGuiFrameParams,
     opening_claim: Option<neovm_eval::emacs_core::eval::OpeningGuiFrameToken>,
     initial_defaults: Option<crate::emacs_core::display_host::InitialGuiFrameDefaults>,
     primary_size: Option<neovm_eval::emacs_core::eval::GuiFrameHostSize>,
+    override_redirect: bool,
 }
 
 /// A hosted Green worker's or parallel owner's `x-create-frame` (S3b.3 class
@@ -9187,11 +9354,13 @@ fn x_create_frame_routed(
 ) -> EvalResult {
     use neovm_eval::emacs_core::eval::frame_host;
     let PreparedGuiFrameCreation {
+        minibuffer,
         parameters,
         parsed,
         opening_claim,
         initial_defaults,
         primary_size,
+        override_redirect,
     } = prepared;
     let explicit_font_value = parsed.all.get(&intern("font")).copied();
     let explicit_font_result = eval.routed_host_hop(&parameters, |eval| {
@@ -9241,16 +9410,23 @@ fn x_create_frame_routed(
     let frame_result = {
         let saved = neovm_eval::emacs_core::eval::save_scratch_gc_roots();
         neovm_eval::emacs_core::eval::push_scratch_gc_root(font_root);
+        let policy = HiddenBufferPolicy::current(eval);
+        let grid = eval.resize_grid();
         let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        let root = NewFrameRootBuffer::choose(&mut buffers, policy);
         let frame = x_create_frame_impl_prepared(
             frames,
             &mut buffers,
+            root,
+            grid,
+            minibuffer,
             CreationHost::Routed {
                 answers,
                 deferred: &mut deferred,
             },
             parameters,
             parsed,
+            override_redirect,
         );
         neovm_eval::emacs_core::eval::restore_scratch_gc_roots(saved);
         frame
@@ -9304,12 +9480,20 @@ pub(crate) fn x_create_frame_impl(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     mut display_host: Option<&mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)>,
-    args: Vec<Value>,
+    args: &[Value],
+    override_redirect: bool,
 ) -> EvalResult {
     expect_args("x-create-frame", &args, 1)?;
     let parameters = args[0];
     let parsed = parse_gui_frame_params(Some(&parameters));
     validate_gui_frame_alpha_params(&parsed)?;
+    // Resolved before the opening-frame claim, as in `builtin_x_create_frame`:
+    // an error here has no claim to release.
+    let minibuffer = frame_minibuffer::resolve_gui_frame_minibuffer_in_state(
+        frames,
+        parsed.minibuffer,
+        WINDOW_SYSTEM_FRAME_TERMINAL_ID,
+    )?;
     let parent_id = parsed
         .parent_frame
         .filter(|parent_id| frames.get(*parent_id).is_some());
@@ -9338,9 +9522,13 @@ pub(crate) fn x_create_frame_impl(
     } else {
         (None, None, None)
     };
+    let root = NewFrameRootBuffer::choose(buffers, HiddenBufferPolicy::Avoid);
     let result = x_create_frame_impl_prepared(
         frames,
         buffers,
+        root,
+        crate::window::ResizeGrid::Characters,
+        minibuffer,
         CreationHost::Direct {
             host: display_host.as_deref_mut(),
             opening_claim,
@@ -9349,6 +9537,7 @@ pub(crate) fn x_create_frame_impl(
         },
         parameters,
         parsed,
+        override_redirect,
     );
     if result.is_err()
         && let Some(token) = opening_claim
@@ -9432,7 +9621,13 @@ impl CreationHost<'_> {
         size.filter(|size| size.width > 0 && size.height > 0)
     }
 
-    fn sync_explicit_font(&mut self, frames: &mut FrameManager, fid: FrameId, font_value: Value) {
+    fn sync_explicit_font(
+        &mut self,
+        frames: &mut FrameManager,
+        fid: FrameId,
+        font_value: Value,
+        grid: crate::window::ResizeGrid,
+    ) {
         match self {
             Self::Direct { host, .. } => super::font::sync_live_frame_font_parameter_in_state(
                 frames,
@@ -9444,6 +9639,7 @@ impl CreationHost<'_> {
                 // CDAC fonts; any later `set-frame-font` or face
                 // realization captures the live binding.
                 &std::sync::Arc::new(Default::default()),
+                grid,
             ),
             Self::Routed { answers, deferred } => {
                 if let Some(resolution) = answers.explicit_font.as_ref()
@@ -9452,24 +9648,23 @@ impl CreationHost<'_> {
                         fid,
                         resolution,
                         super::frame::implied_resize::ResizePolicy::PreserveTextGrid,
+                        grid,
                     )
                 {
                     deferred.geometry_hints.push((fid, hints));
                 }
             }
         }
-        // GNU `gui_set_frame_parameters_1` saves an explicit user `font`
-        // parameter verbatim on `font-parameter` (`src/frame.c:5241-5245`);
-        // the opened object lives on the frame, not in this request slot.
-        if let Some(frame) = frames.get_mut(fid) {
-            frame.set_parameter(Value::symbol("font-parameter"), font_value);
-        }
     }
 
-    fn resize_host(&mut self) -> FrameResizeHost<'_> {
+    fn resize_host(&mut self, grid: crate::window::ResizeGrid) -> FrameResizeHost<'_> {
         match self {
-            Self::Direct { host, .. } => FrameResizeHost::from_display_host(host.as_deref_mut()),
-            Self::Routed { deferred, .. } => FrameResizeHost::Deferred(&mut deferred.resizes),
+            Self::Direct { host, .. } => {
+                FrameResizeHost::from_display_host(host.as_deref_mut(), grid)
+            }
+            Self::Routed { deferred, .. } => {
+                FrameResizeHost::new(FrameResizeRoute::Deferred(&mut deferred.resizes), grid)
+            }
         }
     }
 
@@ -9519,7 +9714,7 @@ fn creation_metrics(
                 .and_then(|parent_id| frames.get(parent_id))
                 .map(|parent| GuiFrameMetrics {
                     width_px: parent.width.max(1),
-                    height_px: parent.height.max(1),
+                    height_px: parent.native_height_px().max(1),
                     char_width: parent.char_width.max(1.0),
                     char_height: parent.char_height.max(1.0),
                     font_pixel_size: parent.font_pixel_size.max(1.0),
@@ -9539,9 +9734,13 @@ fn creation_metrics(
 fn x_create_frame_impl_prepared(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+    root: NewFrameRootBuffer,
+    grid: crate::window::ResizeGrid,
+    minibuffer: FrameMinibuffer,
     mut host: CreationHost<'_>,
     parameters: Value,
     parsed: ParsedGuiFrameParams,
+    override_redirect: bool,
 ) -> EvalResult {
     tracing::debug!(
         "x_create_frame_impl: display_host_available={} params={:?}",
@@ -9560,37 +9759,27 @@ fn x_create_frame_impl_prepared(
     let parent_frame_value = parent_id
         .map(|parent_id| Value::make_frame(parent_id.0))
         .unwrap_or(Value::NIL);
-    let inherited_font_state =
-        if explicit_font {
-            None
-        } else {
-            parent_id
-                .and_then(|parent_id| frames.get(parent_id))
-                .and_then(|parent| {
-                    let public_font = parent.known_parameter(FrameParam::Font);
-                    let font_parameter =
-                        parent.fixed_parameter(crate::window::FrameQueryParam::FontParameter);
-                    // `font-parameter` holds a user's raw font request when one
-                    // exists; the opened font object lives on `frame_font`. Keep
-                    // legacy frames that stored the object in `font-parameter`
-                    // working while inheriting the opened object for faces.
-                    let opened = parent
-                        .frame_font
-                        .or_else(|| font_parameter.filter(super::font::is_font_object));
-                    (public_font.is_some() || font_parameter.is_some() || opened.is_some())
-                        .then_some((public_font, font_parameter, opened))
-                })
-        };
-    let inherited_display_identity = initial_defaults
-        .as_ref()
-        .map(|defaults| crate::window::FrameDisplayIdentity::Graphical(defaults.display.clone()))
-        .or_else(|| {
-            parent_id
-                .and_then(|parent_id| frames.get(parent_id))
-                .or_else(|| frames.selected_frame())
-                .map(|frame| frame.display_identity().clone())
-        })
-        .unwrap_or_default();
+    let inherited_font_state = if explicit_font {
+        None
+    } else {
+        parent_id
+            .and_then(|parent_id| frames.get(parent_id))
+            .and_then(|parent| {
+                let public_font = parent.known_parameter(FrameParam::Font)?;
+                let frame_font = parent.frame_font.filter(super::font::is_font_object)?;
+                Some((public_font, frame_font))
+            })
+    };
+    let inherited_display_identity =
+        creation_display_identity(frames, parent_id, initial_defaults.as_ref());
+    let frame_window_system_symbol = match &inherited_display_identity {
+        crate::window::FrameDisplayIdentity::Graphical(identity) => {
+            crate::emacs_core::display::window_system_symbol_for_backend(identity.backend())
+        }
+        crate::window::FrameDisplayIdentity::None => {
+            crate::emacs_core::display::gui_window_system_symbol()
+        }
+    };
     let metrics = creation_metrics(frames, parent_id, initial_defaults.as_ref());
     let host_size = initial_defaults
         .as_ref()
@@ -9654,27 +9843,34 @@ fn x_create_frame_impl_prepared(
         .current_buffer()
         .map(|buffer| buffer.id())
         .unwrap_or_else(|| buffers.create_buffer("*scratch*"));
-    let child_minibuffer = match parent_id {
-        Some(parent_id) => resolve_child_shared_minibuffer(frames, parent_id, parsed.minibuffer)?,
-        None if parsed
-            .minibuffer
-            .is_some_and(|v| matches!(v.as_bare_symbol_name(), Some("only"))) =>
-        {
-            ChildMinibuffer::Only
-        }
-        None => ChildMinibuffer::Own,
-    };
+    // Resolved by the caller, where `make-initial-minibuffer-frame' can run
+    // (GNU `x-create-frame', `src/xfns.c:4980-4992').
+    let child_minibuffer = minibuffer;
     let z_order = parent_id.map(|parent_id| 1 + frames.max_child_z_order(parent_id));
-    let minibuffer_buffer_id = if matches!(child_minibuffer, ChildMinibuffer::Only) {
-        Some(
-            buffers
-                .find_buffer_by_name(" *Minibuf-0*")
-                .unwrap_or_else(|| buffers.create_buffer(" *Minibuf-0*")),
-        )
-    } else {
-        buffers.find_buffer_by_name(" *Minibuf-0*")
+    // GNU `make_frame` and `make_minibuffer_frame` both take the pool's
+    // ` *Minibuf-0*`, creating it when the pool is empty.
+    let minibuffer_buffer_id = buffers.inactive_minibuffer().buffer();
+    // GNU `make_minibuffer_frame` shows the minibuffer in the root window;
+    // `make_frame` shows the current buffer there and the minibuffer in the
+    // mini-window.  Each goes through `set_window_buffer`.
+    let root_buffer_id = match child_minibuffer {
+        FrameMinibuffer::Only => minibuffer_buffer_id,
+        FrameMinibuffer::Own | FrameMinibuffer::Surrogate(_) => root.id(),
     };
-    let fid = frames.create_frame_value(name, width_px, height_px, current_buffer_id);
+    let fresh = |id: BufferId| {
+        buffers
+            .get(id)
+            .map(FreshWindowDisplay::of_buffer)
+            .unwrap_or(FreshWindowDisplay::at_buffer_start(id))
+    };
+    let minibuffer_display = fresh(minibuffer_buffer_id);
+    let fid = frames.create_frame_value_on_terminal(
+        name,
+        WINDOW_SYSTEM_FRAME_TERMINAL_ID,
+        width_px,
+        height_px,
+        fresh(root_buffer_id),
+    );
     {
         let frame = frames
             .get_mut(fid)
@@ -9706,9 +9902,7 @@ fn x_create_frame_impl_prepared(
         frame.char_height = metrics.char_height;
         frame.font_pixel_size = metrics.font_pixel_size;
         frame.device_scale_factor = metrics.device_scale_factor;
-        frame.set_window_system(Some(Value::symbol(
-            crate::emacs_core::display::gui_window_system_symbol(),
-        )));
+        frame.set_window_system(Some(Value::symbol(frame_window_system_symbol)));
         frame.set_display_identity(inherited_display_identity);
         // NO `display-type' and NO `background-mode' here either.  GNU's
         // `x-create-frame' (src/xfns.c:4916) does not set them; its Lisp
@@ -9742,27 +9936,25 @@ fn x_create_frame_impl_prepared(
                 FrameParam::Font,
                 super::font::public_frame_font_parameter_value(opened),
             );
-            frame.set_parameter(Value::symbol("font-parameter"), opened);
+            // `FRAME_FONT`, not `font-parameter`: no user requested a font.
+            frame.frame_font = Some(opened);
         }
-        if let Some((public_font, font_parameter, opened_font)) = inherited_font_state {
-            if let Some(public_font) = public_font {
-                frame.set_known_parameter(FrameParam::Font, public_font);
-            }
-            if let Some(font_parameter) = font_parameter {
-                frame.set_parameter(Value::symbol("font-parameter"), font_parameter);
-            }
-            if let Some(opened_font) = opened_font.filter(super::font::is_font_object) {
-                frame.frame_font = Some(opened_font);
-            }
+        if let Some((public_font, frame_font)) = inherited_font_state {
+            frame.set_known_parameter(FrameParam::Font, public_font);
+            frame.frame_font = Some(frame_font);
         }
         for (key, value) in parsed.all {
             frame.set_parameter_key(FrameParamKey::from_symbol_id(key), value);
         }
         frame.set_known_parameter(FrameParam::ParentFrame, parent_frame_value);
+        frame.set_parameter(
+            Value::symbol("minibuffer"),
+            child_minibuffer.parameter_value(),
+        );
         frame.set_parameter(Value::symbol("left"), Value::fixnum(frame.left_pos));
         frame.set_parameter(Value::symbol("top"), Value::fixnum(frame.top_pos));
         match child_minibuffer {
-            ChildMinibuffer::Shared(shared_minibuffer) => {
+            FrameMinibuffer::Surrogate(shared_minibuffer) => {
                 frame.minibuffer_leaf = None;
                 frame.minibuffer_window = Some(shared_minibuffer);
                 frame.set_parameter(
@@ -9770,26 +9962,15 @@ fn x_create_frame_impl_prepared(
                     Value::make_window(shared_minibuffer.0),
                 );
             }
-            ChildMinibuffer::Only => {
+            FrameMinibuffer::Only => {
                 frame.minibuffer_leaf = None;
                 frame.minibuffer_window = Some(frame.root_window().id());
                 frame.no_split = true;
             }
-            ChildMinibuffer::Own => {}
-        }
-        let root_buffer_id = if matches!(child_minibuffer, ChildMinibuffer::Only) {
-            minibuffer_buffer_id.unwrap_or(current_buffer_id)
-        } else {
-            current_buffer_id
-        };
-        frame.root_window_mut().reset_mode_line_base();
-        if let Window::Leaf { buffer_id, .. } = frame.root_window_mut() {
-            *buffer_id = root_buffer_id;
+            FrameMinibuffer::Own => {}
         }
         if let Some(minibuffer_leaf) = frame.minibuffer_leaf.as_mut() {
-            if let Some(minibuffer_buffer_id) = minibuffer_buffer_id {
-                minibuffer_leaf.set_buffer(minibuffer_buffer_id);
-            }
+            minibuffer_leaf.show_fresh(minibuffer_display);
             minibuffer_leaf.set_bounds(Rect::new(
                 0.0,
                 0.0,
@@ -9816,8 +9997,11 @@ fn x_create_frame_impl_prepared(
         )
     });
     if let Some(font_value) = explicit_font_value {
-        host.sync_explicit_font(frames, fid, font_value);
+        host.sync_explicit_font(frames, fid, font_value, grid);
         if let Some(frame) = frames.get_mut(fid) {
+            // `x_default_font_parameter` sets the `font` it found in PARMS
+            // through `gui_default_parameter`, a user parameter.
+            super::font::FrameFontOrigin::FrameParameter(font_value).record(frame);
             frame.sync_window_area_bounds();
         }
     }
@@ -9856,7 +10040,7 @@ fn x_create_frame_impl_prepared(
         resize_live_gui_frame(
             frames,
             buffers,
-            &mut FrameResizeHost::Absent,
+            &mut FrameResizeHost::absent(grid),
             fid,
             width,
             height,
@@ -9884,7 +10068,7 @@ fn x_create_frame_impl_prepared(
         resize_live_gui_frame(
             frames,
             buffers,
-            &mut host.resize_host(),
+            &mut host.resize_host(grid),
             fid,
             width,
             height,
@@ -9924,7 +10108,7 @@ fn x_create_frame_impl_prepared(
                 (
                     frame.width,
                     frame.height,
-                    frame.gui_geometry_hints(),
+                    frame.gui_geometry_hints(grid),
                     frame.visibility,
                     frame
                         .known_parameter(FrameParam::Undecorated)
@@ -9942,6 +10126,7 @@ fn x_create_frame_impl_prepared(
             visibility,
             decorated,
             fullscreen: parsed.fullscreen,
+            override_redirect,
         })?;
     }
     if is_child_frame {
@@ -9991,6 +10176,13 @@ impl DeleteFrameMode {
 
     fn allows_terminal_cascade(self) -> bool {
         matches!(self, Self::Public { .. })
+    }
+
+    fn surrogate_minibuffer_policy(self) -> SurrogateMinibufferPolicy {
+        match self {
+            Self::Public { .. } => SurrogateMinibufferPolicy::Refuse,
+            Self::Noelisp => SurrogateMinibufferPolicy::DeleteDependentsFirst,
+        }
     }
 }
 
@@ -10042,6 +10234,25 @@ fn direct_child_frame_ids(
         .collect()
 }
 
+/// What `delete-frame` does with the frames that use the deleted frame's
+/// minibuffer window (GNU `delete_frame`, `src/frame.c:2683-2699`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SurrogateMinibufferPolicy {
+    /// Any FORCE but `noelisp`: signal "Attempt to delete a surrogate
+    /// minibuffer frame", even for FORCE `t`.
+    Refuse,
+    /// `noelisp` (`delete-terminal`, a lost display connection): delete the
+    /// dependent frames first.
+    DeleteDependentsFirst,
+}
+
+/// The child frame that owned a deleted frame's minibuffer window and was
+/// unparented instead of deleted.  Only the unparent step makes one, and
+/// [`MinibufferChildFrame::settle`] consumes it after the deletion
+/// (`src/frame.c:3108-3144`).
+#[must_use = "the unparented minibuffer child must be settled after the deletion"]
+struct MinibufferChildFrame(FrameId);
+
 /// Release a deleted frame's native window. GNU `delete_frame` runs no QUIT
 /// in its native release (frame.c `delete_frame_hook`), and these requests
 /// defer cancellation (`FrameHostRequest::defers_cancellation`): a quit or
@@ -10088,15 +10299,75 @@ pub(crate) fn delete_frame_owned(
             vec![Value::string("Attempt to delete daemon's initial frame")],
         ));
     }
+    // GNU `src/frame.c:2633-2644`: a tty frame may not take with it a
+    // minibuffer window that a frame outside its own subtree uses.
+    if matches!(
+        mode,
+        DeleteFrameMode::Public {
+            force_non_nil: false
+        }
+    ) && eval
+        .frame_manager()
+        .get(fid)
+        .is_some_and(|frame| frame.effective_window_system().is_none())
+        && eval.frame_manager().subtree_strands_a_minibuffer(fid)
+    {
+        return Err(signal(
+            "error",
+            vec![Value::string("Cannot delete surrogate minibuffer frame")],
+        ));
+    }
+    // Softly delete the child frames (`src/frame.c:2646-2672`).  A child
+    // that owns this frame's minibuffer window is unparented instead, so
+    // deleting it cannot trip the surrogate check below; it is dealt with
+    // after this frame is gone.
+    let mut minibuffer_child = None;
     for child_id in direct_child_frame_ids(eval, fid) {
-        if eval.frame_manager().get(child_id).is_some() {
-            let _ = delete_frame_owned(
-                eval,
-                child_id,
-                DeleteFrameMode::Public {
-                    force_non_nil: false,
-                },
-            )?;
+        if eval.frame_manager().get(child_id).is_none() {
+            continue;
+        }
+        match eval.frame_manager().child_frame_disposal(fid, child_id) {
+            crate::window::ChildFrameDisposal::Unparent => {
+                super::frame::builtin_modify_frame_parameters(
+                    eval,
+                    &[
+                        Value::make_frame(child_id.0),
+                        Value::list(vec![Value::cons(Value::symbol("parent-frame"), Value::NIL)]),
+                    ],
+                )?;
+                minibuffer_child = Some(MinibufferChildFrame(child_id));
+            }
+            crate::window::ChildFrameDisposal::Delete => {
+                let _ = delete_frame_owned(
+                    eval,
+                    child_id,
+                    DeleteFrameMode::Public {
+                        force_non_nil: false,
+                    },
+                )?;
+            }
+        }
+    }
+    if eval.frame_manager().get(fid).is_none() {
+        return Ok(Value::NIL);
+    }
+    // Is this frame the surrogate minibuffer frame of any other frame
+    // (`src/frame.c:2683-2699`)?
+    for dependent in eval.frame_manager().minibuffer_dependents(fid) {
+        match mode.surrogate_minibuffer_policy() {
+            SurrogateMinibufferPolicy::Refuse => {
+                return Err(signal(
+                    "error",
+                    vec![Value::string(
+                        "Attempt to delete a surrogate minibuffer frame",
+                    )],
+                ));
+            }
+            SurrogateMinibufferPolicy::DeleteDependentsFirst => {
+                if eval.frame_manager().get(dependent).is_some() {
+                    let _ = delete_frame_owned(eval, dependent, DeleteFrameMode::Noelisp)?;
+                }
+            }
         }
     }
     if eval.frame_manager().get(fid).is_none() {
@@ -10105,7 +10376,7 @@ pub(crate) fn delete_frame_owned(
     let terminal_id = eval
         .frame_manager()
         .get(fid)
-        .map(|frame| frame.terminal_id)
+        .map(|frame| frame.terminal_id())
         .unwrap_or(crate::emacs_core::terminal::pure::TERMINAL_ID);
     let was_gui_child_frame = eval.frame_manager().get(fid).is_some_and(|frame| {
         frame.effective_window_system().is_some() && frame.parent_frame.as_frame_id().is_some()
@@ -10196,6 +10467,18 @@ pub(crate) fn delete_frame_owned(
                 selected: SelectedFrameAfterDeletion::Cleared,
             } => {}
         }
+        // GNU `delete_frame` (src/frame.c:3020-3033): a keyboard left with
+        // no frame gives up the input lock.
+        if !eval.frame_manager().frame_list().into_iter().any(|frame| {
+            eval.frame_manager()
+                .get(frame)
+                .is_some_and(|frame| frame.terminal_id() == terminal_id)
+        }) {
+            eval.not_single_kboard_state(eval.terminal_kboard(terminal_id));
+        }
+        // The frame has left the model: hand its default-minibuffer role over
+        // now, before the native releases below can fail.
+        hand_over_default_minibuffer_frame(eval, fid, terminal_id);
         // The native window goes where the display host is: main directly, a
         // hosted Green worker over the frame hop (S3b.1 class 3a); without a
         // host there is no native window to release.
@@ -10222,7 +10505,7 @@ pub(crate) fn delete_frame_owned(
         .all(|frame_id| {
             eval.frame_manager()
                 .get(frame_id)
-                .is_none_or(|frame| frame.terminal_id != terminal_id)
+                .is_none_or(|frame| frame.terminal_id() != terminal_id)
         });
     // The host owns its graphical connection independently of any frame.
     // GNU toolkit backends likewise retain an empty display connection.
@@ -10267,13 +10550,65 @@ pub(crate) fn delete_frame_owned(
     } else {
         eval.queue_pending_safe_hook("after-delete-frame-functions", &[frame_value]);
     }
+    if let Some(child) = minibuffer_child {
+        child.settle(eval, mode)?;
+    }
     Ok(Value::NIL)
+}
+
+impl MinibufferChildFrame {
+    /// GNU `src/frame.c:3108-3144`: if another frame still uses this child's
+    /// minibuffer it stays and is made visible; otherwise it is deleted too,
+    /// when that leaves a frame to show.
+    fn settle(
+        self,
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+        mode: DeleteFrameMode,
+    ) -> Result<(), Flow> {
+        let Self(child) = self;
+        let Some(root) = eval
+            .frame_manager()
+            .get(child)
+            .map(|frame| frame.root_window().id())
+        else {
+            return Ok(());
+        };
+        let still_serves = eval.frame_manager().frame_list().into_iter().any(|other| {
+            other != child
+                && eval
+                    .frame_manager()
+                    .get(other)
+                    .is_some_and(|frame| frame.minibuffer_window == Some(root))
+        });
+        if still_serves {
+            let shown = eval
+                .frame_manager()
+                .get(child)
+                .is_some_and(|frame| frame.visibility.is_visible_or_iconified());
+            if !shown {
+                super::frame::builtin_make_frame_visible(eval, &[Value::make_frame(child.0)])?;
+            }
+            return Ok(());
+        }
+        if mode.bypasses_only_frame_check()
+            || other_frames_in_state(
+                eval,
+                child,
+                OtherFramePurpose::Delete {
+                    force_non_nil: mode.force_non_nil(),
+                },
+            )
+        {
+            let _ = delete_frame_owned(eval, child, DeleteFrameMode::Noelisp)?;
+        }
+        Ok(())
+    }
 }
 
 #[doc(hidden)]
 pub fn builtin_window_bottom_divider_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-bottom-divider-width", &args, 1)?;
     let (fid, wid) = resolve_window_id_with_pred(eval, args.first(), WindowDomain::Live)?;
@@ -10292,7 +10627,7 @@ pub fn builtin_window_bottom_divider_width(
 #[doc(hidden)]
 pub fn builtin_window_right_divider_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-right-divider-width", &args, 1)?;
     let (fid, wid) = resolve_window_id_with_pred(eval, args.first(), WindowDomain::Live)?;
@@ -10347,7 +10682,7 @@ pub(crate) fn check_window_id_in_state(
 #[doc(hidden)]
 pub fn builtin_window_combination_limit(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("window-combination-limit", &args, 1)?;
@@ -10372,7 +10707,7 @@ pub fn builtin_window_combination_limit(
 #[doc(hidden)]
 pub fn builtin_set_window_combination_limit(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-window-combination-limit", &args, 2)?;
@@ -10405,7 +10740,7 @@ pub fn builtin_set_window_combination_limit(
 #[doc(hidden)]
 pub fn builtin_window_resize_apply(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-resize-apply", &args, 2)?;
@@ -10479,7 +10814,7 @@ pub fn builtin_window_resize_apply(
 #[doc(hidden)]
 pub fn builtin_window_resize_apply_total(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-resize-apply-total", &args, 2)?;
@@ -10563,7 +10898,7 @@ pub fn builtin_window_resize_apply_total(
 #[doc(hidden)]
 pub fn builtin_force_window_update(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("force-window-update", &args, 1)?;
     let target = if let Some(object) = args.first().filter(|value| !value.is_nil()) {

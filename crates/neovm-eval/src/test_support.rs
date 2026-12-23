@@ -474,7 +474,7 @@ pub mod authority {
     /// `pub(crate)` and this fence is the only cross-crate route.
     #[doc(hidden)]
     pub fn builtin_puthash_with_symbols_for_test(
-        args: Vec<neovm_value::value::Value>,
+        args: &[neovm_value::value::Value],
         symbols_with_pos_enabled: bool,
     ) -> neovm_value::error::EvalResult {
         crate::emacs_core::builtins::builtin_puthash_with_symbols(args, symbols_with_pos_enabled)
@@ -818,6 +818,13 @@ pub mod authority {
         matches!(
             entry.function,
             Some(crate::emacs_core::eval::subr_abi::SubrFn::ManySlice(_))
+        )
+    }
+
+    pub fn subr_entry_function_is_fixed_a2(entry: &SubrEntry) -> bool {
+        matches!(
+            entry.function,
+            Some(crate::emacs_core::eval::subr_abi::SubrFn::A2(_))
         )
     }
 
@@ -1264,11 +1271,26 @@ pub mod authority {
         let function_epoch = ctx.obarray().function_epoch();
         ctx.named_call_cache.insert(
             sym,
-            crate::emacs_core::eval::NamedCallCacheEntry {
-                function_epoch,
-                target: crate::emacs_core::eval::NamedCallTarget::Void,
-            },
+            function_epoch,
+            crate::emacs_core::eval::NamedCallTarget::Void,
         );
+    }
+
+    /// FENCE delegate: inspect a `named_call_cache` slot without mutating it.
+    pub fn named_call_cache_slot_for_test(
+        ctx: &crate::emacs_core::eval::Context,
+        sym: SymId,
+    ) -> Option<(u64, Option<usize>)> {
+        ctx.named_call_cache
+            .get_slot_for_test(sym)
+            .map(|(epoch, target)| {
+                let bits = match target {
+                    crate::emacs_core::eval::NamedCallTarget::Obarray(value)
+                    | crate::emacs_core::eval::NamedCallTarget::Subr(value) => Some(value.bits()),
+                    crate::emacs_core::eval::NamedCallTarget::Void => None,
+                };
+                (epoch, bits)
+            })
     }
 
     /// FENCE delegates for the JIT force knobs (thread-local test overrides;

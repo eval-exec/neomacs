@@ -1,4 +1,4 @@
-use crate::emacs_core::edit_host::{EditHost, EditVariableRead};
+use crate::emacs_core::edit_host::{EditHost, EditVariableRead, FileBufferLookup};
 
 use neovm_value::error::{
     EvalResult, Flow, LispCondition, TakeCount, expect_args, expect_args_range, expect_fixnum,
@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use crate::buffer::{
     Buffer, BufferId, BufferManager, CharLen, CharPos0, CharRange, EmacsByteLen, EmacsBytePos,
-    EmacsByteRange, LispBytePos1, LispCharPos1, TextChange, TextEditRange, TextExtent,
+    EmacsByteRange, LispBytePos1, LispCharPos1, TextChange, TextEditRange,
 };
 use neovm_value::emacs_char::EmacsChar;
 use neovm_value::tagged::value::SymbolMode;
@@ -200,14 +200,13 @@ pub fn expect_integer_or_marker_in_buffers(
     crate::emacs_core::position::fix_position_with_buffers(buffers, value)
 }
 
-/// Local copy of the lisp builtins layer's `integer-or-marker-p` extractor
-/// (per-module copies are established practice below the split). Strictly
-/// fixnum-or-marker with the live-buffer marker read — NOT
-/// `position::fix_position_eval`, which additionally clamps bignums and so
-/// is not behavior-equivalent here.
-fn canonicalize_or_self(path: &std::path::Path) -> std::path::PathBuf {
-    neovm_value::system_vocab::host_path::canonicalize_host_path(path)
-        .unwrap_or_else(|_| path.to_path_buf())
+/// GNU `Fstring_equal` byte/character identity check (`src/fns.c`).
+#[inline]
+fn lisp_strings_string_equal(
+    a: &neovm_value::heap_types::LispString,
+    b: &neovm_value::heap_types::LispString,
+) -> bool {
+    a.schars() == b.schars() && a.sbytes() == b.sbytes() && a.as_bytes() == b.as_bytes()
 }
 
 /// Run a named hook through the host seam — the C13 editfns idiom: resolve
@@ -240,7 +239,7 @@ pub(crate) fn run_buffer_change_major_mode_hook<H: EditHost>(host: &mut H) -> Ev
 }
 
 #[doc(hidden)]
-pub fn builtin_get_buffer_create<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_get_buffer_create<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("get-buffer-create", &args, 1)?;
     expect_max_args("get-buffer-create", &args, 2)?;
     match args[0].kind() {
@@ -269,8 +268,8 @@ pub fn builtin_get_buffer_create<H: EditHost>(host: &mut H, args: Vec<Value>) ->
 
 /// (make-indirect-buffer BASE-BUFFER NAME &optional CLONE INHIBIT-BUFFER-HOOKS) → buffer
 #[doc(hidden)]
-pub fn builtin_make_indirect_buffer<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    expect_args_range("make-indirect-buffer", &args, 2, 4)?;
+pub fn builtin_make_indirect_buffer<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
+    expect_args_range("make-indirect-buffer", args, 2, 4)?;
     // GNU buffer.c validates NAME's type and uniqueness before BASE.
     let name = expect_string_lossy(&args[1])?;
     let duplicate_name = {
@@ -299,7 +298,7 @@ pub fn builtin_make_indirect_buffer<H: EditHost>(host: &mut H, args: Vec<Value>)
 
 pub(crate) fn prepare_make_indirect_buffer_in_manager(
     buffers: &mut BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
     name: String,
 ) -> Result<MakeIndirectBufferPlan, Flow> {
     let base_id = match args[0].kind() {
@@ -386,7 +385,7 @@ pub(crate) fn finish_make_indirect_buffer_hooks<H: EditHost>(
 #[doc(hidden)]
 pub fn builtin_get_buffer(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let buffers = edit_buffers;
     expect_args("get-buffer", &args, 1)?;
@@ -403,7 +402,7 @@ pub fn builtin_get_buffer(
 }
 
 #[doc(hidden)]
-pub fn builtin_find_buffer<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_find_buffer<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     let symbol_mode = host.symbol_mode();
     let dynamic: &[OrderedRuntimeBindingMap] = &[];
     expect_args("find-buffer", &args, 2)?;
@@ -464,7 +463,7 @@ pub fn builtin_find_buffer<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalR
 #[doc(hidden)]
 pub fn builtin_delete_all_overlays(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let buffers = edit_buffers;
     expect_max_args("delete-all-overlays", &args, 1)?;
@@ -508,7 +507,7 @@ pub fn builtin_buffer_live_p(
 /// either side — `find-file` has already stored the truename — so this is a
 /// plain byte comparison, unlike `get-file-buffer`'s resolving search.
 #[doc(hidden)]
-pub fn builtin_get_truename_buffer<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_get_truename_buffer<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("get-truename-buffer", &args, 1)?;
     let buffer_ids = {
         let (edit, _) = host.edit_and_vars();
@@ -531,48 +530,39 @@ pub fn builtin_get_truename_buffer<H: EditHost>(host: &mut H, args: Vec<Value>) 
             continue;
         };
         let filename = host.expect_lisp_string(args[0])?;
-        if truename.schars() == filename.schars()
-            && truename.sbytes() == filename.sbytes()
-            && truename.as_bytes() == filename.as_bytes()
-        {
+        if lisp_strings_string_equal(truename, filename) {
             return Ok(Value::make_buffer(id));
         }
     }
     Ok(Value::NIL)
 }
 
+/// GNU `Fget_file_buffer` (`src/buffer.c:493-522`): expand FILENAME once via
+/// `expand-file-name`, dispatch any matching `get-file-buffer` file-name
+/// handler, and otherwise scan live buffers in memory comparing each buffer's
+/// `buffer-file-name` directly with `Fstring_equal` (without per-buffer path
+/// expansion or filesystem `canonicalize`).
 #[doc(hidden)]
-pub fn builtin_get_file_buffer<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    expect_args("get-file-buffer", &args, 1)?;
-    let resolved = host.resolve_filename(expect_lisp_string(&args[0])?);
-    let resolved_path = super::file_name::lisp_file_name_to_path_buf(&resolved);
-    let resolved_true = canonicalize_or_self(&resolved_path);
-
-    let buffer_ids = {
-        let (edit, _) = host.edit_and_vars();
-        edit.buffers.buffer_list()
+pub fn builtin_get_file_buffer<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
+    expect_args("get-file-buffer", args, 1)?;
+    let _ = expect_lisp_string(&args[0])?;
+    let expanded = match host.prepare_get_file_buffer(args[0])? {
+        FileBufferLookup::Handled(handled) => {
+            return Ok(if handled.is_buffer() {
+                handled
+            } else {
+                Value::NIL
+            });
+        }
+        FileBufferLookup::Search(expanded) => expanded,
     };
-    for id in buffer_ids {
-        let file_name = {
-            let (edit, _) = host.edit_and_vars();
-            match edit
-                .buffers
-                .get(id)
-                .and_then(|buf| buf.file_name_lisp_string())
-            {
-                Some(name) => name.clone(),
-                None => continue,
-            }
-        };
 
-        let candidate = host.resolve_filename(&file_name);
-        if candidate == resolved {
-            return Ok(Value::make_buffer(id));
-        }
-        let candidate_path = super::file_name::lisp_file_name_to_path_buf(&candidate);
-        if canonicalize_or_self(&candidate_path) == resolved_true {
-            return Ok(Value::make_buffer(id));
-        }
+    let (edit, _) = host.edit_and_vars();
+    if let Some(id) = edit.buffers.find_live_buffer_in_order(|buf| {
+        buf.file_name_lisp_string()
+            .is_some_and(|name| lisp_strings_string_equal(name, &expanded))
+    }) {
+        return Ok(Value::make_buffer(id));
     }
 
     Ok(Value::NIL)
@@ -590,23 +580,27 @@ pub fn other_buffer_safely_in_state(
     buffers: &mut crate::buffer::BufferManager,
     avoid_id: Option<crate::buffer::BufferId>,
 ) -> crate::buffer::BufferId {
-    for id in buffers.buffer_list() {
-        if Some(id) != avoid_id && !is_hidden_buffer(buffers, id) {
-            return id;
-        }
-    }
-    buffers
-        .find_buffer_by_name("*scratch*")
-        .unwrap_or_else(|| buffers.create_buffer("*scratch*"))
+    other_candidate_buffer(buffers, avoid_id).unwrap_or_else(|| {
+        buffers
+            .find_buffer_by_name("*scratch*")
+            .unwrap_or_else(|| buffers.create_buffer("*scratch*"))
+    })
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_set_buffer<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    neovm_value::error::expect_args("set-buffer", &args, 1)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_set_buffer_1(host, arg(0))
+/// GNU `other_buffer_safely`'s search (buffer.c:1811-1813): the first live
+/// buffer in the buffer list that is not AVOID_ID and not hidden
+/// (`candidate_buffer`).  `None` means the caller falls back to
+/// `*scratch*`.
+pub fn other_candidate_buffer(
+    buffers: &crate::buffer::BufferManager,
+    avoid_id: Option<crate::buffer::BufferId>,
+) -> Option<crate::buffer::BufferId> {
+    buffers
+        .buffer_list()
+        .into_iter()
+        .find(|&id| Some(id) != avoid_id && !is_hidden_buffer(buffers, id))
 }
+
 /// `set-buffer` as registered: fixed arity 1, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a1` case (absent optionals arrive as nil).
 /// The `Vec` entry point above serves Rust callers.
@@ -645,15 +639,6 @@ pub fn builtin_set_buffer_1<H: EditHost>(host: &mut H, buffer_or_name: Value) ->
     Ok(Value::make_buffer(id))
 }
 
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn builtin_current_buffer(
-    edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_args("current-buffer", &args, 0)?;
-    builtin_current_buffer_0(edit_buffers)
-}
 /// `current-buffer` as registered: fixed arity 0, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a0` case (absent optionals arrive as nil).
 /// The `Vec` entry point above serves Rust callers.
@@ -692,7 +677,7 @@ pub fn builtin_buffer_name(
 #[doc(hidden)]
 pub fn builtin_buffer_file_name(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let buffers = edit_buffers;
     expect_max_args("buffer-file-name", &args, 1)?;
@@ -713,7 +698,7 @@ pub fn builtin_buffer_file_name(
 #[doc(hidden)]
 pub fn builtin_buffer_base_buffer(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let buffers = edit_buffers;
     expect_max_args("buffer-base-buffer", &args, 1)?;
@@ -736,7 +721,7 @@ pub fn builtin_buffer_base_buffer(
 #[doc(hidden)]
 pub fn builtin_buffer_last_name(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let buffers = edit_buffers;
     expect_max_args("buffer-last-name", &args, 1)?;
@@ -807,12 +792,6 @@ fn update_buffer_properties_for_access<H: EditHost>(
     Ok(())
 }
 
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_buffer_substring<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    expect_args("buffer-substring", &args, 2)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_buffer_substring_2(host, arg(0), arg(1))
-}
 /// `buffer-substring` as registered: fixed arity 2, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a2` case (absent optionals arrive as nil).
 /// The `Vec` entry point above serves Rust callers.
@@ -871,7 +850,7 @@ fn current_buffer_substring_text(
 }
 
 #[doc(hidden)]
-pub fn builtin_buffer_string<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_buffer_string<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("buffer-string", &args, 0)?;
     let (start, end, text) = {
         let (edit, _) = host.edit_and_vars();
@@ -1244,10 +1223,10 @@ fn compare_buffer_substring_strings(
 #[doc(hidden)]
 pub fn builtin_buffer_line_statistics(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let buffers = edit_buffers;
-    expect_max_args("buffer-line-statistics", &args, 1)?;
+    expect_max_args("buffer-line-statistics", args, 1)?;
     let buffer_id = if args.is_empty() {
         resolve_buffer_designator_allow_nil_current_in_manager(buffers, &Value::NIL)?
     } else {
@@ -1386,7 +1365,7 @@ pub fn replace_region_source_value_in_state(
 }
 
 #[doc(hidden)]
-pub fn builtin_buffer_swap_text<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_buffer_swap_text<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("buffer-swap-text", &args, 1)?;
     let (other_id, current_id) = {
         let (edit, _vars) = host.edit_and_vars();
@@ -1417,7 +1396,7 @@ pub fn builtin_buffer_swap_text<H: EditHost>(host: &mut H, args: Vec<Value>) -> 
 }
 
 #[doc(hidden)]
-pub fn builtin_insert_buffer_substring<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_insert_buffer_substring<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args_range("insert-buffer-substring", &args, 1, 3)?;
     // GNU editfns.c:1728 resolves a required BUFFER through get-buffer.
     let (buffer_id, default_start, default_end) = {
@@ -1465,11 +1444,11 @@ pub fn builtin_insert_buffer_substring<H: EditHost>(host: &mut H, args: Vec<Valu
             Value::fixnum(end),
         )?
     };
-    builtin_insert(host, vec![text])
+    builtin_insert(host, &[text])
 }
 
 #[doc(hidden)]
-pub fn builtin_kill_all_local_variables<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_kill_all_local_variables<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args_range("kill-all-local-variables", &args, 0, 1)?;
     let kill_permanent = {
         let (edit, _) = host.edit_and_vars();
@@ -1515,7 +1494,7 @@ pub fn builtin_kill_all_local_variables<H: EditHost>(host: &mut H, args: Vec<Val
 
 /// `(ntake N LIST)` -> LIST
 #[doc(hidden)]
-pub fn builtin_ntake(args: Vec<Value>) -> EvalResult {
+pub fn builtin_ntake(args: &[Value]) -> EvalResult {
     expect_args("ntake", &args, 2)?;
     let TakeCount::Positive(n) = TakeCount::try_from(args[0])? else {
         return Ok(Value::NIL);
@@ -1659,7 +1638,7 @@ pub fn eq_fixnum_zero(value: &Value) -> bool {
 #[doc(hidden)]
 pub fn compare_buffer_substrings_with_canon(
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
     canon: Option<Value>,
 ) -> EvalResult {
     compare_buffer_substrings_with_translation(buffers, args, |code| {
@@ -1673,10 +1652,10 @@ pub fn compare_buffer_substrings_with_canon(
 
 fn compare_buffer_substrings_with_translation(
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
     fold: impl Fn(u32) -> u32,
 ) -> EvalResult {
-    expect_args("compare-buffer-substrings", &args, 6)?;
+    expect_args("compare-buffer-substrings", args, 6)?;
 
     let left_buffer = resolve_buffer_designator_allow_nil_current_in_manager(buffers, &args[0])?;
     let right_buffer = resolve_buffer_designator_allow_nil_current_in_manager(buffers, &args[3])?;
@@ -1771,8 +1750,10 @@ fn current_buffer_cannot_have_fields<'a, V: EditVariableRead<'a>>(
     let Some(buf) = buffers.current_buffer() else {
         return false;
     };
-    let nil_var =
-        |sym: neovm_value::intern::SymId| vars.value(sym).is_some_and(|value| value.is_nil());
+    let nil_var = |sym: neovm_value::intern::SymId| {
+        vars.value_in_buffer(Some(buf), sym)
+            .is_some_and(|value| value.is_nil())
+    };
     buf.overlays.is_empty()
         && buf.text_props_property_names_are_absent(&[
             Value::from_sym_id(syms.field),
@@ -1783,7 +1764,7 @@ fn current_buffer_cannot_have_fields<'a, V: EditVariableRead<'a>>(
 }
 
 #[doc(hidden)]
-pub fn builtin_constrain_to_field<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_constrain_to_field<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args_range("constrain-to-field", &args, 2, 5)?;
     builtin_constrain_to_field_5(host, &args)
 }
@@ -1884,7 +1865,7 @@ pub fn builtin_constrain_to_field_5<H: EditHost>(host: &mut H, args: &[Value]) -
         };
         let old_argument = FieldMotionPosition::try_from((&edit.buffers, args[1]))?;
         let inhibit_field_text_motion = vars
-            .value(syms.inhibit_field_text_motion)
+            .value_in_buffer(Some(current), syms.inhibit_field_text_motion)
             .is_some_and(|value| !value.is_nil());
         (
             bounds,
@@ -1978,7 +1959,7 @@ pub fn builtin_constrain_to_field_5<H: EditHost>(host: &mut H, args: &[Value]) -
         let field_bound = if forward {
             builtin_field_end(
                 host,
-                vec![
+                &[
                     Value::from_fixnum(old_argument.0),
                     Value::bool_val(escape_from_edge),
                     Value::from_fixnum(new_argument.0),
@@ -1987,7 +1968,7 @@ pub fn builtin_constrain_to_field_5<H: EditHost>(host: &mut H, args: &[Value]) -
         } else {
             builtin_field_beginning(
                 host,
-                vec![
+                &[
                     Value::from_fixnum(old_argument.0),
                     Value::bool_val(escape_from_edge),
                     Value::from_fixnum(new_argument.0),
@@ -2042,7 +2023,7 @@ fn char_property_in_current_buffer<'a, Vars: EditVariableRead<'a>>(
     crate::emacs_core::textprop::builtin_get_char_property_in_state(
         vars,
         buffers,
-        vec![Value::fixnum(pos), property],
+        &[Value::fixnum(pos), property],
     )
 }
 
@@ -2097,7 +2078,7 @@ fn field_property_after_char_in_buffers<'a, Vars: EditVariableRead<'a>>(
     let value = crate::emacs_core::textprop::builtin_get_char_property_and_overlay_in_state(
         vars,
         buffers,
-        vec![Value::fixnum(pos), Value::symbol("field")],
+        &[Value::fixnum(pos), Value::symbol("field")],
     )?;
     match value.kind() {
         ValueKind::Cons => Ok(value.cons_car()),
@@ -2126,11 +2107,17 @@ fn previous_field_change_in_buffers<'a, Vars: EditVariableRead<'a>>(
     pos: i64,
     limit: Option<i64>,
 ) -> Result<i64, Flow> {
-    let mut args = vec![Value::fixnum(pos), Value::symbol("field")];
-    if let Some(limit) = limit {
-        args.push(Value::NIL);
-        args.push(Value::fixnum(limit));
-    }
+    let args_arr = [
+        Value::fixnum(pos),
+        Value::symbol("field"),
+        Value::NIL,
+        limit.map_or(Value::NIL, Value::fixnum),
+    ];
+    let args = if limit.is_some() {
+        &args_arr[..]
+    } else {
+        &args_arr[..2]
+    };
     expect_int(
         &super::textprop::builtin_previous_single_char_property_change_in_buffers(
             vars,
@@ -2220,7 +2207,7 @@ pub fn find_field_bounds_in_state<'a, Vars: EditVariableRead<'a>>(
 }
 
 #[doc(hidden)]
-pub fn builtin_field_beginning<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_field_beginning<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_max_args("field-beginning", &args, 3)?;
     let (edit, vars) = host.edit_and_vars();
     let limit = match args.get(2) {
@@ -2249,7 +2236,7 @@ pub fn builtin_field_beginning<H: EditHost>(host: &mut H, args: Vec<Value>) -> E
 }
 
 #[doc(hidden)]
-pub fn builtin_field_end<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_field_end<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_max_args("field-end", &args, 3)?;
     let (edit, vars) = host.edit_and_vars();
     let limit = match args.get(2) {
@@ -2272,20 +2259,17 @@ pub fn builtin_field_end<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalRes
 }
 
 #[doc(hidden)]
-pub fn builtin_field_string<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_field_string<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_max_args("field-string", &args, 1)?;
     let (beg, end) = {
         let (edit, vars) = host.edit_and_vars();
         find_field_bounds_in_state(vars, &[], &edit.buffers, args.first(), false, None, None)?
     };
-    builtin_buffer_substring(host, vec![Value::fixnum(beg), Value::fixnum(end)])
+    builtin_buffer_substring_2(host, Value::fixnum(beg), Value::fixnum(end))
 }
 
 #[doc(hidden)]
-pub fn builtin_field_string_no_properties<H: EditHost>(
-    host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_field_string_no_properties<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_max_args("field-string-no-properties", &args, 1)?;
     let (beg, end) = {
         let (edit, vars) = host.edit_and_vars();
@@ -2293,40 +2277,31 @@ pub fn builtin_field_string_no_properties<H: EditHost>(
     };
     super::editfns::builtin_buffer_substring_no_properties(
         host,
-        vec![Value::fixnum(beg), Value::fixnum(end)],
+        Value::fixnum(beg),
+        Value::fixnum(end),
     )
 }
 
 #[doc(hidden)]
-pub fn builtin_delete_field<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_delete_field<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_max_args("delete-field", &args, 1)?;
     let (beg, end) = {
         let (edit, vars) = host.edit_and_vars();
         find_field_bounds_in_state(vars, &[], &edit.buffers, args.first(), false, None, None)?
     };
-    super::editfns::builtin_delete_region(host, vec![Value::fixnum(beg), Value::fixnum(end)])
+    super::editfns::builtin_delete_region_2(host, Value::fixnum(beg), Value::fixnum(end))
 }
 
 /// `(clear-string STRING)` -> nil
 /// Zeroes every byte, makes STRING unibyte, and removes text properties.
 #[doc(hidden)]
-pub fn builtin_clear_string(args: Vec<Value>) -> EvalResult {
+pub fn builtin_clear_string(args: &[Value]) -> EvalResult {
     expect_args("clear-string", &args, 1)?;
     let _ = expect_lisp_string(&args[0])?;
     if args[0].is_string() {
         let _ = args[0].clear_string_contents();
     }
     Ok(Value::NIL)
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_point(
-    edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_args("point", &args, 0)?;
-    builtin_point_0(edit_buffers)
 }
 
 #[doc(hidden)]
@@ -2345,29 +2320,12 @@ pub fn builtin_point_min_0(edit_buffers: &mut crate::buffer::BufferManager) -> E
     Ok(Value::from_fixnum(buf.point_min_position().into()))
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_point_max(
-    edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_args("point-max", &args, 0)?;
-    builtin_point_max_0(edit_buffers)
-}
-
 #[doc(hidden)]
 pub fn builtin_point_max_0(edit_buffers: &mut crate::buffer::BufferManager) -> EvalResult {
     let buf = edit_buffers
         .current_buffer()
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     Ok(Value::from_fixnum(buf.point_max_position().into()))
-}
-
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_goto_char<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    expect_args("goto-char", &args, 1)?;
-    builtin_goto_char_1(host, args[0])
 }
 
 #[doc(hidden)]
@@ -2387,14 +2345,31 @@ pub fn builtin_goto_char_1<H: EditHost>(host: &mut H, arg: Value) -> EvalResult 
             vec![Value::symbol("integer-or-marker-p"), arg],
         ));
     }
+    if let Some(pos) = arg.as_fixnum() {
+        let (edit, vars) = host.edit_and_vars();
+        let buf = edit
+            .buffers
+            .current_buffer_mut()
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+        let target = LispCharPos1::new(pos);
+        if buf.goto_lisp_char_fast(target) == crate::buffer::FastPointMoveResult::Moved {
+            return Ok(arg);
+        }
+        if super::navigation::point_motion_hooks_skipped(vars, buf)
+            && buf.goto_lisp_char_without_motion_hooks(target)
+                == crate::buffer::FastPointMoveResult::Moved
+        {
+            return Ok(arg);
+        }
+    }
     // GNU returns POSITION itself (a marker stays a marker), so the raw
     // arg survives extraction; the typed position carries the coordinate.
     let pos = {
         let (edit, _) = host.edit_and_vars();
         expect_integer_or_marker_in_buffers(&edit.buffers, &arg).map(LispCharPos1::new)?
     };
-    let (current_id, old_byte, byte_pos) = {
-        let (edit, _) = host.edit_and_vars();
+    let (current_id, old_byte, byte_pos, skip_motion_hooks) = {
+        let (edit, vars) = host.edit_and_vars();
         let current_id = edit
             .buffers
             .current_buffer_id()
@@ -2403,12 +2378,18 @@ pub fn builtin_goto_char_1<H: EditHost>(host: &mut H, arg: Value) -> EvalResult 
             .buffers
             .get(current_id)
             .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        (
-            current_id,
-            buf.point_emacs_byte_pos(),
-            buf.lisp_pos_to_accessible_emacs_byte_pos(pos),
-        )
+        let old_byte = buf.point_emacs_byte_pos();
+        let byte_pos = buf.lisp_pos_to_accessible_emacs_byte_pos(pos);
+        let skip_motion_hooks = super::navigation::point_motion_hooks_skipped(vars, buf);
+        (current_id, old_byte, byte_pos, skip_motion_hooks)
     };
+    if skip_motion_hooks {
+        let (edit, _) = host.edit_and_vars();
+        let _ = edit
+            .buffers
+            .goto_buffer_emacs_byte_pos(current_id, byte_pos);
+        return Ok(arg);
+    }
     // Adjust for intangible text property
     let direction = if byte_pos >= old_byte { 1 } else { -1 };
     let adjusted = {
@@ -2445,24 +2426,6 @@ impl InsertPiece {
             self.text
         }
     }
-}
-
-fn insert_pieces_extent(pieces: &[InsertPiece]) -> TextExtent {
-    TextExtent::new(
-        CharLen::new(pieces.iter().map(|piece| piece.text.schars()).sum()),
-        EmacsByteLen::new(pieces.iter().map(|piece| piece.text.sbytes()).sum()),
-    )
-}
-
-fn current_empty_text_change_at_emacs_byte_pos(
-    buffers: &BufferManager,
-    current_id: BufferId,
-    byte_pos: EmacsBytePos,
-    new_extent: TextExtent,
-) -> Result<TextChange, Flow> {
-    super::editfns::text_change_for_empty_insertion_at_emacs_byte_pos(
-        buffers, current_id, byte_pos, new_extent,
-    )
 }
 
 #[doc(hidden)]
@@ -2566,17 +2529,49 @@ fn buffer_insert_char_codes(
     codes
 }
 
+/// Stack-encoded Emacs character ready for direct buffer insertion without
+/// allocating a `Vec<u8>` or temporary `LispString`.
+///
+/// Mirrors GNU `unsigned char str[MAX_MULTIBYTE_LENGTH]; len = CHAR_STRING (c, str);`
+/// (`src/editfns.c:1323-1333`, `src/cmds.c:322-343`).
+#[derive(Clone, Copy, Debug)]
+struct EncodedBufferChar {
+    bytes: [u8; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH],
+    len: u8,
+}
+
+impl EncodedBufferChar {
+    #[inline]
+    fn encode(code: u32, multibyte: bool) -> Option<Self> {
+        if code > neovm_value::emacs_char::MAX_CHAR {
+            return None;
+        }
+        let mut bytes = [0u8; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH];
+        let len = if multibyte {
+            neovm_value::emacs_char::char_string(code, &mut bytes)
+        } else {
+            bytes[0] = (code & 0xFF) as u8;
+            1
+        };
+        Some(Self {
+            bytes,
+            len: len as u8,
+        })
+    }
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.len as usize]
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.len as usize
+    }
+}
+
 fn encode_char_code_for_buffer_bytes(code: u32, multibyte: bool) -> Option<Vec<u8>> {
-    if code > neovm_value::emacs_char::MAX_CHAR {
-        return None;
-    }
-    if multibyte {
-        let mut buf = [0u8; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH];
-        let len = neovm_value::emacs_char::char_string(code, &mut buf);
-        Some(buf[..len].to_vec())
-    } else {
-        Some(vec![(code & 0xFF) as u8])
-    }
+    EncodedBufferChar::encode(code, multibyte).map(|encoded| encoded.as_bytes().to_vec())
 }
 
 #[doc(hidden)]
@@ -2770,17 +2765,17 @@ pub fn convert_buffer_string_for_multibyte(
     // caller, matching `NILP (flag) == NILP (enable-multibyte-characters)`.
     let (converted, mode) = if flag.is_nil() {
         (
-            neovm_value::strings_core::builtin_string_as_unibyte(vec![source])?,
+            neovm_value::strings_core::builtin_string_as_unibyte(source)?,
             BufferMultibyteConversionMode::AsUnibyte,
         )
     } else if flag.is_t() {
         (
-            neovm_value::strings_core::builtin_string_as_multibyte(vec![source])?,
+            neovm_value::strings_core::builtin_string_as_multibyte(source)?,
             BufferMultibyteConversionMode::AsMultibyte,
         )
     } else {
         (
-            neovm_value::strings_core::builtin_string_to_multibyte(vec![source])?,
+            neovm_value::strings_core::builtin_string_to_multibyte(source)?,
             BufferMultibyteConversionMode::ToMultibyte,
         )
     };
@@ -2882,36 +2877,32 @@ pub fn remap_old_byte_to_new_boundary(
 
 /// Convert the CHARACTER arm of one `insert` argument into buffer text, as
 /// GNU's `general_insert_function` does with `CHAR_STRING (c, str)` /
-/// `CHAR_TO_BYTE8 (c)` (src/editfns.c:1320-1333).
+/// Encode a single character argument on the stack (`CHAR_STRING (c, str)` /
+/// `CHAR_TO_BYTE8 (c)`, GNU `src/editfns.c:1320-1333`).
 ///
 /// GNU converts and inserts one argument at a time, so this deliberately takes
 /// a single argument: hoisting the conversion of the whole argument vector
 /// above the first insertion is exactly what made a valid prefix disappear when
 /// a later argument was neither a character nor a string.
 ///
-/// This is the only arm converted before the change hook, and the signature
+/// This is the only arm validated before the change hook, and the signature
 /// says why: a `Fixnum` code point is a value, not a heap object, so there is
-/// nothing here for `before-change-functions` to mutate.  The string arm is
-/// `PendingInsert::materialize`, deliberately after the hook.
-fn insert_piece_from_char_arg(
+/// nothing here for `before-change-functions` to mutate.
+#[inline]
+fn encoded_char_from_arg(
     code_point: i64,
     arg: Value,
     target_multibyte: bool,
-) -> Result<InsertPiece, Flow> {
-    let text = u32::try_from(code_point)
+) -> Result<(u32, EncodedBufferChar), Flow> {
+    u32::try_from(code_point)
         .ok()
-        .and_then(|code| encode_char_code_for_buffer_bytes(code, target_multibyte))
-        .map(|bytes| lisp_string_from_buffer_bytes(bytes, target_multibyte))
+        .and_then(|code| EncodedBufferChar::encode(code, target_multibyte).map(|enc| (code, enc)))
         .ok_or_else(|| {
             signal(
                 LispCondition::WrongTypeArgument,
                 vec![Value::symbol("char-or-string-p"), arg],
             )
-        })?;
-    Ok(InsertPiece {
-        text,
-        text_props: None,
-    })
+        })
 }
 
 pub(crate) fn apply_inherited_text_properties<'a, Vars: EditVariableRead<'a>>(
@@ -3047,10 +3038,14 @@ fn general_insert_function<H: EditHost>(
 /// disagree with GNU.  Deferring the borrow to `materialize`, past the
 /// safepoint, is what lets both properties hold at once.
 enum PendingInsert {
-    /// A character argument, converted eagerly exactly as GNU does
-    /// (`CHAR_STRING (c, str)`, src/editfns.c:1327).  A fixnum has no bytes a
-    /// hook could reach, so there is nothing to defer.
-    Char(InsertPiece),
+    /// A character argument, stack-encoded eagerly as GNU does
+    /// (`CHAR_STRING (c, str)`, src/editfns.c:1327). A fixnum has no heap
+    /// payload a hook could mutate or relocate.
+    Char {
+        code: u32,
+        encoded: EncodedBufferChar,
+        multibyte: bool,
+    },
     /// A string argument, held the way GNU holds it: as the Lisp object, to be
     /// read after the hook.
     Str(Value),
@@ -3064,6 +3059,7 @@ impl PendingInsert {
     /// before `prepare_to_modify_buffer`, so an empty argument runs no hook at
     /// all.  A character always yields at least one byte, so it is never
     /// `None`.
+    #[inline]
     fn classify(arg: Value, target_multibyte: bool) -> Result<Option<Self>, Flow> {
         match arg.kind() {
             ValueKind::String => {
@@ -3075,42 +3071,18 @@ impl PendingInsert {
                 }
                 Ok(Some(Self::Str(arg)))
             }
-            ValueKind::Fixnum(code_point) => Ok(Some(Self::Char(insert_piece_from_char_arg(
-                code_point,
-                arg,
-                target_multibyte,
-            )?))),
+            ValueKind::Fixnum(code_point) => {
+                let (code, encoded) = encoded_char_from_arg(code_point, arg, target_multibyte)?;
+                Ok(Some(Self::Char {
+                    code,
+                    encoded,
+                    multibyte: target_multibyte,
+                }))
+            }
             _other => Err(signal(
                 LispCondition::WrongTypeArgument,
                 vec![Value::symbol("char-or-string-p"), arg],
             )),
-        }
-    }
-
-    /// The Lisp object that must stay reachable across the change hook, which
-    /// is what stands in for GNU's conservatively-scanned C frame.
-    fn source_root(&self) -> Value {
-        match self {
-            Self::Char(_) => Value::NIL,
-            Self::Str(value) => *value,
-        }
-    }
-
-    /// Replace a string argument with the value the collector wrote back into
-    /// its root. A character is a fixnum and has no heap payload to re-read.
-    fn reread(self, rooted: Value) -> Self {
-        match self {
-            Self::Char(piece) => Self::Char(piece),
-            Self::Str(_) => Self::Str(rooted),
-        }
-    }
-
-    /// The post-hook half: read the bytes and the intervals now, the way GNU's
-    /// `copy_text` and `string_intervals (string)` do.
-    fn materialize(self, target_multibyte: bool) -> Result<InsertPiece, Flow> {
-        match self {
-            Self::Char(piece) => Ok(piece),
-            Self::Str(value) => buffer_insert_piece_from_string(value, target_multibyte),
         }
     }
 }
@@ -3144,120 +3116,205 @@ fn insert_one_pending<H: EditHost>(
             .buffers
             .get(current_id)
             .map(|buf| (buf.point_char_pos(), buf.point_emacs_byte_pos()));
-        let (opoint, insert_pos) = point.unwrap_or((CharPos0::ZERO, EmacsBytePos::ZERO));
-        (opoint, insert_pos)
+        point.unwrap_or((CharPos0::ZERO, EmacsBytePos::ZERO))
     };
 
-    // Root the SOURCE, which is the only thing that has to survive the hook,
-    // and which subsumes everything derived from it.
-    //
-    // GNU's `string` survives `prepare_to_modify_buffer` because it is a
-    // rooted `Lisp_Object`; this states the same guarantee explicitly instead
-    // of inheriting it from a conservative stack scan.  It also replaces the
-    // list of interval plists this function used to cons up before signalling:
-    // the piece's `TextPropertyTable` clone shares the source string's plist
-    // spines, and while the source is rooted those spines are reachable
-    // through it, exactly as GNU reaches them through `string_intervals
-    // (string)` (src/insdel.c:1093).  Rooting them separately was only
-    // necessary while the clone was taken BEFORE the hook, where a
-    // `set-text-properties` on the source could unlink a spine the clone still
-    // pointed at.  Materializing after the hook closes that window, so one
-    // root replaces a per-property cons chain on every propertized insert.
-    let piece_root_scope = host.save_specpdl_roots();
-    let source_root = pending.source_root();
-    // Updatable slot: the collector writes the moved object back here, not
-    // into the `Value` copied onto this stack (gc visits `GcRoot` by copy).
-    let source_slot = if source_root.is_heap_object() {
-        Some(host.push_specpdl_root_slot(source_root))
-    } else {
-        None
-    };
-    let permit = super::editfns::signal_before_insertion_at_emacs_byte_pos(host, insert_pos)?;
+    match pending {
+        PendingInsert::Char {
+            code,
+            encoded,
+            multibyte,
+        } => {
+            // A character is a fixnum — no heap object to root across the hook.
+            let permit =
+                super::editfns::signal_before_insertion_at_emacs_byte_pos(host, insert_pos)?;
+            let live_multibyte = {
+                let (edit, _) = host.edit_and_vars();
+                edit.buffers
+                    .get(permit.buffer_id())
+                    .map(Buffer::get_multibyte)
+                    .unwrap_or(target_multibyte)
+            };
+            let encoded = if live_multibyte == multibyte {
+                encoded
+            } else {
+                let effective_code = effective_pre_hook_char_code(code, multibyte);
+                EncodedBufferChar::encode(effective_code, live_multibyte)
+                    .expect("validated character must re-encode after multibyte switch")
+            };
+            let mode = host.symbol_mode();
+            {
+                let (edit, vars) = host.edit_and_vars();
+                insert_measured_bytes_in_state(
+                    vars,
+                    &[],
+                    &mut edit.buffers,
+                    &permit,
+                    encoded.as_bytes(),
+                    CharLen::new(1),
+                    None,
+                    marker_placement,
+                    property_mode,
+                    mode,
+                )?;
+            }
+            let lenins = {
+                let (edit, _) = host.edit_and_vars();
+                let pt = edit
+                    .buffers
+                    .get(permit.buffer_id())
+                    .map(Buffer::point_char_pos)
+                    .unwrap_or(opoint);
+                pt.get() as i64 - opoint.get() as i64
+            };
+            super::editfns::signal_after_change_chars(
+                host,
+                opoint,
+                CharLen::ZERO,
+                CharLen::new(lenins.max(0) as usize),
+            )?;
+            Ok(Value::NIL)
+        }
+        PendingInsert::Str(value) => {
+            // Root the SOURCE, which is the only thing that has to survive the hook,
+            // and which subsumes everything derived from it.
+            //
+            // GNU's `string` survives `prepare_to_modify_buffer` because it is a
+            // rooted `Lisp_Object`; this states the same guarantee explicitly instead
+            // of inheriting it from a conservative stack scan.
+            let piece_root_scope = host.save_specpdl_roots();
+            let source_slot = if value.is_heap_object() {
+                Some(host.push_specpdl_root_slot(value))
+            } else {
+                None
+            };
+            let permit =
+                super::editfns::signal_before_insertion_at_emacs_byte_pos(host, insert_pos)?;
 
-    // Past the safepoint: re-read the rooted object, then its bytes and intervals.
-    // Multibyteness is the buffer the insertion will land in. A hook may have
-    // selected it.
-    let pending = match source_slot.as_ref() {
-        Some(slot) => pending.reread(host.specpdl_root_value(slot)),
-        None => pending,
-    };
-    let target_multibyte = {
-        let (edit, _) = host.edit_and_vars();
-        edit.buffers
-            .get(permit.buffer_id())
-            .map(Buffer::get_multibyte)
-            .unwrap_or(target_multibyte)
-    };
-    let pieces = vec![pending.materialize(target_multibyte)?];
-    let insert_extent = insert_pieces_extent(&pieces);
-    if insert_extent.is_empty() {
-        // GNU cannot reach this -- `Faset` cannot empty a string -- but a
-        // conversion that produced no bytes must not be handed to the after
-        // signal as a zero-width insertion that already ran a before signal.
-        host.restore_specpdl_roots(piece_root_scope);
-        return Ok(Value::NIL);
+            // Past the safepoint: re-read the rooted object, then borrow its
+            // bytes (or convert only on a multibyteness mismatch) and intervals.
+            let rooted = match source_slot.as_ref() {
+                Some(slot) => host.specpdl_root_value(slot),
+                None => value,
+            };
+            let live_multibyte = {
+                let (edit, _) = host.edit_and_vars();
+                edit.buffers
+                    .get(permit.buffer_id())
+                    .map(Buffer::get_multibyte)
+                    .unwrap_or(target_multibyte)
+            };
+            let mode = host.symbol_mode();
+            let inserted = {
+                let source = rooted.as_lisp_string().ok_or_else(|| {
+                    signal(
+                        LispCondition::WrongTypeArgument,
+                        vec![Value::symbol("stringp"), rooted],
+                    )
+                })?;
+                let text_props = if source.has_intervals() {
+                    get_string_text_properties_table_for_value(rooted)
+                        .filter(|table| !table.is_empty())
+                } else {
+                    None
+                };
+                if source.is_multibyte() == live_multibyte {
+                    let bytes = source.as_bytes();
+                    let char_len = CharLen::new(source.schars());
+                    if bytes.is_empty() {
+                        false
+                    } else {
+                        let (edit, vars) = host.edit_and_vars();
+                        insert_measured_bytes_in_state(
+                            vars,
+                            &[],
+                            &mut edit.buffers,
+                            &permit,
+                            bytes,
+                            char_len,
+                            text_props,
+                            marker_placement,
+                            property_mode,
+                            mode,
+                        )?;
+                        true
+                    }
+                } else {
+                    let converted =
+                        buffer_insert_lisp_string_from_lisp_string(source, live_multibyte);
+                    if converted.is_empty() {
+                        false
+                    } else {
+                        let (edit, vars) = host.edit_and_vars();
+                        insert_measured_bytes_in_state(
+                            vars,
+                            &[],
+                            &mut edit.buffers,
+                            &permit,
+                            converted.as_bytes(),
+                            CharLen::new(converted.schars()),
+                            text_props,
+                            marker_placement,
+                            property_mode,
+                            mode,
+                        )?;
+                        true
+                    }
+                }
+            };
+            if !inserted {
+                // GNU cannot reach this -- `Faset` cannot empty a string -- but a
+                // conversion that produced no bytes must not be handed to the after
+                // signal as a zero-width insertion that already ran a before signal.
+                host.restore_specpdl_roots(piece_root_scope);
+                return Ok(Value::NIL);
+            }
+            let lenins = {
+                let (edit, _) = host.edit_and_vars();
+                let pt = edit
+                    .buffers
+                    .get(permit.buffer_id())
+                    .map(Buffer::point_char_pos)
+                    .unwrap_or(opoint);
+                pt.get() as i64 - opoint.get() as i64
+            };
+            super::editfns::signal_after_change_chars(
+                host,
+                opoint,
+                CharLen::ZERO,
+                CharLen::new(lenins.max(0) as usize),
+            )?;
+            host.restore_specpdl_roots(piece_root_scope);
+            Ok(Value::NIL)
+        }
     }
-    let mode = host.symbol_mode();
-    // Edit phase: `mode` (Copy, captured above as before) and the moved
-    // `pieces` cross the boundary; the rooted source stays rooted by the
-    // specpdl mark restored below.
-    {
-        let (edit, vars) = host.edit_and_vars();
-        insert_pieces_in_state(
-            vars,
-            &[],
-            &mut edit.buffers,
-            &permit,
-            pieces,
-            marker_placement,
-            property_mode,
-            mode,
-        )?;
-    }
-    let lenins = {
-        let (edit, _) = host.edit_and_vars();
-        let pt = edit
-            .buffers
-            .get(permit.buffer_id())
-            .map(Buffer::point_char_pos)
-            .unwrap_or(opoint);
-        pt.get() as i64 - opoint.get() as i64
-    };
-    super::editfns::signal_after_change_chars(
-        host,
-        opoint,
-        CharLen::ZERO,
-        CharLen::new(lenins.max(0) as usize),
-    )?;
-    host.restore_specpdl_roots(piece_root_scope);
-    Ok(Value::NIL)
 }
 
 #[doc(hidden)]
-pub fn builtin_insert<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_insert<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     general_insert_function(
         host,
-        &args,
+        args,
         InsertPieceMarkerPlacement::AfterMarkers,
         InsertPiecePropertyMode::SourceOnly,
     )
 }
 
 #[doc(hidden)]
-pub fn builtin_insert_before_markers<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_insert_before_markers<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     general_insert_function(
         host,
-        &args,
+        args,
         InsertPieceMarkerPlacement::BeforeMarkers,
         InsertPiecePropertyMode::SourceOnly,
     )
 }
 
 #[doc(hidden)]
-pub fn builtin_insert_and_inherit<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_insert_and_inherit<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     general_insert_function(
         host,
-        &args,
+        args,
         InsertPieceMarkerPlacement::AfterMarkers,
         InsertPiecePropertyMode::InheritAdjoining,
     )
@@ -3266,27 +3323,30 @@ pub fn builtin_insert_and_inherit<H: EditHost>(host: &mut H, args: Vec<Value>) -
 #[doc(hidden)]
 pub fn builtin_insert_before_markers_and_inherit<H: EditHost>(
     host: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     general_insert_function(
         host,
-        &args,
+        args,
         InsertPieceMarkerPlacement::BeforeMarkers,
         InsertPiecePropertyMode::InheritAdjoining,
     )
 }
 
-fn insert_pieces_in_state<'a, Vars: EditVariableRead<'a>>(
+#[allow(clippy::too_many_arguments)]
+fn insert_measured_bytes_in_state<'a, Vars: EditVariableRead<'a>>(
     vars: Vars,
     dynamic: &[OrderedRuntimeBindingMap],
     buffers: &mut BufferManager,
     permit: &crate::buffer::ModificationPermit,
-    pieces: Vec<InsertPiece>,
+    bytes: &[u8],
+    char_len: CharLen,
+    text_props: Option<crate::buffer::text_props::TextPropertyTable>,
     marker_placement: InsertPieceMarkerPlacement,
     property_mode: InsertPiecePropertyMode,
     mode: SymbolMode,
 ) -> EvalResult {
-    if pieces.iter().all(|piece| piece.text.is_empty()) {
+    if bytes.is_empty() {
         return Ok(Value::NIL);
     }
 
@@ -3304,56 +3364,52 @@ fn insert_pieces_in_state<'a, Vars: EditVariableRead<'a>>(
         ));
     }
 
-    for piece in pieces {
-        if piece.text.is_empty() {
-            continue;
+    let (insert_pos, insert_char_pos) = buffers
+        .get(current_id)
+        .map(|buf| (buf.point_emacs_byte_pos(), buf.point_char_pos()))
+        .unwrap_or((EmacsBytePos::ZERO, CharPos0::ZERO));
+    match marker_placement {
+        InsertPieceMarkerPlacement::AfterMarkers => {
+            let _ = buffers.insert_measured_emacs_bytes_into_buffer(permit, bytes, char_len);
         }
-        let (insert_pos, insert_char_pos) = buffers
-            .get(current_id)
-            .map(|buf| (buf.point_emacs_byte_pos(), buf.point_char_pos()))
-            .unwrap_or((EmacsBytePos::ZERO, CharPos0::ZERO));
-        match marker_placement {
-            InsertPieceMarkerPlacement::AfterMarkers => {
-                let _ = buffers.insert_lisp_string_into_buffer(permit, &piece.text);
-            }
-            InsertPieceMarkerPlacement::BeforeMarkers => {
-                let _ = buffers.insert_lisp_string_into_buffer_before_markers(permit, &piece.text);
-            }
+        InsertPieceMarkerPlacement::BeforeMarkers => {
+            let _ = buffers
+                .insert_measured_emacs_bytes_into_buffer_before_markers(permit, bytes, char_len);
         }
-        let inserted_end = insert_pos.add_len(EmacsByteLen::new(piece.text.sbytes()));
-        if property_mode == InsertPiecePropertyMode::SourceOnly && piece.text_props.is_none() {
-            // The inserted text occupies char range [insert_char_pos,
-            // insert_char_pos + schars); use it directly to avoid the
-            // byte->char reconversion of [insert_pos, inserted_end].
-            let _ = buffers.clear_inserted_plain_text_properties_in_char_range(
+    }
+    let inserted_end = insert_pos.add_len(EmacsByteLen::new(bytes.len()));
+    if property_mode == InsertPiecePropertyMode::SourceOnly && text_props.is_none() {
+        // The inserted text occupies char range [insert_char_pos,
+        // insert_char_pos + char_len); use it directly to avoid the
+        // byte->char reconversion of [insert_pos, inserted_end].
+        let _ = buffers.clear_inserted_plain_text_properties_in_char_range(
+            current_id,
+            CharRange::from_start_len(insert_char_pos, char_len),
+        );
+    }
+    if property_mode == InsertPiecePropertyMode::InheritAdjoining {
+        apply_inherited_text_properties(
+            vars,
+            dynamic,
+            buffers,
+            current_id,
+            insert_pos.get(),
+            bytes.len(),
+            mode,
+        );
+        if text_props.is_none() {
+            let _ = buffers.merge_adjacent_equal_buffer_text_properties(
                 current_id,
-                CharRange::from_start_len(insert_char_pos, CharLen::new(piece.text.schars())),
+                EmacsByteRange::new(insert_pos, inserted_end),
             );
         }
+    }
+    if let Some(str_table) = text_props {
         if property_mode == InsertPiecePropertyMode::InheritAdjoining {
-            apply_inherited_text_properties(
-                vars,
-                dynamic,
-                buffers,
-                current_id,
-                insert_pos.get(),
-                piece.text.sbytes(),
-                mode,
-            );
-            if piece.text_props.is_none() {
-                let _ = buffers.merge_adjacent_equal_buffer_text_properties(
-                    current_id,
-                    EmacsByteRange::new(insert_pos, inserted_end),
-                );
-            }
-        }
-        if let Some(str_table) = piece.text_props {
-            if property_mode == InsertPiecePropertyMode::InheritAdjoining {
-                let _ = buffers
-                    .merge_missing_buffer_text_properties(current_id, &str_table, insert_pos);
-            } else {
-                let _ = buffers.append_buffer_text_properties(current_id, &str_table, insert_pos);
-            }
+            let _ =
+                buffers.merge_missing_buffer_text_properties(current_id, &str_table, insert_pos);
+        } else {
+            let _ = buffers.append_buffer_text_properties(current_id, &str_table, insert_pos);
         }
     }
     Ok(Value::NIL)
@@ -3370,16 +3426,359 @@ pub(crate) fn insert_string_value_in_current_buffer<'a, Vars: EditVariableRead<'
     mode: SymbolMode,
 ) -> EvalResult {
     let target_multibyte = current_buffer_multibyte(buffers)?;
-    let piece = buffer_insert_piece_from_string(value, target_multibyte)?;
-    insert_pieces_in_state(
-        vars,
-        dynamic,
-        buffers,
-        permit,
-        vec![piece],
-        marker_placement,
-        property_mode,
-        mode,
+    let source = value.as_lisp_string().ok_or_else(|| {
+        signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("stringp"), value],
+        )
+    })?;
+    let text_props = if source.has_intervals() {
+        get_string_text_properties_table_for_value(value).filter(|table| !table.is_empty())
+    } else {
+        None
+    };
+    if source.is_multibyte() == target_multibyte {
+        insert_measured_bytes_in_state(
+            vars,
+            dynamic,
+            buffers,
+            permit,
+            source.as_bytes(),
+            CharLen::new(source.schars()),
+            text_props,
+            marker_placement,
+            property_mode,
+            mode,
+        )
+    } else {
+        let converted = buffer_insert_lisp_string_from_lisp_string(source, target_multibyte);
+        insert_measured_bytes_in_state(
+            vars,
+            dynamic,
+            buffers,
+            permit,
+            converted.as_bytes(),
+            CharLen::new(converted.schars()),
+            text_props,
+            marker_placement,
+            property_mode,
+            mode,
+        )
+    }
+}
+
+/// Insert one pre-measured plain byte slice (containing `repeat_count` copies
+/// of `code`, encoded under `encoded_multibyte`) with full GNU before/after
+/// change signaling, read-only enforcement, and text-property policy.
+///
+/// Re-encodes on the stack/heap only in the rare case that a
+/// `before-change-functions` hook switches to a buffer with different
+/// multibyteness.
+fn insert_repeated_char_run_with_change_hooks<H: EditHost>(
+    host: &mut H,
+    code: u32,
+    repeat_count: usize,
+    bytes: &[u8],
+    encoded_multibyte: bool,
+    property_mode: InsertPiecePropertyMode,
+) -> EvalResult {
+    if repeat_count == 0 {
+        return Ok(Value::NIL);
+    }
+    let insert_pos = {
+        let (edit, _) = host.edit_and_vars();
+        let current_id = edit
+            .buffers
+            .current_buffer_id()
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+        edit.buffers
+            .get(current_id)
+            .map(Buffer::point_emacs_byte_pos)
+            .unwrap_or(EmacsBytePos::ZERO)
+    };
+    let permit = super::editfns::signal_before_insertion_at_emacs_byte_pos(host, insert_pos)?;
+    let live_multibyte = {
+        let (edit, _) = host.edit_and_vars();
+        edit.buffers
+            .get(permit.buffer_id())
+            .map(Buffer::get_multibyte)
+            .unwrap_or(encoded_multibyte)
+    };
+    let mode = host.symbol_mode();
+    let char_len = CharLen::new(repeat_count);
+    if live_multibyte == encoded_multibyte {
+        let (edit, vars) = host.edit_and_vars();
+        insert_measured_bytes_in_state(
+            vars,
+            &[],
+            &mut edit.buffers,
+            &permit,
+            bytes,
+            char_len,
+            None,
+            InsertPieceMarkerPlacement::AfterMarkers,
+            property_mode,
+            mode,
+        )?;
+    } else {
+        let reencoded = EncodedBufferChar::encode(code, live_multibyte)
+            .expect("validated character must re-encode after multibyte switch");
+        let unit = reencoded.as_bytes();
+        let mut owned = Vec::with_capacity(unit.len().saturating_mul(repeat_count));
+        for _ in 0..repeat_count {
+            owned.extend_from_slice(unit);
+        }
+        let (edit, vars) = host.edit_and_vars();
+        insert_measured_bytes_in_state(
+            vars,
+            &[],
+            &mut edit.buffers,
+            &permit,
+            &owned,
+            char_len,
+            None,
+            InsertPieceMarkerPlacement::AfterMarkers,
+            property_mode,
+            mode,
+        )?;
+    }
+    // Match GNU `insert` / `insert_and_inherit` (`src/insdel.c:687-705`):
+    // report the live insertion start (`PT - len`) and committed char count
+    // even if a `before-change-functions` hook moved point.
+    let after_pt = {
+        let (edit, _) = host.edit_and_vars();
+        edit.buffers
+            .get(permit.buffer_id())
+            .map(Buffer::point_char_pos)
+            .unwrap_or(CharPos0::new(repeat_count))
+    };
+    let after_start = CharPos0::new(after_pt.get().saturating_sub(repeat_count));
+    super::editfns::signal_after_change_chars(
+        host,
+        after_start,
+        CharLen::ZERO,
+        CharLen::new(repeat_count),
+    )?;
+    Ok(Value::NIL)
+}
+
+/// Fill `buf` with `repeat_count` copies of `unit` and return the filled prefix.
+#[inline]
+fn fill_repeated_unit<'a>(buf: &'a mut [u8], unit: &[u8], repeat_count: usize) -> &'a [u8] {
+    let total = unit.len() * repeat_count;
+    if unit.len() == 1 {
+        buf[..total].fill(unit[0]);
+    } else {
+        let mut offset = 0;
+        for _ in 0..repeat_count {
+            buf[offset..offset + unit.len()].copy_from_slice(unit);
+            offset += unit.len();
+        }
+    }
+    &buf[..total]
+}
+
+/// Effective pre-hook character code: when insertion starts in a unibyte
+/// buffer, GNU encodes `c` as the single byte `c & 0xFF` before calling the
+/// insertion primitive (so high bits are already discarded, and bytes `>= 128`
+/// keep raw-byte identity if a hook switches to a multibyte buffer).
+#[inline]
+fn effective_pre_hook_char_code(code: u32, initial_multibyte: bool) -> u32 {
+    if initial_multibyte {
+        code
+    } else {
+        neovm_value::emacs_char::unibyte_to_char((code & 0xFF) as u8)
+    }
+}
+
+/// GNU `Finsert_char`'s 4000-byte stack-buffered chunk loop (`src/editfns.c:1484-1518`).
+///
+/// Inserts `count` copies of `code` in chunks of at most 4000 bytes with zero
+/// heap allocations, matching GNU's per-chunk `insert` / `insert_and_inherit`
+/// change-hook cadence. Small counts avoid zero-initializing a 4000-byte stack
+/// array on every call.
+fn insert_repeated_char_chunks<H: EditHost>(
+    host: &mut H,
+    code: u32,
+    count: usize,
+    property_mode: InsertPiecePropertyMode,
+) -> EvalResult {
+    const SMALL_STACK_BUF_LEN: usize = 256;
+    const CHUNK_BUF_LEN: usize = 4000;
+    if count == 0 {
+        return Ok(Value::NIL);
+    }
+    let mut multibyte = {
+        let (edit, _) = host.edit_and_vars();
+        current_buffer_multibyte(&edit.buffers)?
+    };
+    let effective_code = effective_pre_hook_char_code(code, multibyte);
+    let mut encoded = EncodedBufferChar::encode(effective_code, multibyte)
+        .expect("caller must validate character code before chunked insertion");
+    if count == 1 {
+        return insert_repeated_char_run_with_change_hooks(
+            host,
+            effective_code,
+            1,
+            encoded.as_bytes(),
+            multibyte,
+            property_mode,
+        );
+    }
+    if let Some(total) = encoded.len().checked_mul(count)
+        && total <= SMALL_STACK_BUF_LEN
+    {
+        let mut small_buf = [0u8; SMALL_STACK_BUF_LEN];
+        let filled = fill_repeated_unit(&mut small_buf, encoded.as_bytes(), count);
+        return insert_repeated_char_run_with_change_hooks(
+            host,
+            effective_code,
+            count,
+            filled,
+            multibyte,
+            property_mode,
+        );
+    }
+    let mut stack_buf = [0u8; CHUNK_BUF_LEN];
+    let mut max_chunk_chars = (CHUNK_BUF_LEN / encoded.len()).max(1);
+    let mut filled_chars = count.min(max_chunk_chars);
+    let _ = fill_repeated_unit(&mut stack_buf, encoded.as_bytes(), filled_chars);
+
+    let mut remaining = count;
+    while remaining > 0 {
+        // Match GNU `Finsert_char` (`src/editfns.c:1505-1518`): poll
+        // `maybe_quit` before each full chunk when another chunk follows, then
+        // insert the final chunk without polling.
+        let polled_quit = if remaining > filled_chars {
+            host.maybe_quit()?;
+            true
+        } else {
+            false
+        };
+        // Re-check buffer multibyteness if a previous chunk's change hook or a
+        // quit poll could have switched buffers or toggled multibyteness.
+        if polled_quit || remaining < count {
+            let live_multibyte = {
+                let (edit, _) = host.edit_and_vars();
+                current_buffer_multibyte(&edit.buffers)?
+            };
+            if live_multibyte != multibyte {
+                multibyte = live_multibyte;
+                encoded = EncodedBufferChar::encode(effective_code, multibyte)
+                    .expect("validated character must re-encode for buffer multibyte mode");
+                max_chunk_chars = (CHUNK_BUF_LEN / encoded.len()).max(1);
+                filled_chars = remaining.min(max_chunk_chars);
+                let _ = fill_repeated_unit(&mut stack_buf, encoded.as_bytes(), filled_chars);
+            }
+        }
+        let chunk_chars = remaining.min(filled_chars);
+        let chunk_bytes = &stack_buf[..chunk_chars * encoded.len()];
+        insert_repeated_char_run_with_change_hooks(
+            host,
+            effective_code,
+            chunk_chars,
+            chunk_bytes,
+            multibyte,
+            property_mode,
+        )?;
+        remaining -= chunk_chars;
+    }
+    Ok(Value::NIL)
+}
+
+/// Direct zero-allocation insertion for `self-insert-command` when
+/// `chars_to_delete == 0 && spaces_to_insert == 0`.
+///
+/// Mirrors GNU `internal_self_insert` (`src/cmds.c:464-475`): encodes on the
+/// stack for `repeat_count == 1` or small repeats (`<= 4096` bytes) and
+/// performs a single `insert_and_inherit` with one before/after-change pair.
+#[doc(hidden)]
+pub fn insert_repeated_char_and_inherit<H: EditHost>(
+    host: &mut H,
+    code: u32,
+    repeat_count: usize,
+) -> EvalResult {
+    const SMALL_STACK_BUF_LEN: usize = 256;
+    const SELF_INSERT_STACK_BUF_LEN: usize = 4096;
+    if repeat_count == 0 {
+        return Ok(Value::NIL);
+    }
+    let multibyte = {
+        let (edit, _) = host.edit_and_vars();
+        current_buffer_multibyte(&edit.buffers)?
+    };
+    let encoded = EncodedBufferChar::encode(code, multibyte).ok_or_else(|| {
+        signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("characterp"), Value::fixnum(code as i64)],
+        )
+    })?;
+    let effective_code = effective_pre_hook_char_code(code, multibyte);
+    let unit = encoded.as_bytes();
+    if repeat_count == 1 {
+        return insert_repeated_char_run_with_change_hooks(
+            host,
+            effective_code,
+            1,
+            unit,
+            multibyte,
+            InsertPiecePropertyMode::InheritAdjoining,
+        );
+    }
+    let total_bytes = unit.len().checked_mul(repeat_count);
+    if let Some(total) = total_bytes {
+        if total <= SMALL_STACK_BUF_LEN {
+            let mut small_buf = [0u8; SMALL_STACK_BUF_LEN];
+            let filled = fill_repeated_unit(&mut small_buf, unit, repeat_count);
+            return insert_repeated_char_run_with_change_hooks(
+                host,
+                effective_code,
+                repeat_count,
+                filled,
+                multibyte,
+                InsertPiecePropertyMode::InheritAdjoining,
+            );
+        }
+        if total <= SELF_INSERT_STACK_BUF_LEN {
+            let mut stack_buf = [0u8; SELF_INSERT_STACK_BUF_LEN];
+            let filled = fill_repeated_unit(&mut stack_buf, unit, repeat_count);
+            return insert_repeated_char_run_with_change_hooks(
+                host,
+                effective_code,
+                repeat_count,
+                filled,
+                multibyte,
+                InsertPiecePropertyMode::InheritAdjoining,
+            );
+        }
+    }
+    // Reject an already read-only buffer before reserving/filling a large
+    // heap repeat buffer (honoring `inhibit-read-only`); the post-preparation
+    // check inside `signal_before_insertion_at_emacs_byte_pos` still catches
+    // read-only changes made by hooks.
+    {
+        let (edit, vars) = host.edit_and_vars();
+        super::editfns::ensure_current_buffer_writable_in_state(vars, &[], &edit.buffers)?;
+    }
+    let total = total_bytes.ok_or_else(neovm_value::alloc::memory_exhausted)?;
+    let mut owned = Vec::new();
+    owned
+        .try_reserve_exact(total)
+        .map_err(|_| neovm_value::alloc::memory_exhausted())?;
+    if unit.len() == 1 {
+        owned.resize(total, unit[0]);
+    } else {
+        for _ in 0..repeat_count {
+            owned.extend_from_slice(unit);
+        }
+    }
+    insert_repeated_char_run_with_change_hooks(
+        host,
+        effective_code,
+        repeat_count,
+        &owned,
+        multibyte,
+        InsertPiecePropertyMode::InheritAdjoining,
     )
 }
 
@@ -3394,39 +3793,44 @@ pub(crate) fn insert_char_code_from_value(value: &Value) -> Result<i64, Flow> {
 }
 
 #[doc(hidden)]
-pub fn builtin_insert_char<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    expect_args_range("insert-char", &args, 1, 3)?;
-    let char_code = insert_char_code_from_value(&args[0])?;
-    let count = match args.get(1) {
-        None => 1,
-        Some(value) if value.is_nil() => 1,
-        Some(value) => expect_fixnum(value)?,
+pub fn builtin_insert_char_3<H: EditHost>(
+    host: &mut H,
+    char_arg: Value,
+    count_arg: Value,
+    inherit_arg: Value,
+) -> EvalResult {
+    let char_code = insert_char_code_from_value(&char_arg)?;
+    let code = u32::try_from(char_code)
+        .ok()
+        .filter(|&c| c <= neovm_value::emacs_char::MAX_CHAR)
+        .ok_or_else(|| {
+            signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("characterp"), char_arg],
+            )
+        })?;
+    let count = if count_arg.is_nil() {
+        1
+    } else {
+        expect_fixnum(&count_arg)?
     };
-
     if count <= 0 {
         return Ok(Value::NIL);
     }
 
-    let multibyte = {
+    let (multibyte, existing) = {
         let (edit, _) = host.edit_and_vars();
-        current_buffer_multibyte(&edit.buffers)?
-    };
-    let unit = if let Some(bytes) = encode_char_code_for_buffer_bytes(char_code as u32, multibyte) {
-        bytes
-    } else {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("characterp"), args[0]],
-        ));
-    };
-    let existing = {
-        let (edit, _) = host.edit_and_vars();
-        edit.buffers
+        let multibyte = current_buffer_multibyte(&edit.buffers)?;
+        let existing = edit
+            .buffers
             .current_buffer()
-            .map_or(0, |buffer| buffer.total_emacs_byte_len().get())
+            .map_or(0, |buffer| buffer.total_emacs_byte_len().get());
+        (multibyte, existing)
     };
-    let length = neovm_value::alloc::BufferByteLen::repeated(
-        unit.len(),
+    let encoded = EncodedBufferChar::encode(code, multibyte)
+        .expect("validated character must encode for buffer");
+    let _length = neovm_value::alloc::BufferByteLen::repeated(
+        encoded.len(),
         neovm_value::alloc::RepeatCount::try_from(count).map_err(
             |neovm_value::alloc::RepeatCountError::OutOfRange| {
                 neovm_value::alloc::buffer_overflow()
@@ -3434,133 +3838,52 @@ pub fn builtin_insert_char<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalR
         )?,
         existing,
     )?;
-    let mut bytes = length.reserved_bytes()?;
-    for _ in 0..count {
-        bytes.extend_from_slice(&unit);
-    }
-    let to_insert = lisp_string_from_buffer_bytes(bytes, multibyte);
-    let (current_id, read_only) = {
-        let (edit, vars) = host.edit_and_vars();
-        let current_id = edit
-            .buffers
-            .current_buffer_id()
-            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        let read_only = edit
-            .buffers
-            .get(current_id)
-            .is_some_and(|buf| super::editfns::buffer_read_only_active_in_state(vars, &[], buf));
-        (current_id, read_only)
-    };
-    if read_only {
-        return Err(signal(
-            LispCondition::BufferReadOnly,
-            vec![Value::make_buffer(current_id)],
-        ));
-    }
 
-    let (insert_pos, change) = {
-        let (edit, _) = host.edit_and_vars();
-        let insert_pos = edit
-            .buffers
-            .get(current_id)
-            .map(Buffer::point_emacs_byte_pos)
-            .unwrap_or(EmacsBytePos::ZERO);
-        let text_extent = super::editfns::lisp_string_text_extent(&to_insert);
-        let change = current_empty_text_change_at_emacs_byte_pos(
-            &edit.buffers,
-            current_id,
-            insert_pos,
-            text_extent,
-        )?;
-        (insert_pos, change)
+    let property_mode = if inherit_arg.is_truthy() {
+        InsertPiecePropertyMode::InheritAdjoining
+    } else {
+        InsertPiecePropertyMode::SourceOnly
     };
-    let text_extent = super::editfns::lisp_string_text_extent(&to_insert);
-    let text_len = text_extent.emacs_bytes();
-    let permit = super::editfns::signal_before_text_change(host, change)?;
-    {
-        let (edit, _) = host.edit_and_vars();
-        let _ = edit
-            .buffers
-            .insert_lisp_string_into_buffer(&permit, &to_insert);
-    }
-    if args.get(2).is_some_and(|value| value.is_truthy()) {
-        let mode = host.symbol_mode();
-        // Edit phase: only Copy values captured above cross it.
-        let (edit, vars) = host.edit_and_vars();
-        apply_inherited_text_properties(
-            vars,
-            &[],
-            &mut edit.buffers,
-            current_id,
-            insert_pos.get(),
-            text_len.get(),
-            mode,
-        );
-        let _ = edit.buffers.merge_adjacent_equal_buffer_text_properties(
-            current_id,
-            EmacsByteRange::from_start_len(insert_pos, text_len),
-        );
-    }
-    super::editfns::signal_after_text_change(host, change)?;
-    Ok(Value::NIL)
+    insert_repeated_char_chunks(host, code, count as usize, property_mode)
 }
 
 #[doc(hidden)]
-pub fn builtin_insert_byte<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    expect_args_range("insert-byte", &args, 2, 3)?;
-    let byte = expect_fixnum(&args[0])?;
+pub fn builtin_insert_byte_3<H: EditHost>(
+    host: &mut H,
+    byte_arg: Value,
+    count_arg: Value,
+    inherit_arg: Value,
+) -> EvalResult {
+    let byte = expect_fixnum(&byte_arg)?;
     if !(0..=255).contains(&byte) {
         return Err(signal(
             LispCondition::ArgsOutOfRange,
             vec![Value::fixnum(byte), Value::fixnum(0), Value::fixnum(255)],
         ));
     }
-    let count = expect_fixnum(&args[1])?;
+    let count = expect_fixnum(&count_arg)?;
     if count <= 0 {
         return Ok(Value::NIL);
     }
 
-    let (current_id, multibyte, read_only) = {
-        let (edit, vars) = host.edit_and_vars();
-        let current_id = edit
-            .buffers
-            .current_buffer_id()
-            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        let multibyte = edit
-            .buffers
-            .get(current_id)
-            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?
-            .get_multibyte();
-        let read_only = edit
-            .buffers
-            .get(current_id)
-            .is_some_and(|buf| super::editfns::buffer_read_only_active_in_state(vars, &[], buf));
-        (current_id, multibyte, read_only)
-    };
-    if read_only {
-        return Err(signal(
-            LispCondition::BufferReadOnly,
-            vec![Value::make_buffer(current_id)],
-        ));
-    }
-
-    let unit = encode_char_code_for_buffer_bytes(
-        if multibyte {
-            neovm_value::emacs_char::unibyte_to_char(byte as u8)
-        } else {
-            byte as u32
-        },
-        multibyte,
-    )
-    .expect("insert-byte must produce a valid buffer encoding");
-    let existing = {
+    let (multibyte, existing) = {
         let (edit, _) = host.edit_and_vars();
-        edit.buffers
+        let multibyte = current_buffer_multibyte(&edit.buffers)?;
+        let existing = edit
+            .buffers
             .current_buffer()
-            .map_or(0, |buffer| buffer.total_emacs_byte_len().get())
+            .map_or(0, |buffer| buffer.total_emacs_byte_len().get());
+        (multibyte, existing)
     };
-    let length = neovm_value::alloc::BufferByteLen::repeated(
-        unit.len(),
+    // Preserve raw-byte identity (`0x3FFF80..=0x3FFFFF` for 128..=255) so a
+    // before-change hook switching from unibyte to multibyte still inserts the
+    // raw-byte character rather than Unicode U+0080..U+00FF, while an unchanged
+    // unibyte buffer encodes `(code & 0xFF) as u8`.
+    let code = neovm_value::emacs_char::unibyte_to_char(byte as u8);
+    let encoded = EncodedBufferChar::encode(code, multibyte)
+        .expect("insert-byte must produce a valid buffer encoding");
+    let _length = neovm_value::alloc::BufferByteLen::repeated(
+        encoded.len(),
         neovm_value::alloc::RepeatCount::try_from(count).map_err(
             |neovm_value::alloc::RepeatCountError::OutOfRange| {
                 neovm_value::alloc::buffer_overflow()
@@ -3568,56 +3891,24 @@ pub fn builtin_insert_byte<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalR
         )?,
         existing,
     )?;
-    let mut bytes = length.reserved_bytes()?;
-    for _ in 0..count {
-        bytes.extend_from_slice(&unit);
-    }
-    let to_insert = lisp_string_from_buffer_bytes(bytes, multibyte);
-    let (insert_pos, change) = {
-        let (edit, _) = host.edit_and_vars();
-        let insert_pos = edit
-            .buffers
-            .get(current_id)
-            .map(Buffer::point_emacs_byte_pos)
-            .unwrap_or(EmacsBytePos::ZERO);
-        let text_extent = super::editfns::lisp_string_text_extent(&to_insert);
-        let change = current_empty_text_change_at_emacs_byte_pos(
-            &edit.buffers,
-            current_id,
-            insert_pos,
-            text_extent,
-        )?;
-        (insert_pos, change)
+
+    let property_mode = if inherit_arg.is_truthy() {
+        InsertPiecePropertyMode::InheritAdjoining
+    } else {
+        InsertPiecePropertyMode::SourceOnly
     };
-    let text_extent = super::editfns::lisp_string_text_extent(&to_insert);
-    let text_len = text_extent.emacs_bytes();
-    let permit = super::editfns::signal_before_text_change(host, change)?;
-    {
-        let (edit, _) = host.edit_and_vars();
-        let _ = edit
-            .buffers
-            .insert_lisp_string_into_buffer(&permit, &to_insert);
-    }
-    if args.get(2).is_some_and(|value| value.is_truthy()) {
-        let mode = host.symbol_mode();
-        // Edit phase: only Copy values captured above cross it.
-        let (edit, vars) = host.edit_and_vars();
-        apply_inherited_text_properties(
-            vars,
-            &[],
-            &mut edit.buffers,
-            current_id,
-            insert_pos.get(),
-            text_len.get(),
-            mode,
-        );
-        let _ = edit.buffers.merge_adjacent_equal_buffer_text_properties(
-            current_id,
-            EmacsByteRange::from_start_len(insert_pos, text_len),
-        );
-    }
-    super::editfns::signal_after_text_change(host, change)?;
-    Ok(Value::NIL)
+    insert_repeated_char_chunks(host, code, count as usize, property_mode)
+}
+
+#[doc(hidden)]
+pub fn builtin_insert_byte<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
+    expect_args_range("insert-byte", args, 2, 3)?;
+    builtin_insert_byte_3(
+        host,
+        args[0],
+        args[1],
+        args.get(2).copied().unwrap_or(Value::NIL),
+    )
 }
 
 /// Validated substitution characters in the buffer's encoding domain.
@@ -3654,7 +3945,7 @@ impl SubstitutionCharacters {
 }
 
 #[doc(hidden)]
-pub fn builtin_subst_char_in_region<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_subst_char_in_region<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args_range("subst-char-in-region", &args, 4, 5)?;
 
     // One read phase carries the argument coercions, the current-buffer
@@ -3841,7 +4132,7 @@ fn subst_char_in_region_scan(
 #[doc(hidden)]
 pub fn builtin_buffer_enable_undo(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() > 1 {
         return Err(signal(
@@ -3899,7 +4190,7 @@ pub fn builtin_buffer_enable_undo(
 #[doc(hidden)]
 pub fn builtin_buffer_size(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("buffer-size", &args, 1)?;
     if args.is_empty() || args[0].is_nil() {
@@ -3917,12 +4208,6 @@ pub fn builtin_buffer_size(
     }
 }
 
-#[doc(hidden)]
-pub fn builtin_narrow_to_region<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    neovm_value::error::expect_args("narrow-to-region", &args, 2)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_narrow_to_region_2(host, arg(0), arg(1))
-}
 /// `narrow-to-region` as registered: fixed arity 2, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a2` case (absent optionals arrive as nil).
 /// The `Vec` entry point above serves Rust callers.
@@ -3989,12 +4274,6 @@ fn accessible_bounds(
     })
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_widen<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    expect_args("widen", &args, 0)?;
-    builtin_widen_0(host)
-}
 /// `widen` as registered: fixed arity 0, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a0` case (absent optionals arrive as nil).
 /// The `Vec` entry point above serves Rust callers.
@@ -4022,16 +4301,6 @@ pub fn builtin_widen_0<H: EditHost>(host: &mut H) -> EvalResult {
     Ok(Value::NIL)
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_buffer_modified_p(
-    edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    neovm_value::error::expect_args_range("buffer-modified-p", &args, 0, 1)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_buffer_modified_p_1(edit_buffers, arg(0))
-}
 /// `buffer-modified-p` as registered: fixed arity 1, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a1` case (absent optionals arrive as nil).
 /// The `Vec` entry point above serves Rust callers.
@@ -4058,7 +4327,7 @@ pub fn builtin_buffer_modified_p_1(
 }
 
 #[doc(hidden)]
-pub fn builtin_set_buffer_modified_p<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_set_buffer_modified_p<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("set-buffer-modified-p", &args, 1)?;
     let (current_id, was_modified, lock_target) = {
         let (edit, _) = host.edit_and_vars();
@@ -4093,10 +4362,7 @@ pub fn builtin_set_buffer_modified_p<H: EditHost>(host: &mut H, args: Vec<Value>
 }
 
 #[doc(hidden)]
-pub fn builtin_restore_buffer_modified_p<H: EditHost>(
-    host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_restore_buffer_modified_p<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("restore-buffer-modified-p", &args, 1)?;
     let (current_id, was_modified, lock_target) = {
         let (edit, _) = host.edit_and_vars();
@@ -4143,7 +4409,7 @@ fn optional_buffer_tick_target_in_manager(
 #[doc(hidden)]
 pub fn builtin_buffer_modified_tick(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let target =
         optional_buffer_tick_target_in_manager(edit_buffers, "buffer-modified-tick", &args)?;
@@ -4158,7 +4424,7 @@ pub fn builtin_buffer_modified_tick(
 #[doc(hidden)]
 pub fn builtin_buffer_chars_modified_tick(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let target =
         optional_buffer_tick_target_in_manager(edit_buffers, "buffer-chars-modified-tick", &args)?;
@@ -4173,7 +4439,7 @@ pub fn builtin_buffer_chars_modified_tick(
 #[doc(hidden)]
 pub fn builtin_internal_set_buffer_modified_tick(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("internal--set-buffer-modified-tick", &args, 1, 2)?;
     let tick = expect_fixnum(&args[0])?;
@@ -4197,7 +4463,7 @@ pub fn builtin_internal_set_buffer_modified_tick(
 #[doc(hidden)]
 pub fn builtin_recent_auto_save_p(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("recent-auto-save-p", &args, 0)?;
     let buf = edit_buffers
@@ -4209,7 +4475,7 @@ pub fn builtin_recent_auto_save_p(
 #[doc(hidden)]
 pub fn builtin_set_buffer_auto_saved(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-buffer-auto-saved", &args, 0)?;
     let current_id = edit_buffers
@@ -4274,7 +4540,7 @@ pub fn is_hidden_buffer(
 #[doc(hidden)]
 pub fn other_buffer_impl(
     buffers: &mut crate::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("other-buffer", &args, 3)?;
 
@@ -4306,7 +4572,7 @@ pub fn other_buffer_impl(
 }
 
 #[doc(hidden)]
-pub fn builtin_generate_new_buffer_name<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_generate_new_buffer_name<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     let symbol_mode = host.symbol_mode();
     expect_min_args("generate-new-buffer-name", &args, 1)?;
     expect_max_args("generate-new-buffer-name", &args, 2)?;
@@ -4354,21 +4620,11 @@ pub fn generate_new_buffer_name_value_in_state(
 
 /// (bufferp OBJECT) → t or nil
 #[doc(hidden)]
-pub fn builtin_bufferp(args: Vec<Value>) -> EvalResult {
-    expect_args("bufferp", &args, 1)?;
-    Ok(Value::bool_val(args[0].is_buffer()))
+#[inline]
+pub fn builtin_bufferp(object: Value) -> EvalResult {
+    Ok(Value::bool_val(object.is_buffer()))
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_char_after(
-    edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    neovm_value::error::expect_args_range("char-after", &args, 0, 1)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_char_after_1(edit_buffers, arg(0))
-}
 /// `char-after` as registered: fixed arity 1, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a1` case (absent optionals arrive as nil).
 /// The `Vec` entry point above serves Rust callers.
@@ -4377,19 +4633,24 @@ pub fn builtin_char_after_1(
     edit_buffers: &mut crate::buffer::BufferManager,
     pos: Value,
 ) -> EvalResult {
-    let args: [Value; 1] = [pos];
-    expect_max_args("char-after", &args, 1)?;
     let buf = edit_buffers.current_buffer().ok_or_else(|| {
         signal(
             LispCondition::Error,
             vec![Value::string("No current buffer")],
         )
     })?;
+    if pos.is_nil() {
+        return Ok(buf
+            .char_code_after_point()
+            .map_or(Value::NIL, |code| Value::fixnum(i64::from(code))));
+    }
+    if let Some(pos_i64) = pos.as_fixnum() {
+        return Ok(buf
+            .char_code_after_lisp_char_pos(LispCharPos1::new(pos_i64))
+            .map_or(Value::NIL, |code| Value::fixnum(i64::from(code))));
+    }
     let accessible = buf.accessible_emacs_byte_region();
-    let byte_pos = if args.is_empty() || args[0].is_nil() {
-        let point = buf.point_emacs_byte_pos();
-        accessible.contains(point).then_some(point)
-    } else if pos.is_marker() {
+    if pos.is_marker() {
         // GNU editfns.c:1052-1057/1085-1090 uses the marker's own byte
         // position even when its buffer differs from the current buffer.
         let location = super::marker::marker_location_or_signal(edit_buffers, pos)?;
@@ -4403,34 +4664,13 @@ pub fn builtin_char_after_1(
             buf.char_code_after_foreign_marker_byte_pos(byte_pos)
         };
         return Ok(code.map_or(Value::NIL, |code| Value::fixnum(i64::from(code))));
-    } else {
-        let pos = expect_integer_or_marker_in_buffers(edit_buffers, &args[0])?;
-        if pos <= 0 {
-            return Ok(Value::NIL);
-        }
-        let point_min = point_char_pos(buf, accessible.start());
-        let point_max = point_char_pos(buf, accessible.end());
-        if pos < point_min || pos >= point_max {
-            return Ok(Value::NIL);
-        }
-        Some(buf.lisp_pos_to_accessible_emacs_byte_pos(LispCharPos1::new(pos)))
-    };
-    match byte_pos.and_then(|pos| buf.char_code_after_emacs_byte_pos(pos)) {
-        Some(code) => Ok(Value::fixnum(code as i64)),
-        None => Ok(Value::NIL),
     }
+    let pos_i64 = expect_integer_or_marker_in_buffers(edit_buffers, &pos)?;
+    Ok(buf
+        .char_code_after_lisp_char_pos(LispCharPos1::new(pos_i64))
+        .map_or(Value::NIL, |code| Value::fixnum(i64::from(code))))
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_char_before(
-    edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    neovm_value::error::expect_args_range("char-before", &args, 0, 1)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_char_before_1(edit_buffers, arg(0))
-}
 /// `char-before` as registered: fixed arity 1, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a1` case (absent optionals arrive as nil).
 /// The `Vec` entry point above serves Rust callers.
@@ -4439,21 +4679,19 @@ pub fn builtin_char_before_1(
     edit_buffers: &mut crate::buffer::BufferManager,
     pos: Value,
 ) -> EvalResult {
-    let args: [Value; 1] = [pos];
-    expect_max_args("char-before", &args, 1)?;
     let buf = edit_buffers.current_buffer().ok_or_else(|| {
         signal(
             LispCondition::Error,
             vec![Value::string("No current buffer")],
         )
     })?;
+    if pos.is_nil() {
+        return Ok(buf
+            .char_code_before_point()
+            .map_or(Value::NIL, |code| Value::fixnum(i64::from(code))));
+    }
     let accessible = buf.accessible_emacs_byte_region();
-    let byte_pos = if args.is_empty() || args[0].is_nil() {
-        let point = buf.point_emacs_byte_pos();
-        accessible
-            .contains_preceding_char_boundary(point)
-            .then_some(point)
-    } else if pos.is_marker() {
+    let byte_pos = if pos.is_marker() {
         // GNU editfns.c:1052-1057/1085-1090 uses the marker's own byte
         // position even when its buffer differs from the current buffer.
         let byte_pos = super::marker::marker_location_or_signal(edit_buffers, pos)?.byte_pos();
@@ -4461,7 +4699,7 @@ pub fn builtin_char_before_1(
             .contains_preceding_char_boundary(byte_pos)
             .then_some(byte_pos)
     } else {
-        let pos = expect_integer_or_marker_in_buffers(edit_buffers, &args[0])?;
+        let pos = expect_integer_or_marker_in_buffers(edit_buffers, &pos)?;
         if pos <= 0 {
             return Ok(Value::NIL);
         }
@@ -4491,16 +4729,6 @@ fn get_byte_from_multibyte_char_code(code: u32) -> EvalResult {
             "Not an ASCII nor an 8-bit character: {code}"
         ))],
     ))
-}
-
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_byte_to_position(
-    edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_args("byte-to-position", &args, 1)?;
-    builtin_byte_to_position_1(edit_buffers, args[0])
 }
 
 #[doc(hidden)]
@@ -4541,16 +4769,6 @@ pub fn builtin_byte_to_position_1(
     )))
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_position_bytes(
-    edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_args("position-bytes", &args, 1)?;
-    builtin_position_bytes_1(edit_buffers, args[0])
-}
-
 #[doc(hidden)]
 pub fn builtin_position_bytes_1(
     edit_buffers: &mut crate::buffer::BufferManager,
@@ -4572,7 +4790,7 @@ pub fn builtin_position_bytes_1(
 }
 
 #[doc(hidden)]
-pub fn builtin_get_byte<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_get_byte<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_max_args("get-byte", &args, 2)?;
 
     // STRING path: POSITION is a zero-based character index.
@@ -4679,15 +4897,14 @@ use super::textprop::{
 #[doc(hidden)]
 pub fn builtin_next_overlay_change(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_next_overlay_change_in_buffers(edit_buffers, args)
 }
 
-#[doc(hidden)]
 pub fn builtin_next_overlay_change_in_buffers(
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("next-overlay-change", &args, 1)?;
     let pos = expect_integer_or_marker_in_buffers(buffers, &args[0])?;
@@ -4711,15 +4928,14 @@ pub fn builtin_next_overlay_change_in_buffers(
 #[doc(hidden)]
 pub fn builtin_previous_overlay_change(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_previous_overlay_change_in_buffers(edit_buffers, args)
 }
 
-#[doc(hidden)]
 pub fn builtin_previous_overlay_change_in_buffers(
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("previous-overlay-change", &args, 1)?;
     let pos = expect_integer_or_marker_in_buffers(buffers, &args[0])?;
@@ -4743,14 +4959,14 @@ pub fn builtin_previous_overlay_change_in_buffers(
 #[doc(hidden)]
 pub fn builtin_make_overlay(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_make_overlay_in_buffers(edit_buffers, args)
 }
 
 pub(crate) fn builtin_make_overlay_in_buffers(
     buffers: &mut BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("make-overlay", &args, 2)?;
     expect_max_args("make-overlay", &args, 5)?;
@@ -4786,7 +5002,7 @@ pub(crate) fn builtin_make_overlay_in_buffers(
 
 /// (delete-overlay OVERLAY)
 #[doc(hidden)]
-pub fn builtin_delete_overlay<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_delete_overlay<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("delete-overlay", &args, 1)?;
     let overlay = expect_overlay(&args[0])?;
     let buffer = resolve_overlay_buffer_id(overlay);
@@ -4803,7 +5019,7 @@ pub fn builtin_delete_overlay<H: EditHost>(host: &mut H, args: Vec<Value>) -> Ev
 #[inline(always)]
 pub(crate) fn builtin_delete_overlay_in_buffers(
     buffers: &mut BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("delete-overlay", &args, 1)?;
     let overlay = expect_overlay(&args[0])?;
@@ -4815,7 +5031,7 @@ pub(crate) fn builtin_delete_overlay_in_buffers(
 
 /// (overlay-put OVERLAY PROP VAL)
 #[doc(hidden)]
-pub fn builtin_overlay_put<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_overlay_put<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("overlay-put", &args, 3)?;
     let overlay = expect_overlay(&args[0])?;
     let (result, redisplay) = {
@@ -4848,7 +5064,7 @@ pub fn builtin_overlay_put<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalR
 #[inline(always)]
 pub(crate) fn builtin_overlay_put_in_buffers(
     buffers: &mut BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("overlay-put", &args, 3)?;
     let overlay = expect_overlay(&args[0])?;
@@ -4893,7 +5109,7 @@ pub(crate) fn builtin_overlay_put_in_buffers(
 
 /// (overlay-get OVERLAY PROP)
 #[doc(hidden)]
-pub fn builtin_overlay_get<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_overlay_get<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("overlay-get", &args, 2)?;
     let overlay = expect_overlay(&args[0])?;
     let (edit, vars) = host.edit_and_vars();
@@ -4921,7 +5137,7 @@ pub(crate) fn builtin_overlayp_pure(args: &[Value]) -> EvalResult {
 
 /// (overlays-at POS &optional SORTED)
 #[doc(hidden)]
-pub fn builtin_overlays_at<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_overlays_at<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("overlays-at", &args, 1)?;
     expect_max_args("overlays-at", &args, 2)?;
     let (edit, vars) = host.edit_and_vars();
@@ -4963,14 +5179,14 @@ pub fn builtin_overlays_at<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalR
 #[doc(hidden)]
 pub fn builtin_overlays_in(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_overlays_in_in_buffers(edit_buffers, args)
 }
 
 pub(crate) fn builtin_overlays_in_in_buffers(
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("overlays-in", &args, 2)?;
     let beg = expect_integer_or_marker_in_buffers(buffers, &args[0])?;
@@ -5011,14 +5227,14 @@ pub(crate) fn builtin_overlays_in_in_buffers(
 #[doc(hidden)]
 pub fn builtin_overlay_lists(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_overlay_lists_in_buffers(edit_buffers, args)
 }
 
 pub(crate) fn builtin_overlay_lists_in_buffers(
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("overlay-lists", &args, 0)?;
     let buf_id = current_buffer_id_in_buffers(buffers)?;
@@ -5038,7 +5254,7 @@ pub(crate) fn builtin_overlay_lists_in_buffers(
 #[doc(hidden)]
 pub fn builtin_overlay_recenter(
     edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("overlay-recenter", &args, 1)?;
     let _ = expect_integer_or_marker_in_buffers(edit_buffers, &args[0])?;
@@ -5047,7 +5263,7 @@ pub fn builtin_overlay_recenter(
 
 /// (move-overlay OVERLAY BEG END &optional BUFFER)
 #[doc(hidden)]
-pub fn builtin_move_overlay<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_move_overlay<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("move-overlay", &args, 3)?;
     expect_max_args("move-overlay", &args, 4)?;
     let overlay = expect_overlay(&args[0])?;
@@ -5076,7 +5292,7 @@ pub fn builtin_move_overlay<H: EditHost>(host: &mut H, args: Vec<Value>) -> Eval
 #[inline(always)]
 pub(crate) fn builtin_move_overlay_in_buffers(
     buffers: &mut BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("move-overlay", &args, 3)?;
     expect_max_args("move-overlay", &args, 4)?;
@@ -5151,19 +5367,9 @@ pub(crate) fn builtin_move_overlay_in_buffers(
 
 /// (overlay-start OVERLAY)
 #[doc(hidden)]
-pub fn builtin_overlay_start(
-    edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_overlay_start_in_buffers(edit_buffers, args)
-}
-
-pub(crate) fn builtin_overlay_start_in_buffers(
-    buffers: &BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_args("overlay-start", &args, 1)?;
-    let overlay = expect_overlay(&args[0])?;
+#[inline]
+pub fn builtin_overlay_start(buffers: &BufferManager, overlay: Value) -> EvalResult {
+    let overlay = expect_overlay(&overlay)?;
     let Some(buf_id) = resolve_overlay_buffer_id(overlay) else {
         return Ok(Value::NIL);
     };
@@ -5179,19 +5385,9 @@ pub(crate) fn builtin_overlay_start_in_buffers(
 
 /// (overlay-end OVERLAY)
 #[doc(hidden)]
-pub fn builtin_overlay_end(
-    edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_overlay_end_in_buffers(edit_buffers, args)
-}
-
-pub(crate) fn builtin_overlay_end_in_buffers(
-    buffers: &BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_args("overlay-end", &args, 1)?;
-    let overlay = expect_overlay(&args[0])?;
+#[inline]
+pub fn builtin_overlay_end(buffers: &BufferManager, overlay: Value) -> EvalResult {
+    let overlay = expect_overlay(&overlay)?;
     let Some(buf_id) = resolve_overlay_buffer_id(overlay) else {
         return Ok(Value::NIL);
     };
@@ -5207,19 +5403,9 @@ pub(crate) fn builtin_overlay_end_in_buffers(
 
 /// (overlay-buffer OVERLAY)
 #[doc(hidden)]
-pub fn builtin_overlay_buffer(
-    edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_overlay_buffer_in_buffers(edit_buffers, args)
-}
-
-pub(crate) fn builtin_overlay_buffer_in_buffers(
-    buffers: &BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_args("overlay-buffer", &args, 1)?;
-    let overlay = expect_overlay(&args[0])?;
+#[inline]
+pub fn builtin_overlay_buffer(buffers: &BufferManager, overlay: Value) -> EvalResult {
+    let overlay = expect_overlay(&overlay)?;
     if let Some(buf_id) = resolve_overlay_buffer_id(overlay)
         && buffers.get(buf_id).is_some()
     {
@@ -5230,19 +5416,9 @@ pub(crate) fn builtin_overlay_buffer_in_buffers(
 
 /// (overlay-properties OVERLAY)
 #[doc(hidden)]
-pub fn builtin_overlay_properties(
-    edit_buffers: &mut crate::buffer::BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_overlay_properties_in_buffers(edit_buffers, args)
-}
-
-pub(crate) fn builtin_overlay_properties_in_buffers(
-    _buffers: &BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_args("overlay-properties", &args, 1)?;
-    let overlay = expect_overlay(&args[0])?;
+#[inline]
+pub fn builtin_overlay_properties(_buffers: &BufferManager, overlay: Value) -> EvalResult {
+    let overlay = expect_overlay(&overlay)?;
     neovm_value::sequence_copy::copy_sequence_with_symbols(
         overlay.as_overlay_data().map_or(Value::NIL, |d| d.plist),
         SymbolMode::Bare,

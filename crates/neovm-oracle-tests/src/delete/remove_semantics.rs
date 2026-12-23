@@ -6,12 +6,9 @@
 //! `lisp/subr.el`, so their sharing behavior follows those exact wrappers.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_delete_remove_non_list_identity_and_string_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((s (copy-sequence "abacad"))
        (_ (put-text-property 0 6 'face 'bold s))
@@ -44,8 +41,6 @@ fn oracle_delete_remove_non_list_identity_and_string_properties() {
 
 #[test]
 fn oracle_remq_leading_match_sharing_and_copy_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((leading-only (list 'x 'a 'b 'c))
        (leading-only-tail (cdr leading-only))
@@ -71,8 +66,6 @@ fn oracle_remq_leading_match_sharing_and_copy_boundary() {
 
 #[test]
 fn oracle_remq_improper_list_error_payloads_follow_gnu_wrapper_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU lisp/subr.el:remq first strips leading eq elements with `car' and
     // `cdr', then calls `memq', and only copies/delqs the tail if memq finds
     // another match.  These paths expose different exact error payloads.
@@ -115,8 +108,6 @@ fn oracle_remq_improper_list_error_payloads_follow_gnu_wrapper_order() {
 
 #[test]
 fn oracle_delq_delete_dotted_list_mutation_before_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fdelq and Fdelete splice matching cons cells while walking
     // the list, then call CHECK_LIST_END.  On dotted inputs, the signaled
     // `wrong-type-argument' payload is the post-splice list, and earlier
@@ -151,8 +142,6 @@ fn oracle_delq_delete_dotted_list_mutation_before_error() {
 
 #[test]
 fn oracle_delete_remove_reject_bool_vector_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs implements `delete` in src/fns.c:Fdelete.  That code accepts
     // nil, cons, vector, and string inputs explicitly, then calls
     // wrong_type_argument(Qsequencep, seq) for all other objects; bool-vectors

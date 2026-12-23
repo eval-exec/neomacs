@@ -1128,22 +1128,40 @@ fn print_signal_payload_with_eval(
     print_data_payload_with_eval(eval, data)
 }
 
+fn print_data_payload_for_diagnostic(data: &[Value]) -> String {
+    if data.is_empty() {
+        "nil".to_string()
+    } else {
+        let rendered =
+            super::DiagnosticText::from_values(data, " ", super::DiagnosticBudget::SIGNAL);
+        format!("({rendered})")
+    }
+}
+
+fn print_signal_payload_for_diagnostic(raw_data: Option<&Value>, data: &[Value]) -> String {
+    if let Some(raw) = raw_data {
+        return super::format_value_for_diagnostic_with_budget(
+            raw,
+            super::DiagnosticBudget::SIGNAL,
+        );
+    }
+    print_data_payload_for_diagnostic(data)
+}
+
 /// Render one signal in Lisp-readable form for diagnostics.
 ///
 /// This intentionally avoids `Debug` on `Value`, which prints heap object
-/// identities such as `String@0x...`.  Runtime diagnostics should show the
-/// same string payloads a Lisp user would see.
+/// identities such as `String@0x...`, and bounds traversal via
+/// [`super::DiagnosticBudget::SIGNAL`] so signals carrying large DAGs or
+/// closures cannot stall diagnostics or mutate Lisp printer state.
 #[doc(hidden)]
 pub fn format_signal_data_with_eval(
-    eval: &crate::emacs_core::eval::Context,
+    _eval: &crate::emacs_core::eval::Context,
     sig: &SignalData,
 ) -> String {
-    let payload = print_signal_payload_with_eval(eval, sig.raw_data.as_ref(), &sig.data);
-    format!(
-        "({} {})",
-        format_symbol_name_for_diagnostic(sig.symbol),
-        payload
-    )
+    let payload = print_signal_payload_for_diagnostic(sig.raw_data.as_ref(), &sig.data);
+    let symbol = super::DiagnosticText::from_symbol(sig.symbol, super::DiagnosticBudget::COMPACT);
+    format!("({symbol} {payload})")
 }
 
 /// Render non-local control flow in Lisp-readable form for diagnostics.
@@ -1153,13 +1171,16 @@ pub fn format_flow_with_eval(eval: &crate::emacs_core::eval::Context, flow: &Flo
         FlowRef::Signal(sig) => format_signal_data_with_eval(eval, sig),
         FlowRef::Throw(thrown) => format!(
             "(no-catch ({} {}))",
-            print_value_with_eval(eval, &thrown.tag),
-            print_value_with_eval(eval, &thrown.value)
+            super::diagnostic_value_with_budget(&thrown.tag, super::DiagnosticBudget::SIGNAL),
+            super::diagnostic_value_with_budget(&thrown.value, super::DiagnosticBudget::SIGNAL),
         ),
         FlowRef::ThreadBlocked(blocked) => {
             format!(
                 "(thread-blocked {})",
-                print_value_with_eval(eval, &blocked.blocker)
+                super::diagnostic_value_with_budget(
+                    &blocked.blocker,
+                    super::DiagnosticBudget::SIGNAL,
+                )
             )
         }
         FlowRef::Shutdown(request) => format!("(kill-emacs {})", request.exit_code),
@@ -1340,7 +1361,7 @@ pub fn map_flow(flow: Flow) -> EvalError {
 #[doc(hidden)]
 pub fn builtin_error_message_string(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() != 1 {
         return Err(signal(

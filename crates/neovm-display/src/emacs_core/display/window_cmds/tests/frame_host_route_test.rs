@@ -75,7 +75,13 @@ fn a_worker_changes_native_visibility_fullscreen_and_focus() {
         *host.fullscreen_changes.borrow(),
         vec![(root, FrameFullscreen::Maximized)]
     );
-    assert_eq!(*host.focus_requests.borrow(), vec![(root, true)]);
+    assert_eq!(
+        *host.focus_requests.borrow(),
+        vec![(
+            neovm_eval::emacs_core::eval::GuiFrameFocusTarget::TopLevel(root),
+            neovm_eval::emacs_core::eval::GuiFrameFocusActivation::ActivateNoRaise,
+        )]
+    );
 }
 
 /// The `frame-alpha-lower-limit` store hook is not routed (it runs inside
@@ -841,9 +847,9 @@ fn a_workers_first_graphical_frame_adopts_host_defaults_and_matches_main() {
             &mut ev,
             "(list (framep new-frame) (frame-live-p new-frame) \
                    (frame-char-height new-frame) \
-                   (fontp (frame-parameter new-frame 'font-parameter)))"
+                   (frame-parameter new-frame 'font-parameter))"
         ),
-        "(neo neo 22 t)"
+        "(neo neo 22 nil)"
     );
     // Exact Arc<GraphicalConnection> identity and pixel width preserved on the new frame.
     let new_fid = crate::window::FrameId(
@@ -854,6 +860,12 @@ fn a_workers_first_graphical_frame_adopts_host_defaults_and_matches_main() {
     );
     let new_frame = ev.frame_manager().get(new_fid).expect("new frame exists");
     assert_eq!((new_frame.width, new_frame.height), (912, 540));
+    assert!(
+        new_frame
+            .frame_font
+            .is_some_and(|font| font.is_font_object()),
+        "the host default font is FRAME_FONT, not a user font request"
+    );
     let crate::window::FrameDisplayIdentity::Graphical(frame_identity) =
         new_frame.display_identity().clone()
     else {

@@ -1,10 +1,8 @@
 /// Batch 472: ebdb, bbdb, lookup, dict, ispell, flyspell, wdired, image-dired.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx472_ebdb_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK file-missing""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (require 'ebdb) (error (car e)))
@@ -15,7 +13,6 @@ fn div_cx472_ebdb_ops() {
 
 #[test]
 fn div_cx472_lookup_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK file-missing""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (require 'lookup) (error (car e)))
@@ -26,7 +23,6 @@ fn div_cx472_lookup_ops() {
 
 #[test]
 fn div_cx472_dict_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK dictionary""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (require 'dictionary) (error (car e)))
@@ -37,7 +33,6 @@ fn div_cx472_dict_ops() {
 
 #[test]
 fn div_cx472_ispell_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ispell)
@@ -49,7 +44,6 @@ fn div_cx472_ispell_basic() {
 
 #[test]
 fn div_cx472_flyspell_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'flyspell)
@@ -61,7 +55,6 @@ fn div_cx472_flyspell_basic() {
 
 #[test]
 fn div_cx472_wdired_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'wdired)
@@ -74,7 +67,6 @@ fn div_cx472_wdired_basic() {
 
 #[test]
 fn div_cx472_image_dired_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'image-dired)
@@ -87,7 +79,6 @@ fn div_cx472_image_dired_basic() {
 
 #[test]
 fn div_cx472_calendar_diary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'calendar) (require 'diary-lib)
@@ -99,7 +90,6 @@ fn div_cx472_calendar_diary() {
 
 #[test]
 fn div_cx472_appt_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'appt)
@@ -111,7 +101,6 @@ fn div_cx472_appt_basic() {
 
 #[test]
 fn div_cx472_erc_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'erc)
@@ -123,7 +112,6 @@ fn div_cx472_erc_basic() {
 
 #[test]
 fn div_cx472_rcirc_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'rcirc)
@@ -135,7 +123,6 @@ fn div_cx472_rcirc_basic() {
 
 #[test]
 fn div_cx472_newsticker_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'newsticker)
@@ -147,7 +134,6 @@ fn div_cx472_newsticker_basic() {
 
 #[test]
 fn div_cx472_soap_client_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK soap-client""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (require 'soap-client) (error (car e)))
@@ -158,7 +144,6 @@ fn div_cx472_soap_client_basic() {
 
 #[test]
 fn div_cx472_morse_code() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'morse)
@@ -170,7 +155,6 @@ fn div_cx472_morse_code() {
 
 #[test]
 fn div_cx472_sound_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"sound\")""#
     ]];

@@ -1,7 +1,10 @@
+#[cfg(target_os = "linux")]
+use super::wayland_display_socket_reachable;
 use super::{
-    ExplicitDisplayRequest, LinuxDisplayBackend, LinuxDisplayEnv, LinuxEventLoopPlan,
-    ResolvedLinuxBackend, classify_explicit_display, is_x11_display_name, plan_linux_event_loop,
-    resolve_linux_event_loop_backend,
+    DaemonGuiHostingPlan, ExplicitDisplayRequest, LateDaemonDisplayPlan, LinuxDisplayBackend,
+    LinuxDisplayEnv, LinuxEventLoopPlan, ResolvedLinuxBackend, classify_explicit_display,
+    is_x11_display_name, plan_late_daemon_display, plan_linux_daemon_gui_hosting,
+    plan_linux_event_loop, resolve_linux_event_loop_backend,
 };
 
 #[test]
@@ -285,4 +288,183 @@ fn mark_wayland_socket_cloexec_sets_flag_on_open_unix_socket() {
         "FD_CLOEXEC must be set after dropping WAYLAND_SOCKET"
     );
     assert!(!super::mark_wayland_socket_cloexec("not-a-fd"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn wayland_display_socket_reachable_distinguishes_missing_live_and_stale_sockets() {
+    let runtime = tempfile::tempdir().expect("runtime dir");
+    let socket = runtime.path().join("wayland-late");
+    let runtime_dir = Some(runtime.path().as_os_str());
+    // Neither form names a socket before the compositor creates it.
+    assert!(!wayland_display_socket_reachable(
+        "wayland-late",
+        runtime_dir
+    ));
+    assert!(!wayland_display_socket_reachable(
+        socket.to_str().unwrap(),
+        None
+    ));
+
+    let listener =
+        std::os::unix::net::UnixListener::bind(&socket).expect("bind the compositor socket");
+    assert!(wayland_display_socket_reachable(
+        "wayland-late",
+        runtime_dir
+    ));
+    assert!(wayland_display_socket_reachable(
+        socket.to_str().unwrap(),
+        None
+    ));
+    // A relative name needs XDG_RUNTIME_DIR to resolve against.
+    assert!(!wayland_display_socket_reachable("wayland-late", None));
+
+    // Once the compositor exits, the stale socket file still exists on disk
+    // but must NOT be treated as reachable.
+    drop(listener);
+    assert!(socket.exists(), "stale socket file remains on disk");
+    assert!(!wayland_display_socket_reachable(
+        "wayland-late",
+        runtime_dir
+    ));
+    assert!(!wayland_display_socket_reachable(
+        socket.to_str().unwrap(),
+        None
+    ));
+}
+
+#[test]
+fn plan_late_daemon_display_validates_explicit_names_before_opening_winit() {
+    let wl_env = LinuxDisplayEnv {
+        wayland_display: Some("wayland-late".to_owned()),
+        wayland_socket: None,
+        x11_display: None,
+    };
+    assert_eq!(
+        plan_late_daemon_display(None, &wl_env, false),
+        LateDaemonDisplayPlan::NoDisplayAvailable
+    );
+    assert_eq!(
+        plan_late_daemon_display(Some("wayland-99"), &wl_env, false),
+        LateDaemonDisplayPlan::NoDisplayAvailable
+    );
+    assert_eq!(
+        plan_late_daemon_display(None, &wl_env, true),
+        LateDaemonDisplayPlan::Ready(None)
+    );
+    assert_eq!(
+        plan_late_daemon_display(Some("wayland-late"), &wl_env, true),
+        LateDaemonDisplayPlan::Ready(Some(ExplicitDisplayRequest {
+            backend: LinuxDisplayBackend::Wayland,
+            display: "wayland-late".to_owned(),
+        }))
+    );
+    assert!(matches!(
+        plan_late_daemon_display(Some("wayland-99"), &wl_env, true),
+        LateDaemonDisplayPlan::MismatchedDisplay(_)
+    ));
+    assert!(matches!(
+        plan_late_daemon_display(Some(""), &wl_env, true),
+        LateDaemonDisplayPlan::MismatchedDisplay(_)
+    ));
+
+    let dual_env = LinuxDisplayEnv {
+        wayland_display: Some("wayland-late".to_owned()),
+        wayland_socket: None,
+        x11_display: Some(":42".to_owned()),
+    };
+    assert_eq!(
+        plan_late_daemon_display(Some(":42"), &dual_env, true),
+        LateDaemonDisplayPlan::Ready(Some(ExplicitDisplayRequest {
+            backend: LinuxDisplayBackend::X11,
+            display: ":42".to_owned(),
+        }))
+    );
+
+    let inherited_socket = LinuxDisplayEnv {
+        wayland_display: Some("wayland-late".to_owned()),
+        wayland_socket: Some("7".to_owned()),
+        x11_display: None,
+    };
+    assert_eq!(
+        plan_late_daemon_display(None, &inherited_socket, true),
+        LateDaemonDisplayPlan::NoDisplayAvailable
+    );
+}
+
+#[test]
+fn plan_linux_daemon_gui_hosting_separates_startup_deferred_and_headless_modes() {
+    let no_displays = LinuxDisplayEnv::default();
+    assert_eq!(
+        plan_linux_daemon_gui_hosting(&no_displays, false),
+        DaemonGuiHostingPlan::OpenOnFirstGraphicalFrame
+    );
+    assert_eq!(
+        plan_linux_daemon_gui_hosting(&no_displays, true),
+        DaemonGuiHostingPlan::OpenOnFirstGraphicalFrame
+    );
+
+    let desktop_env = LinuxDisplayEnv {
+        wayland_display: Some("wayland-0".to_owned()),
+        wayland_socket: None,
+        x11_display: Some(":0".to_owned()),
+    };
+    assert_eq!(
+        plan_linux_daemon_gui_hosting(&desktop_env, false),
+        DaemonGuiHostingPlan::OpenOnFirstGraphicalFrame
+    );
+    assert_eq!(
+        plan_linux_daemon_gui_hosting(&desktop_env, true),
+        DaemonGuiHostingPlan::OpenOnFirstGraphicalFrame
+    );
+
+    let inherited_socket = LinuxDisplayEnv {
+        wayland_display: Some("wayland-0".to_owned()),
+        wayland_socket: Some("7".to_owned()),
+        x11_display: Some(":0".to_owned()),
+    };
+    assert_eq!(
+        plan_linux_daemon_gui_hosting(&inherited_socket, true),
+        DaemonGuiHostingPlan::OpenAtStartup
+    );
+    assert_eq!(
+        plan_linux_daemon_gui_hosting(&inherited_socket, false),
+        DaemonGuiHostingPlan::HeadlessOnly
+    );
+
+    let socket_only = LinuxDisplayEnv {
+        wayland_display: None,
+        wayland_socket: Some("9".to_owned()),
+        x11_display: None,
+    };
+    assert_eq!(
+        plan_linux_daemon_gui_hosting(&socket_only, true),
+        DaemonGuiHostingPlan::OpenAtStartup
+    );
+    assert_eq!(
+        plan_linux_daemon_gui_hosting(&socket_only, false),
+        DaemonGuiHostingPlan::HeadlessOnly
+    );
+}
+
+#[cfg(feature = "neo-term")]
+#[test]
+fn render_loop_terminals_clone_preserves_shared_registry_identity() {
+    let id = crate::terminal::TerminalId::new(1).expect("nonzero terminal id");
+    let host_side = crate::render_thread::RenderLoopTerminals::new().into_shared();
+    let render_side = crate::render_thread::RenderLoopTerminals::new();
+    let render_clone = render_side.clone().into_shared();
+    let render_orig = render_side.into_shared();
+
+    let _reservation = render_orig
+        .reserve(id)
+        .expect("initial reservation on original RenderLoopTerminals");
+    assert!(
+        render_clone.reserve(id).is_err(),
+        "cloning RenderLoopTerminals for host and render loop must share one registry"
+    );
+    assert!(
+        host_side.reserve(id).is_ok(),
+        "distinct RenderLoopTerminals instances stay isolated"
+    );
 }

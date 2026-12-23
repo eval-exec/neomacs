@@ -4,8 +4,6 @@
 //! frequency-based encoding, duplicate detection in nested structures,
 //! and set operations via hash tables.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_hash_algo_two_sum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Given a list of numbers and a target, find two indices whose values sum to target
     let form = "(progn
   (fset 'neovm--test-two-sum
@@ -69,8 +65,6 @@ fn oracle_prop_hash_algo_two_sum() {
 
 #[test]
 fn oracle_prop_hash_algo_anagram_grouping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Sort a string's characters to produce a canonical key
   (fset 'neovm--test-sort-string
@@ -124,8 +118,6 @@ fn oracle_prop_hash_algo_anagram_grouping() {
 
 #[test]
 fn oracle_prop_hash_algo_lru_cache() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate an LRU cache with capacity limit.
     // Uses a hash table for O(1) lookup and an ordered list for recency.
     let form = "(progn
@@ -214,8 +206,6 @@ fn oracle_prop_hash_algo_lru_cache() {
 
 #[test]
 fn oracle_prop_hash_algo_frequency_encoding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count character frequencies, assign variable-length codes
     // based on frequency ranking (most frequent = shortest code)
     let form = r#"(progn
@@ -301,8 +291,6 @@ fn oracle_prop_hash_algo_frequency_encoding() {
 
 #[test]
 fn oracle_prop_hash_algo_nested_duplicate_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Walk nested lists/vectors, serialize each sub-structure,
     // detect duplicates by checking a hash table of seen serializations
     let form = r#"(progn
@@ -365,8 +353,6 @@ fn oracle_prop_hash_algo_nested_duplicate_detection() {
 
 #[test]
 fn oracle_prop_hash_algo_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
   ;; Build hash-set from list
   (fset 'neovm--test-make-set

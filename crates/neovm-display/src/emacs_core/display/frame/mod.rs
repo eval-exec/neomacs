@@ -74,7 +74,7 @@ enum IconifyFrameAction {
 #[doc(hidden)]
 pub fn builtin_frame_focus(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("frame-focus", &args, 1)?;
@@ -94,7 +94,7 @@ pub fn builtin_frame_focus(
 #[doc(hidden)]
 pub fn builtin_frame_parent(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-parent", &args, 1)?;
     let fid = resolve_frame_id(
@@ -112,7 +112,7 @@ pub fn builtin_frame_parent(
 #[doc(hidden)]
 pub fn builtin_frame_ancestor_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("frame-ancestor-p", &args, 2)?;
     let ancestor = resolve_frame_id(
@@ -160,6 +160,67 @@ pub fn sync_gui_frame_focus_redirects(
     Ok(Value::NIL)
 }
 
+pub(crate) fn native_window_appearance_from_value(
+    value: Value,
+    symbol_mode: neovm_value::tagged::SymbolMode,
+) -> neomacs_display_protocol::NativeWindowAppearance {
+    let dark = neovm_value::intern::intern("dark");
+    let light = neovm_value::intern::intern("light");
+    match value.as_symbol_id(symbol_mode) {
+        Some(id) if id == dark => neomacs_display_protocol::NativeWindowAppearance::Dark,
+        Some(id) if id == light => neomacs_display_protocol::NativeWindowAppearance::Light,
+        _ => neomacs_display_protocol::NativeWindowAppearance::System,
+    }
+}
+
+/// Synchronize initial `ns-appearance` and `ns-transparent-titlebar` frame
+/// parameters to the GUI host for a newly realized top-level frame, matching
+/// GNU `Fx_create_frame` (`src/nsfns.m:1407-1419`). Parameters that were not
+/// explicitly specified on the frame are left at the platform default.
+pub(crate) fn sync_gui_frame_ns_chrome(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame: FrameId,
+) -> EvalResult {
+    let symbol_mode = eval.symbol_mode();
+    let appearance = match eval.frame_manager().get(frame) {
+        Some(f)
+            if f.effective_window_system().is_some() && f.parent_frame.as_frame_id().is_none() =>
+        {
+            f.known_parameter(FrameParam::NsAppearance)
+                .map(|val| native_window_appearance_from_value(val, symbol_mode))
+        }
+        _ => return Ok(Value::NIL),
+    };
+    if let Some(appearance) = appearance {
+        eval.frame_host(
+            neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Appearance {
+                frame: frame.0,
+                appearance,
+            },
+        )?;
+    }
+    // Re-read after the routed appearance host call in case another Lisp
+    // thread updated `ns-transparent-titlebar` or deleted/reparented the frame.
+    let transparent = match eval.frame_manager().get(frame) {
+        Some(f)
+            if f.effective_window_system().is_some() && f.parent_frame.as_frame_id().is_none() =>
+        {
+            f.known_parameter(FrameParam::NsTransparentTitlebar)
+                .map(|val| val.is_truthy())
+        }
+        _ => return Ok(Value::NIL),
+    };
+    if let Some(transparent) = transparent {
+        eval.frame_host(
+            neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::TransparentTitlebar {
+                frame: frame.0,
+                transparent,
+            },
+        )?;
+    }
+    Ok(Value::NIL)
+}
+
 pub(crate) fn sync_gui_frame_alpha(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame: FrameId,
@@ -187,7 +248,7 @@ pub(crate) fn sync_gui_frame_alpha(
 #[doc(hidden)]
 pub fn builtin_redirect_frame_focus(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("redirect-frame-focus", &args, 1)?;
     expect_max_args("redirect-frame-focus", &args, 2)?;
@@ -226,7 +287,7 @@ pub fn builtin_redirect_frame_focus(
 #[doc(hidden)]
 pub fn builtin_iconify_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("iconify-frame", &args, 1)?;
@@ -286,7 +347,7 @@ fn iconify_frame_in_state(
             set_frame_visibility(eval, target, FrameVisibility::Iconified)
         }
         IconifyFrameAction::MakeInvisible(target) => {
-            builtin_make_frame_invisible(eval, vec![Value::make_frame(target.0)])?;
+            builtin_make_frame_invisible(eval, &[Value::make_frame(target.0)])?;
             Ok(())
         }
     }
@@ -300,7 +361,7 @@ fn iconify_frame_in_state(
 #[doc(hidden)]
 pub fn builtin_make_frame_invisible(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("make-frame-invisible", &args, 2)?;
     let fid = {
@@ -393,7 +454,7 @@ pub fn builtin_make_frame_invisible(
 #[doc(hidden)]
 pub fn builtin_make_frame_visible(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("make-frame-visible", &args, 1)?;
@@ -419,7 +480,7 @@ pub fn builtin_make_frame_visible(
 #[doc(hidden)]
 pub fn builtin_selected_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     selected_frame_impl(frames, &mut buffers, args)
@@ -429,7 +490,7 @@ pub fn builtin_selected_frame(
 #[doc(hidden)]
 pub fn builtin_frame_list(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("frame-list", &args, 0)?;
@@ -446,7 +507,7 @@ pub fn builtin_frame_list(
 #[doc(hidden)]
 pub fn builtin_visible_frame_list(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("visible-frame-list", &args, 0)?;
@@ -477,12 +538,7 @@ fn live_frame_native_height(frame: &crate::window::Frame) -> i64 {
         // the bar band here to expose GNU's native-frame value.  The tab bar
         // stays included, matching `frame-inner-height`'s own subtraction of
         // `tab-bar-height` (lisp/frame.el:1913).
-        let external_bar_height = if frame.displays_chrome {
-            frame.external_bar_height()
-        } else {
-            0
-        };
-        frame.height.saturating_sub(external_bar_height) as i64
+        frame.displayed_surface_regions().native_height() as i64
     } else {
         frame_total_lines(frame)
     }
@@ -490,7 +546,7 @@ fn live_frame_native_height(frame: &crate::window::Frame) -> i64 {
 
 fn live_frame_native_width(frame: &crate::window::Frame) -> i64 {
     if frame_uses_window_system_pixels(frame) {
-        frame.width as i64
+        frame.displayed_surface_regions().native_width() as i64
     } else {
         frame_total_cols(frame)
     }
@@ -622,7 +678,7 @@ pub fn builtin_frame_char_width(
 #[doc(hidden)]
 pub fn builtin_frame_native_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-native-height", &args, 1)?;
     let resolved = {
@@ -647,7 +703,7 @@ pub fn builtin_frame_native_height(
 #[doc(hidden)]
 pub fn builtin_frame_native_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-native-width", &args, 1)?;
     let resolved = {
@@ -690,7 +746,7 @@ pub fn builtin_frame_native_width(
 #[doc(hidden)]
 pub fn builtin_frame_text_cols(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-text-cols", &args, 1)?;
     let resolved = {
@@ -715,7 +771,7 @@ pub fn builtin_frame_text_cols(
 #[doc(hidden)]
 pub fn builtin_frame_text_lines(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-text-lines", &args, 1)?;
     let resolved = {
@@ -742,7 +798,7 @@ pub fn builtin_frame_text_lines(
 #[doc(hidden)]
 pub fn builtin_frame_text_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-text-width", &args, 1)?;
     let resolved = {
@@ -769,7 +825,7 @@ pub fn builtin_frame_text_width(
 #[doc(hidden)]
 pub fn builtin_frame_text_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-text-height", &args, 1)?;
     let resolved = {
@@ -794,7 +850,7 @@ pub fn builtin_frame_text_height(
 #[doc(hidden)]
 pub fn builtin_frame_total_cols(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-total-cols", &args, 1)?;
     let resolved = {
@@ -819,7 +875,7 @@ pub fn builtin_frame_total_cols(
 #[doc(hidden)]
 pub fn builtin_frame_total_lines(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-total-lines", &args, 1)?;
     let resolved = {
@@ -844,7 +900,7 @@ pub fn builtin_frame_total_lines(
 #[doc(hidden)]
 pub fn builtin_frame_position(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("frame-position", &args, 1)?;
@@ -1051,7 +1107,7 @@ pub fn tool_bar_lines_implied_resize_inhibited(
 #[doc(hidden)]
 pub fn builtin_set_frame_height(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-frame-height", &args, 2)?;
     expect_max_args("set-frame-height", &args, 4)?;
@@ -1214,7 +1270,7 @@ pub fn builtin_set_frame_height(
 #[doc(hidden)]
 pub fn builtin_set_frame_width(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-frame-width", &args, 2)?;
     expect_max_args("set-frame-width", &args, 4)?;
@@ -1407,7 +1463,7 @@ fn resize_live_top_level_tty_frame(
 #[doc(hidden)]
 pub fn builtin_set_frame_size(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-frame-size", &args, 3)?;
     expect_max_args("set-frame-size", &args, 4)?;
@@ -1602,7 +1658,7 @@ fn mark_frame_geometry_changed(eval: &mut neovm_eval::emacs_core::eval::Context,
 #[doc(hidden)]
 pub fn builtin_set_frame_position(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-frame-position", &args, 3)?;
@@ -1661,7 +1717,7 @@ fn move_gui_frame_window(
 #[doc(hidden)]
 pub fn builtin_set_frame_size_and_position_pixelwise(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-frame-size-and-position-pixelwise", &args, 5)?;
     expect_max_args("set-frame-size-and-position-pixelwise", &args, 6)?;
@@ -1699,7 +1755,7 @@ pub fn builtin_set_frame_size_and_position_pixelwise(
         .get(fid)
         .is_some_and(|frame| frame.parent_frame.as_frame_id().is_some());
 
-    builtin_set_frame_size(eval, vec![args[0], args[1], args[2], Value::T])?;
+    builtin_set_frame_size(eval, &[args[0], args[1], args[2], Value::T])?;
     if uses_window_system_pixels || is_child_frame {
         if apply_frame_position(eval.frame_manager_mut(), fid, Some(left), Some(top)) {
             mark_frame_geometry_changed(eval, fid);
@@ -1776,8 +1832,16 @@ pub fn open_tty_main_job_on_main(
         .open_tty(request.clone())?;
     let erase_char = opened.erase_char();
     let size = super::terminal::pure::install_opened_tty(&request, opened)?;
-    if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
-        frame.terminal_id = terminal_id;
+    eval.frame_manager_mut()
+        .move_frame_to_terminal(frame_id, terminal_id);
+    // GNU `init_tty` (`src/term.c:4789-4793`): "Don't let the initial kboard
+    // remain current longer than necessary."  The new terminal's keyboard
+    // becomes current while the selected frame stays where it is.
+    if super::terminal::pure::live_terminal_output_method_for_id(
+        eval.current_kboard().terminal().get(),
+    ) == Some(super::terminal::pure::TerminalOutputMethod::Initial)
+    {
+        eval.set_current_kboard(eval.terminal_kboard(terminal_id));
     }
     // The host is open. Arm batch redisplay only now: doing it at startup
     // built the display runtime (and its font database) for every batch
@@ -1807,7 +1871,7 @@ const DRAFT_TERMINAL_ID: u64 = u64::MAX;
 #[doc(hidden)]
 pub fn builtin_make_terminal_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("make-terminal-frame", &args, 1)?;
     if !args[0].is_nil() && !args[0].is_cons() {
@@ -1826,14 +1890,23 @@ pub fn builtin_make_terminal_frame(
         if let Some(terminal_id) = super::terminal::pure::active_tty_terminal_id_by_name(&device) {
             return make_terminal_frame_on_existing_terminal(eval, args, terminal_id);
         }
+        let policy = super::window_cmds::HiddenBufferPolicy::current(eval);
         let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-        let frame =
-            make_frame_plain_on_terminal(frames, &mut buffers, args, DRAFT_TERMINAL_ID, 80, 25)?;
+        let root = super::window_cmds::NewFrameRootBuffer::choose(&mut buffers, policy);
+        let frame = make_frame_plain_on_terminal(
+            frames,
+            &mut buffers,
+            args,
+            root,
+            DRAFT_TERMINAL_ID,
+            80,
+            25,
+        )?;
         let frame_id = FrameId(frame.as_frame_id().expect("make-frame returned a frame"));
         if eval
             .frame_manager()
             .get(frame_id)
-            .is_none_or(|frame| frame.terminal_id != DRAFT_TERMINAL_ID)
+            .is_none_or(|frame| frame.terminal_id() != DRAFT_TERMINAL_ID)
         {
             let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
             return Err(signal(
@@ -1904,7 +1977,7 @@ pub fn builtin_make_terminal_frame(
                 let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
                 return make_terminal_frame_on_existing_terminal(
                     eval,
-                    vec![parameters],
+                    &[parameters],
                     existing_terminal_id,
                 );
             }
@@ -1937,8 +2010,8 @@ pub fn builtin_make_terminal_frame(
             .expect("clamped tty root cells are non-zero");
         let displays_chrome = !eval.noninteractive();
         let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
+        frames.move_frame_to_terminal(frame_id, terminal_id);
         if let Some(frame) = frames.get_mut(frame_id) {
-            frame.terminal_id = terminal_id;
             configure_root_tty_frame_bars_and_viewport(
                 frame,
                 &buffers,
@@ -1969,21 +2042,21 @@ pub fn builtin_make_terminal_frame(
     let terminal_id = eval
         .frame_manager()
         .selected_frame()
-        .map(|frame| frame.terminal_id)
+        .map(|frame| frame.terminal_id())
         .unwrap_or(0);
     make_terminal_frame_on_existing_terminal(eval, args, terminal_id)
 }
 
 fn make_terminal_frame_on_existing_terminal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
     terminal_id: u64,
 ) -> EvalResult {
     let parameters = args.first().copied().unwrap_or(Value::NIL);
     let stored = eval
         .frame_manager()
         .selected_frame()
-        .filter(|frame| frame.terminal_id == terminal_id)
+        .filter(|frame| frame.terminal_id() == terminal_id)
         .map(|frame| (frame.width, frame.height))
         .or_else(|| {
             eval.frame_manager()
@@ -1991,7 +2064,7 @@ fn make_terminal_frame_on_existing_terminal(
                 .into_iter()
                 .filter_map(|frame_id| eval.frame_manager().get(frame_id))
                 .find(|frame| {
-                    frame.terminal_id == terminal_id && frame.parent_frame.as_frame_id().is_none()
+                    frame.terminal_id() == terminal_id && frame.parent_frame.as_frame_id().is_none()
                 })
                 .map(|frame| (frame.width, frame.height))
         })
@@ -2013,14 +2086,16 @@ fn make_terminal_frame_on_existing_terminal(
         let (cols, rows) = root_tty_winsize(terminal_id, stored);
         clamped_tty_root_cells(cols, rows, menu, tab)
     };
+    let policy = super::window_cmds::HiddenBufferPolicy::current(eval);
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    let root = super::window_cmds::NewFrameRootBuffer::choose(&mut buffers, policy);
     let frame =
-        make_frame_plain_on_terminal(frames, &mut buffers, args, terminal_id, width, height)?;
+        make_frame_plain_on_terminal(frames, &mut buffers, args, root, terminal_id, width, height)?;
     let frame_id = FrameId(frame.as_frame_id().expect("make-frame returned a frame"));
     if eval
         .frame_manager()
         .get(frame_id)
-        .is_none_or(|frame| frame.terminal_id != terminal_id)
+        .is_none_or(|frame| frame.terminal_id() != terminal_id)
     {
         let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
         return Err(signal(
@@ -2201,7 +2276,7 @@ fn terminal_frame_string_parameter(params: Value, name: &str) -> Result<Option<S
 #[doc(hidden)]
 pub fn builtin_delete_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("delete-frame", &args, 2)?;
     let resolved = {
@@ -2218,7 +2293,7 @@ pub fn builtin_delete_frame(
 #[doc(hidden)]
 pub fn builtin_frame_window_state_change(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-window-state-change", &args, 1)?;
     let fid = resolve_frame_id(
@@ -2236,7 +2311,7 @@ pub fn builtin_frame_window_state_change(
 #[doc(hidden)]
 pub fn builtin_set_frame_window_state_change(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("set-frame-window-state-change", &args, 2)?;
     let fid = resolve_frame_id(
@@ -2277,6 +2352,32 @@ pub fn builtin_frame_parameter(
     let ResolvedFrame::Live(fid) = resolved else {
         return Ok(Value::NIL);
     };
+    // GNU reports the frame's X window ids from C state, not a frame parameter
+    // (frame.c `Fframe_parameter` special-cases Qwindow_id / Qouter_window_id).
+    // X clients read them to reparent and reference a frame's window, so source
+    // them from the GUI host instead of the Lisp-visible parameter alist.
+    if let Some(symbol_id) = args[1].as_symbol_id(eval.symbol_mode()) {
+        let window_id_symbol = intern("window-id");
+        let outer_window_id_symbol = intern("outer-window-id");
+        if symbol_id == window_id_symbol || symbol_id == outer_window_id_symbol {
+            // Only the canonical interned symbols are GNU's special frame
+            // parameters; an uninterned `(make-symbol "window-id")` is an
+            // ordinary parameter key and must not read the native XID.
+            let ids = eval.native_x11_window_ids_where_hosted(fid)?;
+            let value = match (symbol_id, ids) {
+                (id, Some((window_id, _))) if id == window_id_symbol => {
+                    Value::string(window_id.to_string())
+                }
+                (id, Some((_, outer_window_id))) if id == outer_window_id_symbol => {
+                    let outer =
+                        super::display::gui_frame_outer_window_id(eval, fid, outer_window_id);
+                    Value::string(outer.to_string())
+                }
+                _ => Value::NIL,
+            };
+            return Ok(value);
+        }
+    }
     let Some(param_key) = FrameParamKey::from_symbol_value(args[1]) else {
         return Ok(Value::NIL);
     };
@@ -2292,7 +2393,7 @@ pub fn builtin_frame_parameter(
 #[doc(hidden)]
 pub fn builtin_frame_parameters(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -2395,12 +2496,6 @@ pub fn builtin_frame_parameters(
         if k.as_symbol_name(symbol_mode)
             .is_some_and(|name| name == "width" || name == "height" || name == "visibility")
         {
-            continue;
-        }
-        // `font-parameter' is a neomacs-internal frame slot used by the font
-        // resolution machinery (font.rs); GNU has no such frame parameter and
-        // never reports it from `frame-parameters'.  Skip it.
-        if k.as_symbol_name(symbol_mode) == Some("font-parameter") {
             continue;
         }
         if k.as_symbol_id(symbol_mode)
@@ -2509,7 +2604,7 @@ fn apply_icon_type_with_old(
 #[doc(hidden)]
 pub fn builtin_frame_bottom_divider_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-bottom-divider-width", &args, 1)?;
     let resolved = {
@@ -2535,7 +2630,7 @@ pub fn builtin_frame_bottom_divider_width(
 #[doc(hidden)]
 pub fn builtin_frame_child_frame_border_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-child-frame-border-width", &args, 1)?;
     let resolved = {
@@ -2583,7 +2678,7 @@ pub fn builtin_frame_internal_border_width(
 #[doc(hidden)]
 pub fn builtin_frame_right_divider_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-right-divider-width", &args, 1)?;
     let resolved = {
@@ -2609,7 +2704,7 @@ pub fn builtin_frame_right_divider_width(
 #[doc(hidden)]
 pub fn builtin_frame_scale_factor(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-scale-factor", &args, 1)?;
     // GNU opens with `decode_live_frame' (`src/frame.c'), unguarded -- so this
@@ -2826,9 +2921,10 @@ fn apply_frame_param_redisplay_effect(
     }
 }
 
+#[doc(hidden)]
 pub fn builtin_modify_frame_parameters(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("modify-frame-parameters", &args, 2)?;
     expect_max_args("modify-frame-parameters", &args, 2)?;
@@ -2849,6 +2945,52 @@ pub fn builtin_modify_frame_parameters(
     let result = modify_frame_parameters_rooted(eval, fid, alist);
     eval.restore_specpdl_roots(root_scope);
     result
+}
+
+/// Valid `tool-bar-position` values accepted for a GUI frame on this target.
+///
+/// Compiled unconditionally (using `cfg!(target_os = "macos")` instead of
+/// `#[cfg(target_os = "macos")]`) so macOS-specific validation is always
+/// type-checked and unit-testable on every platform.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ToolBarPositionPolicy {
+    /// GNU macOS NS (`src/nsfns.m:774-779`, `ns_set_tool_bar_position`): only
+    /// `top` is allowed; any other value signals an error before mutating the
+    /// frame parameter or geometry.
+    TopOnly,
+    /// Current non-macOS Neomacs pass-through (GNU GTK/PGTK validates
+    /// `left`/`right`/`top`/`bottom` and non-GTK X11/W32 validates
+    /// `top`/`bottom`; this target policy preserves existing non-macOS
+    /// behavior without changing it here).
+    Unrestricted,
+}
+
+impl ToolBarPositionPolicy {
+    const fn for_current_target() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::TopOnly
+        } else {
+            Self::Unrestricted
+        }
+    }
+
+    fn validate(
+        self,
+        eval: &neovm_eval::emacs_core::eval::Context,
+        value: Value,
+    ) -> Result<(), Flow> {
+        match self {
+            Self::TopOnly => {
+                // GNU `src/nsfns.m:777` checks pointer identity `EQ (arg, Qtop)`,
+                // so an uninterned `(make-symbol "top")` must be rejected too.
+                if value.as_symbol_id(eval.symbol_mode()) != Some(intern("top")) {
+                    return Err(eval.signal_c_error("Tool bar position must be `top'"));
+                }
+                Ok(())
+            }
+            Self::Unrestricted => Ok(()),
+        }
+    }
 }
 
 fn modify_frame_parameters_rooted(
@@ -2887,24 +3029,13 @@ fn modify_frame_parameters_rooted(
                 // macOS NS GUI frames, `tool-bar-position` must be `top`; any
                 // other value signals an error before mutating the parameter
                 // or frame geometry, respecting `text-quoting-style`.
-                #[cfg(target_os = "macos")]
                 if key_name == "tool-bar-position"
                     && eval
                         .frame_manager()
                         .get(fid)
                         .is_some_and(|frame| frame.effective_window_system().is_some())
-                    && !pair_cdr.is_symbol_named("top", symbol_mode)
                 {
-                    let quoting_style =
-                        neovm_text::emacs_core::coding::effective_text_quoting_style(
-                            eval.variables(),
-                            symbol_mode,
-                        );
-                    let message = neovm_text::emacs_core::coding::requote_c_error_message(
-                        "Tool bar position must be `top'",
-                        quoting_style,
-                    );
-                    return Err(signal("error", vec![Value::string(message)]));
+                    ToolBarPositionPolicy::for_current_target().validate(eval, pair_cdr)?;
                 }
                 let chrome_change = chrome_resize::ChromeChange::capture(
                     eval,
@@ -2988,6 +3119,9 @@ fn modify_frame_parameters_rooted(
                     "top" => {
                         requested_top = FramePositionSpec::from_lisp(pair_cdr);
                     }
+                    "minibuffer" => {
+                        super::window_cmds::store_minibuffer_parameter(eval, fid, pair_cdr)?;
+                    }
                     "buffer-list" => {
                         let ids = live_frame_buffer_parameter_ids(&eval.edit.buffers, pair_cdr);
                         if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
@@ -3045,6 +3179,9 @@ fn modify_frame_parameters_rooted(
                                         crate::window::frame_alpha::component(pair_cdr, 1.0)?;
                                     }
                                 }
+                            }
+                            FrameParamKey::Known(FrameParam::FontBackend) => {
+                                super::font::set_frame_font_backend(eval, fid, pair_cdr)?;
                             }
                             FrameParamKey::Known(param @ FrameParam::Font) => {
                                 let gui = eval
@@ -3174,15 +3311,9 @@ fn modify_frame_parameters_rooted(
                                         fid,
                                         resolution.font_value,
                                     );
-                                    // A user `(font . VALUE)` request is saved
-                                    // verbatim for the dynamic-setting code
-                                    // (`src/frame.c:5243-5248`); the opened object
-                                    // is not what `font-parameter` stores.
                                     if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-                                        frame.set_parameter(
-                                            Value::symbol("font-parameter"),
-                                            pair_cdr,
-                                        );
+                                        super::font::FrameFontOrigin::FrameParameter(pair_cdr)
+                                            .record(frame);
                                     }
                                     adjust_frame_glyph_matrices(eval, fid);
                                 }
@@ -3358,6 +3489,49 @@ fn modify_frame_parameters_rooted(
                                     frame: fid.0,
                                     undecorated,
                                 })?;
+                                }
+                            }
+                            FrameParamKey::Known(FrameParam::NsAppearance) => {
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    frame.set_known_parameter(FrameParam::NsAppearance, pair_cdr);
+                                }
+                                let is_top_level_gui =
+                                    eval.frame_manager().get(fid).is_some_and(|frame| {
+                                        frame.effective_window_system().is_some()
+                                            && frame.parent_frame.as_frame_id().is_none()
+                                    });
+                                if is_top_level_gui {
+                                    eval.frame_host(
+                                        neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Appearance {
+                                            frame: fid.0,
+                                            appearance: native_window_appearance_from_value(
+                                                pair_cdr,
+                                                symbol_mode,
+                                            ),
+                                        },
+                                    )?;
+                                }
+                            }
+                            FrameParamKey::Known(FrameParam::NsTransparentTitlebar) => {
+                                let transparent = pair_cdr.is_truthy();
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    frame.set_known_parameter(
+                                        FrameParam::NsTransparentTitlebar,
+                                        pair_cdr,
+                                    );
+                                }
+                                let is_top_level_gui =
+                                    eval.frame_manager().get(fid).is_some_and(|frame| {
+                                        frame.effective_window_system().is_some()
+                                            && frame.parent_frame.as_frame_id().is_none()
+                                    });
+                                if is_top_level_gui {
+                                    eval.frame_host(
+                                        neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::TransparentTitlebar {
+                                            frame: fid.0,
+                                            transparent,
+                                        },
+                                    )?;
                                 }
                             }
                             FrameParamKey::Known(FrameParam::NoAcceptFocus) => {
@@ -3730,7 +3904,7 @@ fn resolve_frame_size_parameter(
     let parent_pixels = if horizontal {
         parent.width
     } else {
-        parent.height
+        parent.native_height_px()
     };
     let non_text_pixels = if horizontal {
         frame_non_text_total_width_pixels_in_state(frames, fid)
@@ -3747,7 +3921,7 @@ fn resolve_frame_size_parameter(
 #[doc(hidden)]
 pub fn builtin_frame_visible_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let frames = &eval.frame_manager();
     expect_args("frame-visible-p", &args, 1)?;
@@ -3775,7 +3949,7 @@ pub fn builtin_frame_visible_p(
 #[doc(hidden)]
 pub fn builtin_framep(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("framep", &args, 1)?;
     let id = match args[0].kind() {
@@ -3931,7 +4105,11 @@ pub(crate) fn wait_for_live_gui_resize_after_request(
     if !can_wait_for_live_gui_configure(eval, fid)? {
         return Ok(());
     }
-    eval.wait_for_initial_window_ready_where_hosted()?;
+    if eval.wait_for_initial_window_ready_where_hosted(timeout)?
+        == neovm_eval::emacs_core::eval::InitialWindowReadyOutcome::MapTimedOut
+    {
+        return Ok(());
+    }
     // One-time GPU/window startup inside `wait_for_initial_window_ready_where_hosted`
     // can exceed `x-wait-for-event-timeout` (0.1 s). Anchor the configure wait
     // deadline AFTER the renderer is ready to drain `startup_commands`.
@@ -4014,7 +4192,11 @@ fn wait_for_live_gui_fullscreen_after_request(
     if !can_wait_for_live_gui_configure(eval, fid)? {
         return Ok(());
     }
-    eval.wait_for_initial_window_ready_where_hosted()?;
+    if eval.wait_for_initial_window_ready_where_hosted(timeout)?
+        == neovm_eval::emacs_core::eval::InitialWindowReadyOutcome::MapTimedOut
+    {
+        return Ok(());
+    }
     if timeout.is_zero() {
         eval.sync_pending_resize_events();
         return Ok(());
@@ -4176,7 +4358,7 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
             text_width_px.saturating_add(non_text_width).max(1),
             text_height_px.saturating_add(non_text_height).max(1),
             frame.host_title_lisp_string(),
-            frame.gui_geometry_hints(),
+            frame.gui_geometry_hints(host.grid()),
             frame.visibility,
             frame
                 .known_parameter(FrameParam::Undecorated)
@@ -4225,6 +4407,8 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
             visibility,
             decorated,
             fullscreen: None,
+            // A resize never recreates the native window.
+            override_redirect: false,
         },
         Some(previous_pending),
     ) {
@@ -4513,4 +4697,224 @@ fn gui_frame_height_parameter(frame: &crate::window::Frame) -> Value {
         },
         |pending| pending.committed_lines,
     ))
+}
+
+#[cfg(test)]
+mod ns_appearance_tests {
+    use super::*;
+    use neomacs_display_protocol::NativeWindowAppearance;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct RecordingAppearanceHost {
+        appearances: Rc<RefCell<Vec<(FrameId, NativeWindowAppearance)>>>,
+        transparents: Rc<RefCell<Vec<(FrameId, bool)>>>,
+    }
+
+    impl neovm_eval::emacs_core::eval::DisplayHost for RecordingAppearanceHost {
+        fn realize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn set_gui_frame_appearance(
+            &mut self,
+            frame_id: FrameId,
+            appearance: NativeWindowAppearance,
+        ) -> Result<(), String> {
+            self.appearances.borrow_mut().push((frame_id, appearance));
+            Ok(())
+        }
+
+        fn set_gui_frame_transparent_titlebar(
+            &mut self,
+            frame_id: FrameId,
+            transparent: bool,
+        ) -> Result<(), String> {
+            self.transparents.borrow_mut().push((frame_id, transparent));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn native_window_appearance_from_value_matches_gnu_ns_set_appearance_1() {
+        let mode = neovm_value::tagged::SymbolMode::Bare;
+        assert_eq!(
+            native_window_appearance_from_value(Value::symbol("dark"), mode),
+            NativeWindowAppearance::Dark
+        );
+        assert_eq!(
+            native_window_appearance_from_value(Value::symbol("light"), mode),
+            NativeWindowAppearance::Light
+        );
+        assert_eq!(
+            native_window_appearance_from_value(Value::NIL, mode),
+            NativeWindowAppearance::System
+        );
+        assert_eq!(
+            native_window_appearance_from_value(Value::symbol("unknown"), mode),
+            NativeWindowAppearance::System
+        );
+        assert_eq!(
+            native_window_appearance_from_value(Value::fixnum(1), mode),
+            NativeWindowAppearance::System
+        );
+        // Uninterned symbols must NOT match `dark` or `light` (GNU uses EQ).
+        let mut eval =
+            neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let eval_mode = eval.symbol_mode();
+        let uninterned_dark = eval
+            .eval_str(r#"(make-symbol "dark")"#)
+            .expect("make-symbol dark");
+        let uninterned_light = eval
+            .eval_str(r#"(make-symbol "light")"#)
+            .expect("make-symbol light");
+        assert_eq!(
+            native_window_appearance_from_value(uninterned_dark, eval_mode),
+            NativeWindowAppearance::System
+        );
+        assert_eq!(
+            native_window_appearance_from_value(uninterned_light, eval_mode),
+            NativeWindowAppearance::System
+        );
+    }
+
+    #[test]
+    fn modify_frame_parameters_dispatches_ns_appearance_and_transparent_titlebar() {
+        let mut eval =
+            neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let appearances = Rc::new(RefCell::new(Vec::new()));
+        let transparents = Rc::new(RefCell::new(Vec::new()));
+        eval.set_display_host(Box::new(RecordingAppearanceHost {
+            appearances: Rc::clone(&appearances),
+            transparents: Rc::clone(&transparents),
+        }));
+
+        let buf = eval.buffer_manager().current_buffer().unwrap().id();
+        let fid = eval.frame_manager_mut().create_frame("gui", 800, 600, buf);
+        if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+            frame.set_window_system(Some(Value::symbol("ns")));
+        }
+
+        let alist = Value::list(vec![
+            Value::cons(Value::symbol("ns-appearance"), Value::symbol("dark")),
+            Value::cons(Value::symbol("ns-transparent-titlebar"), Value::T),
+        ]);
+        builtin_modify_frame_parameters(&mut eval, &[Value::make_frame(fid.0), alist])
+            .expect("modify-frame-parameters dark + t");
+
+        assert_eq!(
+            *appearances.borrow(),
+            vec![(fid, NativeWindowAppearance::Dark)]
+        );
+        assert_eq!(*transparents.borrow(), vec![(fid, true)]);
+
+        let alist_reset = Value::list(vec![
+            Value::cons(Value::symbol("ns-appearance"), Value::NIL),
+            Value::cons(Value::symbol("ns-transparent-titlebar"), Value::NIL),
+        ]);
+        builtin_modify_frame_parameters(&mut eval, &[Value::make_frame(fid.0), alist_reset])
+            .expect("modify-frame-parameters nil + nil");
+
+        assert_eq!(
+            *appearances.borrow(),
+            vec![
+                (fid, NativeWindowAppearance::Dark),
+                (fid, NativeWindowAppearance::System),
+            ]
+        );
+        assert_eq!(*transparents.borrow(), vec![(fid, true), (fid, false)]);
+    }
+
+    #[test]
+    fn tool_bar_position_top_only_policy_respects_global_and_buffer_local_text_quoting_style() {
+        let mut eval = crate::test_utils::unit_context();
+
+        assert!(
+            ToolBarPositionPolicy::TopOnly
+                .validate(&eval, Value::symbol("top"))
+                .is_ok()
+        );
+        assert!(
+            ToolBarPositionPolicy::Unrestricted
+                .validate(&eval, Value::symbol("bottom"))
+                .is_ok()
+        );
+
+        let extract_msg = |flow: Flow| -> String {
+            match flow.into_kind() {
+                neovm_value::error::FlowKind::Signal(sig) => {
+                    assert_eq!(sig.symbol_name(), "error");
+                    assert_eq!(sig.data.len(), 1);
+                    sig.data
+                        .first()
+                        .and_then(|v| v.as_utf8_str())
+                        .expect("error message string")
+                        .to_string()
+                }
+                other => panic!("expected signal, got {other:?}"),
+            }
+        };
+
+        // Uninterned `(make-symbol "top")` must be rejected just like GNU `EQ (arg, Qtop)`.
+        let uninterned_top = eval
+            .eval_str(r#"(make-symbol "top")"#)
+            .expect("make-symbol top");
+        assert!(
+            ToolBarPositionPolicy::TopOnly
+                .validate(&eval, uninterned_top)
+                .is_err(),
+            "uninterned top must fail under TopOnly (GNU EQ(arg, Qtop))"
+        );
+
+        // Default (`curve`): curved quotes.
+        eval.set_variable("text-quoting-style", Value::NIL);
+        let msg = extract_msg(
+            ToolBarPositionPolicy::TopOnly
+                .validate(&eval, Value::symbol("bottom"))
+                .expect_err("bottom must fail under TopOnly"),
+        );
+        assert_eq!(msg, "Tool bar position must be \u{2018}top\u{2019}");
+
+        // Global `straight`: straight single quotes.
+        eval.set_variable("text-quoting-style", Value::symbol("straight"));
+        let msg = extract_msg(
+            ToolBarPositionPolicy::TopOnly
+                .validate(&eval, Value::symbol("left"))
+                .expect_err("left must fail under TopOnly"),
+        );
+        assert_eq!(msg, "Tool bar position must be 'top'");
+
+        // Buffer-local `grave` overrides global `straight` (the exact bug #1196 fixed).
+        eval.eval_str(
+            "(progn (make-local-variable 'text-quoting-style) (setq text-quoting-style 'grave))",
+        )
+        .expect("make text-quoting-style buffer-local");
+        let msg = extract_msg(
+            ToolBarPositionPolicy::TopOnly
+                .validate(&eval, Value::symbol("right"))
+                .expect_err("right must fail under TopOnly"),
+        );
+        assert_eq!(msg, "Tool bar position must be `top'");
+
+        // `CErrorMessage::with_string_arg` requotes only the template, leaving `%s` data verbatim.
+        eval.eval_str("(setq text-quoting-style 'curve)")
+            .expect("set buffer-local text-quoting-style to curve");
+        let msg = extract_msg(eval.signal_c_error(
+            neovm_value::errors::CErrorMessage::with_string_arg(
+                "Font `%s' is not defined",
+                "bad`font'name",
+            ),
+        ));
+        assert_eq!(msg, "Font \u{2018}bad`font'name\u{2019} is not defined");
+    }
 }

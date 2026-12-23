@@ -67,10 +67,9 @@ pub(crate) trait FatalSignalShutdown {
 pub(crate) use crate::emacs_core::eval::data::command_loop::{
     AUTO_SAVE_TIMEOUT, COMMAND_EXECUTE, ECHO_KEYSTROKES, ECHO_KEYSTROKES_HELP, EXECUTING_KBD_MACRO,
     HELP_CHAR, HELP_EVENT_LIST, INPUT_METHOD_FUNCTION, INTERNAL_TIMER_START_IDLE,
-    KEY_TRANSLATION_MAP, KEYBOARD_TRANSLATE_TABLE, KeyEchoDecoration, KeyEchoState,
-    KeyboardRuntime, LAST_INPUT_EVENT, LAST_KBD_MACRO, LAST_NONMENU_EVENT, LastMouseClick,
-    MouseEventPayload, MousePressState, NonmacroInputEvent, PREFIX_HELP_COMMAND,
-    PresentedMouseObservation, ReadKeySequenceState, SPECIAL_EVENT_MAP,
+    KEY_TRANSLATION_MAP, KeyEchoDecoration, KeyEchoState, KeyboardRuntime, LAST_INPUT_EVENT,
+    LAST_NONMENU_EVENT, LastMouseClick, MouseEventPayload, MousePressState, NonmacroInputEvent,
+    PREFIX_HELP_COMMAND, PresentedMouseObservation, SPECIAL_EVENT_MAP, SuspendedKeyReaderState,
     THIS_COMMAND_KEYS_SHIFT_TRANSLATED, TRANSLATE_UPPER_CASE_KEY_BINDINGS, UNDEFINED_SYMBOL,
     UNREAD_INPUT_METHOD_EVENTS, UNREAD_POST_INPUT_METHOD_EVENTS, help_event_echo_suffix,
     num_nonmacro_input_events_symbol,
@@ -274,6 +273,12 @@ impl Modifiers {
         }
     }
 
+    /// Append Emacs modifier prefixes in GNU's canonical order
+    /// (`apply_modifiers_uncached`, `src/keyboard.c:7495-7500`): `A-C-H-M-S-s-`.
+    pub fn push_prefix(&self, out: &mut String) {
+        neovm_value::keyboard_pure::push_event_modifier_prefix(self.to_bits() as i64, out);
+    }
+
     /// Format as Emacs modifier prefix (e.g., "C-M-").
     ///
     /// The order is GNU's canonical modifier order (`event_modifier_prefix`,
@@ -282,29 +287,30 @@ impl Modifiers {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn prefix_string(&self) -> String {
         let mut s = String::new();
-        if self.alt {
-            s.push_str("A-");
-        }
-        if self.ctrl {
-            s.push_str("C-");
-        }
-        if self.hyper {
-            s.push_str("H-");
-        }
-        if self.meta {
-            s.push_str("M-");
-        }
-        if self.shift {
-            s.push_str("S-");
-        }
-        if self.super_ {
-            s.push_str("s-");
-        }
+        self.push_prefix(&mut s);
         s
     }
 
     pub fn is_empty(&self) -> bool {
         !self.ctrl && !self.meta && !self.shift && !self.super_ && !self.hyper && !self.alt
+    }
+}
+
+/// GNU `event-kind` symbol property set by `modify_event_symbol` /
+/// `apply_modifiers` (`src/keyboard.c:7818`, `7675-7682`) on synthesized
+/// pointer and gesture event heads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EventHeadKind {
+    MouseClick,
+    Pinch,
+}
+
+impl EventHeadKind {
+    const fn symbol_name(self) -> &'static str {
+        match self {
+            Self::MouseClick => "mouse-click",
+            Self::Pinch => "pinch",
+        }
     }
 }
 
@@ -1365,6 +1371,42 @@ pub(crate) fn keysym_to_key_event(keysym: u32, modifiers: u32) -> Option<KeyEven
 // Input event types
 // ---------------------------------------------------------------------------
 
+/// Where a typed key, mouse button or wheel arrived: the frame or terminal
+/// whose keyboard it belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeyboardInputSource {
+    /// A tty, through its input target.
+    Tty(TtyInputTarget),
+    /// A frontend frame id; zero means the selected frame.
+    Frame(u64),
+}
+
+/// Whether input refused by the keyboard lock shows the "Frame is locked"
+/// message: GNU shows it for characters and `mouse-click` events, which are
+/// mouse buttons and wheels, only (`src/keyboard.c:2365-2381`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LockedOutNotice {
+    Announce,
+    Silent,
+}
+
+/// Proof that the current keyboard's `defining-kbd-macro` slot is non-nil,
+/// GNU's `!NILP (KVAR (current_kboard, defining_kbd_macro))`.  Only
+/// [`crate::emacs_core::eval::Context::kbd_macro_recording`] makes one, so
+/// an event reaches a macro buffer only while Lisp's view of the slot says
+/// a macro is being defined.
+#[derive(Debug)]
+pub struct KbdMacroRecording {
+    _checked: (),
+}
+
+/// Typed input the keyboard lock can refuse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LockableInput {
+    pub(crate) source: KeyboardInputSource,
+    pub(crate) notice: LockedOutNotice,
+}
+
 /// Stable owner used to route bytes from a text terminal.
 ///
 /// The primary frontend historically used frame id zero to mean "whichever
@@ -1391,17 +1433,19 @@ impl TtyInputTarget {
 }
 
 /// Native non-key event identities supported by the frontend.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NativeNonKeyKind {
     PowerOff,
     ToggleToolbar,
+    OpenFile(String),
 }
 
 impl NativeNonKeyKind {
-    pub(crate) fn to_emacs_event_value(self) -> Value {
+    pub(crate) fn to_emacs_event_value(&self) -> Value {
         match self {
             Self::PowerOff => Value::symbol(WellKnown::NsPowerOff.id()),
             Self::ToggleToolbar => Value::symbol("ns-toggle-toolbar"),
+            Self::OpenFile(_) => Value::symbol("ns-open-file"),
         }
     }
 }
@@ -1504,6 +1548,23 @@ pub enum InputEvent {
         modifiers: Modifiers,
         target_frame_id: u64,
     },
+    /// Trackpad / touchscreen pinch gesture (GNU `PINCH_EVENT`).
+    Pinch {
+        dx: f64,
+        dy: f64,
+        scale: f64,
+        angle: f64,
+        x: f32,
+        y: f32,
+        modifiers: Modifiers,
+        target_frame_id: u64,
+    },
+    /// End of a touch / trackpad scroll gesture (GNU `TOUCH_END_EVENT`).
+    TouchEnd {
+        x: f32,
+        y: f32,
+        target_frame_id: u64,
+    },
     /// A display dependency changed and evaluator layout must be republished.
     LayoutInvalidated,
     /// Renderer image-cache lifecycle changed for a stable image identity.
@@ -1590,6 +1651,20 @@ pub enum InputEvent {
         frame_id: neovm_value::display_vocab::FrameId,
         pane_key: Option<String>,
         reply_tx: crossbeam_channel::Sender<neomacs_display_protocol::menu::NativeMenuBarSnapshot>,
+    },
+    /// Another client or the compositor took SELECTION away from this process.
+    SelectionLost {
+        selection: neomacs_display_protocol::SelectionName,
+        generation: neomacs_display_protocol::SelectionGeneration,
+    },
+    /// The native selection owner needs the live Lisp value for SELECTION
+    /// converted now to answer an external request (marker/overlay values).
+    SelectionRefreshRequest {
+        selection: neomacs_display_protocol::SelectionName,
+        generation: neomacs_display_protocol::SelectionGeneration,
+        reply: crossbeam_channel::Sender<
+            Option<std::sync::Arc<neomacs_display_protocol::SelectionOfferData>>,
+        >,
     },
     /// The AppKit side applied a plan that removed the items of `generation`
     /// from `[NSApp mainMenu]` (a recompute, or a cleared bar). The evaluator
@@ -2229,24 +2304,7 @@ pub fn apply_tool_bar_event_modifiers(key_name: &str, modifiers_bits: u32) -> St
     }
     let mods = render_modifiers_to_modifiers(modifiers_bits);
     let mut out = String::with_capacity(key_name.len() + 12);
-    if mods.alt {
-        out.push_str("A-");
-    }
-    if mods.ctrl {
-        out.push_str("C-");
-    }
-    if mods.hyper {
-        out.push_str("H-");
-    }
-    if mods.meta {
-        out.push_str("M-");
-    }
-    if mods.shift {
-        out.push_str("S-");
-    }
-    if mods.super_ {
-        out.push_str("s-");
-    }
+    mods.push_prefix(&mut out);
     out.push_str(key_name);
     out
 }
@@ -2271,6 +2329,8 @@ impl InputEvent {
             | Self::PresentedRegion { .. }
             | Self::MouseScroll { .. }
             | Self::PixelScroll { .. }
+            | Self::Pinch { .. }
+            | Self::TouchEnd { .. }
             | Self::LayoutInvalidated
             | Self::ImageStateChanged { .. }
             | Self::MenuSelection { .. }
@@ -2282,6 +2342,8 @@ impl InputEvent {
             | Self::PresentationRetired { .. }
             | Self::MenuBarClick { .. }
             | Self::NativeMenuBarRefreshRequest { .. }
+            | Self::SelectionLost { .. }
+            | Self::SelectionRefreshRequest { .. }
             | Self::NativeMenuBarItemsDiscarded { .. }
             | Self::Resize { .. }
             | Self::ResizeRequestCompleted { .. }
@@ -2334,6 +2396,208 @@ impl InputEvent {
         Self::KeyPress {
             key,
             emacs_frame_id,
+        }
+    }
+
+    /// The typed input this event is, for the keyboard input lock: where it
+    /// was typed and whether a refused copy announces the lock.  Keys, mouse
+    /// buttons and wheels belong to the keyboard of the frame or terminal
+    /// they arrived on (GNU `event_to_kboard`); frame and display
+    /// bookkeeping events belong to none and are never refused.
+    pub(crate) fn lockable_input(&self) -> Option<LockableInput> {
+        let (source, notice) = match self {
+            Self::Tracked { event, .. }
+            | Self::Observed { event, .. }
+            | Self::FrameSwitchDeferred(event) => return event.lockable_input(),
+            Self::RawTtyBytes { target, .. }
+            | Self::TtyByte { target, .. }
+            | Self::TtyCharacter { target, .. } => {
+                (KeyboardInputSource::Tty(*target), LockedOutNotice::Announce)
+            }
+            Self::KeyPress {
+                key,
+                emacs_frame_id,
+            } => (
+                KeyboardInputSource::Frame(*emacs_frame_id),
+                if key.to_emacs_event_value().is_fixnum() {
+                    LockedOutNotice::Announce
+                } else {
+                    LockedOutNotice::Silent
+                },
+            ),
+            // Buttons and wheels are both `mouse-click` events
+            // (`make_lispy_event`, `src/keyboard.c:6736`, 6836).
+            Self::MousePress {
+                target_frame_id, ..
+            }
+            | Self::MouseRelease {
+                target_frame_id, ..
+            }
+            | Self::MouseScroll {
+                target_frame_id, ..
+            }
+            | Self::PixelScroll {
+                target_frame_id, ..
+            } => (
+                KeyboardInputSource::Frame(*target_frame_id),
+                LockedOutNotice::Announce,
+            ),
+            Self::NativeNonKey { emacs_frame_id, .. } => (
+                KeyboardInputSource::Frame(*emacs_frame_id),
+                LockedOutNotice::Silent,
+            ),
+            Self::Pinch {
+                target_frame_id, ..
+            }
+            | Self::TouchEnd {
+                target_frame_id, ..
+            } => (
+                KeyboardInputSource::Frame(*target_frame_id),
+                LockedOutNotice::Silent,
+            ),
+            Self::MouseMove { .. }
+            | Self::PresentedRegion { .. }
+            | Self::LayoutInvalidated
+            | Self::ImageStateChanged { .. }
+            | Self::MenuSelection { .. }
+            | Self::FileDrop { .. }
+            | Self::ToolBarClick { .. }
+            | Self::PresentedPointer { .. }
+            | Self::PresentationActivated { .. }
+            | Self::PresentationDiscarded { .. }
+            | Self::PresentationRetired { .. }
+            | Self::MenuBarClick { .. }
+            | Self::NativeMenuBarSelection { .. }
+            | Self::NativeMenuBarEvent { .. }
+            | Self::NativeMenuBarRefreshRequest { .. }
+            | Self::SelectionLost { .. }
+            | Self::SelectionRefreshRequest { .. }
+            | Self::NativeMenuBarItemsDiscarded { .. }
+            | Self::NativeToolBarSelection { .. }
+            | Self::Resize { .. }
+            | Self::ResizeRequestCompleted { .. }
+            | Self::WindowMoved { .. }
+            | Self::WindowFullscreenChanged { .. }
+            | Self::WindowFrameInsetsChanged { .. }
+            | Self::Focus { .. }
+            | Self::MonitorsChanged { .. }
+            | Self::SystemFontsChanged { .. }
+            | Self::SystemFontRenderingChanged { .. }
+            | Self::SelectWindow { .. }
+            | Self::WindowClose { .. }
+            | Self::TtyHangup { .. }
+            | Self::ThreadEvent { .. }
+            | Self::DisplayReset
+            | Self::WebView(_)
+            | Self::SurfaceCreateFailed { .. }
+            | Self::FrameShaderFailed { .. }
+            | Self::TerminalCreateFailed { .. }
+            | Self::TerminalExited { .. }
+            | Self::TerminalTitleChanged { .. } => return None,
+        };
+        Some(LockableInput { source, notice })
+    }
+
+    /// Where a quit character in this event was typed, as its producer
+    /// knows it, for the store-time quit check
+    /// ([`neovm_value::quit::QuitRequest::quit_disposition`]).  The primary
+    /// tty's bytes name the selected frame but come from its own terminal.
+    pub fn quit_input_source(&self) -> Option<neovm_value::quit::QuitInputSource> {
+        use neovm_value::quit::QuitInputSource;
+
+        use neovm_value::display_vocab::{DisplayTerminalId, FrameId};
+
+        Some(match self.lockable_input()?.source {
+            KeyboardInputSource::Tty(TtyInputTarget::SelectedFrame) => QuitInputSource::Terminal(
+                DisplayTerminalId::new(crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID),
+            ),
+            KeyboardInputSource::Tty(TtyInputTarget::Frame(frame)) => {
+                QuitInputSource::Frame(FrameId(frame.0))
+            }
+            KeyboardInputSource::Tty(TtyInputTarget::Terminal(terminal)) => {
+                QuitInputSource::Terminal(DisplayTerminalId::new(terminal))
+            }
+            KeyboardInputSource::Frame(frame) => QuitInputSource::Frame(FrameId(frame)),
+        })
+    }
+
+    /// The part of this input from its last quit character on: GNU's quit
+    /// character empties the keyboard's queue, including what the same read
+    /// delivered before it (`src/keyboard.c:3794-3812`).
+    fn from_last_quit_char(self, quit_char: i64) -> Self {
+        match self {
+            Self::RawTtyBytes { mut bytes, target } => {
+                if let Ok(quit) = u8::try_from(quit_char & 0o377)
+                    && let Some(last) = bytes.iter().rposition(|&byte| byte == quit)
+                {
+                    bytes.drain(..last);
+                }
+                Self::RawTtyBytes { bytes, target }
+            }
+            other => other,
+        }
+    }
+
+    /// Whether this typed input carries the quit character, which replaces
+    /// what a locked-out keyboard had queued (`src/keyboard.c:3786-3811`).
+    /// GNU compares only keystrokes (`ASCII_KEYSTROKE_EVENT`).
+    pub fn is_quit_input(&self, quit_char: i64) -> bool {
+        match self {
+            Self::Tracked { event, .. }
+            | Self::Observed { event, .. }
+            | Self::FrameSwitchDeferred(event) => event.is_quit_input(quit_char),
+            Self::RawTtyBytes { bytes, .. } => {
+                u8::try_from(quit_char & 0o377).is_ok_and(|quit| bytes.contains(&quit))
+            }
+            Self::TtyByte { byte, .. } => i64::from(*byte) == quit_char,
+            Self::TtyCharacter { character, .. } => i64::from(character.code()) == quit_char,
+            Self::KeyPress { key, .. } => key.is_quit_char(quit_char),
+            Self::NativeNonKey { .. }
+            | Self::MousePress { .. }
+            | Self::MouseRelease { .. }
+            | Self::MouseMove { .. }
+            | Self::PresentedRegion { .. }
+            | Self::MouseScroll { .. }
+            | Self::PixelScroll { .. }
+            | Self::Pinch { .. }
+            | Self::TouchEnd { .. }
+            | Self::LayoutInvalidated
+            | Self::ImageStateChanged { .. }
+            | Self::MenuSelection { .. }
+            | Self::FileDrop { .. }
+            | Self::ToolBarClick { .. }
+            | Self::PresentedPointer { .. }
+            | Self::PresentationActivated { .. }
+            | Self::PresentationDiscarded { .. }
+            | Self::PresentationRetired { .. }
+            | Self::MenuBarClick { .. }
+            | Self::NativeMenuBarSelection { .. }
+            | Self::NativeMenuBarEvent { .. }
+            | Self::NativeMenuBarRefreshRequest { .. }
+            | Self::SelectionLost { .. }
+            | Self::SelectionRefreshRequest { .. }
+            | Self::NativeMenuBarItemsDiscarded { .. }
+            | Self::NativeToolBarSelection { .. }
+            | Self::Resize { .. }
+            | Self::ResizeRequestCompleted { .. }
+            | Self::WindowMoved { .. }
+            | Self::WindowFullscreenChanged { .. }
+            | Self::WindowFrameInsetsChanged { .. }
+            | Self::Focus { .. }
+            | Self::MonitorsChanged { .. }
+            | Self::SystemFontsChanged { .. }
+            | Self::SystemFontRenderingChanged { .. }
+            | Self::SelectWindow { .. }
+            | Self::WindowClose { .. }
+            | Self::TtyHangup { .. }
+            | Self::ThreadEvent { .. }
+            | Self::DisplayReset
+            | Self::WebView(_)
+            | Self::SurfaceCreateFailed { .. }
+            | Self::FrameShaderFailed { .. }
+            | Self::TerminalCreateFailed { .. }
+            | Self::TerminalExited { .. }
+            | Self::TerminalTitleChanged { .. } => false,
         }
     }
 
@@ -2392,6 +2656,12 @@ impl InputEvent {
             | Self::PixelScroll {
                 target_frame_id, ..
             }
+            | Self::Pinch {
+                target_frame_id, ..
+            }
+            | Self::TouchEnd {
+                target_frame_id, ..
+            }
             | Self::FileDrop {
                 target_frame_id, ..
             } => {
@@ -2404,6 +2674,8 @@ impl InputEvent {
             | Self::MenuSelection { .. }
             | Self::NativeMenuBarSelection { .. }
             | Self::NativeMenuBarRefreshRequest { .. }
+            | Self::SelectionLost { .. }
+            | Self::SelectionRefreshRequest { .. }
             | Self::NativeMenuBarItemsDiscarded { .. }
             | Self::NativeToolBarSelection { .. }
             | Self::PresentationRetired { .. }
@@ -2512,6 +2784,8 @@ impl InputEvent {
             | Self::PresentedRegion { .. }
             | Self::MouseScroll { .. }
             | Self::PixelScroll { .. }
+            | Self::Pinch { .. }
+            | Self::TouchEnd { .. }
             | Self::LayoutInvalidated
             | Self::ImageStateChanged { .. }
             | Self::MenuSelection { .. }
@@ -2525,6 +2799,8 @@ impl InputEvent {
             | Self::NativeMenuBarSelection { .. }
             | Self::NativeMenuBarEvent { .. }
             | Self::NativeMenuBarRefreshRequest { .. }
+            | Self::SelectionLost { .. }
+            | Self::SelectionRefreshRequest { .. }
             | Self::NativeMenuBarItemsDiscarded { .. }
             | Self::NativeToolBarSelection { .. }
             | Self::Resize { .. }
@@ -2575,6 +2851,63 @@ fn mouse_button_slot(button: MouseButton) -> usize {
 // Prefix argument
 // ---------------------------------------------------------------------------
 
+const FRAME_SCALE_CHANGE_EPSILON: f64 = 1e-6;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FrameResizeOutcome {
+    frame_id: neovm_value::display_vocab::FrameId,
+    bounds_changed: bool,
+    rescaled_child_frames: Vec<neovm_value::display_vocab::FrameId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FrameResizePublication {
+    frame_id: neovm_value::display_vocab::FrameId,
+    window_bounds_changed: bool,
+}
+
+fn push_resize_outcome_publications(
+    outcome: FrameResizeOutcome,
+    publications: &mut Vec<FrameResizePublication>,
+) {
+    publications.push(FrameResizePublication {
+        frame_id: outcome.frame_id,
+        window_bounds_changed: outcome.bounds_changed,
+    });
+    for child_fid in outcome.rescaled_child_frames {
+        publications.push(FrameResizePublication {
+            frame_id: child_fid,
+            window_bounds_changed: false,
+        });
+    }
+}
+
+fn collect_descendant_child_frames(
+    frames: &crate::emacs_core::eval::data::window_state::FrameManager,
+    root_fid: neovm_value::display_vocab::FrameId,
+) -> Vec<neovm_value::display_vocab::FrameId> {
+    let all_frames = frames.frame_list();
+    let max_depth = all_frames.len();
+    let mut descendants = Vec::new();
+    for candidate in all_frames {
+        if candidate == root_fid {
+            continue;
+        }
+        let mut current = candidate;
+        for _ in 0..max_depth {
+            let Some(parent) = frames.frame_parent_id(current) else {
+                break;
+            };
+            if parent == root_fid {
+                descendants.push(candidate);
+                break;
+            }
+            current = parent;
+        }
+    }
+    descendants
+}
+
 fn apply_resize_input_event_in_keyboard_runtime(
     frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
     buffers: &neovm_edit::buffer::BufferManager,
@@ -2582,21 +2915,25 @@ fn apply_resize_input_event_in_keyboard_runtime(
     height: u32,
     scale_factor: f64,
     emacs_frame_id: u64,
-) -> Option<neovm_value::display_vocab::FrameId> {
+) -> Option<FrameResizeOutcome> {
     let target_fid = if emacs_frame_id == 0 {
         frames.selected_frame().map(|frame| frame.id)
     } else {
         Some(neovm_value::display_vocab::FrameId(emacs_frame_id))
     };
 
-    if let Some(fid) = target_fid
-        && let Some(frame) = frames.get_mut(fid)
-    {
-        frame.device_scale_factor = if scale_factor.is_finite() && scale_factor > 0.0 {
-            scale_factor
-        } else {
-            1.0
-        };
+    let fid = target_fid?;
+    let new_scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+
+    let (bounds_changed, scale_changed) = {
+        let frame = frames.get_mut(fid)?;
+        let old_scale = frame.device_scale_factor;
+        let scale_changed = (old_scale - new_scale).abs() > FRAME_SCALE_CHANGE_EPSILON;
+        frame.device_scale_factor = new_scale;
         let old_root_bounds = *frame.root_window().bounds();
         let pending = frame.pending_gui_resize;
         crate::emacs_core::eval::lifecycle::resize_frame_pixelwise_with_buffer_constraints(
@@ -2614,10 +2951,29 @@ fn apply_resize_input_event_in_keyboard_runtime(
                 committed_text_height,
             )
         });
-        (old_root_bounds != *frame.root_window().bounds()).then_some(fid)
-    } else {
-        None
+        (
+            old_root_bounds != *frame.root_window().bounds(),
+            scale_changed,
+        )
+    };
+
+    let mut rescaled_child_frames = Vec::new();
+    if scale_changed {
+        for child_fid in collect_descendant_child_frames(frames, fid) {
+            if let Some(child) = frames.get_mut(child_fid)
+                && (child.device_scale_factor - new_scale).abs() > FRAME_SCALE_CHANGE_EPSILON
+            {
+                child.device_scale_factor = new_scale;
+                rescaled_child_frames.push(child_fid);
+            }
+        }
     }
+
+    (bounds_changed || scale_changed).then_some(FrameResizeOutcome {
+        frame_id: fid,
+        bounds_changed,
+        rescaled_child_frames,
+    })
 }
 
 fn apply_gui_resize_request_completion(
@@ -2794,21 +3150,12 @@ fn sync_pending_resize_events_in_keyboard_runtime(
     buffers: &neovm_edit::buffer::BufferManager,
     input_rx: Option<crossbeam_channel::Receiver<InputEvent>>,
     keyboard: &mut KeyboardRuntime,
-    publications: &mut Vec<neovm_value::display_vocab::FrameId>,
+    publications: &mut Vec<FrameResizePublication>,
 ) -> (bool, bool) {
     let mut applied_resize = false;
     let mut size_changed = false;
     let pending_input_events = &mut keyboard.pending_input_events;
-
-    let is_resize_or_fullscreen = |event: &InputEvent| {
-        matches!(
-            event,
-            InputEvent::ResizeRequestCompleted { .. }
-                | InputEvent::WindowFullscreenChanged { .. }
-                | InputEvent::WindowFrameInsetsChanged { .. }
-                | InputEvent::Resize { .. }
-        )
-    };
+    let is_resize_or_fullscreen = super::frontend_events::is_resize_or_fullscreen_event;
 
     let mut apply_event =
         |frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
@@ -2846,7 +3193,7 @@ fn sync_pending_resize_events_in_keyboard_runtime(
                 scale_factor,
                 emacs_frame_id,
             } => {
-                if let Some(frame) = apply_resize_input_event_in_keyboard_runtime(
+                if let Some(outcome) = apply_resize_input_event_in_keyboard_runtime(
                     frames,
                     buffers,
                     width,
@@ -2855,7 +3202,7 @@ fn sync_pending_resize_events_in_keyboard_runtime(
                     emacs_frame_id,
                 ) {
                     size_changed = true;
-                    publications.push(frame);
+                    push_resize_outcome_publications(outcome, publications);
                 }
                 applied_resize = true;
             }
@@ -2866,15 +3213,15 @@ fn sync_pending_resize_events_in_keyboard_runtime(
     // (`src/xterm.c:28432-28468`) delivers resize observations out-of-band to
     // frame geometry without letting queued Focus, image-decode, presentation,
     // or key events head-of-line block them. Extract every queued resize /
-    // fullscreen event while keeping all other events in exact FIFO order.
-    for event in pending_input_events.extract_matching(is_resize_or_fullscreen) {
-        apply_event(frames, event);
-    }
+    // fullscreen event while keeping all other events in exact FIFO order, and
+    // coalesce consecutive `InputEvent::Resize` observations for the same frame
+    // without crossing any completion/fullscreen/insets barrier (#1317).
+    let mut drained = pending_input_events.extract_resize_or_fullscreen();
 
     if let Some(rx) = input_rx {
         loop {
             match rx.try_recv() {
-                Ok(event) if is_resize_or_fullscreen(&event) => apply_event(frames, event),
+                Ok(event) if is_resize_or_fullscreen(&event) => drained.push(event),
                 Ok(event) => {
                     pending_input_events.push_back(stamp_tty_input_target_in_frames(frames, event));
                 }
@@ -2884,7 +3231,77 @@ fn sync_pending_resize_events_in_keyboard_runtime(
         }
     }
 
+    let selected_frame_id = frames.selected_frame().map(|frame| frame.id.0);
+    for event in coalesce_resize_events(drained, selected_frame_id) {
+        apply_event(frames, event);
+    }
+
     (applied_resize, size_changed)
+}
+
+/// Coalesce consecutive `InputEvent::Resize` events for the same logical frame
+/// (normalizing `emacs_frame_id == 0` to `selected_frame_id`) while preserving
+/// every non-resize barrier (`ResizeRequestCompleted`,
+/// `WindowFullscreenChanged`, `WindowFrameInsetsChanged`, or any unknown future
+/// variant) in exact order.
+fn coalesce_resize_events(
+    events: Vec<InputEvent>,
+    selected_frame_id: Option<u64>,
+) -> Vec<InputEvent> {
+    let resolve_fid = |fid: u64| {
+        if fid == 0 {
+            selected_frame_id.unwrap_or(0)
+        } else {
+            fid
+        }
+    };
+    let mut out: Vec<InputEvent> = Vec::with_capacity(events.len());
+    for event in events {
+        if let InputEvent::Resize { emacs_frame_id, .. } = &event {
+            let target_fid = resolve_fid(*emacs_frame_id);
+            // Walk backwards until we see either an earlier Resize for the
+            // same logical frame (which this newer size supersedes) or any
+            // barrier event for the same frame (or an unknown variant).
+            let mut superseded = None;
+            for (idx, prev) in out.iter().enumerate().rev() {
+                match prev {
+                    InputEvent::Resize {
+                        emacs_frame_id: prev_fid,
+                        ..
+                    } => {
+                        if resolve_fid(*prev_fid) == target_fid {
+                            superseded = Some(idx);
+                            break;
+                        }
+                    }
+                    InputEvent::ResizeRequestCompleted {
+                        emacs_frame_id: prev_fid,
+                        ..
+                    }
+                    | InputEvent::WindowFullscreenChanged {
+                        emacs_frame_id: prev_fid,
+                        ..
+                    }
+                    | InputEvent::WindowFrameInsetsChanged {
+                        emacs_frame_id: prev_fid,
+                        ..
+                    } => {
+                        if resolve_fid(*prev_fid) == target_fid {
+                            break;
+                        }
+                    }
+                    // Conservative barrier for any future event variant added
+                    // to `is_resize_or_fullscreen_event`.
+                    _ => break,
+                }
+            }
+            if let Some(idx) = superseded {
+                out.remove(idx);
+            }
+        }
+        out.push(event);
+    }
+    out
 }
 
 fn apply_opening_gui_frame_size_in_keyboard_runtime(
@@ -2966,6 +3383,48 @@ struct MousePosnMetrics {
     height: Option<i64>,
     anchor_x: Option<i64>,
     anchor_y: Option<i64>,
+}
+
+/// Coordinate comparison precision for matching a cached
+/// `PresentedMouseObservation` against an incoming pointer event.
+#[derive(Clone, Copy, Debug)]
+enum PresentedCoordMatch {
+    /// Bit-exact `f32` match (pointer press, drag edge, glyph bounds).
+    ExactF32(f32, f32),
+    /// Rounded integer pixel match (`help-echo` lookup).
+    RoundedI64(i64, i64),
+}
+
+/// Result of validating `kboard.presented_mouse_observation` against a frame's
+/// active presentation AND live window tree (`Window::is_leaf`).
+enum PresentedHitLookup {
+    /// No active-presentation observation matches `(frame, coords)`, or `hit` is `None`.
+    Absent,
+    /// Active presentation hit a frame-level region (`region.window().is_none()`).
+    FrameRegion {
+        presentation: u64,
+        hit: neomacs_display_protocol::PresentedHit,
+    },
+    /// Active presentation hit a window that is still a live leaf on `frame`.
+    LiveWindow {
+        presentation: u64,
+        hit: neomacs_display_protocol::PresentedHit,
+        window_id: neovm_edit::emacs_core::display_metrics::WindowId,
+    },
+    /// Active presentation hit a window that has been deleted (or is no longer
+    /// a live leaf) on `frame`.
+    DeletedWindow,
+}
+
+/// Outcome of resolving a mouse position from the active presentation.
+enum PresentedMousePosition {
+    /// Resolved against a live window or frame-level region in the active presentation.
+    Resolved(Value),
+    /// The active presentation hit a window deleted from `frame`'s live tree;
+    /// fall through to live `frame.coordinate_hit` (matching GNU `window_from_coordinates`).
+    StaleDeletedWindow,
+    /// No matching active presentation observation for `(frame_id, x, y)`.
+    NoObservation,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -3312,6 +3771,7 @@ impl crate::emacs_core::eval::Context {
         };
         let binding = crate::emacs_core::eval::keymap_lookup::lookup_key_in_keymaps_in_obarray(
             self.variables(),
+            self.edit.buffers.current_buffer(),
             &[special_event_map],
             &[lookup_event],
             true,
@@ -3343,13 +3803,6 @@ impl crate::emacs_core::eval::Context {
             vec![binding, Value::NIL, keys, Value::T],
         )?;
         Ok(true)
-    }
-
-    #[doc(hidden)]
-    pub fn publish_current_key_sequence_as_command_keys(&mut self) {
-        let (command_keys, raw) = self.command_loop.keyboard.command_keys_snapshot();
-        self.command_loop
-            .set_command_key_sequences(command_keys, raw);
     }
 
     #[doc(hidden)]
@@ -3702,7 +4155,7 @@ impl crate::emacs_core::eval::Context {
     ) -> Option<LispString> {
         let key_vec = Value::vector(translated_events.to_vec());
         let desc = crate::emacs_core::builtins::keymaps::builtin_key_description(
-            vec![key_vec],
+            &vec![key_vec],
             self.symbol_mode(),
         )
         .ok()?;
@@ -3765,7 +4218,7 @@ impl crate::emacs_core::eval::Context {
                 continue;
             }
             let desc = crate::emacs_core::builtins::keymaps::builtin_key_description(
-                vec![Value::vector(vec![event])],
+                &vec![Value::vector(vec![event])],
                 self.symbol_mode(),
             )
             .ok()?;
@@ -3878,7 +4331,7 @@ impl crate::emacs_core::eval::Context {
         let current = self
             .eval_symbol_by_id(UNREAD_POST_INPUT_METHOD_EVENTS.id())
             .unwrap_or(Value::NIL);
-        let new_list = crate::emacs_core::builtins::builtin_nconc(vec![events, current])?;
+        let new_list = crate::emacs_core::builtins::builtin_nconc(self, &[events, current])?;
         self.assign_by_id(UNREAD_POST_INPUT_METHOD_EVENTS.id(), new_list);
         Ok(())
     }
@@ -4036,9 +4489,10 @@ impl crate::emacs_core::eval::Context {
         let translated_event = Self::shift_translated_key_sequence_event(original_event)?;
         let mut rewritten = translated;
         rewritten[index] = translated_event;
-        self.command_loop
-            .keyboard
-            .rewrite_key_sequence_translation(rewritten);
+        self.rewrite_key_sequence_translation(
+            rewritten,
+            KeySequenceTranslationApplication::Applied,
+        );
         Some(KeySequenceShiftTranslation {
             index,
             original_event,
@@ -4073,9 +4527,10 @@ impl crate::emacs_core::eval::Context {
                     .translated_events()
                     .to_vec();
                 translated[shift_translation.index] = shift_translation.original_event;
-                self.command_loop
-                    .keyboard
-                    .rewrite_key_sequence_translation(translated);
+                self.rewrite_key_sequence_translation(
+                    translated,
+                    KeySequenceTranslationApplication::Applied,
+                );
             } else {
                 shift_translated = true;
             }
@@ -4129,7 +4584,7 @@ impl crate::emacs_core::eval::Context {
                         .fixed_parameter(neovm_value::display_vocab::FrameQueryParam::WindowSystem)
                 );
             }
-            if let Some(frame) = apply_resize_input_event_in_keyboard_runtime(
+            if let Some(outcome) = apply_resize_input_event_in_keyboard_runtime(
                 &mut self.frames,
                 &self.edit.buffers,
                 width,
@@ -4137,13 +4592,13 @@ impl crate::emacs_core::eval::Context {
                 scale_factor,
                 emacs_frame_id,
             ) {
-                super::redisplay_hooks::adjust_gui_glyph_matrices(self, frame, false);
-                self.gnu_mark_frame_redisplay(frame);
-                self.gnu_mark_frame_window_change(frame);
-                // A child frame's size lives in its own geometry, which no
-                // parent redisplay signature covers, and a child frame's
-                // pixelwise resize arrives here as a host acknowledgement.
-                // Bump the legacy generation so the new size is published.
+                let mut publications = Vec::new();
+                push_resize_outcome_publications(outcome, &mut publications);
+                self.publish_frame_resize_outcomes(&publications);
+                // A child frame's size or scale lives in its own geometry,
+                // which no parent redisplay signature covers, and a pure DPI
+                // scale transition keeps logical bounds unchanged while still
+                // requiring a fresh device-scaled presentation.
                 self.invalidate_redisplay();
             }
             if let Some(frame) = self.frames.get(fid) {
@@ -4269,6 +4724,16 @@ impl crate::emacs_core::eval::Context {
         };
         apply_opening_gui_frame_size_in_keyboard_runtime(&mut self.frames, &self.edit.buffers, size)
     }
+    fn publish_frame_resize_outcomes(&mut self, publications: &[FrameResizePublication]) {
+        for publication in publications {
+            super::redisplay_hooks::adjust_gui_glyph_matrices(self, publication.frame_id, false);
+            self.gnu_mark_frame_redisplay(publication.frame_id);
+            if publication.window_bounds_changed {
+                self.gnu_mark_frame_window_change(publication.frame_id);
+            }
+        }
+    }
+
     fn sync_pending_resize_events_inner(&mut self) -> (bool, bool) {
         if self.command_loop.keyboard.pending_input_events.is_empty()
             && !self.has_host_input()
@@ -4294,13 +4759,12 @@ impl crate::emacs_core::eval::Context {
         );
         if let Some(frame) = self.sync_opening_gui_frame_size_from_host() {
             size_changed = true;
-            publications.push(frame);
+            publications.push(FrameResizePublication {
+                frame_id: frame,
+                window_bounds_changed: true,
+            });
         }
-        for frame in publications {
-            super::redisplay_hooks::adjust_gui_glyph_matrices(self, frame, false);
-            self.gnu_mark_frame_redisplay(frame);
-            self.gnu_mark_frame_window_change(frame);
-        }
+        self.publish_frame_resize_outcomes(&publications);
         if applied_resize {
             // Same reason as `apply_resize_input_event`: the legacy policy
             // has no publication queue, and a child's geometry is not part
@@ -4458,6 +4922,63 @@ impl crate::emacs_core::eval::Context {
         };
         let snapshot = handler(self, frame_id, pane_key.as_deref())?;
         let _ = reply_tx.send(snapshot);
+        Ok(())
+    }
+
+    /// Run Lisp's selection-loss path after the native display reports that
+    /// another client took SELECTION away from this process.
+    pub fn service_selection_lost(
+        &mut self,
+        selection: neomacs_display_protocol::SelectionName,
+        generation: neomacs_display_protocol::SelectionGeneration,
+    ) -> Result<(), neovm_value::error::Flow> {
+        let function = intern("neo--handle-lost-selection");
+        let selection_symbol = Value::from_sym_id(intern(selection.symbol_name()));
+        let generation_value = Value::fixnum(generation.value() as i64);
+        if self.obarray.fboundp_id(function) {
+            self.funcall_general(
+                Value::from_sym_id(function),
+                vec![selection_symbol, generation_value],
+            )?;
+        } else {
+            let hook_sym = crate::emacs_core::hook_runtime::hook_symbol_by_name(
+                self,
+                "x-lost-selection-functions",
+            );
+            crate::emacs_core::hook_runtime::run_named_hook(self, hook_sym, &[selection_symbol])?;
+        }
+        Ok(())
+    }
+
+    /// Reconvert SELECTION's dynamic Lisp value for the native selection owner.
+    ///
+    /// The reply is `None` when no local value exists or conversion fails;
+    /// the caller then declines the external request rather than serving a
+    /// stale snapshot from before the buffer changed.
+    pub fn service_selection_refresh_request(
+        &mut self,
+        selection: neomacs_display_protocol::SelectionName,
+        generation: neomacs_display_protocol::SelectionGeneration,
+        reply_tx: crossbeam_channel::Sender<
+            Option<std::sync::Arc<neomacs_display_protocol::SelectionOfferData>>,
+        >,
+    ) -> Result<(), neovm_value::error::Flow> {
+        let function = intern("neo--selection-refresh-offer");
+        if !self.obarray.fboundp_id(function) {
+            let _ = reply_tx.send(None);
+            return Ok(());
+        }
+        let value = self.funcall_general(
+            Value::from_sym_id(function),
+            vec![
+                Value::from_sym_id(intern(selection.symbol_name())),
+                Value::fixnum(generation.value() as i64),
+            ],
+        )?;
+        let offer = crate::emacs_core::builtins::selection_offer_from_lisp(self, &value)?;
+        let offer = offer
+            .map(|offer| std::sync::Arc::new(offer.as_ref().clone().with_generation(generation)));
+        let _ = reply_tx.send(offer);
         Ok(())
     }
 
@@ -4847,6 +5368,22 @@ impl crate::emacs_core::eval::Context {
                 } => {
                     self.service_native_menu_bar_refresh_request(frame_id, pane_key, reply_tx)?;
                 }
+                InputEvent::SelectionLost {
+                    selection,
+                    generation,
+                } => {
+                    outcome =
+                        outcome.merge(SpecialInputServiceOutcome::any_activity().after_callback());
+                    self.service_selection_lost(selection, generation)?;
+                }
+                InputEvent::SelectionRefreshRequest {
+                    selection,
+                    generation,
+                    reply,
+                } => {
+                    self.service_selection_refresh_request(selection, generation, reply)?;
+                    outcome = outcome.merge(SpecialInputServiceOutcome::default().after_callback());
+                }
                 InputEvent::MouseMove {
                     x,
                     y,
@@ -4961,7 +5498,10 @@ impl crate::emacs_core::eval::Context {
                     // Treat an unbound variable as not opted in rather than
                     // signalling `void-variable' inside special-event service.
                     if self
-                        .variable_value_or_nil(intern("font-use-system-font"))
+                        .variable_value_or_nil_without_buffer(
+                            neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+                            intern("font-use-system-font"),
+                        )
                         .is_nil()
                     {
                         continue;
@@ -5166,45 +5706,47 @@ impl crate::emacs_core::eval::Context {
         &mut self,
         options: ReadKeySequenceOptions,
     ) -> Result<CommandKeySequenceRead, neovm_value::error::Flow> {
-        if self.command_input_kbd_macro_iteration_is_exhausted() {
-            // GNU's `read_key_sequence` reaches its common `done` label and
-            // calls `echo_update` before returning zero.  Neomacs does not yet
-            // retain GNU's separate immediate-echo string, so the equivalent
-            // terminal-cell effect is to finish the transient echo-area
-            // message at this reader boundary.
-            self.begin_key_sequence_read(options.continue_echo);
-            self.command_loop
-                .set_command_key_sequences(Vec::new(), Vec::new());
-            self.clear_key_echo_message()?;
-            return Ok(CommandKeySequenceRead::End(
-                CommandKeySequenceEnd::KeyboardMacroIteration,
-            ));
-        }
+        self.with_key_reader_scope(|this| -> Result<CommandKeySequenceRead, _> {
+            if this.command_input_kbd_macro_iteration_is_exhausted() {
+                // GNU's `read_key_sequence` reaches its common `done` label and
+                // calls `echo_update` before returning zero.  Neomacs does not yet
+                // retain GNU's separate immediate-echo string, so the equivalent
+                // terminal-cell effect is to finish the transient echo-area
+                // message at this reader boundary.
+                this.begin_key_sequence_read(options.continue_echo);
+                this.command_loop
+                    .set_command_key_sequences(Vec::new(), Vec::new());
+                this.clear_key_echo_message()?;
+                return Ok(CommandKeySequenceRead::End(
+                    CommandKeySequenceEnd::KeyboardMacroIteration,
+                ));
+            }
 
-        // GNU command_loop_1 calls `read_key_sequence` directly, not
-        // `read_key_sequence_vs`, so a rejected menu is its typed -1 result
-        // rather than the quit the Lisp-facing reader converts it to.
-        let (keys, binding) = self.read_key_sequence_inner(options)?;
-        if self.command_loop.keyboard.kboard.last_read_menu_rejected {
-            return Ok(CommandKeySequenceRead::End(
-                CommandKeySequenceEnd::MenuRejected,
-            ));
-        }
-        if keys.is_empty() && binding.executed().is_nil() {
-            // The zero-length result is a macro-iteration boundary when the
-            // macro is (still) exhausted -- GNU's `at_end_of_macro_p` check
-            // ran mid-read -- and an ordinary EOF from command input
-            // otherwise.  Keeping the typed distinction lets `command_loop_1`
-            // end the iteration instead of dispatching an undefined sequence.
-            let end = if self.command_input_kbd_macro_iteration_is_exhausted() {
-                CommandKeySequenceEnd::KeyboardMacroIteration
+            // GNU command_loop_1 calls `read_key_sequence` directly, not
+            // `read_key_sequence_vs`, so a rejected menu is its typed -1 result
+            // rather than the quit the Lisp-facing reader converts it to.
+            let (keys, binding) = this.read_key_sequence_inner(options)?;
+            if this.command_loop.keyboard.kboard.last_read_menu_rejected {
+                return Ok(CommandKeySequenceRead::End(
+                    CommandKeySequenceEnd::MenuRejected,
+                ));
+            }
+            if keys.is_empty() && binding.executed().is_nil() {
+                // The zero-length result is a macro-iteration boundary when the
+                // macro is (still) exhausted -- GNU's `at_end_of_macro_p` check
+                // ran mid-read -- and an ordinary EOF from command input
+                // otherwise.  Keeping the typed distinction lets `command_loop_1`
+                // end the iteration instead of dispatching an undefined sequence.
+                let end = if this.command_input_kbd_macro_iteration_is_exhausted() {
+                    CommandKeySequenceEnd::KeyboardMacroIteration
+                } else {
+                    CommandKeySequenceEnd::Input
+                };
+                Ok(CommandKeySequenceRead::End(end))
             } else {
-                CommandKeySequenceEnd::Input
-            };
-            Ok(CommandKeySequenceRead::End(end))
-        } else {
-            Ok(CommandKeySequenceRead::Command { keys, binding })
-        }
+                Ok(CommandKeySequenceRead::Command { keys, binding })
+            }
+        })
     }
 
     #[doc(hidden)]
@@ -5264,10 +5806,123 @@ impl crate::emacs_core::eval::Context {
         if !continue_echo {
             self.clear_read_command_keys();
         }
+        // GNU `read_key_sequence_vs` resets `raw_keybuf_count` on every
+        // entry, independently of CONTINUE-ECHO retaining this_command_keys.
+        self.command_loop.clear_raw_command_keys();
+        self.key_reader_scopes
+            .begin_key_sequence_publication(&self.command_loop.keyboard.kboard.command_keys);
         // GNU reports a rejected menu purely as read_key_sequence's -1
         // return, so the state cannot outlive the read that produced it.
         self.command_loop.keyboard.kboard.last_read_menu_rejected = false;
         self.assign_by_id(LAST_NONMENU_EVENT.id(), Value::NIL);
+    }
+
+    /// Publish one fresh input event of the active key sequence.
+    ///
+    /// GNU `read_char`/`raw_keybuf` append to keyboard-wide publication while
+    /// the current invocation records its own published positions so a later
+    /// translation replay can restore the invoking consumption point without
+    /// touching plain publication.
+    fn push_key_sequence_input_event(&mut self, event: Value) {
+        self.command_loop
+            .keyboard
+            .push_key_sequence_input_event(event);
+        self.key_reader_scopes.record_published_command_key(event);
+    }
+
+    /// Rewrite the translated accumulator after a translation-map change.
+    ///
+    /// GNU's replay resets `this_command_key_count` to this invocation's
+    /// starting count and replays the translated `keybuf`. Publication
+    /// positions tracked by the scope frame preserve mouse-modifier-unstripped
+    /// prefixes while discarding nested-read publication only when a
+    /// translation actually rewrites the sequence.
+    fn rewrite_key_sequence_translation(
+        &mut self,
+        events: Vec<Value>,
+        application: KeySequenceTranslationApplication,
+    ) {
+        let old_translated = self
+            .command_loop
+            .keyboard
+            .kboard
+            .current_key_sequence
+            .translated_events()
+            .to_vec();
+        if events == old_translated && application == KeySequenceTranslationApplication::NotApplied
+        {
+            return;
+        }
+        if let Some(published) = self
+            .key_reader_scopes
+            .rewrite_published_command_keys(&old_translated, &events)
+        {
+            self.command_loop.keyboard.kboard.command_keys = published;
+        } else {
+            let shared_prefix = old_translated
+                .iter()
+                .zip(events.iter())
+                .take_while(|(old, new)| old == new)
+                .count()
+                .min(self.command_loop.keyboard.kboard.command_keys.len());
+            self.command_loop
+                .keyboard
+                .kboard
+                .command_keys
+                .truncate(shared_prefix);
+            self.command_loop
+                .keyboard
+                .kboard
+                .command_keys
+                .extend_from_slice(&events[shared_prefix..]);
+        }
+        self.command_loop
+            .keyboard
+            .kboard
+            .current_key_sequence
+            .replace_translated_events(events);
+    }
+
+    /// Replace the keybuf after an undefined-mouse-event drop.
+    fn rewrite_key_sequence_events(&mut self, events: Vec<Value>) {
+        self.command_loop
+            .keyboard
+            .rewrite_key_sequence_events(events.clone());
+        self.key_reader_scopes.reset_published_command_keys(&events);
+    }
+
+    /// Run `body` with a key-reader scope active.
+    ///
+    /// The outermost read commits its final state to `KBoard`; each nested
+    /// read suspends the enclosing per-invocation reader state on entry and
+    /// restores it on exit, including error, quit, and panic unwinds. This
+    /// isolates the in-progress sequence accumulator from nested reads
+    /// performed by timers, process filters, translation callbacks, menus, and
+    /// input methods, matching GNU's `read_key_sequence` stack locals.
+    ///
+    /// Published keyboard state is intentionally shared across these scopes:
+    /// GNU's `this_command_keys`/`raw_keybuf` and echo ownership belong to the
+    /// keyboard, so a nested read's published keys stay visible on return and
+    /// an ordinary message printed during the nested read keeps its
+    /// `cancel_echoing` effect instead of restoring a stale prompt.
+    fn with_key_reader_scope<R>(&mut self, body: impl FnOnce(&mut Self) -> R) -> R {
+        let terminal_id = self.command_loop.keyboard.active_terminal_id();
+        let scope = self
+            .key_reader_scopes
+            .enter(terminal_id, &mut self.command_loop.keyboard.kboard);
+        // Catch Rust panics and re-raise them so the scope leaves exactly once
+        // even when a redisplay or frontend callback panics; nested scopes
+        // restore their own frames before this outer frame is popped.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(self)));
+        if let Some(suspended) = self.key_reader_scopes.leave(scope) {
+            self.command_loop
+                .keyboard
+                .restore_suspended_key_reader(suspended);
+        }
+        match result {
+            Ok(value) => value,
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
     }
 
     /// The Lisp-facing key-sequence read: GNU `read_key_sequence_vs`
@@ -5283,16 +5938,18 @@ impl crate::emacs_core::eval::Context {
         &mut self,
         options: ReadKeySequenceOptions,
     ) -> Result<(Vec<Value>, ReadCommandBinding), neovm_value::error::Flow> {
-        let read = self.read_key_sequence_inner(options)?;
-        if self.command_loop.keyboard.kboard.last_read_menu_rejected {
-            // Owner-scoped write: GNU `Vquit_flag = Qt` (`keyboard.c:11929-11933`)
-            // overwrites this owner's undrained `C-g` press (preventing a
-            // spurious TTY 2nd-C-g emergency escape under `inhibit-quit`) while
-            // never touching a `ParallelActive` peer's press (#18052 r5 Finding C).
-            self.overwrite_owned_quit_flag(Value::T);
-            self.maybe_quit()?;
-        }
-        Ok(read)
+        self.with_key_reader_scope(|this| -> Result<_, neovm_value::error::Flow> {
+            let read = this.read_key_sequence_inner(options)?;
+            if this.command_loop.keyboard.kboard.last_read_menu_rejected {
+                // Owner-scoped write: GNU `Vquit_flag = Qt` (`keyboard.c:11929-11933`)
+                // overwrites this owner's undrained `C-g` press (preventing a
+                // spurious TTY 2nd-C-g emergency escape under `inhibit-quit`) while
+                // never touching a `ParallelActive` peer's press (#18052 r5 Finding C).
+                this.overwrite_owned_quit_flag(Value::T);
+                this.maybe_quit()?;
+            }
+            Ok(read)
+        })
     }
 
     /// Returns the key events and the command pair GNU's `done` label
@@ -5470,10 +6127,7 @@ impl crate::emacs_core::eval::Context {
                 {
                     self.sync_current_buffer_to_selected_window();
                 }
-                self.command_loop
-                    .keyboard
-                    .push_key_sequence_input_event(emacs_event);
-                self.publish_current_key_sequence_as_command_keys();
+                self.push_key_sequence_input_event(emacs_event);
 
                 // GNU `read_char` updates `last-input-event` for every accepted
                 // event before keymap lookup, including keyboard-macro events.
@@ -5489,7 +6143,7 @@ impl crate::emacs_core::eval::Context {
 
                 tracing::debug!(
                     "read_key_sequence: event={} starting translation",
-                    crate::emacs_core::print::print_value(&emacs_event)
+                    crate::emacs_core::print::diagnostic_value(&emacs_event)
                 );
             }
 
@@ -5513,10 +6167,10 @@ impl crate::emacs_core::eval::Context {
                 }
             };
             translated_events = input_decode_translation.translated_events;
-            self.command_loop
-                .keyboard
-                .rewrite_key_sequence_translation(translated_events.clone());
-            self.publish_current_key_sequence_as_command_keys();
+            self.rewrite_key_sequence_translation(
+                translated_events.clone(),
+                input_decode_translation.application,
+            );
 
             if self
                 .command_loop
@@ -5529,11 +6183,11 @@ impl crate::emacs_core::eval::Context {
                 && let Some(prefixed) =
                     Self::maybe_prefix_mouse_area(self, &translated_events, self.symbol_mode())
             {
-                self.command_loop
-                    .keyboard
-                    .rewrite_key_sequence_translation(prefixed.clone());
+                self.rewrite_key_sequence_translation(
+                    prefixed.clone(),
+                    KeySequenceTranslationApplication::Applied,
+                );
                 translated_events = prefixed;
-                self.publish_current_key_sequence_as_command_keys();
             }
 
             let lookup_position =
@@ -5589,10 +6243,10 @@ impl crate::emacs_core::eval::Context {
                     function_key_translation.has_pending_translation_prefix;
                 command_binding_resolution
                     .invalidate_if_applied(function_key_translation.application);
-                self.command_loop
-                    .keyboard
-                    .rewrite_key_sequence_translation(translated_events.clone());
-                self.publish_current_key_sequence_as_command_keys();
+                self.rewrite_key_sequence_translation(
+                    translated_events.clone(),
+                    function_key_translation.application,
+                );
             }
 
             let key_translation = match self.apply_translation_map_to_events(
@@ -5610,10 +6264,10 @@ impl crate::emacs_core::eval::Context {
             translated_events = key_translation.translated_events;
             has_pending_translation_prefix |= key_translation.has_pending_translation_prefix;
             command_binding_resolution.invalidate_if_applied(key_translation.application);
-            self.command_loop
-                .keyboard
-                .rewrite_key_sequence_translation(translated_events.clone());
-            self.publish_current_key_sequence_as_command_keys();
+            self.rewrite_key_sequence_translation(
+                translated_events.clone(),
+                key_translation.application,
+            );
 
             // GNU `keyboard.c:11668-11673`: after keyremap / function-key-map
             // translation, `last_nonmenu_event = key` holds the TRANSLATED key
@@ -5661,11 +6315,8 @@ impl crate::emacs_core::eval::Context {
                 Self::key_sequence_lookup_position(&translated_events, self.symbol_mode());
 
             tracing::debug!(
-                "read_key_sequence: looking up binding for {:?}",
-                translated_events
-                    .iter()
-                    .map(crate::emacs_core::print::print_value)
-                    .collect::<Vec<_>>()
+                "read_key_sequence: looking up binding for {}",
+                crate::emacs_core::print::diagnostic_values(&translated_events)
             );
             let mut resolved = match command_binding_resolution {
                 CommandBindingResolution::Current(resolved) => resolved,
@@ -5695,7 +6346,7 @@ impl crate::emacs_core::eval::Context {
             let mut sequence_is_undefined = lookup_is_undefined || binding_is_undefined;
             tracing::debug!(
                 "read_key_sequence: binding={}",
-                crate::emacs_core::print::print_value(&binding.executed())
+                crate::emacs_core::print::diagnostic_value(&binding.executed())
             );
 
             if sequence_is_undefined {
@@ -5715,11 +6366,8 @@ impl crate::emacs_core::eval::Context {
                             resolved: rewritten_resolution,
                         } => {
                             tracing::debug!(
-                                "read_key_sequence: simplifying undefined mouse event to {:?}",
-                                events
-                                    .iter()
-                                    .map(crate::emacs_core::print::print_value)
-                                    .collect::<Vec<_>>()
+                                "read_key_sequence: simplifying undefined mouse event to {}",
+                                crate::emacs_core::print::diagnostic_values(&events)
                             );
                             self.command_loop
                                 .keyboard
@@ -5746,15 +6394,10 @@ impl crate::emacs_core::eval::Context {
                         }
                         UndefinedMouseSequenceFallback::Drop { retained_events } => {
                             tracing::debug!(
-                                "read_key_sequence: dropping undefined mouse event and retaining {:?}",
-                                retained_events
-                                    .iter()
-                                    .map(crate::emacs_core::print::print_value)
-                                    .collect::<Vec<_>>()
+                                "read_key_sequence: dropping undefined mouse event and retaining {}",
+                                crate::emacs_core::print::diagnostic_values(&retained_events)
                             );
-                            self.command_loop
-                                .keyboard
-                                .rewrite_key_sequence_events(retained_events);
+                            self.rewrite_key_sequence_events(retained_events);
                             shift_translation = None;
                             continue;
                         }
@@ -5808,7 +6451,6 @@ impl crate::emacs_core::eval::Context {
                         self.restore_delayed_selection_event(&mut delayed_selection_event);
                         self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
                         let (translated, _) = self.command_loop.keyboard.key_sequence_snapshot();
-                        self.publish_current_key_sequence_as_command_keys();
                         return Ok((translated, binding));
                     }
                     if self.translate_upper_case_key_bindings_enabled()
@@ -5830,7 +6472,6 @@ impl crate::emacs_core::eval::Context {
                     self.restore_delayed_selection_event(&mut delayed_selection_event);
                     self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
                     let (translated, _) = self.command_loop.keyboard.key_sequence_snapshot();
-                    self.publish_current_key_sequence_as_command_keys();
                     return Ok((translated, binding));
                 }
             }
@@ -5855,13 +6496,10 @@ impl crate::emacs_core::eval::Context {
                 // command bound under the menu keymap.  Without it, the down
                 // event only selects the keymap and the following mouse-3
                 // release reads as an unbound key -- the M-CTXMENU report.
-                let sequence_snapshot = self
-                    .command_loop
-                    .keyboard
-                    .kboard
-                    .current_key_sequence
-                    .clone();
-                let command_keys_snapshot = self.command_loop.keyboard.kboard.command_keys.clone();
+                let menu_prompt_command_keys =
+                    self.command_loop.keyboard.kboard.command_keys.clone();
+                let menu_prompt_raw_command_keys =
+                    self.command_loop.keyboard.kboard.raw_command_keys.clone();
                 match self.read_char_x_menu_prompt(prefix_keymap)? {
                     // GNU: the user rejected the menu, so `read_char` returns
                     // Qt and `read_key_sequence` returns -1
@@ -5881,18 +6519,20 @@ impl crate::emacs_core::eval::Context {
                     // `read_key_sequence` it lands in `keybuf[t++] = key`
                     // (keyboard.c:11663) with the record_menu_key bookkeeping
                     // already done by the prompt (keyboard.c:3432-3446).  The
-                    // popup's own nested read resets the in-progress sequence
-                    // accumulator, so restore it and append the selection;
-                    // replaying the iteration runs the translation and lookup
+                    // popup's own nested read is scoped, so the outer in-progress
+                    // sequence is already restored; append the selection and
+                    // replay the iteration to run the translation and lookup
                     // passes over the completed sequence without reading
                     // another event.
                     Some(selection) => {
-                        self.command_loop.keyboard.kboard.current_key_sequence = sequence_snapshot;
-                        self.command_loop.keyboard.kboard.command_keys = command_keys_snapshot;
-                        self.command_loop
-                            .keyboard
-                            .push_key_sequence_input_event(selection);
-                        self.publish_current_key_sequence_as_command_keys();
+                        // The popup's internal modal read publishes its
+                        // `menu-selection` input event. GNU returns the selected
+                        // key path instead, so restore the invoking publication
+                        // before publishing the selection event.
+                        self.command_loop.keyboard.kboard.command_keys = menu_prompt_command_keys;
+                        self.command_loop.keyboard.kboard.raw_command_keys =
+                            menu_prompt_raw_command_keys;
+                        self.push_key_sequence_input_event(selection);
                         self.record_input_event_history(selection);
                         self.assign_by_id(LAST_INPUT_EVENT.id(), selection);
                         menu_event_in_sequence = true;
@@ -5923,7 +6563,6 @@ impl crate::emacs_core::eval::Context {
             self.restore_delayed_selection_event(&mut delayed_selection_event);
             self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
             let (translated, _) = self.command_loop.keyboard.key_sequence_snapshot();
-            self.publish_current_key_sequence_as_command_keys();
             return Ok((translated, binding));
         }
     }
@@ -5970,12 +6609,19 @@ impl crate::emacs_core::eval::Context {
         loop {
             self.try_service_leading_internal_frontend_events()?;
             self.stage_pending_thread_events()?;
+            if let Some(event) = self.command_loop.keyboard.take_released_locked_out_input() {
+                idle_policy.stop_idle(self);
+                return Ok(Some(event));
+            }
             if let Some(event) = self
                 .command_loop
                 .keyboard
                 .pending_input_events
                 .pop_visible_front()
             {
+                let Some(event) = self.refuse_locked_out_input(event)? else {
+                    continue;
+                };
                 if !motion_coalesced
                     && matches!(event, InputEvent::MouseMove { .. })
                     && self.command_loop.keyboard.pending_input_events.is_empty()
@@ -6011,6 +6657,70 @@ impl crate::emacs_core::eval::Context {
                 }
             }
         }
+    }
+
+    /// GNU `read_event_from_main_queue` (`src/keyboard.c:2350-2385`): typed
+    /// input from another keyboard while input is locked to the current one
+    /// waits on its own keyboard's queue, and a character or mouse click
+    /// says why nothing happens.  Returns the event when it may be read now.
+    fn refuse_locked_out_input(
+        &mut self,
+        event: InputEvent,
+    ) -> Result<Option<InputEvent>, neovm_value::error::Flow> {
+        let Some(input) = event.lockable_input() else {
+            return Ok(Some(event));
+        };
+        let Some((frame, kb)) = self.input_source_owner(input.source) else {
+            return Ok(Some(event));
+        };
+        if self.input_lock_admits(kb) {
+            return Ok(Some(event));
+        }
+        let quit_char = self.quit_requested.quit_char();
+        let replaces_queue = event.is_quit_input(quit_char);
+        // The event leaves the main queue here, as GNU's leaves `kbd_buffer`:
+        // its delivery receipts are settled now, and replay routes it afresh.
+        let mut event = event;
+        let event = loop {
+            event = match event {
+                InputEvent::Tracked { receipt, event } => {
+                    self.input_progress.consumed(receipt);
+                    *event
+                }
+                InputEvent::Observed { token, event } => {
+                    neomacs_display_protocol::input_latency::consumed(token);
+                    *event
+                }
+                InputEvent::FrameSwitchDeferred(event) => *event,
+                other => break other,
+            };
+        };
+        let event = if replaces_queue {
+            event.from_last_quit_char(quit_char)
+        } else {
+            event
+        };
+        self.command_loop.keyboard.defer_locked_out_input(
+            kb.terminal().get(),
+            event,
+            replaces_queue,
+        );
+        // GNU deposits a quit character on its keyboard at store time,
+        // before `read_event_from_main_queue` could announce it.
+        match (input.notice, frame) {
+            (LockedOutNotice::Announce, Some(frame)) if !replaces_queue => {
+                self.run_main_lisp_in_read_char(|ctx| {
+                    ctx.message_on_frame(
+                        frame,
+                        Value::string(
+                            "Frame is locked; see `multiple-terminals-merge-keyboards' variable",
+                        ),
+                    )
+                })?;
+            }
+            (LockedOutNotice::Announce, _) | (LockedOutNotice::Silent, _) => {}
+        }
+        Ok(None)
     }
 
     #[doc(hidden)]
@@ -6126,8 +6836,13 @@ impl crate::emacs_core::eval::Context {
         if event.as_fixnum().is_none() {
             return event;
         }
+        // `KVAR (current_kboard, Vkeyboard_translate_table)`
+        // (`src/keyboard.c:3149-3159`).
         let table = self
-            .eval_symbol_by_id(KEYBOARD_TRANSLATE_TABLE.id())
+            .kvar(
+                self.current_kboard(),
+                neovm_value::forward::KeyboardVariable::KeyboardTranslateTable,
+            )
             .unwrap_or(Value::NIL);
         let indexable = match table.kind() {
             // A char-table is indexed by any character; GNU's guard is
@@ -6269,7 +6984,7 @@ impl crate::emacs_core::eval::Context {
                             self.request_quit_from_keyboard_input();
                         }
                         let emacs_event = self.translate_fresh_character_event(raw_event);
-                        self.command_loop.store_kbd_macro_event(emacs_event);
+                        self.store_kbd_macro_char(emacs_event);
                         Ok(ReadCharInputOutcome::Event(emacs_event))
                     }
                     TtyInputDecoding::KeyboardCodingSystem => {
@@ -6323,7 +7038,7 @@ impl crate::emacs_core::eval::Context {
                     self.request_quit_from_keyboard_input();
                 }
                 let emacs_event = self.translate_fresh_character_event(raw_event);
-                self.command_loop.store_kbd_macro_event(emacs_event);
+                self.store_kbd_macro_char(emacs_event);
                 Ok(ReadCharInputOutcome::Event(emacs_event))
             }
             InputEvent::WindowClose { emacs_frame_id } => {
@@ -6506,7 +7221,7 @@ impl crate::emacs_core::eval::Context {
                         // effect for other frames.
                         crate::emacs_core::builtins::symbols::builtin_internal_handle_focus_in(
                             self,
-                            vec![event],
+                            &[event],
                         )?;
                     }
                     return Ok(ReadCharInputOutcome::Consumed);
@@ -6549,6 +7264,21 @@ impl crate::emacs_core::eval::Context {
                 ..
             } => {
                 self.service_native_menu_bar_refresh_request(frame_id, pane_key, reply_tx)?;
+                Ok(ReadCharInputOutcome::Consumed)
+            }
+            InputEvent::SelectionLost {
+                selection,
+                generation,
+            } => {
+                self.service_selection_lost(selection, generation)?;
+                Ok(ReadCharInputOutcome::Consumed)
+            }
+            InputEvent::SelectionRefreshRequest {
+                selection,
+                generation,
+                reply,
+            } => {
+                self.service_selection_refresh_request(selection, generation, reply)?;
                 Ok(ReadCharInputOutcome::Consumed)
             }
             InputEvent::NativeMenuBarSelection {
@@ -6604,7 +7334,7 @@ impl crate::emacs_core::eval::Context {
                     );
                 }
                 let prefix = Value::list(vec![Value::symbol("menu-bar")]);
-                self.command_loop.store_kbd_macro_event(prefix);
+                self.store_kbd_macro_char(prefix);
                 Ok(ReadCharInputOutcome::Event(prefix))
             }
             InputEvent::NativeMenuBarEvent {
@@ -6617,7 +7347,7 @@ impl crate::emacs_core::eval::Context {
                     self.route_keyboard_input_to_frame(emacs_frame_id);
                 }
                 let event = key.to_value();
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::NativeToolBarSelection {
@@ -6672,7 +7402,7 @@ impl crate::emacs_core::eval::Context {
                     head,
                     Value::list(vec![frame, Value::symbol("tool-bar")]),
                 ]);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::SelectWindow { window_id } => {
@@ -6700,8 +7430,21 @@ impl crate::emacs_core::eval::Context {
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
                 self.clear_current_message_for_keyboard_input()?;
+                if let NativeNonKeyKind::OpenFile(path) = &kind {
+                    // Expose the filename when its command event is read. As
+                    // in the NS backend, ns-find-file pops the oldest path.
+                    let pending = self
+                        .builtin_var_value_by_name("ns-input-file")
+                        .unwrap_or(Value::NIL);
+                    let new_file = Value::cons(Value::string(path), Value::NIL);
+                    let files = crate::emacs_core::builtins::builtin_append_slice(
+                        self,
+                        &[pending, new_file],
+                    )?;
+                    self.assign_by_id(intern("ns-input-file"), files);
+                }
                 let event = kind.to_emacs_event_value();
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::KeyPress {
@@ -6732,7 +7475,7 @@ impl crate::emacs_core::eval::Context {
                     self.request_quit_from_keyboard_input();
                 }
                 let emacs_event = self.translate_fresh_character_event(raw_event);
-                self.command_loop.store_kbd_macro_event(emacs_event);
+                self.store_kbd_macro_char(emacs_event);
                 Ok(ReadCharInputOutcome::Event(emacs_event))
             }
             InputEvent::MousePress {
@@ -6780,7 +7523,7 @@ impl crate::emacs_core::eval::Context {
                     MouseEventPayload::Position(position)
                 };
                 let event = Self::make_mouse_event(self, &button, &modifiers, &prefix, payload);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::MouseRelease {
@@ -6828,7 +7571,7 @@ impl crate::emacs_core::eval::Context {
                 };
                 let event =
                     Self::make_mouse_event(self, &button, &Modifiers::none(), &prefix, payload);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::MouseScroll {
@@ -6860,8 +7603,8 @@ impl crate::emacs_core::eval::Context {
                 let mut sym = String::new();
                 Self::append_modifier_prefix(&modifiers, &mut sym);
                 sym.push_str(dir);
-                Self::mark_event_head_kind(self, dir, "mouse-click");
-                Self::mark_event_head_kind(self, &sym, "mouse-click");
+                Self::mark_event_head_kind(self, dir, EventHeadKind::MouseClick);
+                Self::mark_event_head_kind(self, &sym, EventHeadKind::MouseClick);
                 let position = Self::make_mouse_position(x, y, target_frame_id, self);
                 // Frontends accumulate fractional wheel units before this
                 // integral command boundary. Preserve multiple steps in GNU's
@@ -6873,7 +7616,7 @@ impl crate::emacs_core::eval::Context {
                     Value::fixnum(1),
                     Value::fixnum(count),
                 ]);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::PixelScroll {
@@ -6905,8 +7648,8 @@ impl crate::emacs_core::eval::Context {
                 let mut symbol = String::new();
                 Self::append_modifier_prefix(&modifiers, &mut symbol);
                 symbol.push_str(direction);
-                Self::mark_event_head_kind(self, direction, "mouse-click");
-                Self::mark_event_head_kind(self, &symbol, "mouse-click");
+                Self::mark_event_head_kind(self, direction, EventHeadKind::MouseClick);
+                Self::mark_event_head_kind(self, &symbol, EventHeadKind::MouseClick);
                 let position = Self::make_mouse_position(x, y, target_frame_id, self);
                 // GNU keyboard.c make_lispy_event: (HEAD POS CLICK-COUNT
                 // LINE-COUNT (PIXEL-X . PIXEL-Y)). Normal command dispatch owns
@@ -6922,7 +7665,82 @@ impl crate::emacs_core::eval::Context {
                         Value::make_float(delta_y as f64),
                     ),
                 ]);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
+                Ok(ReadCharInputOutcome::Event(event))
+            }
+            InputEvent::Pinch {
+                dx,
+                dy,
+                scale,
+                angle,
+                x,
+                y,
+                modifiers,
+                target_frame_id,
+            } => {
+                self.forget_last_mouse_glyph();
+                if !dx.is_finite()
+                    || !dy.is_finite()
+                    || !scale.is_finite()
+                    || !angle.is_finite()
+                    || scale <= 0.0
+                {
+                    return Ok(ReadCharInputOutcome::Consumed);
+                }
+                let mut symbol = String::new();
+                Self::append_modifier_prefix(&modifiers, &mut symbol);
+                symbol.push_str("pinch");
+                Self::mark_event_head_kind(self, "pinch", EventHeadKind::Pinch);
+                Self::mark_event_head_kind(self, &symbol, EventHeadKind::Pinch);
+                let base_id = intern("pinch");
+                let head_id = intern(&symbol);
+                let _ = crate::emacs_core::builtins::symbols::builtin_internal_event_symbol_parse_modifiers(
+                    self,
+                    &[Value::from_sym_id(base_id)],
+                );
+                if head_id != base_id {
+                    let _ = crate::emacs_core::builtins::symbols::builtin_internal_event_symbol_parse_modifiers(
+                        self,
+                        &[Value::from_sym_id(head_id)],
+                    );
+                }
+                let position = Self::make_mouse_position(x, y, target_frame_id, self);
+                // GNU keyboard.c make_lispy_event (PINCH_EVENT):
+                // (HEAD POSITION DX DY SCALE ANGLE).
+                let event = Value::list(vec![
+                    Value::from_sym_id(head_id),
+                    position,
+                    Value::make_float(dx),
+                    Value::make_float(dy),
+                    Value::make_float(scale),
+                    Value::make_float(angle),
+                ]);
+                self.store_kbd_macro_char(event);
+                Ok(ReadCharInputOutcome::Event(event))
+            }
+            InputEvent::TouchEnd {
+                x,
+                y,
+                target_frame_id,
+            } => {
+                self.forget_last_mouse_glyph();
+                // GNU keyboard.c:6872-6873 (`case TOUCH_END_EVENT:`):
+                // ignore touch-end events queued for a deleted frame.
+                let target_live = if target_frame_id == 0 {
+                    self.frames.selected_frame().is_some()
+                } else {
+                    self.frames
+                        .get(neovm_value::display_vocab::FrameId(target_frame_id))
+                        .is_some()
+                };
+                if !target_live {
+                    return Ok(ReadCharInputOutcome::Consumed);
+                }
+                let position = Self::make_mouse_position(x, y, target_frame_id, self);
+                // GNU keyboard.c:6865-6879 (`case TOUCH_END_EVENT:`):
+                // `(touch-end POSITION)` with no modifiers and `event-kind` nil.
+                let event = Value::list(vec![Value::from_sym_id(intern("touch-end")), position]);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::PresentedRegion { .. }
@@ -6988,7 +7806,7 @@ impl crate::emacs_core::eval::Context {
                     key,
                     Value::list(vec![frame, Value::symbol("tool-bar")]),
                 ]);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::PresentedPointer {
@@ -7041,7 +7859,7 @@ impl crate::emacs_core::eval::Context {
                     Value::from_sym_id(intern((&symbol).as_ref())),
                     Value::list(position_parts),
                 ]);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::PresentationActivated { .. }
@@ -7092,7 +7910,7 @@ impl crate::emacs_core::eval::Context {
                 ) else {
                     return Ok(ReadCharInputOutcome::Consumed);
                 };
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::MouseMove {
@@ -7112,7 +7930,7 @@ impl crate::emacs_core::eval::Context {
                 }
                 self.clear_current_message_for_keyboard_input()?;
                 let event = self.make_lispy_movement(x, y, target_frame_id);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
         }
@@ -7147,7 +7965,7 @@ impl crate::emacs_core::eval::Context {
     ///   when `inhibit-quit` is nil, leaves `Vquit_flag` non-nil so callers
     ///   like `read-event` still observe the pending quit while
     ///   `read_key_sequence` clears it (`keyboard.c:11349`).
-    /// - Runs `keyboard-translate-table` and `store_kbd_macro_event`, returning
+    /// - Runs `keyboard-translate-table` and `store_kbd_macro_char`, returning
     ///   a fresh `ReadCharEvent` so `recent-keys`, `this-command-keys`, and
     ///   `last-input-event` follow GNU's `non_reread:` path identically.
     fn try_synthesize_quit_char_for_read_char(
@@ -7175,7 +7993,10 @@ impl crate::emacs_core::eval::Context {
             self.process_quit_flag()?;
             return Ok(None);
         }
-        let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
+        let throw_on_input = self.variable_value_or_nil_without_buffer(
+            neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+            self.throw_on_input_symbol,
+        );
         if !throw_on_input.is_nil()
             && neovm_value::value::equal_value(&quit_flag, &throw_on_input, 0)
         {
@@ -7189,7 +8010,7 @@ impl crate::emacs_core::eval::Context {
         }
         let raw_event = Value::fixnum(self.quit_char());
         let emacs_event = self.translate_fresh_character_event(raw_event);
-        self.command_loop.store_kbd_macro_event(emacs_event);
+        self.store_kbd_macro_char(emacs_event);
         Ok(Some(ReadCharEvent::fresh_input_method_candidate(
             emacs_event,
         )))
@@ -7316,7 +8137,7 @@ impl crate::emacs_core::eval::Context {
         {
             return false;
         }
-        if self.command_loop.idle_start_time.is_some()
+        if self.command_loop.idle_clock.is_active()
             && self
                 .builtin_var_value(neovm_value::intern::WellKnown::TimerIdleList.id())
                 .is_some_and(|value| !value.is_nil())
@@ -7591,32 +8412,24 @@ impl crate::emacs_core::eval::Context {
                 return Err(neovm_value::error::signal(LispCondition::Quit, vec![]));
             }
 
-            if deadline.is_none()
-                && !self.has_host_input()
+            // GNU starts the idle epoch only for an unbounded read. A timed
+            // Lisp `read-char` must not recursively activate idle timers, but
+            // the command loop's unbounded read does (`keyboard.c:2869-2875`).
+            // In `HostInputMode::BatchBlocking` (real CLI `--batch` process),
+            // GNU enters `wait_reading_process_output` with no timeout
+            // (`keyboard.c:4149`) and blocks for input/timers rather than
+            // returning synthetic EOF. In `HostInputMode::DetachedEof`
+            // (embedded/unit `Context` with no host channel, or after terminal
+            // disconnect), service pending timers via the unified QSBR-safe
+            // wait path and return EOF (`Ok(None)`) once no wake source remains.
+            idle_policy.start_idle(self);
+
+            let detached_eof_timer_deadline = if deadline.is_none()
+                && self.host_input_mode() == super::host_input::HostInputMode::DetachedEof
                 && !crate::emacs_core::builtins::has_active_file_notify_watches()
                 && !crate::emacs_core::eval::lifecycle::dbusbind_has_active_watches()
                 && self.processes.live_process_ids().is_empty()
             {
-                // With no host input, file-notify watch, or live process, this
-                // evaluator has no external source to keep an unbounded read
-                // alive. A pending ordinary timer can still become due and
-                // throw - GNU blocks in select with the timer deadline as its
-                // timeout, which is how
-                //   (with-timeout (0.01) (read-key-sequence "p"))
-                // returns nil in batch: the timer fires mid-wait and its
-                // handler throws out of the read. Wait out the earliest
-                // pending timer and service it (a thrown Flow propagates);
-                // report EOF only when no timer can ever fire.
-                //
-                // IDLE timers count too: GNU `read_char` starts the idle epoch
-                // before it waits for an unbounded read (keyboard.c:2869-2875)
-                // and services `timer-idle-list` from the same `timer_check`
-                // pass, so `(run-with-idle-timer 0 nil F)` runs F while the
-                // read blocks.  Helm's `helm--reset-update-flag` clears its
-                // update flag from a zero-delay idle timer, so a read that
-                // reported EOF here without servicing idle timers stalled the
-                // whole helm session.
-                idle_policy.start_idle(self);
                 let next_timer_timeout = [
                     crate::emacs_core::eval::hooks_proof::timer::next_ordinary_gnu_timer_timeout_before(self),
                     crate::emacs_core::eval::hooks_proof::timer::next_idle_gnu_timer_timeout(self),
@@ -7624,37 +8437,23 @@ impl crate::emacs_core::eval::Context {
                 .into_iter()
                 .flatten()
                 .min();
-                if let Some(timer_timeout) = next_timer_timeout {
-                    if !timer_timeout.is_zero() {
-                        let timeout = timer_timeout.min(std::time::Duration::from_millis(50));
-                        let prev_idle = self.set_read_char_idle_state(true);
-                        let sleep_res = match self.green_select_switch(timeout) {
-                            Ok(crate::host_effect::wake::SelectTurn::Switched) => Ok(()),
-                            Ok(crate::host_effect::wake::SelectTurn::Block(timeout)) => {
-                                self.with_reclaim_suspended_for_os_wait(
-                                    "read_char_idle_timer_sleep",
-                                    |_| std::thread::sleep(timeout),
-                                );
-                                Ok(())
-                            }
-                            Err(flow) => Err(flow),
-                        };
-                        self.set_read_char_idle_state(prev_idle);
-                        sleep_res?;
+                match next_timer_timeout {
+                    None => {
+                        idle_policy.stop_idle(self);
+                        return Ok(None);
                     }
-                    crate::emacs_core::eval::hooks_proof::wait::service_timers_without_redisplay(
-                        self,
-                    )?;
-                    continue;
+                    Some(timer_timeout) if timer_timeout.is_zero() => {
+                        crate::emacs_core::eval::hooks_proof::wait::service_timers_without_redisplay(
+                            self,
+                        )?;
+                        continue;
+                    }
+                    Some(timer_timeout) => std::time::Instant::now()
+                        .checked_add(timer_timeout.min(std::time::Duration::from_millis(50))),
                 }
-                idle_policy.stop_idle(self);
-                return Ok(None);
-            }
-
-            // GNU starts the idle epoch only for an unbounded read. A timed
-            // Lisp `read-char` must not recursively activate idle timers, but
-            // the command loop's unbounded read does (`keyboard.c:2869-2875`).
-            idle_policy.start_idle(self);
+            } else {
+                None
+            };
 
             // `auto-save-timeout` is not a Lisp idle timer. GNU computes it
             // inside `read_char`, then folds the resulting `sit_for` deadline
@@ -7670,6 +8469,7 @@ impl crate::emacs_core::eval::Context {
                 self.display_idle_maintenance_deadline(command_input, timeout.is_some())?;
             let wait_deadline = [
                 deadline,
+                detached_eof_timer_deadline,
                 idle_auto_save_deadline,
                 key_echo_deadline,
                 display_idle_deadline,
@@ -7682,6 +8482,12 @@ impl crate::emacs_core::eval::Context {
                     self,
                     wait_deadline,
                     idle_policy,
+                    // The read's own end time, not `wait_deadline`: an unbounded
+                    // command read still arms auto-save/display maintenance
+                    // deadlines, and a process filter that requeues
+                    // `unread-command-events` must wake this wait so the top of
+                    // the loop can pop the event.
+                    deadline.is_none(),
                 );
 
             match wait_result? {
@@ -7831,44 +8637,48 @@ impl crate::emacs_core::eval::Context {
         timeout: Option<std::time::Duration>,
         tty_input_decoding: TtyInputDecoding,
     ) -> Result<Option<Value>, neovm_value::error::Flow> {
-        let Some(read_event) = self.read_char_event_with_timeout(timeout, tty_input_decoding)?
-        else {
-            return Ok(None);
-        };
-        if timeout.is_none() {
-            match read_event.command_key_recording {
-                CommandKeyRecording::Append => self
-                    .command_loop
-                    .keyboard
-                    .kboard
-                    .append_read_command_key(read_event.event),
-                CommandKeyRecording::AppendIfEmpty
-                    if self.command_loop.read_command_keys().is_empty() =>
-                {
-                    self.command_loop
-                        .set_read_command_keys(vec![read_event.event]);
+        self.with_key_reader_scope(|this| -> Result<_, neovm_value::error::Flow> {
+            let Some(read_event) =
+                this.read_char_event_with_timeout(timeout, tty_input_decoding)?
+            else {
+                return Ok(None);
+            };
+            if timeout.is_none() {
+                match read_event.command_key_recording {
+                    CommandKeyRecording::Append => this
+                        .command_loop
+                        .keyboard
+                        .kboard
+                        .append_read_command_key(read_event.event),
+                    CommandKeyRecording::AppendIfEmpty
+                        if this.command_loop.read_command_keys().is_empty() =>
+                    {
+                        this.command_loop
+                            .set_read_command_keys(vec![read_event.event]);
+                    }
+                    CommandKeyRecording::AppendIfEmpty => {}
                 }
-                CommandKeyRecording::AppendIfEmpty => {}
+                this.refresh_immediate_key_echo();
             }
-            self.refresh_immediate_key_echo();
-        }
-        // GNU `read_char` (src/keyboard.c:3385) updates `last_input_event` for
-        // every accepted event — including `executing_kbd_macro` (`from_macro:`),
-        // `unread_command_events`, and live input — regardless of whether a
-        // `SECONDS` timeout was supplied. Macro playback suppresses non-macro
-        // history recording inside `record_input_event`.
-        match read_event.input_history {
-            InputHistoryRecording::BeforeInputMethod | InputHistoryRecording::AfterInputMethod => {
-                self.record_input_event(read_event.event);
+            // GNU `read_char` (src/keyboard.c:3385) updates `last_input_event` for
+            // every accepted event — including `executing_kbd_macro` (`from_macro:`),
+            // `unread_command_events`, and live input — regardless of whether a
+            // `SECONDS` timeout was supplied. Macro playback suppresses non-macro
+            // history recording inside `record_input_event`.
+            match read_event.input_history {
+                InputHistoryRecording::BeforeInputMethod
+                | InputHistoryRecording::AfterInputMethod => {
+                    this.record_input_event(read_event.event);
+                }
+                InputHistoryRecording::AlreadyRecorded => {
+                    this.assign_by_id(LAST_INPUT_EVENT.id(), read_event.event);
+                }
             }
-            InputHistoryRecording::AlreadyRecorded => {
-                self.assign_by_id(LAST_INPUT_EVENT.id(), read_event.event);
+            if this.is_inhibit_quit_live() && this.event_is_quit_char(&read_event.event) {
+                this.clear_quit_flag_after_read_char_under_inhibit_quit();
             }
-        }
-        if self.is_inhibit_quit_live() && self.event_is_quit_char(&read_event.event) {
-            self.clear_quit_flag_after_read_char_under_inhibit_quit();
-        }
-        Ok(Some(read_event.event))
+            Ok(Some(read_event.event))
+        })
     }
 
     #[doc(hidden)]
@@ -7927,62 +8737,119 @@ impl crate::emacs_core::eval::Context {
         y: i64,
     ) -> Option<Value> {
         let frame = self.frames.get(frame_id)?;
-        let observation = self
-            .command_loop
-            .keyboard
-            .kboard
-            .presented_mouse_observation
-            .filter(|observation| {
-                observation.frame_id == frame_id.0
-                    && observation.x.round() as i64 == x
-                    && observation.y.round() as i64 == y
-                    && frame.active_presentation().map(|id| id.get())
-                        == Some(observation.presentation)
-            });
-        let (window_id, buffer_position) = if let Some(observation) = observation {
-            let hit = observation.hit?;
-            if hit.region().kind() != neomacs_display_protocol::PresentedRegionKind::TextBody {
+        let (window_id, buffer_position, presented_generation) = match Self::lookup_presented_hit(
+            frame,
+            PresentedCoordMatch::RoundedI64(x, y),
+            self,
+        ) {
+            PresentedHitLookup::LiveWindow {
+                presentation,
+                hit,
+                window_id,
+            } => match hit.region().kind() {
+                neomacs_display_protocol::PresentedRegionKind::TextBody => {
+                    match frame.active_window_presentation(window_id)? {
+                        crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(_) => {}
+                        crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::GeometryOnly(_) => return None,
+                    }
+                    let position = hit.text_position()?;
+                    (window_id, position.buffer_position(), Some(presentation))
+                }
+                neomacs_display_protocol::PresentedRegionKind::HeaderLine
+                | neomacs_display_protocol::PresentedRegionKind::ModeLine
+                | neomacs_display_protocol::PresentedRegionKind::TabLine => {
+                    // GNU `note_line_or_margin_highlight` (`src/xdisp.c:36549-36575`)
+                    // reads `help-echo` from `mode_line_string`'s returned `(STRING . POS)`
+                    // for header-line, mode-line, and tab-line glyphs (including images
+                    // and stretches carrying `'help-echo`), clamping the lookup index to
+                    // `min(charpos, SCHARS(string) - 1)` while preserving `charpos` in
+                    // the emitted `help-echo` event.
+                    match frame.active_window_presentation(window_id)? {
+                        crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(_) => {}
+                        crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::GeometryOnly(_) => return None,
+                    }
+                    let window_ref = frame.find_window(window_id)?;
+                    if window_ref
+                        .display()
+                        .and_then(|display| display.redisplay_output())
+                        .is_some_and(|output| output.generation.get() != presentation)
+                    {
+                        return None;
+                    }
+                    let posn_string =
+                        Self::presented_string_position_value(self, frame, window_id, hit)?;
+                    if !posn_string.is_cons() {
+                        return None;
+                    }
+                    let object = posn_string.cons_car();
+                    let pos = posn_string.cons_cdr();
+                    let Some(lisp_str) = object.as_lisp_string() else {
+                        return None;
+                    };
+                    let schars = lisp_str.schars();
+                    if schars == 0 {
+                        return None;
+                    }
+                    let charpos = pos.as_fixnum()?;
+                    let lookup_pos = Value::fixnum(charpos.clamp(0, (schars - 1) as i64));
+                    let help_echo =
+                        neovm_edit::emacs_core::textprop::builtin_get_text_property_in_state(
+                            self.variables(),
+                            &self.edit.buffers,
+                            &[lookup_pos, Value::symbol("help-echo"), object],
+                        )
+                        .ok()?;
+                    if help_echo.is_nil() {
+                        return None;
+                    }
+                    return Some(Self::make_help_echo_event(
+                        Value::make_frame(frame_id.0),
+                        help_echo,
+                        Value::make_window(window_id.0),
+                        object,
+                        pos,
+                    ));
+                }
+                _ => return None,
+            },
+            PresentedHitLookup::FrameRegion { .. } | PresentedHitLookup::DeletedWindow => {
                 return None;
             }
-            let window = hit.region().window()?;
-            let window_id = neovm_edit::emacs_core::display_metrics::WindowId(window.get() as u64);
-            match frame.active_window_presentation(window_id)? {
-                crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(_) => {}
-                crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::GeometryOnly(_) => return None,
+            PresentedHitLookup::Absent => {
+                if frame.effective_window_system().is_some()
+                    && frame.active_presentation().is_some()
+                {
+                    // GUI pointer observations are delivered from the renderer's exact
+                    // presentation. Missing/mismatched observations must not silently
+                    // fall back to mutable live-window arithmetic.
+                    return None;
+                }
+                // GNU's `note_mouse_highlight` asks `window_from_coordinates` for
+                // the window and the part before it looks anything up
+                // (src/xdisp.c), and a mode-line or header-line `help-echo` comes
+                // from `mode_line_string`'s glyph rather than from a buffer
+                // position. Only a coordinate the classifier placed outside the
+                // chrome lines has a position to read a text property at.
+                let hit = frame.coordinate_hit(x, y)?;
+                let crate::emacs_core::eval::data::window_state::WindowCoordinate::Buffer {
+                    at,
+                    ..
+                } = hit.coordinate
+                else {
+                    return None;
+                };
+                let snapshot = frame.redisplay_snapshot(hit.window)?;
+                let point = snapshot.point_at_coords(at)?;
+                (hit.window, point.buffer_pos.as_i64(), None)
             }
-            let position = hit.text_position()?;
-            (window_id, position.buffer_position())
-        } else if frame.effective_window_system().is_some() && frame.active_presentation().is_some()
-        {
-            // GUI pointer observations are delivered from the renderer's exact
-            // presentation. Missing/mismatched observations must not silently
-            // fall back to mutable live-window arithmetic.
-            return None;
-        } else {
-            // GNU's `note_mouse_highlight` asks `window_from_coordinates` for
-            // the window and the part before it looks anything up
-            // (src/xdisp.c), and a mode-line or header-line `help-echo` comes
-            // from `mode_line_string`'s glyph rather than from a buffer
-            // position. Only a coordinate the classifier placed outside the
-            // chrome lines has a position to read a text property at.
-            let hit = frame.coordinate_hit(x, y)?;
-            let crate::emacs_core::eval::data::window_state::WindowCoordinate::Buffer {
-                at, ..
-            } = hit.coordinate
-            else {
-                return None;
-            };
-            let snapshot = frame.redisplay_snapshot(hit.window)?;
-            let point = snapshot.point_at_coords(at)?;
-            (hit.window, point.buffer_pos.as_i64())
         };
         let window = frame.find_window(window_id)?;
         let buffer_id = window.buffer_id()?;
-        if let Some(observation) = observation
+        if let Some(presented_gen) = presented_generation
             && window
                 .display()
                 .and_then(|display| display.redisplay_output())
-                .is_some_and(|output| output.generation.get() != observation.presentation)
+                .is_some_and(|output| output.generation.get() != presented_gen)
         {
             // A newer prepared output can be accurate without being visible.
             // Its source stamp cannot authorize an older renderer-active hit.
@@ -7996,7 +8863,7 @@ impl crate::emacs_core::eval::Context {
             neovm_edit::emacs_core::textprop::builtin_get_char_property_and_overlay_in_state(
                 self.variables(),
                 &self.edit.buffers,
-                vec![
+                &[
                     Value::fixnum(buffer_position),
                     Value::symbol("help-echo"),
                     Value::make_buffer(buffer_id),
@@ -8181,7 +9048,6 @@ impl crate::emacs_core::eval::Context {
         };
         let px = x.round() as i64;
         let py = y.round() as i64;
-        let presentation_id = frame.active_presentation().map(|id| id.get());
         let fine_grained = self.mouse_fine_grained_tracking_enabled();
 
         if let Some(prev) = frame.last_mouse_glyph
@@ -8195,31 +9061,29 @@ impl crate::emacs_core::eval::Context {
         let (rx, ry, rw, rh) = if fine_grained {
             (px, py, 1, 1)
         } else {
-            let presented_rect = self
-                .command_loop
-                .keyboard
-                .kboard
-                .presented_mouse_observation
-                .filter(|obs| {
-                    obs.frame_id == frame_id.0
-                        && obs.x.to_bits() == x.to_bits()
-                        && obs.y.to_bits() == y.to_bits()
-                        && presentation_id == Some(obs.presentation)
-                })
-                .and_then(|obs| obs.hit)
-                .and_then(|hit| hit.text_position())
-                .and_then(|point| {
-                    let bounds = point.bounds();
-                    let bx = bounds.x().floor() as i64;
-                    let by = bounds.y().floor() as i64;
-                    let bw = bounds.width().ceil().max(1.0) as i64;
-                    let bh = bounds.height().ceil().max(1.0) as i64;
-                    (px >= bx
-                        && px < bx.saturating_add(bw)
-                        && py >= by
-                        && py < by.saturating_add(bh))
-                    .then_some((bx, by, bw, bh))
-                });
+            let presented_rect = match Self::lookup_presented_hit(
+                frame,
+                PresentedCoordMatch::ExactF32(x, y),
+                self,
+            ) {
+                PresentedHitLookup::LiveWindow { hit, .. } => {
+                    hit.text_position().and_then(|point| {
+                        let bounds = point.bounds();
+                        let bx = bounds.x().floor() as i64;
+                        let by = bounds.y().floor() as i64;
+                        let bw = bounds.width().ceil().max(1.0) as i64;
+                        let bh = bounds.height().ceil().max(1.0) as i64;
+                        (px >= bx
+                            && px < bx.saturating_add(bw)
+                            && py >= by
+                            && py < by.saturating_add(bh))
+                        .then_some((bx, by, bw, bh))
+                    })
+                }
+                PresentedHitLookup::Absent
+                | PresentedHitLookup::FrameRegion { .. }
+                | PresentedHitLookup::DeletedWindow => None,
+            };
             presented_rect.unwrap_or_else(|| {
                 let cw = frame.char_width.max(1.0).round() as i64;
                 let ch = frame.char_height.max(1.0).round() as i64;
@@ -8536,8 +9400,12 @@ impl crate::emacs_core::eval::Context {
         // `apply_modifiers` copies that kind to every derived head
         // (`src/keyboard.c:7806-7823`, `7653-7670`).  The area-prefix gate
         // reads it (`src/keyboard.c:11403-11406`).
-        Self::mark_event_head_kind(eval, &format!("mouse-{button_num}"), "mouse-click");
-        Self::mark_event_head_kind(eval, &sym, "mouse-click");
+        Self::mark_event_head_kind(
+            eval,
+            &format!("mouse-{button_num}"),
+            EventHeadKind::MouseClick,
+        );
+        Self::mark_event_head_kind(eval, &sym, EventHeadKind::MouseClick);
         let head = Value::from_sym_id(intern((&sym).as_ref()));
 
         match payload {
@@ -8549,13 +9417,14 @@ impl crate::emacs_core::eval::Context {
         }
     }
 
-    /// GNU `Fput (symbol, Qevent_kind, kind)` for a mouse event head.
-    #[doc(hidden)]
-    pub fn mark_event_head_kind(eval: &mut Self, head: &str, kind: &'static str) {
+    /// GNU `Fput (symbol, Qevent_kind, kind)` for a synthesized event head.
+    fn mark_event_head_kind(eval: &mut Self, head: &str, kind: EventHeadKind) {
         let key = intern("event-kind");
-        let _ = eval
-            .obarray_mut()
-            .put_property_id(intern(head), key, Value::symbol(kind));
+        let _ = eval.obarray_mut().put_property_id(
+            intern(head),
+            key,
+            Value::symbol(kind.symbol_name()),
+        );
     }
 
     #[doc(hidden)]
@@ -9088,13 +9957,19 @@ impl crate::emacs_core::eval::Context {
             });
         };
 
-        if let Some(position) = Self::make_presented_mouse_position(frame, frame_id, x, y, eval) {
-            return position;
-        }
+        let stale_deleted_window =
+            match Self::resolve_presented_mouse_position(frame, frame_id, x, y, eval) {
+                PresentedMousePosition::Resolved(position) => return position,
+                PresentedMousePosition::StaleDeletedWindow => true,
+                PresentedMousePosition::NoObservation => false,
+            };
 
         let frame_x = x.round() as i64;
         let frame_y = y.round() as i64;
-        if frame.effective_window_system().is_some() && frame.active_presentation().is_some() {
+        if !stale_deleted_window
+            && frame.effective_window_system().is_some()
+            && frame.active_presentation().is_some()
+        {
             return Self::make_frame_mouse_position(frame, frame_x, frame_y, None);
         }
         let frame_height = frame.height as i64;
@@ -9104,10 +9979,21 @@ impl crate::emacs_core::eval::Context {
         let tool_bar_height = i64::from(frame.reserved_tool_bar_height());
         let tab_bar_height = frame.tab_bar_height as i64;
 
+        let is_gui = frame.effective_window_system().is_some();
+        let bar_window_or_frame = if is_gui {
+            Value::make_frame(frame.id.0)
+        } else {
+            Value::NIL
+        };
+
         if menu_bar_height > 0 && frame_y < menu_bar_height {
-            let menu_bar_x = (x / frame.char_width.max(1.0)).floor() as i64;
+            let menu_bar_x = if is_gui {
+                frame_x
+            } else {
+                (x / frame.char_width.max(1.0)).floor() as i64
+            };
             return Self::mouse_posn_descriptor_value(MousePosnDescriptor {
-                window_or_frame: Value::NIL,
+                window_or_frame: bar_window_or_frame,
                 area: Some("menu-bar"),
                 x: menu_bar_x,
                 y: frame_y,
@@ -9124,7 +10010,7 @@ impl crate::emacs_core::eval::Context {
         }
         if tool_bar_height > 0 && frame_y < menu_bar_height + tool_bar_height {
             return Self::mouse_posn_descriptor_value(MousePosnDescriptor {
-                window_or_frame: Value::NIL,
+                window_or_frame: bar_window_or_frame,
                 area: Some("tool-bar"),
                 x: frame_x,
                 y: frame_y - menu_bar_height,
@@ -9141,7 +10027,7 @@ impl crate::emacs_core::eval::Context {
         }
         if tab_bar_height > 0 && frame_y < menu_bar_height + tool_bar_height + tab_bar_height {
             return Self::mouse_posn_descriptor_value(MousePosnDescriptor {
-                window_or_frame: Value::NIL,
+                window_or_frame: bar_window_or_frame,
                 area: Some("tab-bar"),
                 x: frame_x,
                 y: frame_y - menu_bar_height - tool_bar_height,
@@ -9295,13 +10181,78 @@ impl crate::emacs_core::eval::Context {
         }
     }
 
+    /// Validate `kboard.presented_mouse_observation` against `frame`'s active
+    /// presentation AND live window tree (`Window::is_leaf`).
+    ///
+    /// Every consumer of renderer-presented pointer observations routes through
+    /// this single gate so a window deleted on the evaluator side before the
+    /// next frame swap can never leak into mouse event posns, window-edge
+    /// drags, `help-echo` events, or `last_mouse_glyph`.
+    fn lookup_presented_hit(
+        frame: &crate::emacs_core::eval::data::window_state::Frame,
+        coords: PresentedCoordMatch,
+        eval: &Self,
+    ) -> PresentedHitLookup {
+        let Some(observation) = eval
+            .command_loop
+            .keyboard
+            .kboard
+            .presented_mouse_observation
+        else {
+            return PresentedHitLookup::Absent;
+        };
+        let coords_match = match coords {
+            PresentedCoordMatch::ExactF32(x, y) => {
+                observation.x.to_bits() == x.to_bits() && observation.y.to_bits() == y.to_bits()
+            }
+            PresentedCoordMatch::RoundedI64(x, y) => {
+                observation.x.round() as i64 == x && observation.y.round() as i64 == y
+            }
+        };
+        if observation.frame_id != frame.id.0
+            || !coords_match
+            || frame.active_presentation().map(|id| id.get()) != Some(observation.presentation)
+        {
+            return PresentedHitLookup::Absent;
+        }
+        let Some(hit) = observation.hit else {
+            return PresentedHitLookup::Absent;
+        };
+        match hit.region().window() {
+            None => PresentedHitLookup::FrameRegion {
+                presentation: observation.presentation,
+                hit,
+            },
+            Some(raw_window_id) => {
+                let Some(raw_u64) = u64::try_from(raw_window_id.get())
+                    .ok()
+                    .filter(|&id| id != 0)
+                else {
+                    return PresentedHitLookup::DeletedWindow;
+                };
+                let window_id = neovm_edit::emacs_core::display_metrics::WindowId(raw_u64);
+                if frame
+                    .find_window(window_id)
+                    .is_some_and(crate::emacs_core::eval::data::window_state::Window::is_leaf)
+                {
+                    PresentedHitLookup::LiveWindow {
+                        presentation: observation.presentation,
+                        hit,
+                        window_id,
+                    }
+                } else {
+                    PresentedHitLookup::DeletedWindow
+                }
+            }
+        }
+    }
+
     /// The window edge this press took hold of, if it landed on one.
     ///
-    /// Guarded exactly as `make_presented_mouse_position` guards: an
-    /// observation belongs to this press only if it names the same frame, the
-    /// same coordinates and the presentation still on screen. Without that a
-    /// stale observation left by an earlier pointer event would open a drag on
-    /// a press that landed in the text body.
+    /// Guarded by [`Self::lookup_presented_hit`]: an observation belongs to
+    /// this press only if it names the same frame, the same coordinates, the
+    /// presentation still on screen, and a window that is still a live leaf on
+    /// `frame`.
     #[doc(hidden)]
     pub(crate) fn grabbed_window_edge(
         &self,
@@ -9310,23 +10261,18 @@ impl crate::emacs_core::eval::Context {
         y: f32,
         target_frame_id: u64,
     ) -> Option<crate::emacs_core::eval::data::window_edge_drag::WindowEdgeGrab> {
-        let observation = self
-            .command_loop
-            .keyboard
-            .kboard
-            .presented_mouse_observation?;
         let frame_id = self.event_frame_id(target_frame_id)?;
         let frame = self.frames.get(frame_id)?;
-        if observation.frame_id != frame_id.0
-            || observation.x.to_bits() != x.to_bits()
-            || observation.y.to_bits() != y.to_bits()
-            || frame.active_presentation().map(|id| id.get()) != Some(observation.presentation)
+        let hit = match Self::lookup_presented_hit(frame, PresentedCoordMatch::ExactF32(x, y), self)
         {
-            return None;
-        }
+            PresentedHitLookup::LiveWindow { hit, .. } => hit,
+            PresentedHitLookup::FrameRegion { .. }
+            | PresentedHitLookup::Absent
+            | PresentedHitLookup::DeletedWindow => return None,
+        };
         crate::emacs_core::eval::data::window_edge_drag::WindowEdgeGrab::of(
             button,
-            observation.hit?.region().kind(),
+            hit.region().kind(),
         )
     }
 
@@ -9338,19 +10284,37 @@ impl crate::emacs_core::eval::Context {
         y: f32,
         eval: &Self,
     ) -> Option<Value> {
-        let observation = eval
-            .command_loop
-            .keyboard
-            .kboard
-            .presented_mouse_observation?;
-        if observation.frame_id != frame_id
-            || observation.x.to_bits() != x.to_bits()
-            || observation.y.to_bits() != y.to_bits()
-            || frame.active_presentation().map(|id| id.get()) != Some(observation.presentation)
-        {
-            return None;
+        match Self::resolve_presented_mouse_position(frame, frame_id, x, y, eval) {
+            PresentedMousePosition::Resolved(position) => Some(position),
+            PresentedMousePosition::StaleDeletedWindow | PresentedMousePosition::NoObservation => {
+                None
+            }
         }
-        let hit = observation.hit?;
+    }
+
+    fn resolve_presented_mouse_position(
+        frame: &crate::emacs_core::eval::data::window_state::Frame,
+        frame_id: u64,
+        x: f32,
+        y: f32,
+        eval: &Self,
+    ) -> PresentedMousePosition {
+        if frame.id.0 != frame_id {
+            return PresentedMousePosition::NoObservation;
+        }
+        let (presentation, hit, window_id) =
+            match Self::lookup_presented_hit(frame, PresentedCoordMatch::ExactF32(x, y), eval) {
+                PresentedHitLookup::Absent => return PresentedMousePosition::NoObservation,
+                PresentedHitLookup::DeletedWindow => {
+                    return PresentedMousePosition::StaleDeletedWindow;
+                }
+                PresentedHitLookup::FrameRegion { presentation, hit } => (presentation, hit, None),
+                PresentedHitLookup::LiveWindow {
+                    presentation,
+                    hit,
+                    window_id,
+                } => (presentation, hit, Some(window_id)),
+            };
         let region = hit.region();
         // Delegated, not re-derived: `WindowPart::posn` is GNU's own table
         // (src/keyboard.c:5900-5990), and the hand-written copy that used to
@@ -9371,40 +10335,43 @@ impl crate::emacs_core::eval::Context {
                 _ => None,
             },
         };
-        let Some(window_id) = region.window() else {
+        let Some(window_id) = window_id else {
             if area.is_none() {
-                return Some(Self::make_frame_mouse_position(
+                return PresentedMousePosition::Resolved(Self::make_frame_mouse_position(
                     frame,
                     x.round() as i64,
                     y.round() as i64,
                     None,
                 ));
             }
-            return Some(Self::mouse_posn_descriptor_value(MousePosnDescriptor {
-                window_or_frame: Value::make_frame(frame.id.0),
-                area,
-                x: x.round() as i64,
-                y: y.round() as i64,
-                metrics: MousePosnMetrics {
-                    point: None,
-                    col: None,
-                    row: None,
-                    width: None,
-                    height: None,
-                    anchor_x: None,
-                    anchor_y: None,
+            return PresentedMousePosition::Resolved(Self::mouse_posn_descriptor_value(
+                MousePosnDescriptor {
+                    window_or_frame: Value::make_frame(frame.id.0),
+                    area,
+                    x: x.round() as i64,
+                    y: y.round() as i64,
+                    metrics: MousePosnMetrics {
+                        point: None,
+                        col: None,
+                        row: None,
+                        width: None,
+                        height: None,
+                        anchor_x: None,
+                        anchor_y: None,
+                    },
                 },
-            }));
+            ));
         };
-        let window_id = neovm_edit::emacs_core::display_metrics::WindowId(window_id.get() as u64);
-        let publication = frame.active_presentation_geometry()?;
-        let regions = crate::emacs_core::eval::display_query_hooks::window_regions_at(
+        let Some(publication) = frame.active_presentation_geometry() else {
+            return PresentedMousePosition::NoObservation;
+        };
+        let Some(regions) = crate::emacs_core::eval::display_query_hooks::window_regions_at(
             &publication,
-            crate::emacs_core::eval::data::window_state::PresentationId::new(
-                observation.presentation,
-            ),
+            crate::emacs_core::eval::data::window_state::PresentationId::new(presentation),
             window_id,
-        )?;
+        ) else {
+            return PresentedMousePosition::NoObservation;
+        };
         let outer = regions.outer();
         let origins =
             crate::emacs_core::eval::data::window_state::PosnOrigins::from_regions(&regions);
@@ -9423,11 +10390,16 @@ impl crate::emacs_core::eval::Context {
         // geometry describes an echo buffer, not `w->contents`; matching the
         // publication enum keeps that semantic permission attached to the
         // snapshot instead of reconstructing it with a separate boolean.
-        let metrics = match (
-            frame.active_window_presentation(window_id)?,
-            hit.text_position(),
-        ) {
-            (crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(_), Some(point)) => {
+        let Some(active_window_presentation) = frame.active_window_presentation(window_id) else {
+            return PresentedMousePosition::NoObservation;
+        };
+        let metrics = match (active_window_presentation, hit.text_position()) {
+            (
+                crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(
+                    snapshot,
+                ),
+                Some(point),
+            ) => {
                 let bounds = point.bounds();
                 let mut object_dimensions = (
                     bounds.width().round().max(1.0) as i64,
@@ -9437,9 +10409,6 @@ impl crate::emacs_core::eval::Context {
                     && frame.effective_window_system().is_none()
                     && frame.posn_object_extent_mode().enabled()
                 {
-                    let snapshot = frame
-                        .active_window_presentation(window_id)?
-                        .display_snapshot();
                     let output_row = snapshot
                         .body_rows
                         .iter()
@@ -9531,9 +10500,7 @@ impl crate::emacs_core::eval::Context {
                     return None;
                 }
                 let point = hit.text_position()?;
-                let snapshot = frame
-                    .active_window_presentation(window_id)?
-                    .display_snapshot();
+                let snapshot = active_window_presentation.display_snapshot();
                 let output_row = snapshot
                     .body_rows
                     .iter()
@@ -9552,13 +10519,13 @@ impl crate::emacs_core::eval::Context {
                 Some(Value::cons(object, Value::fixnum(i64::from(charpos))))
             });
         let Some(posn_string) = posn_string else {
-            return Some(position);
+            return PresentedMousePosition::Resolved(position);
         };
         let Some(mut parts) = neovm_value::value::list_to_vec(&position) else {
-            return Some(position);
+            return PresentedMousePosition::Resolved(position);
         };
         parts[4] = posn_string;
-        Some(Value::list(parts))
+        PresentedMousePosition::Resolved(Value::list(parts))
     }
 
     #[doc(hidden)]
@@ -9582,30 +10549,19 @@ impl crate::emacs_core::eval::Context {
         ))
     }
 
-    /// Append modifier prefix characters to a symbol name string.
+    /// Append modifier prefix characters to a symbol name string in GNU's
+    /// canonical `A-C-H-M-S-s-` order (`apply_modifiers_uncached`,
+    /// `src/keyboard.c:7495-7500`).
     #[doc(hidden)]
     pub fn append_modifier_prefix(modifiers: &Modifiers, out: &mut String) {
-        if modifiers.ctrl {
-            out.push_str("C-");
-        }
-        if modifiers.meta {
-            out.push_str("M-");
-        }
-        if modifiers.shift {
-            out.push_str("S-");
-        }
-        if modifiers.super_ {
-            out.push_str("s-");
-        }
-        if modifiers.hyper {
-            out.push_str("H-");
-        }
+        modifiers.push_prefix(out);
     }
 
     #[doc(hidden)]
     pub fn current_idle_duration(&self) -> Option<std::time::Duration> {
         self.command_loop
-            .idle_start_time
+            .idle_clock
+            .active_start()
             .map(|start| start.elapsed())
     }
 
@@ -9626,7 +10582,7 @@ impl crate::emacs_core::eval::Context {
 
     #[doc(hidden)]
     pub fn timer_start_idle(&mut self) {
-        if self.command_loop.idle_start_time.is_some() {
+        if self.command_loop.idle_clock.is_active() {
             return;
         }
         // Install the background compiles that finished (P2.4): a leaf whose
@@ -9634,8 +10590,7 @@ impl crate::emacs_core::eval::Context {
         #[cfg(feature = "jit")]
         crate::emacs_core::jit::cache::drain_ready_pending(Some(self));
         let now = std::time::Instant::now();
-        self.command_loop.idle_start_time = Some(now);
-        self.command_loop.last_idle_start_time = Some(now);
+        self.command_loop.idle_clock.start(now);
 
         if self.obarray.fboundp_id(INTERNAL_TIMER_START_IDLE.id())
             && let Err(err) = self.apply(Value::symbol(&INTERNAL_TIMER_START_IDLE), vec![])
@@ -9647,21 +10602,17 @@ impl crate::emacs_core::eval::Context {
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn idle_timer_running(&self) -> bool {
-        self.command_loop.idle_start_time.is_some()
+        self.command_loop.idle_clock.is_active()
     }
 
     #[doc(hidden)]
     pub fn timer_stop_idle(&mut self) {
-        if let Some(start) = self.command_loop.idle_start_time.take() {
-            self.command_loop.last_idle_start_time = Some(start);
-        }
+        self.command_loop.idle_clock.stop();
     }
 
     #[doc(hidden)]
     pub fn timer_resume_idle(&mut self) {
-        if self.command_loop.idle_start_time.is_none() {
-            self.command_loop.idle_start_time = self.command_loop.last_idle_start_time;
-        }
+        self.command_loop.idle_clock.resume();
     }
 
     #[doc(hidden)]
@@ -9759,29 +10710,45 @@ impl crate::emacs_core::eval::Context {
         self.command_loop.read_raw_command_keys()
     }
 
+    /// GNU `!NILP (KVAR (current_kboard, defining_kbd_macro))`: the
+    /// current keyboard's slot, as Lisp last set or bound it.
+    pub fn kbd_macro_recording(&self) -> Option<KbdMacroRecording> {
+        self.kvar(
+            self.current_kboard(),
+            neovm_value::forward::KeyboardVariable::DefiningKbdMacro,
+        )
+        .is_some_and(|value| !value.is_nil())
+        .then_some(KbdMacroRecording { _checked: () })
+    }
+
+    /// Whether the current keyboard is defining a keyboard macro.
+    pub fn defining_kbd_macro(&self) -> bool {
+        self.kbd_macro_recording().is_some()
+    }
+
+    /// GNU `KVAR (current_kboard, Vlast_kbd_macro)`.
+    pub fn last_kbd_macro(&self) -> Value {
+        self.kvar(
+            self.current_kboard(),
+            neovm_value::forward::KeyboardVariable::LastKbdMacro,
+        )
+        .unwrap_or(Value::NIL)
+    }
+
+    /// GNU `store_kbd_macro_char` (`src/macros.c:180-199`): EVENT joins the
+    /// current keyboard's macro buffer while its `defining-kbd-macro` slot
+    /// is non-nil.
+    pub(crate) fn store_kbd_macro_char(&mut self, event: Value) {
+        if let Some(recording) = self.kbd_macro_recording() {
+            self.command_loop
+                .keyboard
+                .kboard
+                .record_kbd_macro_event(&recording, event);
+        }
+    }
+
     #[doc(hidden)]
     pub fn sync_keyboard_macro_runtime_vars(&mut self) {
-        self.assign(
-            "defining-kbd-macro",
-            if self.command_loop.keyboard.kboard.defining_kbd_macro {
-                if self.command_loop.keyboard.kboard.appending_kbd_macro {
-                    Value::symbol("append")
-                } else {
-                    Value::T
-                }
-            } else {
-                Value::NIL
-            },
-        );
-        // GNU stores the recorded macro directly in the variable cell
-        // (KVAR(current_kboard, Vlast_kbd_macro) IS `last-kbd-macro'). Only
-        // publish when a macro was actually recorded; otherwise leave the
-        // variable alone so a user `(setq last-kbd-macro ...)' is preserved
-        // (running a macro must not reset it to nil).
-        if let Some(events) = self.command_loop.last_kbd_macro() {
-            let last_kbd_macro = Value::vector(events.to_vec());
-            self.assign_by_id(LAST_KBD_MACRO.id(), last_kbd_macro);
-        }
         let executing_kbd_macro = self
             .command_loop
             .keyboard
@@ -9797,21 +10764,30 @@ impl crate::emacs_core::eval::Context {
         );
     }
 
+    /// GNU `Fstart_kbd_macro`'s state change (`src/macros.c:53-120`): the
+    /// buffer starts empty or with the macro being appended to, and the
+    /// current keyboard's `defining-kbd-macro` slot becomes `t`, appending
+    /// or not (`kmacro.el` sets `append` itself).
     #[doc(hidden)]
     pub fn start_kbd_macro_runtime(
         &mut self,
-        initial_events: Option<&[Value]>,
-        append: bool,
+        initial_events: &[Value],
     ) -> Result<(), neovm_value::error::Flow> {
-        if self.command_loop.keyboard.kboard.defining_kbd_macro {
+        if self.defining_kbd_macro() {
             return Err(neovm_value::error::signal(
                 "error",
-                vec![Value::string("Already defining a keyboard macro")],
+                vec![Value::string("Already defining kbd macro")],
             ));
         }
         self.command_loop
-            .start_kbd_macro_with_initial(initial_events, append);
-        self.sync_keyboard_macro_runtime_vars();
+            .keyboard
+            .kboard
+            .reset_kbd_macro_buffer(initial_events);
+        self.kset(
+            self.current_kboard(),
+            neovm_value::forward::KeyboardVariable::DefiningKbdMacro,
+            Value::T,
+        );
         // GNU macros.c raises update_mode_lines at successful recording entry.
         self.request_mode_line_update(crate::emacs_core::eval::ModeLineUpdateTarget::AllBuffers);
         Ok(())
@@ -9819,7 +10795,7 @@ impl crate::emacs_core::eval::Context {
 
     #[doc(hidden)]
     pub fn store_kbd_macro_runtime_event(&mut self, event: Value) {
-        self.command_loop.store_kbd_macro_event(event);
+        self.store_kbd_macro_char(event);
     }
 
     #[doc(hidden)]
@@ -9832,23 +10808,37 @@ impl crate::emacs_core::eval::Context {
         self.command_loop.cancel_kbd_macro_events();
     }
 
+    /// GNU `end_kbd_macro` (`src/macros.c:125-133`): the current keyboard
+    /// stops defining, and its `last-kbd-macro` slot becomes a vector of the
+    /// finalized events.  The macro it replaces joins the macro ring.
     #[doc(hidden)]
     pub fn end_kbd_macro_runtime(&mut self) -> Result<Vec<Value>, neovm_value::error::Flow> {
-        if !self.command_loop.keyboard.kboard.defining_kbd_macro {
+        use neovm_value::forward::KeyboardVariable;
+
+        if !self.defining_kbd_macro() {
             return Err(neovm_value::error::signal(
                 "error",
-                vec![Value::string("Not defining a keyboard macro")],
+                vec![Value::string("Not defining kbd macro")],
             ));
         }
-        let previous = self
+        let previous = self.last_kbd_macro();
+        let previous = previous.as_vector_data().map(|events| events.to_vec());
+        let recorded = self
             .command_loop
-            .last_kbd_macro()
-            .map(|events| events.to_vec());
-        let recorded = self.command_loop.end_kbd_macro();
+            .keyboard
+            .kboard
+            .finalized_kbd_macro_events()
+            .to_vec();
+        let kb = self.current_kboard();
+        self.kset(kb, KeyboardVariable::DefiningKbdMacro, Value::NIL);
+        self.kset(
+            kb,
+            KeyboardVariable::LastKbdMacro,
+            Value::vector(recorded.clone()),
+        );
         if let Some(previous) = previous {
             self.kmacro.macro_ring.push(previous);
         }
-        self.sync_keyboard_macro_runtime_vars();
         // GNU end_kbd_macro removes the recording indicator on the next display.
         self.request_mode_line_update(crate::emacs_core::eval::ModeLineUpdateTarget::AllBuffers);
         Ok(recorded)
@@ -10122,3 +11112,498 @@ fn has_uri_scheme(s: &str) -> bool {
 
 // keyboard_test.rs and its gnu-oracle/extended-keysyms/frame-focus subfiles
 // moved to core moved_eval (option-A re-home); eval keeps no test module here.
+
+#[cfg(test)]
+mod key_reader_scope_tests {
+    use super::*;
+    use std::panic::AssertUnwindSafe;
+
+    #[test]
+    fn key_reader_scope_restores_enclosing_reader_on_panic() {
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let terminal_id = ctx.command_loop.keyboard.active_terminal_id();
+        ctx.command_loop
+            .keyboard
+            .kboard
+            .current_key_sequence
+            .push_input_event(Value::fixnum(1));
+        ctx.command_loop
+            .keyboard
+            .kboard
+            .command_keys
+            .push(Value::fixnum(1));
+
+        let outer_scope = ctx
+            .key_reader_scopes
+            .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
+        let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            ctx.with_key_reader_scope(|inner| {
+                inner
+                    .command_loop
+                    .keyboard
+                    .kboard
+                    .current_key_sequence
+                    .push_input_event(Value::fixnum(2));
+                // Nested reads publish globally; no unwind may roll back the
+                // keyboard-wide command-key publication.
+                inner
+                    .command_loop
+                    .keyboard
+                    .kboard
+                    .command_keys
+                    .push(Value::fixnum(2));
+                inner
+                    .command_loop
+                    .keyboard
+                    .kboard
+                    .raw_command_keys
+                    .push(Value::fixnum(2));
+                panic!("injected panic inside key reader scope");
+            })
+        }));
+        assert!(caught.is_err());
+        assert_eq!(
+            ctx.command_loop
+                .keyboard
+                .kboard
+                .current_key_sequence
+                .raw_events(),
+            &[Value::fixnum(1)]
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(1), Value::fixnum(2)]
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.raw_command_keys,
+            vec![Value::fixnum(2)]
+        );
+        assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
+        let fresh_scope = ctx
+            .key_reader_scopes
+            .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
+        assert!(ctx.key_reader_scopes.leave(fresh_scope).is_none());
+    }
+
+    #[test]
+    fn nested_key_reader_scope_keeps_nested_command_key_publication() {
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let terminal_id = ctx.command_loop.keyboard.active_terminal_id();
+        ctx.command_loop
+            .keyboard
+            .kboard
+            .current_key_sequence
+            .push_input_event(Value::fixnum(1));
+        ctx.command_loop
+            .keyboard
+            .kboard
+            .command_keys
+            .push(Value::fixnum(1));
+
+        let outer_scope = ctx
+            .key_reader_scopes
+            .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
+        ctx.with_key_reader_scope(|inner| {
+            inner
+                .command_loop
+                .keyboard
+                .kboard
+                .current_key_sequence
+                .push_input_event(Value::fixnum(2));
+            // GNU `read-key-sequence` with CONTINUE-ECHO nil clears the
+            // published command keys at entry and records its own event.
+            inner.command_loop.keyboard.kboard.command_keys.clear();
+            inner
+                .command_loop
+                .keyboard
+                .kboard
+                .command_keys
+                .push(Value::fixnum(97));
+            inner.command_loop.keyboard.kboard.raw_command_keys.clear();
+            inner
+                .command_loop
+                .keyboard
+                .kboard
+                .raw_command_keys
+                .push(Value::fixnum(97));
+        });
+        // The nested reader's in-progress accumulator is discarded and the
+        // outer one restored, but its publication remains visible to Lisp.
+        assert_eq!(
+            ctx.command_loop
+                .keyboard
+                .kboard
+                .current_key_sequence
+                .raw_events(),
+            &[Value::fixnum(1)]
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(97)]
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.raw_command_keys,
+            vec![Value::fixnum(97)]
+        );
+
+        // The outer reader's next fresh event appends to the published keys
+        // without overwriting them from its restored accumulator.
+        ctx.push_key_sequence_input_event(Value::fixnum(98));
+        assert_eq!(
+            ctx.command_loop
+                .keyboard
+                .kboard
+                .current_key_sequence
+                .raw_events(),
+            &[Value::fixnum(1), Value::fixnum(98)]
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(97), Value::fixnum(98)]
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.raw_command_keys,
+            vec![Value::fixnum(97), Value::fixnum(98)]
+        );
+        assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
+    }
+
+    #[test]
+    fn nested_key_reader_scope_does_not_revive_cancelled_key_echo() {
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let terminal_id = ctx.command_loop.keyboard.active_terminal_id();
+        ctx.command_loop
+            .keyboard
+            .kboard
+            .current_key_sequence
+            .push_input_event(Value::fixnum(1));
+        ctx.command_loop.keyboard.kboard.key_echo_state = KeyEchoState::Immediate {
+            prompt: Some(neovm_value::heap_types::LispString::from_utf8("outer: ")),
+        };
+
+        let outer_scope = ctx
+            .key_reader_scopes
+            .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
+        ctx.with_key_reader_scope(|inner| {
+            inner
+                .command_loop
+                .keyboard
+                .kboard
+                .current_key_sequence
+                .push_input_event(Value::fixnum(2));
+            // Ordinary message publication during a nested read cancels the
+            // keyboard's echo ownership via `set_current_message`.
+            inner.set_current_message(Some(neovm_value::heap_types::LispString::from_utf8(
+                "ordinary message",
+            )));
+        });
+        assert_eq!(
+            ctx.command_loop
+                .keyboard
+                .kboard
+                .current_key_sequence
+                .raw_events(),
+            &[Value::fixnum(1)]
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.key_echo_state,
+            KeyEchoState::Inactive
+        );
+        assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
+    }
+
+    #[test]
+    fn translation_rewrite_restores_invocation_publication_after_nested_read() {
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let terminal_id = ctx.command_loop.keyboard.active_terminal_id();
+        let outer_scope = ctx
+            .key_reader_scopes
+            .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
+        ctx.begin_key_sequence_read(false);
+        ctx.push_key_sequence_input_event(Value::fixnum(1));
+        ctx.push_key_sequence_input_event(Value::fixnum(2));
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(1), Value::fixnum(2)]
+        );
+
+        // Translation callback's nested read clears and republishes the
+        // keyboard-wide keys, while the outer accumulator stays `[1, 2]`.
+        ctx.with_key_reader_scope(|inner| {
+            inner.begin_key_sequence_read(false);
+            inner.push_key_sequence_input_event(Value::fixnum(97));
+        });
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(97)]
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.raw_command_keys,
+            vec![Value::fixnum(97)]
+        );
+
+        ctx.rewrite_key_sequence_translation(
+            vec![Value::fixnum(1), Value::fixnum(99)],
+            KeySequenceTranslationApplication::Applied,
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(1), Value::fixnum(99)]
+        );
+        // Translation replay does not rewrite GNU's raw_keybuf publication.
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.raw_command_keys,
+            vec![Value::fixnum(97)]
+        );
+        assert_eq!(
+            ctx.command_loop
+                .keyboard
+                .kboard
+                .current_key_sequence
+                .translated_events(),
+            &[Value::fixnum(1), Value::fixnum(99)]
+        );
+        assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
+    }
+
+    #[test]
+    fn translation_rewrite_preserves_unstripped_mouse_fallback_prefix() {
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let terminal_id = ctx.command_loop.keyboard.active_terminal_id();
+        let outer_scope = ctx
+            .key_reader_scopes
+            .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
+        ctx.begin_key_sequence_read(false);
+        ctx.push_key_sequence_input_event(Value::fixnum(1));
+        ctx.push_key_sequence_input_event(Value::fixnum(5));
+        ctx.command_loop
+            .keyboard
+            .rewrite_key_sequence_mouse_fallback(vec![Value::fixnum(1), Value::fixnum(6)]);
+        ctx.rewrite_key_sequence_translation(
+            vec![Value::fixnum(1), Value::fixnum(6), Value::fixnum(7)],
+            KeySequenceTranslationApplication::Applied,
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(1), Value::fixnum(5), Value::fixnum(7)]
+        );
+        assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
+    }
+
+    #[test]
+    fn translation_rewrite_keeps_continue_echo_baseline_prefix() {
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let terminal_id = ctx.command_loop.keyboard.active_terminal_id();
+        ctx.command_loop.keyboard.kboard.command_keys = vec![Value::fixnum(100)];
+        let outer_scope = ctx
+            .key_reader_scopes
+            .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
+        ctx.begin_key_sequence_read(true);
+        ctx.push_key_sequence_input_event(Value::fixnum(1));
+        ctx.rewrite_key_sequence_translation(
+            vec![Value::fixnum(2)],
+            KeySequenceTranslationApplication::Applied,
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(100), Value::fixnum(2)]
+        );
+        assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
+    }
+
+    #[test]
+    fn translation_rewrite_replays_applied_unchanged_events() {
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let terminal_id = ctx.command_loop.keyboard.active_terminal_id();
+        let outer_scope = ctx
+            .key_reader_scopes
+            .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
+        ctx.begin_key_sequence_read(false);
+        ctx.push_key_sequence_input_event(Value::fixnum(98));
+
+        ctx.with_key_reader_scope(|inner| {
+            inner.begin_key_sequence_read(false);
+            inner.push_key_sequence_input_event(Value::fixnum(97));
+        });
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(97)]
+        );
+
+        // A not-applied map leaves the ordinary nested publication visible.
+        ctx.rewrite_key_sequence_translation(
+            vec![Value::fixnum(98)],
+            KeySequenceTranslationApplication::NotApplied,
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(97)]
+        );
+
+        // An applied translation replays its publication even when the
+        // translated event list compares equal to the accumulator.
+        ctx.rewrite_key_sequence_translation(
+            vec![Value::fixnum(98)],
+            KeySequenceTranslationApplication::Applied,
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(98)]
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.raw_command_keys,
+            vec![Value::fixnum(97)]
+        );
+        assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
+    }
+
+    #[test]
+    fn coalesce_resize_events_collapses_burst_per_frame_and_preserves_barriers() {
+        let req_id = neovm_value::display_vocab::GuiResizeRequestId::new(7).unwrap();
+        let events = vec![
+            InputEvent::Resize {
+                width: 810,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 1,
+            },
+            InputEvent::Resize {
+                width: 500,
+                height: 400,
+                scale_factor: 1.0,
+                emacs_frame_id: 2,
+            },
+            InputEvent::Resize {
+                width: 820,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 1,
+            },
+            InputEvent::Resize {
+                width: 830,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 1,
+            },
+            InputEvent::ResizeRequestCompleted {
+                request_id: req_id,
+                emacs_frame_id: 1,
+            },
+            InputEvent::Resize {
+                width: 840,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 1,
+            },
+            InputEvent::Resize {
+                width: 850,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 1,
+            },
+            InputEvent::Resize {
+                width: 520,
+                height: 400,
+                scale_factor: 1.0,
+                emacs_frame_id: 2,
+            },
+        ];
+
+        let coalesced = coalesce_resize_events(events, Some(1));
+        assert_eq!(coalesced.len(), 4);
+        assert!(matches!(
+            coalesced[0],
+            InputEvent::Resize {
+                width: 830,
+                height: 600,
+                emacs_frame_id: 1,
+                ..
+            }
+        ));
+        assert!(matches!(
+            coalesced[1],
+            InputEvent::ResizeRequestCompleted {
+                request_id,
+                emacs_frame_id: 1,
+            } if request_id == req_id
+        ));
+        assert!(matches!(
+            coalesced[2],
+            InputEvent::Resize {
+                width: 850,
+                height: 600,
+                emacs_frame_id: 1,
+                ..
+            }
+        ));
+        assert!(matches!(
+            coalesced[3],
+            InputEvent::Resize {
+                width: 520,
+                height: 400,
+                emacs_frame_id: 2,
+                ..
+            }
+        ));
+
+        // Mixing `emacs_frame_id == 0` with the selected frame's explicit ID
+        // must respect fullscreen and insets barriers and coalesce same-frame
+        // resizes across 0 / selected-id aliasing.
+        let aliased = vec![
+            InputEvent::Resize {
+                width: 900,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 0,
+            },
+            InputEvent::WindowFullscreenChanged {
+                fullscreen: neovm_value::display_vocab::FrameFullscreen::Maximized,
+                emacs_frame_id: 1,
+            },
+            InputEvent::Resize {
+                width: 910,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 1,
+            },
+            InputEvent::Resize {
+                width: 920,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 0,
+            },
+            InputEvent::WindowFrameInsetsChanged {
+                insets: neovm_value::display_vocab::NativeFrameInsets::default(),
+                emacs_frame_id: 0,
+            },
+            InputEvent::Resize {
+                width: 930,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 1,
+            },
+        ];
+        let aliased_coalesced = coalesce_resize_events(aliased, Some(1));
+        assert_eq!(aliased_coalesced.len(), 5);
+        assert!(matches!(
+            aliased_coalesced[0],
+            InputEvent::Resize { width: 900, .. }
+        ));
+        assert!(matches!(
+            aliased_coalesced[1],
+            InputEvent::WindowFullscreenChanged { .. }
+        ));
+        assert!(matches!(
+            aliased_coalesced[2],
+            InputEvent::Resize { width: 920, .. }
+        ));
+        assert!(matches!(
+            aliased_coalesced[3],
+            InputEvent::WindowFrameInsetsChanged { .. }
+        ));
+        assert!(matches!(
+            aliased_coalesced[4],
+            InputEvent::Resize { width: 930, .. }
+        ));
+    }
+}

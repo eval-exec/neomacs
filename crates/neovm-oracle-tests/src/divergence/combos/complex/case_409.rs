@@ -7,12 +7,10 @@
 //! help-buffer/help-setup-xref, apropos, and format-find-file.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// window-point / window-start with different window layouts.
 #[test]
 fn div_cx409_window_point_start() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -31,7 +29,6 @@ fn div_cx409_window_point_start() {
 /// pos-visible-in-window-p with partially visible lines.
 #[test]
 fn div_cx409_pos_visible_window_partial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -49,7 +46,6 @@ fn div_cx409_pos_visible_window_partial() {
 /// in batch mode (should return nil/empty).
 #[test]
 fn div_cx409_input_pending_recent_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function last-command-keys)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -65,7 +61,6 @@ fn div_cx409_input_pending_recent_keys() {
 /// keyboard-translate: translation table for key events.
 #[test]
 fn div_cx409_keyboard_translate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 2) 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -83,7 +78,6 @@ fn div_cx409_keyboard_translate() {
 /// coding system configuration may differ.
 #[test]
 fn div_cx409_coding_system_config() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function locale-coding-system)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -98,7 +92,6 @@ fn div_cx409_coding_system_config() {
 /// file-equal-p / file-in-directory-p with temp files.
 #[test]
 fn div_cx409_file_equal_in_dir() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -121,7 +114,6 @@ fn div_cx409_file_equal_in_dir() {
 /// file-name-base / file-name-extension / file-name-sans-extension.
 #[test]
 fn div_cx409_file_name_base_ext() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"foo\" \"txt\" \"foo\" \"bar.tar\" \"gz\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -138,7 +130,6 @@ fn div_cx409_file_name_base_ext() {
 /// make-backup-file-name / find-backup-file-name.
 #[test]
 fn div_cx409_backup_file_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"/tmp/neo-cx409-fixed-name.el~\" \"el\" \"neo-cx409-fixed-name\")""#
     ]];
@@ -156,7 +147,6 @@ fn div_cx409_backup_file_name() {
 /// replace-regexp-in-string with subexp replacement and count.
 #[test]
 fn div_cx409_replace_regexp_subexp_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello! world!\" \"ello! world!\" \"X XXX\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -172,7 +162,6 @@ fn div_cx409_replace_regexp_subexp_count() {
 /// sort-subr with custom predicate: sorting buffer regions.
 #[test]
 fn div_cx409_sort_subr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"banana\\napple\\ncherry\\ndate\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -189,7 +178,6 @@ fn div_cx409_sort_subr() {
 /// describe-key-briefly: formatted key description.
 #[test]
 fn div_cx409_describe_key_briefly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil \"C-c C-f\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -207,7 +195,6 @@ fn div_cx409_describe_key_briefly() {
 /// help-buffer / help-setup-xref: help infrastructure.
 #[test]
 fn div_cx409_help_buffer_xref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"*Help*\" \" *temp*\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -224,7 +211,6 @@ fn div_cx409_help_buffer_xref() {
 /// apropos: symbol searching may behave differently.
 #[test]
 fn div_cx409_apropos_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((delete-forward-char forward-char kill-forward-chars) t t t)""#
     ]];
@@ -249,7 +235,6 @@ fn div_cx409_apropos_search() {
 /// on file read.
 #[test]
 fn div_cx409_format_find_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Unknown format \")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -268,7 +253,6 @@ fn div_cx409_format_find_file() {
 /// save-buffer / basic-save-buffer: save operations.
 #[test]
 fn div_cx409_save_buffer_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -287,7 +271,6 @@ fn div_cx409_save_buffer_basic() {
 /// window-vscroll / set-window-vscroll: vertical scroll.
 #[test]
 fn div_cx409_window_vscroll() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -305,7 +288,6 @@ fn div_cx409_window_vscroll() {
 /// compare-window-configurations: structural equality (same config).
 #[test]
 fn div_cx409_compare_window_config() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -320,7 +302,6 @@ fn div_cx409_compare_window_config() {
 /// force-window-update / redisplay: redisplay triggers.
 #[test]
 fn div_cx409_force_window_update() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -340,7 +321,6 @@ fn div_cx409_force_window_update() {
 /// unknown name returns nil without signaling.
 #[test]
 fn div_cx409_force_window_update_object_contract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -366,7 +346,6 @@ fn div_cx409_force_window_update_object_contract() {
 /// character translation tables.
 #[test]
 fn div_cx409_translation_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -381,7 +360,6 @@ fn div_cx409_translation_table() {
 /// sit-for with zero seconds: yields to process I/O.
 #[test]
 fn div_cx409_sit_for_zero() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

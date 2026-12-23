@@ -5,7 +5,7 @@ use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
 use serde_json::Value;
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, time::Duration};
 
 /// Run the fixture once on Wayland with RUST_LOG set to RUST_LOG_VALUE and
 /// return the parsed dump, its raw text and the editor's stderr.
@@ -15,9 +15,7 @@ fn run_dump(
     run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
 ) -> (Value, String, String) {
     let root = neomacs_infra::workspace_root();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-display-debug-dump")
         .expect("create owned GUI scratch");
     run_scratch.push(artifacts.clone());

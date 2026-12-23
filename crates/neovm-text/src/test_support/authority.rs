@@ -72,7 +72,7 @@ pub fn enable_dfa_stats_for_test() {
 pub fn set_charset_priority_for_test(
     args: Vec<neovm_value::value::Value>,
 ) -> neovm_value::error::EvalResult {
-    crate::emacs_core::charset::builtin_set_charset_priority(args)
+    crate::emacs_core::charset::builtin_set_charset_priority(&args)
 }
 
 /// FENCE (global charset-state write): define or re-point a charset alias, as
@@ -82,7 +82,7 @@ pub fn set_charset_priority_for_test(
 pub fn define_charset_alias_for_test(
     args: Vec<neovm_value::value::Value>,
 ) -> neovm_value::error::EvalResult {
-    crate::emacs_core::charset::builtin_define_charset_alias(args)
+    crate::emacs_core::charset::builtin_define_charset_alias(&args)
 }
 // ---------------------------------------------------------------------------
 // peer #816 VIS write-arm (neovm-text): construction fences and one setter
@@ -346,24 +346,24 @@ pub fn compiled_pattern_anchored_exists_for_test(
     }
 }
 
-/// FENCE (peer #816 write-arm): write one `SyntaxPropByteRun::ascii` cell;
-/// the array is interior-mutable and stays a read surface for consumers.
+/// FENCE (peer #816 write-arm): seed `SyntaxPropByteRun`'s ASCII table cache
+/// for a test fixture; the backing table stays read-only for consumers.
 pub fn set_syntax_prop_byte_run_ascii_for_test(
     run: &crate::emacs_core::syntax::SyntaxPropByteRun<'_>,
     byte: usize,
     entry: Option<crate::emacs_core::syntax::SyntaxEntry>,
 ) {
-    run.ascii[byte].set(entry);
+    run.seed_ascii_for_test(byte, entry);
 }
 
-/// FENCE (peer #816 write-arm): write one `SyntaxPropRange::ascii` cell;
-/// the array is interior-mutable and stays a read surface for consumers.
+/// FENCE (peer #816 write-arm): seed `SyntaxPropRange`'s ASCII table cache
+/// for a test fixture; the backing table stays read-only for consumers.
 pub fn set_syntax_prop_range_ascii_for_test(
     range: &crate::emacs_core::syntax::SyntaxPropRange<'_>,
     byte: usize,
     entry: Option<crate::emacs_core::syntax::SyntaxEntry>,
 ) {
-    range.ascii[byte].set(entry);
+    range.seed_ascii_for_test(byte, entry);
 }
 
 /// FENCE (VIS read-arm series, lead #1052): set one `CharsetInfo` field in
@@ -397,7 +397,7 @@ pub fn set_charset_info_plist(info: &mut CharsetInfo, value: CharsetPlist) {
 /// FENCE (oracleb worker re-home): the Context-free JSON parse builtin used
 /// by the re-homed Tier-H cold-mutation test. The original stays pub(crate).
 pub fn builtin_json_parse_string_for_test(
-    args: Vec<neovm_value::value::Value>,
+    args: &[neovm_value::value::Value],
 ) -> neovm_value::error::EvalResult {
     crate::emacs_core::json::builtin_json_parse_string(args)
 }

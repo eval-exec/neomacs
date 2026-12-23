@@ -90,7 +90,7 @@ fn build_resignal_flow(eval: &Context, error_object: Value) -> Flow {
 /// Eval-aware `signal`, including GNU's "peculiar error" handling for
 /// `nil` as the public error symbol.
 #[doc(hidden)]
-pub fn builtin_signal(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_signal(eval: &mut Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     if args.is_empty() || args.len() > 2 {
         return Err(signal(

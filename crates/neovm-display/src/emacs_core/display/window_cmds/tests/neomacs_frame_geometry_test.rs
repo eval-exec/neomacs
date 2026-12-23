@@ -193,9 +193,9 @@ fn frame_geometry_counts_the_external_bar_band_without_moving_it() {
     // the primitives directly: this display unit runtime binds
     // `x-frame-geometry` to the absent-layer upper stand-in, so a Lisp form
     // would panic instead of exercising the builtin.
-    let x_geometry = builtin_x_frame_geometry(&mut ctx, vec![]).expect("x-frame-geometry");
+    let x_geometry = builtin_x_frame_geometry(&mut ctx, &[]).expect("x-frame-geometry");
     let neomacs_geometry =
-        builtin_neomacs_frame_geometry(&mut ctx, vec![]).expect("neomacs-frame-geometry");
+        builtin_neomacs_frame_geometry(&mut ctx, &[]).expect("neomacs-frame-geometry");
     assert_eq!(
         print_value(&x_geometry),
         print_value(&neomacs_geometry),
@@ -232,12 +232,12 @@ fn x_frame_geometry_is_nil_without_a_window_system() {
         .expect("frame")
         .set_window_system(None);
     assert!(
-        builtin_x_frame_geometry(&mut ctx, vec![])
+        builtin_x_frame_geometry(&mut ctx, &[])
             .expect("x-frame-geometry")
             .is_nil()
     );
     assert!(
-        builtin_neomacs_frame_geometry(&mut ctx, vec![])
+        builtin_neomacs_frame_geometry(&mut ctx, &[])
             .expect("neomacs-frame-geometry")
             .is_nil()
     );
@@ -251,7 +251,7 @@ fn x_frame_geometry_is_nil_without_a_window_system() {
 fn x_frame_edges_share_the_gui_edges_builder() {
     let (mut ctx, _frame_id) = gui_frame_context();
     let edges = |ctx: &mut Context, args: Vec<Value>| {
-        print_value(&builtin_x_frame_edges(ctx, args).expect("x-frame-edges"))
+        print_value(&builtin_x_frame_edges(ctx, &args).expect("x-frame-edges"))
     };
     assert_eq!(
         edges(&mut ctx, vec![]),
@@ -286,7 +286,7 @@ fn x_frame_edges_share_the_gui_edges_builder() {
 fn x_frame_edges_signal_on_a_dead_frame() {
     let (mut ctx, _frame_id) = gui_frame_context();
     let dead = Value::mint_frame(999_999);
-    match builtin_x_frame_edges(&mut ctx, vec![dead]).kinded() {
+    match builtin_x_frame_edges(&mut ctx, &[dead]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data, vec![Value::symbol("frame-live-p"), dead]);
@@ -364,26 +364,32 @@ fn frame_geometry_and_edges_include_native_titlebar_insets() {
         child.left_pos = 20;
         child.top_pos = 30;
     }
-    // Rendering origin remains content-relative
-    // (parent 140 + 51 external bars + 20 tab bar + 30 child = 241).
+    // Rendering origin stays surface-content-relative in the parent's native
+    // coordinate space (parent 140 + 51 external bars + 30 child = 221; the
+    // 20 px tab bar is inside the parent's native frame and does not shift
+    // child frames, matching GNU `src/xfns.c:6814-6900`).
     assert_eq!(
         ctx.frame_manager().frame_origin_in_root(child_id),
-        Some((200.0, 241.0))
+        Some((200.0, 221.0))
     );
     // Display-relative child edges add the parent's 32 px native titlebar
-    // (241 + 32 = 273).
+    // (221 + 32 = 253 == parent native top 223 + child top 30).
     let child_val = Value::make_frame(child_id.0);
     let child_outer = crate::emacs_core::display::builtin_x_frame_edges(
         &mut ctx,
-        vec![child_val, Value::symbol("outer-edges")],
+        &[child_val, Value::symbol("outer-edges")],
     )
     .expect("child outer-edges");
-    assert_eq!(print_value(&child_outer), "(200 273 400 393)");
-    let child_geom = builtin_neomacs_frame_geometry(&mut ctx, vec![child_val]).expect("child geom");
+    assert_eq!(print_value(&child_outer), "(200 253 400 373)");
+    let child_geom = builtin_neomacs_frame_geometry(&mut ctx, &[child_val]).expect("child geom");
+    let child_geom_str = print_value(&child_geom);
     assert!(
-        print_value(&child_geom).contains("(title-bar-size 0 . 0)"),
-        "child frame must report 0 titlebar: {}",
-        print_value(&child_geom)
+        child_geom_str.contains("(outer-position 200 . 253)"),
+        "child frame-geometry outer-position must match outer-edges top-left: {child_geom_str}"
+    );
+    assert!(
+        child_geom_str.contains("(title-bar-size 0 . 0)"),
+        "child frame must report 0 titlebar: {child_geom_str}"
     );
 }
 
@@ -640,7 +646,7 @@ fn macos_child_frame_tool_bar_lines_reports_external_and_zero_gpu_bar() {
     assert!(child.has_external_macos_tool_bar());
     let child_val = Value::make_frame(child_id.0);
     let geom =
-        neovm_eval::emacs_core::builtins::neomacs_frame_geometry_value(&ctx, Some(&child_val))
+        neovm_eval::emacs_core::builtins::neomacs_frame_geometry_value(&mut ctx, Some(&child_val))
             .expect("child geometry");
     let printed = neovm_eval::emacs_core::print::print_value(&geom);
     assert!(

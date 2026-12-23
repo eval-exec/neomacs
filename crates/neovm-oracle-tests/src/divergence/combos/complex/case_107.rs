@@ -3,11 +3,9 @@
 //! sequences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx107_generator_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_cx107_generator_availability() {
 
 #[test]
 fn div_cx107_generator_basic_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -50,7 +47,6 @@ fn div_cx107_generator_basic_iteration() {
 
 #[test]
 fn div_cx107_generator_returns_stop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -72,7 +68,6 @@ fn div_cx107_generator_returns_stop() {
 
 #[test]
 fn div_cx107_generator_stateful_accumulator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -96,7 +91,6 @@ fn div_cx107_generator_stateful_accumulator() {
 
 #[test]
 fn div_cx107_generator_collect_to_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -118,7 +112,6 @@ fn div_cx107_generator_collect_to_list() {
 
 #[test]
 fn div_cx107_lazy_filter_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -143,7 +136,6 @@ fn div_cx107_lazy_filter_chain() {
 
 #[test]
 fn div_cx107_generator_with_closure_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -166,7 +158,6 @@ fn div_cx107_generator_with_closure_capture() {
 
 #[test]
 fn div_cx107_iter_close_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable e)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -188,7 +179,6 @@ fn div_cx107_iter_close_availability() {
 
 #[test]
 fn div_cx107_generator_recurse_via_yield_from() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (invalid-function (closure (t) (iter-yield-from (iter-lambda (dolist (lst '((a b) (c d) (e f g))) (dolist (x lst) (iter-yield x))))) (let (cps-current-state-1 cps-current-value-0 cps-state-terminal-2 cps-state-atom-3) (setf cps-state-terminal-2 (lambda nil (signal 'iter-end-of-sequence cps-current-value-0))) (setf cps-state-atom-3 (lambda nil (setf cps-current-value-0 (prog1 nil (setf cps-current-state-1 cps-state-terminal-2))))) (setf cps-current-state-1 cps-state-atom-3) (let ((iterator (lambda (op value) (cond ((eq op :close) (setf cps-current-state-1 cps-state-terminal-2 cps-current-value-0 nil)) ((eq op :next) (setf cps-current-value-0 value) (let ((yielded nil)) (unwind-protect (prog1 (catch 'cps--yield (while t (funcall cps-current-state-1))) (setf yielded t)) (unless yielded (setf cps-current-state-1 cps-state-terminal-2 cps-current-value-0 nil))))) (t (error \"Unknown iterator operation %S\" op)))))) nil iterator))))""#
     ]];
@@ -217,7 +207,6 @@ fn div_cx107_generator_recurse_via_yield_from() {
 
 #[test]
 fn div_cx107_iter_defun_named_generator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 10 20)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -239,7 +228,6 @@ fn div_cx107_iter_defun_named_generator() {
 
 #[test]
 fn div_cx107_generator_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -280,7 +268,6 @@ fn div_cx107_generator_with_marker_overlay_undo_narrow_mega() {
 
 #[test]
 fn div_cx107_iter_lambda_idiomatic_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

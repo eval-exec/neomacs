@@ -4,13 +4,11 @@
 //! alist operations, and interactive-form/specification differences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// help-function-arglist / subr-arity for built-in functions:
 /// argument list formatting may differ.
 #[test]
 fn div_cx408_help_function_arglist_subr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument subrp car)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_cx408_help_function_arglist_subr() {
 /// map-keymap / map-keymap-internal: traversing keymap entries.
 #[test]
 fn div_cx408_map_keymap_internal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((99 next-line) (98 backward-char) (97 forward-char))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -48,7 +45,6 @@ fn div_cx408_map_keymap_internal() {
 /// face-list / face-documentation: enumerating and documenting faces.
 #[test]
 fn div_cx408_face_list_documentation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t (bold default) (default) \"Basic bold face.\" \"Basic default face.\")""#
     ]];
@@ -68,7 +64,6 @@ fn div_cx408_face_list_documentation() {
 /// color-gray-p / color-supported-p with various color names.
 #[test]
 fn div_cx408_color_gray_supported() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument framep t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -85,7 +80,6 @@ fn div_cx408_color_gray_supported() {
 /// and parent-child relationships.
 #[test]
 fn div_cx408_define_error_hierarchy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((neo-cx408-parent error) (neo-cx408-child neo-cx408-parent error) (error . test))""#
     ]];
@@ -108,7 +102,6 @@ fn div_cx408_define_error_hierarchy() {
 /// char-bytes / char-width for various Unicode ranges.
 #[test]
 fn div_cx408_char_bytes_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function char-bytes)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -127,7 +120,6 @@ fn div_cx408_char_bytes_width() {
 /// generate-new-buffer-name with collisions and patterns.
 #[test]
 fn div_cx408_generate_new_buffer_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"*neo-cx408-buf*\" \"*neo-cx408-buf*\" \"*neo-cx408-buf*<2>\" \"*neo-cx408-other*\")""#
     ]];
@@ -147,7 +139,6 @@ fn div_cx408_generate_new_buffer_name() {
 /// rename-buffer with unique: behavior when target name exists.
 #[test]
 fn div_cx408_rename_buffer_unique() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments rename-buffer 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -164,7 +155,6 @@ fn div_cx408_rename_buffer_unique() {
 /// bury-buffer / other-buffer: buffer ordering after bury.
 #[test]
 fn div_cx408_bury_other_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil \"*Messages*\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -182,7 +172,6 @@ fn div_cx408_bury_other_buffer() {
 /// enumerating and managing processes.
 #[test]
 fn div_cx408_process_list_live_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -203,7 +192,6 @@ fn div_cx408_process_list_live_delete() {
 /// key-valid-p / key-parse: key sequence validation and parsing.
 #[test]
 fn div_cx408_key_valid_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil [3 6] [134217848])""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -220,7 +208,6 @@ fn div_cx408_key_valid_parse() {
 /// event-convert-list / kbd: event type conversion.
 #[test]
 fn div_cx408_event_convert_list_kbd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 134217848 134217734 \"\u{3}\u{6}\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -236,7 +223,6 @@ fn div_cx408_event_convert_list_kbd() {
 /// alist-get with different default values and removal.
 #[test]
 fn div_cx408_alist_get_default_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 nil default 99 (b . 99))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -254,7 +240,6 @@ fn div_cx408_alist_get_default_remove() {
 /// interactive-form for built-in and Lisp functions.
 #[test]
 fn div_cx408_interactive_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((interactive \"^p\") (interactive \"^p\\np\") t nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -271,7 +256,6 @@ fn div_cx408_interactive_form() {
 /// accessible-keymaps starting from a full keymap.
 #[test]
 fn div_cx408_accessible_keymaps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -288,7 +272,6 @@ fn div_cx408_accessible_keymaps() {
 /// current-active-maps: keymaps active in current buffer.
 #[test]
 fn div_cx408_current_active_maps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -305,7 +288,6 @@ fn div_cx408_current_active_maps() {
 /// copy-keymap deep vs shallow: mutations after copy.
 #[test]
 fn div_cx408_copy_keymap_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (self-insert-command self-insert-command self-insert-command self-insert-command)""#
     ]];
@@ -328,7 +310,6 @@ fn div_cx408_copy_keymap_mutation() {
 /// char-before / following-char with multibyte buffer.
 #[test]
 fn div_cx408_char_before_following_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (97 233 0 97 128512)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -348,7 +329,6 @@ fn div_cx408_char_before_following_multibyte() {
 /// with display properties.
 #[test]
 fn div_cx408_line_number_posn_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -366,7 +346,6 @@ fn div_cx408_line_number_posn_display() {
 /// current-local-map / current-global-map / use-local-map.
 #[test]
 fn div_cx408_current_local_global_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t forward-word)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

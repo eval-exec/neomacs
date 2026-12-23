@@ -2,12 +2,9 @@
 //! Tests error handling with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_condition_case_marker_overlay_textprop_buflocal_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -53,8 +50,6 @@ fn combo_condition_case_marker_overlay_textprop_buflocal_narrow_undo() {
 
 #[test]
 fn combo_condition_case_clone_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -104,8 +99,6 @@ fn combo_condition_case_clone_overlay_undo() {
 
 #[test]
 fn combo_condition_case_multi_buffer_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"Invalid error symbol\" test-error)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -171,8 +164,6 @@ fn combo_condition_case_multi_buffer_undo() {
 
 #[test]
 fn combo_condition_case_setf_replace_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -215,8 +206,6 @@ fn combo_condition_case_setf_replace_undo() {
 
 #[test]
 fn combo_condition_case_multi_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -59,6 +59,16 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         // window the walk has passed can never cover a later position.
         let mut route_refusals = crate::buffer_source::row_route::RouteRefusalWindow::default();
         let tty_glyphless = crate::neovm_bridge::TtyGlyphlessCharDisplay::capture(buffer);
+        let mut walk_caches = BufferWalkCaches::capture(
+            buffer,
+            face_resolution_context.face_resolver(),
+            neovm_core::buffer::EmacsByteRange::new(
+                neovm_core::buffer::EmacsBytePos::new(loop_context.text_start_byte()),
+                neovm_core::buffer::EmacsBytePos::new(
+                    loop_context.text_start_byte().saturating_add(text.len()),
+                ),
+            ),
+        );
         while self.progress.byte_idx() < text.len()
             && self
                 .row_build
@@ -175,7 +185,12 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                 continue;
             }
 
-            self.render_face_checkpoint_for_context(face_resolution_context, active_face_state);
+            self.render_face_checkpoint_for_context(
+                face_resolution_context,
+                active_face_state,
+                loop_context.text_start_byte(),
+                &mut walk_caches,
+            );
 
             // The two cooperating render paths, tried in order. The route is
             // the WHOLE-ROW fast path: when the classifier can prove a row
@@ -201,8 +216,10 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                     source_walk,
                     active_face_state,
                     &mut route_refusals,
+                    &mut walk_caches,
                 ) {
                     PlainRowRouteOutcome::Rendered => continue,
+                    PlainRowRouteOutcome::RenderedAndStop => break,
                     PlainRowRouteOutcome::NotRouted => {}
                 }
             }
@@ -321,7 +338,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                 .row_source_start
                 .covers(self.progress.charpos().saturating_sub(1))
             && self.source_render.output_rows().last().is_some_and(|row| {
-                row.end_source == neovm_core::window::DisplayRowEndSource::Buffer
+                row.end_source.is_buffer()
                     && row.end_buffer_pos
                         == Some(neovm_core::buffer::LispCharPos1::new(
                             self.progress.charpos(),
@@ -613,12 +630,25 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         request.render_next_and_apply(source_walk, self.reborrow())
     }
 
-    fn render_face_checkpoint_for_context<B: LayoutBufferView>(
+    #[inline]
+    pub(super) fn render_face_checkpoint_for_context<B: LayoutBufferView>(
         &mut self,
         face_resolution_context: BufferSourceFaceResolutionContext<'_, B>,
         active_face_state: &mut DisplayRowActiveFaceState,
+        text_start_byte: usize,
+        walk_caches: &mut BufferWalkCaches,
     ) {
-        face_resolution_context.resolve_at_checkpoint_with_source_state(
+        let charpos = self.progress.charpos();
+        if !self.face_scan.should_resolve_at(charpos as usize) {
+            return;
+        }
+        let bytepos = neovm_core::buffer::EmacsBytePos::new(
+            text_start_byte.saturating_add(self.progress.byte_idx()),
+        );
+        let pre_fetched = walk_caches
+            .overlays
+            .checkpoint_window_at(face_resolution_context.buffer(), bytepos);
+        face_resolution_context.resolve_at_checkpoint_with_source_state_and_overlays(
             &mut self.source_render.reborrow(),
             self.face_scan,
             self.face_ids,
@@ -627,7 +657,9 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
             self.row_build.row_extend,
             self.row_build.box_face,
             self.progress.row_progress().x(),
-            self.progress.charpos(),
+            charpos,
+            pre_fetched,
+            Some(&mut walk_caches.faces),
         );
     }
 }

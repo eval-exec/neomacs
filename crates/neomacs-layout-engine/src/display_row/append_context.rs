@@ -12,7 +12,7 @@ use crate::display_row::geometry::{
 use crate::display_row::metrics::{DisplayRowFallbackMetrics, DisplayRowMeasuredFaceMetrics};
 use crate::display_row::render_state::DisplayRowRenderBounds;
 use crate::display_row::text_output::TextRowOutput;
-use crate::font::metrics::FontMetricsService;
+use crate::font::frame_fonts::FrameFonts;
 use crate::neovm_bridge::ResolvedFace;
 use crate::types::LineWrapMode;
 use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
@@ -497,7 +497,7 @@ impl DisplayRowTextNaturalAdvanceKind {
 
     pub(crate) fn resolve_to_text_row(
         self,
-        font_metrics: &mut Option<FontMetricsService>,
+        mut font_metrics: FrameFonts<'_>,
         active_face_state: &DisplayRowActiveFaceState,
         frame: &DisplayRowAppendFrame,
         position: DisplayRowPosition,
@@ -512,7 +512,7 @@ impl DisplayRowTextNaturalAdvanceKind {
         frame
             .natural_text_advance_policy()
             .resolve_with(request, |ch, _face_id, columns| {
-                active_face_state.advance_for_columns(font_metrics, ch, columns)
+                active_face_state.advance_for_columns(font_metrics.reborrow(), ch, columns)
             })
     }
 }

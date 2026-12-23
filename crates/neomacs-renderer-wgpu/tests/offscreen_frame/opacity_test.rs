@@ -24,9 +24,14 @@ fn pane_previous_patches_interpolate_complete_colored_pictures() {
             &[PaneBlit {
                 bounds: neomacs_display_protocol::types::Rect::new(8.0, 8.0, 80.0, 48.0),
                 content_origin: (8.0, 8.0),
+                content_size: (80.0, 48.0),
                 source: PaneSource::Previous,
                 opacity: weight,
+                mat: None,
+                closing: false,
             }],
+            new_frame.background,
+            new_frame.background_alpha,
         );
         let pixels = read_back(&h);
         let bg = px(&pixels, 70, 45);
@@ -47,9 +52,14 @@ fn pane_previous_patches_interpolate_complete_colored_pictures() {
                     &[PaneBlit {
                         bounds: neomacs_display_protocol::types::Rect::new(8.0, 8.0, 80.0, 48.0),
                         content_origin: (8.0, 8.0),
+                        content_size: (80.0, 48.0),
                         source: PaneSource::Previous,
                         opacity: weight,
+                        mat: None,
+                        closing: false,
                     }],
+                    new_frame.background,
+                    new_frame.background_alpha,
                 );
             });
         let reference_bg = px(&reference, 70, 45);

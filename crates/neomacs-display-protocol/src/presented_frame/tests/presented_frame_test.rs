@@ -209,3 +209,147 @@ fn fully_clipped_descendant_stays_empty_through_remaining_ancestry() {
         .unwrap();
     assert_eq!(placed.clip_in_root(), PresentedClip::Empty);
 }
+
+#[test]
+fn child_frame_origin_rejects_negative_and_non_finite_coordinates() {
+    assert!(ChildFrameOrigin::new(0.0, 0.0).is_ok());
+    assert!(ChildFrameOrigin::new(0.0, 34.0).is_ok());
+    assert!(ChildFrameOrigin::new(-1.0, 0.0).is_err());
+    assert!(ChildFrameOrigin::new(0.0, -0.5).is_err());
+    assert!(ChildFrameOrigin::new(f32::NAN, 0.0).is_err());
+    assert!(ChildFrameOrigin::new(0.0, f32::INFINITY).is_err());
+    assert!(serde_json::from_str::<ChildFrameOrigin>(r#"{"x":0.0,"y":-1.0}"#).is_err());
+    let valid: ChildFrameOrigin = serde_json::from_str(r#"{"x":0.0,"y":34.0}"#).unwrap();
+    assert_eq!((valid.x(), valid.y()), (0.0, 34.0));
+}
+
+#[test]
+fn place_child_translates_by_parent_child_origin_and_clips_below_external_bars() {
+    let root = placement(1, 10, None, parent_rect(0.0, 0.0, 672.0, 646.0), 0)
+        .with_child_origin(ChildFrameOrigin::new(0.0, 34.0).unwrap());
+    let child = placement(2, 11, Some(1), parent_rect(236.0, 478.0, 200.0, 100.0), 1);
+    let clipped_top = placement(3, 12, Some(1), parent_rect(20.0, -10.0, 100.0, 50.0), 2);
+    let nested_parent = placement(4, 13, Some(1), parent_rect(10.0, 20.0, 300.0, 200.0), 3)
+        .with_child_origin(ChildFrameOrigin::new(0.0, 12.0).unwrap());
+    let grandchild = placement(5, 14, Some(4), parent_rect(5.0, 7.0, 80.0, 40.0), 4);
+
+    let scene =
+        PresentedFrameScene::from_placements([root, child, clipped_top, nested_parent, grandchild])
+            .unwrap();
+
+    // Root itself keeps its full surface clip (including its own external bars).
+    let placed_root = scene
+        .place(PlaceChildQuery::new(
+            DisplayFrameId::new(1),
+            PresentationId::new(10),
+        ))
+        .unwrap();
+    assert_eq!(
+        placed_root.root_relative(),
+        root_rect(0.0, 0.0, 672.0, 646.0)
+    );
+    assert_eq!(
+        placed_root.clip_in_root(),
+        PresentedClip::Rect(root_rect(0.0, 0.0, 672.0, 646.0))
+    );
+
+    // Direct child at parent-native (236, 478) lands at root surface (236, 512).
+    let placed_child = scene
+        .place(PlaceChildQuery::new(
+            DisplayFrameId::new(2),
+            PresentationId::new(11),
+        ))
+        .unwrap();
+    assert_eq!(
+        placed_child.parent_relative(),
+        parent_rect(236.0, 478.0, 200.0, 100.0)
+    );
+    assert_eq!(
+        placed_child.root_relative(),
+        root_rect(236.0, 512.0, 200.0, 100.0)
+    );
+    assert_eq!(
+        placed_child.clip_in_root(),
+        PresentedClip::Rect(root_rect(236.0, 512.0, 200.0, 100.0))
+    );
+
+    // Negative child top (-10) shifts to y = 24 but clips to the parent's
+    // native top (y = 34) so it cannot paint over parent external bars.
+    let placed_clipped = scene
+        .place(PlaceChildQuery::new(
+            DisplayFrameId::new(3),
+            PresentationId::new(12),
+        ))
+        .unwrap();
+    assert_eq!(
+        placed_clipped.root_relative(),
+        root_rect(20.0, 24.0, 100.0, 50.0)
+    );
+    assert_eq!(
+        placed_clipped.clip_in_root(),
+        PresentedClip::Rect(root_rect(20.0, 34.0, 100.0, 40.0))
+    );
+
+    // Nested grandchild accumulates both root's (0, 34) and parent's (0, 12).
+    let placed_grandchild = scene
+        .place(PlaceChildQuery::new(
+            DisplayFrameId::new(5),
+            PresentationId::new(14),
+        ))
+        .unwrap();
+    assert_eq!(
+        placed_grandchild.root_relative(),
+        root_rect(15.0, 73.0, 80.0, 40.0)
+    );
+    assert_eq!(
+        placed_grandchild.clip_in_root(),
+        PresentedClip::Rect(root_rect(15.0, 73.0, 80.0, 40.0))
+    );
+}
+
+#[test]
+fn place_child_yields_empty_clip_when_parent_external_bars_fill_surface() {
+    let root = placement(1, 10, None, parent_rect(0.0, 0.0, 200.0, 34.0), 0)
+        .with_child_origin(ChildFrameOrigin::new(0.0, 34.0).unwrap());
+    let child = placement(2, 11, Some(1), parent_rect(0.0, 0.0, 100.0, 40.0), 1);
+    let scene = PresentedFrameScene::from_placements([root, child]).unwrap();
+    let placed = scene
+        .place(PlaceChildQuery::new(
+            DisplayFrameId::new(2),
+            PresentationId::new(11),
+        ))
+        .unwrap();
+    assert_eq!(placed.root_relative(), root_rect(0.0, 34.0, 100.0, 40.0));
+    assert_eq!(placed.clip_in_root(), PresentedClip::Empty);
+}
+
+#[test]
+fn external_bar_insets_validate_all_four_edges_and_clip_descendants() {
+    assert!(ExternalBarInsets::new(-1.0, 0.0, 0.0, 0.0).is_err());
+    assert!(ExternalBarInsets::new(0.0, 0.0, -1.0, 0.0).is_err());
+    assert!(ExternalBarInsets::new(0.0, 0.0, 0.0, f32::NAN).is_err());
+    assert!(
+        serde_json::from_str::<ExternalBarInsets>(
+            r#"{"left":0.0,"top":34.0,"right":0.0,"bottom":-2.0}"#
+        )
+        .is_err()
+    );
+
+    let insets = ExternalBarInsets::new(24.0, 34.0, 16.0, 20.0).unwrap();
+    let root = placement(1, 10, None, parent_rect(0.0, 0.0, 200.0, 150.0), 0)
+        .with_external_bar_insets(insets);
+    // Native box in root coords is x=[24..184] (w=160), y=[34..130] (h=96).
+    let child = placement(2, 11, Some(1), parent_rect(-10.0, -5.0, 200.0, 120.0), 1);
+    let scene = PresentedFrameScene::from_placements([root, child]).unwrap();
+    let placed = scene
+        .place(PlaceChildQuery::new(
+            DisplayFrameId::new(2),
+            PresentationId::new(11),
+        ))
+        .unwrap();
+    assert_eq!(placed.root_relative(), root_rect(14.0, 29.0, 200.0, 120.0));
+    assert_eq!(
+        placed.clip_in_root(),
+        PresentedClip::Rect(root_rect(24.0, 34.0, 160.0, 96.0))
+    );
+}

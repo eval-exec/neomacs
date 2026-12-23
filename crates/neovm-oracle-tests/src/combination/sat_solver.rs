@@ -2,8 +2,6 @@
 //! CNF clause representation, unit propagation, pure literal elimination,
 //! DPLL algorithm, satisfiability checking, and model extraction.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_sat_cnf_representation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; A literal is an integer: positive = variable, negative = negation
@@ -106,8 +102,6 @@ fn oracle_prop_sat_cnf_representation() {
 
 #[test]
 fn oracle_prop_sat_unit_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--sat-up-unit-p
@@ -216,8 +210,6 @@ fn oracle_prop_sat_unit_propagation() {
 
 #[test]
 fn oracle_prop_sat_pure_literal_elimination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Find pure literals: variables that appear only positively or only negatively
@@ -305,8 +297,6 @@ fn oracle_prop_sat_pure_literal_elimination() {
 
 #[test]
 fn oracle_prop_sat_dpll_algorithm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Helpers
@@ -467,8 +457,6 @@ fn oracle_prop_sat_dpll_algorithm() {
 
 #[test]
 fn oracle_prop_sat_model_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Reuse solve infrastructure (minimal)
@@ -595,8 +583,6 @@ fn oracle_prop_sat_model_extraction() {
 
 #[test]
 fn oracle_prop_sat_graph_coloring_encoding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Encode k-coloring of a graph as SAT
@@ -729,8 +715,6 @@ fn oracle_prop_sat_graph_coloring_encoding() {
 
 #[test]
 fn oracle_prop_sat_two_sat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; 2-SAT solver using implication graph + SCC approach (simplified)

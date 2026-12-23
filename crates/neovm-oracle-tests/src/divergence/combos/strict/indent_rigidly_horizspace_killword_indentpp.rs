@@ -4,11 +4,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_r0_indent_rigidly_and_horiz_space() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"   line1\\n   line2\\n   line3\\n\" \"  hello   world  \")""#
     ]];
@@ -30,7 +28,6 @@ fn div_r0_indent_rigidly_and_horiz_space() {
 
 #[test]
 fn div_r0_kill_word_and_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\" three four\" \"one two \")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -51,7 +48,6 @@ fn div_r0_kill_word_and_backward() {
 
 #[test]
 fn div_r0_indent_pp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function indent-pp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

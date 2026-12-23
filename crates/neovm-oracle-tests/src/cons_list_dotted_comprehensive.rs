@@ -7,8 +7,6 @@
 //! `butlast`/`nbutlast` on dotted, `copy-tree` vs `copy-sequence` depth,
 //! `tree-equal` patterns, `make-list`, `number-sequence` cons integration.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -17,8 +15,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cons_with_all_value_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; cons with integers
       (cons 1 2)
@@ -65,8 +61,6 @@ fn oracle_prop_cons_with_all_value_types() {
 
 #[test]
 fn oracle_prop_list_arity_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; 0 args
       (list)
@@ -110,8 +104,6 @@ fn oracle_prop_list_arity_range() {
 
 #[test]
 fn oracle_prop_dotted_pair_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((d1 (cons 'a 'b))
             (d2 (cons 1 2))
             (d3 (cons "hello" 42))
@@ -155,8 +147,6 @@ fn oracle_prop_dotted_pair_operations() {
 
 #[test]
 fn oracle_prop_list_star_behavior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // list* is defined in cl-lib, test via require
     let form = r#"(progn
       (require 'cl-lib)
@@ -199,8 +189,6 @@ fn oracle_prop_list_star_behavior() {
 
 #[test]
 fn oracle_prop_deeply_nested_cons() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       ;; Build a deeply nested structure: ((((1 . 2) . 3) . 4) . 5)
       (let ((deep (cons 1 2)))
@@ -250,8 +238,6 @@ fn oracle_prop_deeply_nested_cons() {
 
 #[test]
 fn oracle_prop_proper_list_p_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; Proper lists
       (proper-list-p nil)
@@ -297,8 +283,6 @@ fn oracle_prop_proper_list_p_comprehensive() {
 
 #[test]
 fn oracle_prop_nthcdr_on_dotted_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; nthcdr on proper list
       (nthcdr 0 '(a b c))
@@ -339,8 +323,6 @@ fn oracle_prop_nthcdr_on_dotted_lists() {
 
 #[test]
 fn oracle_prop_nthcdr_circular_and_improper_tail_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fnthcdr validates improper list ends with CHECK_LIST_END
     // and reduces large/bignum indexes modulo the detected cycle length.
     let form = r#"
@@ -390,8 +372,6 @@ fn oracle_prop_nthcdr_circular_and_improper_tail_edges() {
 
 #[test]
 fn oracle_prop_length_vs_safe_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; length on proper lists
       (length nil)
@@ -438,8 +418,6 @@ fn oracle_prop_length_vs_safe_length() {
 
 #[test]
 fn oracle_prop_last_on_various_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; last on proper lists
       (last '(1 2 3))
@@ -479,8 +457,6 @@ fn oracle_prop_last_on_various_lists() {
 
 #[test]
 fn oracle_prop_butlast_nbutlast_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; butlast on proper lists
       (butlast '(1 2 3))
@@ -525,8 +501,6 @@ fn oracle_prop_butlast_nbutlast_comprehensive() {
 
 #[test]
 fn oracle_prop_copy_tree_vs_copy_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       ;; copy-sequence: shallow copy — nested structure is shared
       (let* ((inner (list 1 2 3))
@@ -591,8 +565,6 @@ fn oracle_prop_copy_tree_vs_copy_sequence() {
 
 #[test]
 fn oracle_copy_tree_vectors_and_records_copies_vectors_recursively() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((inner (list 'x 'y))
        (nested (vector inner (list 'z)))
@@ -623,8 +595,6 @@ fn oracle_copy_tree_vectors_and_records_copies_vectors_recursively() {
 
 #[test]
 fn oracle_prop_tree_equal_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (require 'cl-lib)
       (list
@@ -666,8 +636,6 @@ fn oracle_prop_tree_equal_patterns() {
 
 #[test]
 fn oracle_prop_make_list_and_number_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; make-list basics
       (make-list 0 'x)
@@ -711,8 +679,6 @@ fn oracle_prop_make_list_and_number_sequence() {
 
 #[test]
 fn oracle_prop_cons_mutation_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; setcar on first element
       (let ((l (list 1 2 3)))
@@ -765,8 +731,6 @@ fn oracle_prop_cons_mutation_comprehensive() {
 
 #[test]
 fn oracle_prop_cons_alist_integration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((alist (list (cons 'a 1) (cons 'b 2) (cons 'c 3)
                           (cons 'a 10) (cons 'd 4))))
       (list
@@ -811,8 +775,6 @@ fn oracle_prop_cons_alist_integration() {
 
 #[test]
 fn oracle_prop_append_nconc_cons_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; append with proper lists
       (append '(1 2) '(3 4))
@@ -860,8 +822,6 @@ fn oracle_prop_append_nconc_cons_combinations() {
 
 #[test]
 fn oracle_prop_membership_operations_on_cons() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; memq uses eq
       (memq 'b '(a b c d))

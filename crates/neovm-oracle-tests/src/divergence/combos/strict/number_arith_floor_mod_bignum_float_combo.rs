@@ -5,11 +5,8 @@
 //! frexp/ldexp/copysign/fma/ilogb, and rational arithmetic via /.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_floor_ceiling_round_truncate_mod_sign_rules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (floor 7 3)
       (floor -7 3)
@@ -34,7 +31,6 @@ fn div_v8_floor_ceiling_round_truncate_mod_sign_rules() {
 
 #[test]
 fn div_v8_bignum_factorial_fixnum_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (expt 2 64)
       (expt 2 100)
@@ -58,7 +54,6 @@ fn div_v8_bignum_factorial_fixnum_boundary() {
 
 #[test]
 fn div_v8_float_nan_inf_frexp_ldexp_copysign_fma() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((inf (/ 1.0 0))
        (nan (/ 0.0 0.0)))

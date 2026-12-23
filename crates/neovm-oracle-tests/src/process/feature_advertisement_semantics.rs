@@ -13,13 +13,9 @@
 //! finished list is the reverse of the source order in two runs.  This port
 //! built the eight keyword pairs the other way round until ledger 197.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[cfg(target_os = "linux")]
 #[test]
 fn oracle_gnu_make_network_process_advertises_full_linux_surface() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (featurep 'make-network-process)
@@ -47,8 +43,6 @@ fn oracle_gnu_make_network_process_advertises_full_linux_surface() {
 #[cfg(unix)]
 #[test]
 fn oracle_make_network_process_seqpacket_featurep_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

@@ -1,10 +1,8 @@
 /// Batch 497: define-derived-mode, define-minor-mode, define-generic-mode.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx497_define_derived_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (neo-cx497-mode text-mode)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -19,7 +17,6 @@ fn div_cx497_define_derived_mode() {
 
 #[test]
 fn div_cx497_define_minor_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34,7 +31,6 @@ fn div_cx497_define_minor_mode() {
 
 #[test]
 fn div_cx497_define_global_minor_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -48,7 +44,6 @@ fn div_cx497_define_global_minor_mode() {
 
 #[test]
 fn div_cx497_define_generic_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (wrong-type-argument arrayp 'font-lock-keyword-face)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -66,7 +61,6 @@ fn div_cx497_define_generic_mode() {
 
 #[test]
 fn div_cx497_define_derived_mode_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -79,7 +73,6 @@ fn div_cx497_define_derived_mode_hooks() {
 
 #[test]
 fn div_cx497_minor_mode_keymap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -93,7 +86,6 @@ fn div_cx497_minor_mode_keymap() {
 
 #[test]
 fn div_cx497_derived_mode_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"// \"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -109,7 +101,6 @@ fn div_cx497_derived_mode_keywords() {
 
 #[test]
 fn div_cx497_define_minor_mode_lighter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -124,7 +115,6 @@ fn div_cx497_define_minor_mode_lighter() {
 
 #[test]
 fn div_cx497_define_derived_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (text-mode neo-cx497-parent-mode)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -140,7 +130,6 @@ fn div_cx497_define_derived_parent() {
 
 #[test]
 fn div_cx497_minor_mode_after_hook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -153,7 +142,6 @@ fn div_cx497_minor_mode_after_hook() {
 
 #[test]
 fn div_cx497_define_derived_abbrev() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -167,7 +155,6 @@ fn div_cx497_define_derived_abbrev() {
 
 #[test]
 fn div_cx497_define_derived_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -181,7 +168,6 @@ fn div_cx497_define_derived_syntax() {
 
 #[test]
 fn div_cx497_define_multiple_minor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -195,7 +181,6 @@ fn div_cx497_define_multiple_minor() {
 
 #[test]
 fn div_cx497_define_derived_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"A mode docstring\\n\\nThis mode runs the hook ‘neo-cx497-kw2-mode-hook’, as the final or\\npenultimate step during initialization.\\n\\n\"""#
     ]];
@@ -211,7 +196,6 @@ fn div_cx497_define_derived_keywords() {
 
 #[test]
 fn div_cx497_define_globalized_minor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

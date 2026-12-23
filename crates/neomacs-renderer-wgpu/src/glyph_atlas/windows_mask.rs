@@ -14,6 +14,8 @@
 
 use super::types::GlyphCoverageBlend;
 use super::{GlyphRenderMode, RasterContent, RasterGlyphImage};
+#[cfg(any(target_os = "windows", test))]
+use neomacs_display_protocol::font::FontVariationCoord;
 
 pub(super) const MAX_PIXELS: usize = 4 * 1024 * 1024;
 
@@ -21,6 +23,29 @@ pub(super) const MAX_PIXELS: usize = 4 * 1024 * 1024;
 /// (`src/w32dwrite.c:1072-1084`) because Windows's default 1.8 looks too dim.
 #[cfg(test)]
 pub(super) const GNU_DWRITE_GAMMA: f32 = 1.4;
+
+/// A variable axis reported by a font's `fvar` table.
+#[cfg(any(target_os = "windows", test))]
+pub(super) type DWriteVariationAxis = super::variations::VariationAxis;
+
+/// Resolve canonical `(be_tag, value_bits)` variation coordinates for a
+/// DirectWrite variable face, delegating to the shared
+/// [`super::variations::resolve_variation_coords`] helper.
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn resolve_dwrite_variation_coords(
+    font_axes: &[DWriteVariationAxis],
+    explicit_coords: &[FontVariationCoord],
+    font_weight: u16,
+) -> Vec<(u32, u32)> {
+    super::variations::resolve_variation_coords(
+        font_axes,
+        explicit_coords,
+        super::variations::WeightFallback::Allow(font_weight),
+    )
+    .into_iter()
+    .map(|coord| (coord.tag(), coord.value_bits()))
+    .collect()
+}
 
 /// Additional contrast boost DirectWrite applies internally to thin typewriter
 /// font families in every drawing path except `IDWriteGlyphRunAnalysis::CreateAlphaTexture`
@@ -256,87 +281,90 @@ pub(super) fn dwrite_gamma_ratios(gamma: f32) -> [f32; 4] {
     [norm13 * r[0], norm24 * r[1], norm13 * r[2], norm24 * r[3]]
 }
 
+/// Exact Rust mirror of `glyph_coverage.wgsl`'s `composite_subpixel_coverage`
+/// in encoded sRGB space.
+#[cfg(test)]
+pub(super) fn eval_subpixel_blend_srgb(
+    fg_srgb: [f32; 3],
+    fg_alpha: f32,
+    bg_srgb: [f32; 3],
+    raw_coverage: [f32; 3],
+    blend: GlyphCoverageBlend,
+    gamma: f32,
+) -> [f32; 3] {
+    let params = blend.to_shader_params();
+    if params[0] > 0.5 {
+        let mut effective = raw_coverage;
+        let level = params[3].clamp(0.0, 1.0);
+        if level < 1.0 {
+            let gray = (raw_coverage[0] + raw_coverage[1] + raw_coverage[2]) / 3.0;
+            effective = [
+                gray + (raw_coverage[0] - gray) * level,
+                gray + (raw_coverage[1] - gray) * level,
+                gray + (raw_coverage[2] - gray) * level,
+            ];
+        }
+        let lightness_dot =
+            fg_srgb[0] * (0.30 * -4.0) + fg_srgb[1] * (0.59 * -4.0) + fg_srgb[2] * (0.11 * -4.0);
+        let k = params[2] + params[1] * (lightness_dot + 3.0).clamp(0.0, 1.0);
+        let inv_gamma = 1.0 / gamma;
+        let mut out = [0.0f32; 3];
+        for c in 0..3 {
+            let a = effective[c];
+            let contrasted = a * (k + 1.0) / (a * k + 1.0);
+            let bg_g = bg_srgb[c].max(0.0).powf(gamma);
+            let fg_g = fg_srgb[c].max(0.0).powf(gamma);
+            let mixed = (bg_g + (fg_g - bg_g) * (contrasted * fg_alpha)).clamp(0.0, 1.0);
+            out[c] = mixed.powf(inv_gamma);
+        }
+        out
+    } else {
+        [
+            bg_srgb[0] + (fg_srgb[0] - bg_srgb[0]) * (raw_coverage[0] * fg_alpha),
+            bg_srgb[1] + (fg_srgb[1] - bg_srgb[1]) * (raw_coverage[1] * fg_alpha),
+            bg_srgb[2] + (fg_srgb[2] - bg_srgb[2]) * (raw_coverage[2] * fg_alpha),
+        ]
+    }
+}
+
+/// Exact Rust mirror of `glyph_coverage.wgsl`'s `composite_grayscale_coverage`
+/// in encoded sRGB space.
+#[cfg(test)]
+pub(super) fn eval_grayscale_blend_srgb(
+    fg_srgb: [f32; 3],
+    fg_alpha: f32,
+    bg_srgb: [f32; 3],
+    raw_coverage: f32,
+    blend: GlyphCoverageBlend,
+    gamma: f32,
+) -> [f32; 3] {
+    let params = blend.to_shader_params();
+    if params[0] > 0.5 {
+        let lightness_dot =
+            fg_srgb[0] * (0.30 * -4.0) + fg_srgb[1] * (0.59 * -4.0) + fg_srgb[2] * (0.11 * -4.0);
+        let k = params[2] + params[1] * (lightness_dot + 3.0).clamp(0.0, 1.0);
+        let contrasted = raw_coverage * (k + 1.0) / (raw_coverage * k + 1.0);
+        let inv_gamma = 1.0 / gamma;
+        let mut out = [0.0f32; 3];
+        for c in 0..3 {
+            let bg_g = bg_srgb[c].max(0.0).powf(gamma);
+            let fg_g = fg_srgb[c].max(0.0).powf(gamma);
+            let mixed = (bg_g + (fg_g - bg_g) * (contrasted * fg_alpha)).clamp(0.0, 1.0);
+            out[c] = mixed.powf(inv_gamma);
+        }
+        out
+    } else {
+        [
+            bg_srgb[0] + (fg_srgb[0] - bg_srgb[0]) * (raw_coverage * fg_alpha),
+            bg_srgb[1] + (fg_srgb[1] - bg_srgb[1]) * (raw_coverage * fg_alpha),
+            bg_srgb[2] + (fg_srgb[2] - bg_srgb[2]) * (raw_coverage * fg_alpha),
+        ]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Exact Rust mirror of `glyph_coverage.wgsl`'s `composite_subpixel_coverage`
-    /// in encoded sRGB space.
-    fn eval_subpixel_blend_srgb(
-        fg_srgb: [f32; 3],
-        fg_alpha: f32,
-        bg_srgb: [f32; 3],
-        raw_coverage: [f32; 3],
-        blend: GlyphCoverageBlend,
-        gamma: f32,
-    ) -> [f32; 3] {
-        let params = blend.to_shader_params();
-        let mut effective = raw_coverage;
-        if params[0] > 0.5 {
-            let level = params[3].clamp(0.0, 1.0);
-            if level < 1.0 {
-                let gray = (raw_coverage[0] + raw_coverage[1] + raw_coverage[2]) / 3.0;
-                effective = [
-                    gray + (raw_coverage[0] - gray) * level,
-                    gray + (raw_coverage[1] - gray) * level,
-                    gray + (raw_coverage[2] - gray) * level,
-                ];
-            }
-            let lightness_dot = fg_srgb[0] * (0.30 * -4.0)
-                + fg_srgb[1] * (0.59 * -4.0)
-                + fg_srgb[2] * (0.11 * -4.0);
-            let k = params[2] + params[1] * (lightness_dot + 3.0).clamp(0.0, 1.0);
-            let g = dwrite_gamma_ratios(gamma);
-            for c in 0..3 {
-                let a = effective[c];
-                let contrasted = a * (k + 1.0) / (a * k + 1.0);
-                let f = fg_srgb[c];
-                let corrected = contrasted
-                    + contrasted
-                        * (1.0 - contrasted)
-                        * ((g[0] * f + g[1]) * contrasted + (g[2] * f + g[3]));
-                effective[c] = corrected.clamp(0.0, 1.0);
-            }
-        }
-        [
-            bg_srgb[0] + (fg_srgb[0] - bg_srgb[0]) * (effective[0] * fg_alpha),
-            bg_srgb[1] + (fg_srgb[1] - bg_srgb[1]) * (effective[1] * fg_alpha),
-            bg_srgb[2] + (fg_srgb[2] - bg_srgb[2]) * (effective[2] * fg_alpha),
-        ]
-    }
-
-    /// Exact Rust mirror of `glyph_coverage.wgsl`'s `composite_grayscale_coverage`
-    /// in encoded sRGB space.
-    fn eval_grayscale_blend_srgb(
-        fg_srgb: [f32; 3],
-        fg_alpha: f32,
-        bg_srgb: [f32; 3],
-        raw_coverage: f32,
-        blend: GlyphCoverageBlend,
-        gamma: f32,
-    ) -> [f32; 3] {
-        let params = blend.to_shader_params();
-        let mut effective = raw_coverage;
-        if params[0] > 0.5 {
-            let lightness_dot = fg_srgb[0] * (0.30 * -4.0)
-                + fg_srgb[1] * (0.59 * -4.0)
-                + fg_srgb[2] * (0.11 * -4.0);
-            let k = params[2] + params[1] * (lightness_dot + 3.0).clamp(0.0, 1.0);
-            let intensity = fg_srgb[0] * 0.25 + fg_srgb[1] * 0.5 + fg_srgb[2] * 0.25;
-            let contrasted = raw_coverage * (k + 1.0) / (raw_coverage * k + 1.0);
-            let g = dwrite_gamma_ratios(gamma);
-            effective = (contrasted
-                + contrasted
-                    * (1.0 - contrasted)
-                    * ((g[0] * intensity + g[1]) * contrasted + (g[2] * intensity + g[3])))
-                .clamp(0.0, 1.0);
-        }
-        [
-            bg_srgb[0] + (fg_srgb[0] - bg_srgb[0]) * (effective * fg_alpha),
-            bg_srgb[1] + (fg_srgb[1] - bg_srgb[1]) * (effective * fg_alpha),
-            bg_srgb[2] + (fg_srgb[2] - bg_srgb[2]) * (effective * fg_alpha),
-        ]
-    }
 
     #[test]
     fn empty_native_coverage_tries_swash_before_accepting_blank() {
@@ -404,12 +432,68 @@ mod tests {
             );
         }
         let wgsl = include_str!("../shaders/glyph_coverage.wgsl");
-        for literal in ["0.07448074", "-0.39785412", "0.82311803", "-0.22959686"] {
+        for literal in [
+            "0.07448074",
+            "-0.39785412",
+            "0.82311803",
+            "-0.22959686",
+            "const DWRITE_GAMMA: f32 = 1.4;",
+            "fn dwrite_gamma_blend(",
+        ] {
             assert!(
                 wgsl.contains(literal),
-                "glyph_coverage.wgsl missing gamma 1.4 literal {literal}"
+                "glyph_coverage.wgsl missing DirectWrite gamma 1.4 literal {literal}"
             );
         }
+    }
+
+    #[test]
+    fn resolve_dwrite_variation_coords_handles_static_weight_clamping_and_explicit_axes() {
+        let wght = u32::from_be_bytes(*b"wght");
+        let wdth = u32::from_be_bytes(*b"wdth");
+        let slnt = u32::from_be_bytes(*b"slnt");
+
+        // Static font -> empty (zero allocation).
+        assert!(resolve_dwrite_variation_coords(&[], &[], 700).is_empty());
+
+        let axes = [
+            DWriteVariationAxis {
+                tag: wght,
+                min_value: 200.0,
+                max_value: 700.0,
+            },
+            DWriteVariationAxis {
+                tag: wdth,
+                min_value: 75.0,
+                max_value: 125.0,
+            },
+        ];
+
+        // Default weight path drives `wght` and clamps to `[min_value, max_value]`.
+        assert_eq!(
+            resolve_dwrite_variation_coords(&axes, &[], 400),
+            vec![(wght, 400.0f32.to_bits())]
+        );
+        assert_eq!(
+            resolve_dwrite_variation_coords(&axes, &[], 900),
+            vec![(wght, 700.0f32.to_bits())]
+        );
+        assert_eq!(
+            resolve_dwrite_variation_coords(&axes, &[], 100),
+            vec![(wght, 200.0f32.to_bits())]
+        );
+
+        // Explicit coordinates take precedence, filter unknown/non-finite axes,
+        // clamp to range, and sort by tag deterministically.
+        let explicit = [
+            FontVariationCoord::try_new(wght, 650.0).unwrap(),
+            FontVariationCoord::try_new(slnt, -10.0).unwrap(), // unknown axis -> ignored
+            FontVariationCoord::try_new(wdth, 150.0).unwrap(), // clamped to 125.0
+        ];
+        assert_eq!(
+            resolve_dwrite_variation_coords(&axes, &explicit, 400),
+            vec![(wdth, 125.0f32.to_bits()), (wght, 650.0f32.to_bits())]
+        );
     }
 
     #[test]
@@ -459,20 +543,22 @@ mod tests {
             [0.5, 0.5, 0.5]
         );
 
-        // 2. Dark-on-light (black on white, mid-coverage 0.5):
-        //    - Consolas: k = 0.5 -> contrasted = 0.6 -> gamma 1.4 correction on f=0 -> alpha ≈ 0.4876, rgb ≈ 0.5124.
-        //    - Courier New: k = 0.5 + 0.5 = 1.0 -> contrasted = 2/3 -> alpha ≈ 0.5567, rgb ≈ 0.4433 (darker/crisper).
+        // 2. Dark-on-light (black on white, mid-coverage 0.5) in exact gamma-1.4 space:
+        //    - Consolas: k = 0.5 -> contrasted = 0.6 -> (1 - 0.6)^(1/1.4) ≈ 0.5197.
+        //    - Courier New: k = 0.5 + 0.5 = 1.0 -> contrasted = 2/3 -> (1 - 2/3)^(1/1.4) ≈ 0.4561 (darker/crisper).
         let dol_consolas =
             eval_subpixel_blend_srgb(black, 1.0, white, mid, consolas_ct, GNU_DWRITE_GAMMA);
         let dol_courier =
             eval_subpixel_blend_srgb(black, 1.0, white, mid, courier_ct, GNU_DWRITE_GAMMA);
+        let expected_dol_consolas = 0.4_f32.powf(1.0 / GNU_DWRITE_GAMMA);
+        let expected_dol_courier = (1.0_f32 / 3.0).powf(1.0 / GNU_DWRITE_GAMMA);
         assert!(
-            (dol_consolas[0] - 0.5124).abs() < 1e-3,
-            "dark-on-light Consolas: {dol_consolas:?}"
+            (dol_consolas[0] - expected_dol_consolas).abs() < 1e-5,
+            "dark-on-light Consolas: {dol_consolas:?} vs {expected_dol_consolas}"
         );
         assert!(
-            (dol_courier[0] - 0.4433).abs() < 1e-3,
-            "dark-on-light Courier New: {dol_courier:?}"
+            (dol_courier[0] - expected_dol_courier).abs() < 1e-5,
+            "dark-on-light Courier New: {dol_courier:?} vs {expected_dol_courier}"
         );
         assert!(
             dol_courier[0] < dol_consolas[0],
@@ -481,8 +567,8 @@ mod tests {
 
         // 3. Light-on-dark (deeper-blue gray80 on #181a26, mid-coverage 0.5):
         //    Lightness = 0.8 >= 0.75, so light-on-dark adjustment scales base contrast to 0.
-        //    - Consolas: k = 0.0, gamma 1.4 lifts effective alpha from 0.5 to ≈ 0.5649.
-        //    - Courier New: k = 0.5 (thin boost only), contrasted = 0.6, gamma 1.4 lifts effective alpha to ≈ 0.6542.
+        //    - Consolas: k = 0.0, contrasted = 0.5, gamma-1.4 blend lifts mid-coverage above linear.
+        //    - Courier New: k = 0.5 (thin boost only), contrasted = 0.6, brighter than Consolas.
         let lod_standard =
             eval_subpixel_blend_srgb(gray80, 1.0, deeper_blue_bg, mid, standard, GNU_DWRITE_GAMMA);
         let lod_consolas = eval_subpixel_blend_srgb(
@@ -501,15 +587,16 @@ mod tests {
             courier_ct,
             GNU_DWRITE_GAMMA,
         );
-        // Expected effective alphas: standard=0.5, consolas≈0.5649, courier≈0.6542.
-        let expected_consolas_r = deeper_blue_bg[0] + (gray80[0] - deeper_blue_bg[0]) * 0.5649;
-        let expected_courier_r = deeper_blue_bg[0] + (gray80[0] - deeper_blue_bg[0]) * 0.6542;
+        let bg_r_g = deeper_blue_bg[0].powf(GNU_DWRITE_GAMMA);
+        let fg_r_g = gray80[0].powf(GNU_DWRITE_GAMMA);
+        let expected_consolas_r = (bg_r_g + (fg_r_g - bg_r_g) * 0.5).powf(1.0 / GNU_DWRITE_GAMMA);
+        let expected_courier_r = (bg_r_g + (fg_r_g - bg_r_g) * 0.6).powf(1.0 / GNU_DWRITE_GAMMA);
         assert!(
-            (lod_consolas[0] - expected_consolas_r).abs() < 1e-3,
+            (lod_consolas[0] - expected_consolas_r).abs() < 1e-5,
             "light-on-dark Consolas: {lod_consolas:?} vs {expected_consolas_r}"
         );
         assert!(
-            (lod_courier[0] - expected_courier_r).abs() < 1e-3,
+            (lod_courier[0] - expected_courier_r).abs() < 1e-5,
             "light-on-dark Courier New: {lod_courier:?} vs {expected_courier_r}"
         );
         assert!(
@@ -527,8 +614,8 @@ mod tests {
         let dol_gray_consolas =
             eval_grayscale_blend_srgb(black, 1.0, white, 0.5, consolas_gray, GNU_DWRITE_GAMMA);
         assert!(
-            (dol_gray_consolas[0] - 0.4433).abs() < 1e-3,
-            "dark-on-light grayscale Consolas (k=1.0): {dol_gray_consolas:?}"
+            (dol_gray_consolas[0] - expected_dol_courier).abs() < 1e-5,
+            "dark-on-light grayscale Consolas (k=1.0): {dol_gray_consolas:?} vs {expected_dol_courier}"
         );
         assert!(dol_gray_consolas[0] < dol_consolas[0]);
 

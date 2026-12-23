@@ -1,12 +1,9 @@
 //! Divergence tests: real encoding/decoding behavioral differences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_encode_decode_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"Hello World\" 11)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -20,8 +17,6 @@ fn divergence_encode_decode_region() {
 
 #[test]
 fn divergence_coding_system_base() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (utf-8 utf-8 iso-latin-1 no-conversion t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -37,8 +32,6 @@ fn divergence_coding_system_base() {
 
 #[test]
 fn divergence_coding_system_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (utf-8 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((cs (coding-system-priority-list)))
@@ -51,8 +44,6 @@ fn divergence_coding_system_priority() {
 
 #[test]
 fn divergence_charset_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil 65 65)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -67,8 +58,6 @@ fn divergence_charset_operations() {
 
 #[test]
 fn divergence_string_encode_decode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"café\" \"café\" t 5)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((s \"caf\\u00e9\"))
@@ -82,8 +71,6 @@ fn divergence_string_encode_decode() {
 
 #[test]
 fn divergence_process_environment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -98,8 +85,6 @@ fn divergence_process_environment() {
 
 #[test]
 fn divergence_shell_command_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hello\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((out (shell-command-to-string \"echo hello\")))
@@ -111,8 +96,6 @@ fn divergence_shell_command_output() {
 
 #[test]
 fn divergence_call_process_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hello\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((result (with-temp-buffer
@@ -128,8 +111,6 @@ fn divergence_call_process_region() {
 
 #[test]
 fn divergence_process_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -142,8 +123,6 @@ fn divergence_process_list() {
 
 #[test]
 fn divergence_system_info() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable emacs-pid)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list

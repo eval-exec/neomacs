@@ -2,11 +2,9 @@
 //! Hangul, Latin, Greek with decomposition composition round trips.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx204_ucs_normalize_nfc_nfd_roundtrip_latin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function ucs-normalize-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx204_ucs_normalize_nfc_nfd_roundtrip_latin() {
 
 #[test]
 fn div_cx204_ucs_normalize_nfkc_nfkd_compatibility() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function ucs-normalize-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -41,7 +38,6 @@ fn div_cx204_ucs_normalize_nfkc_nfkd_compatibility() {
 
 #[test]
 fn div_cx204_ucs_normalize_hangul_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function ucs-normalize-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -58,7 +54,6 @@ fn div_cx204_ucs_normalize_hangul_composition() {
 
 #[test]
 fn div_cx204_ucs_normalize_region_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -77,7 +72,6 @@ fn div_cx204_ucs_normalize_region_in_buffer() {
 
 #[test]
 fn div_cx204_ucs_normalize_greek_diacritics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function ucs-normalize-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -94,7 +88,6 @@ fn div_cx204_ucs_normalize_greek_diacritics() {
 
 #[test]
 fn div_cx204_ucs_normalize_idempotent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function ucs-normalize-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -108,7 +101,6 @@ fn div_cx204_ucs_normalize_idempotent() {
 
 #[test]
 fn div_cx204_ucs_normalize_already_normalized() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function ucs-normalize-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -124,7 +116,6 @@ fn div_cx204_ucs_normalize_already_normalized() {
 
 #[test]
 fn div_cx204_ucs_normalize_empty_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function ucs-normalize-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -140,7 +131,6 @@ fn div_cx204_ucs_normalize_empty_string() {
 
 #[test]
 fn div_cx204_ucs_normalize_combined_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function ucs-normalize-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -158,7 +148,6 @@ fn div_cx204_ucs_normalize_combined_chars() {
 
 #[test]
 fn div_cx204_ucs_normalize_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function ucs-normalize-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -36,7 +36,7 @@ use crate::display_status_line::{
 use crate::display_text_window_row_lifecycle::{
     TallPointRowScrollMode, TextWindowBeginRequest, TextWindowFinishState,
 };
-use crate::font::metrics::FontMetricsService;
+use crate::font::frame_fonts::FrameFonts;
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::incremental_layout::{
     CursorOnlyReplay, RetainedChrome, RetainedTextWindowCursor, ScrollReplay,
@@ -264,10 +264,8 @@ impl<'a> BufferWindowBackground<'a> {
             clip_rect: Some(params.bounds),
             bounds: Rect::new(
                 params.bounds.x,
-                // A partial walk moves geometry.text_y to the first row it
-                // walks (the edit's dirty row, or a scroll replay's first
-                // newly exposed row). The window background still covers the
-                // full viewport.
+                // Window background always covers the full physical viewport
+                // body (even when a partial replay starts its walk lower down).
                 layout_box.body().y,
                 params.bounds.width,
                 geometry.text_height,
@@ -625,7 +623,7 @@ impl BufferSourceOutputSetup {
             params.selected,
             geometry.text_y,
             geometry.text_height,
-            geometry.visibility_bottom_y,
+            geometry.walk_bottom_y,
             max_rows,
             walk_setup,
         );
@@ -667,7 +665,7 @@ impl BufferSourceOutputSetup {
         selected: bool,
         text_y: f32,
         text_height: f32,
-        visibility_bottom_y: f32,
+        walk_bottom_y: f32,
         max_rows: usize,
         walk_setup: &BufferSourceWalkSetup,
     ) -> BufferSourceOutputSetup {
@@ -696,11 +694,10 @@ impl BufferSourceOutputSetup {
             row_visibility_limit: DisplayRowVisibilityLimit {
                 allow_partial: false,
                 max_rows,
-                // Lifted to span `max_rows` for a minibuffer so the unclamped
-                // GNU `resize_mini_window` measurement can emit content rows
-                // beyond the window's current physical height (see
-                // `BufferWindowGeometry::visibility_bottom_y`).
-                bottom_y: visibility_bottom_y,
+                // Lifted to span `max_rows` for a minibuffer or vscrolled window
+                // so the walk can emit content rows up to its shifted bottom
+                // edge (see `BufferWindowGeometry::walk_bottom_y`).
+                bottom_y: walk_bottom_y,
             },
             row_limit: DisplayRowLimit { max_rows },
             body_install_context: BufferSourceBodyInstallContext::new(
@@ -741,7 +738,7 @@ impl BufferSourceOutputSetup {
     ) -> BufferSourceRenderAttemptOutcome {
         let (
             mut output,
-            font_metrics,
+            mut font_metrics,
             face_resolver,
             mut face_ids,
             _,
@@ -768,7 +765,7 @@ impl BufferSourceOutputSetup {
         let mut emitter = output.begin_text_window_output(self.begin_request);
         let (mut output, evaluator) = output.into_parts();
         let services = ChromeRowRenderServices::new(
-            font_metrics,
+            font_metrics.reborrow(),
             face_resolver.resolver(),
             &mut face_ids,
             crate::string_property_snapshot::StringSourceRootScope::Rooted(
@@ -810,13 +807,13 @@ impl BufferSourceDefaultFacePlan {
     pub(crate) fn new(
         face_resolver: &FaceResolver,
         buffer: &impl LayoutBufferView,
-        font_metrics: &mut Option<FontMetricsService>,
+        mut font_metrics: FrameFonts<'_>,
         measurement_mode: DisplayRowMeasurementMode,
         fallback_metrics: DisplayRowFallbackMetrics,
     ) -> Self {
         let face = face_resolver.resolve_buffer_default_face(buffer);
         let metrics = if measurement_mode.uses_concrete_font_geometry()
-            && let Some(service) = font_metrics
+            && let Some(service) = font_metrics.as_mut()
         {
             let metrics = service.font_metrics_for_selection(face.font_selection());
             DisplayRowFallbackMetrics::from_font_metrics(metrics)
@@ -943,7 +940,7 @@ impl BufferSourceOutputSetup {
     {
         let (
             mut output,
-            font_metrics,
+            mut font_metrics,
             face_resolver,
             mut face_ids,
             window_snapshot,
@@ -1166,7 +1163,7 @@ impl BufferSourceOutputSetup {
             // allocation. This window can now install rows without mutating the
             // namespace behind glyphs emitted by an earlier sibling.
             let mut render_services = ChromeRowRenderServices::new(
-                font_metrics,
+                font_metrics.reborrow(),
                 face_resolver.resolver(),
                 &mut face_ids,
                 crate::string_property_snapshot::StringSourceRootScope::Rooted(
@@ -1197,6 +1194,10 @@ impl BufferSourceOutputSetup {
             // Seed the emitter's point-independent body half, then publish the
             // (unchanged) redisplay positions for the mode-line chrome.
             output_emitter.note_window_line_number_cols(i64::from(line_number_field.columns()));
+            if replay.reused_line_number_pixel_width > 0 {
+                output_emitter
+                    .note_window_line_number_pixels(replay.reused_line_number_pixel_width as f32);
+            }
             output_emitter
                 .note_window_line_number_row_capacity(line_number_field.row_capacity() as i64);
             output_emitter.seed_cursor_only_body(
@@ -1359,7 +1360,8 @@ impl BufferSourceOutputSetup {
             );
             return BufferSourceRenderAttemptOutcome::Finished {
                 redisplay_positions,
-                query_restart_rows: Vec::new(),
+                query_translation_proof:
+                    crate::buffer_source::render_attempt::QueryTranslationProof::Inexact,
                 query_row_coverage:
                     crate::buffer_source::render_attempt::QueryRowCoverage::Complete,
                 query_target_prefix_policy: params.wrap_mode
@@ -1387,7 +1389,7 @@ impl BufferSourceOutputSetup {
             None,
             default_face.char_width(),
             fallback_metrics,
-            font_metrics,
+            font_metrics.reborrow(),
         );
         let mut active_face_state =
             DisplayRowActiveFaceState::new(default_face.face().clone(), default_measured_face);
@@ -1401,8 +1403,10 @@ impl BufferSourceOutputSetup {
         if let Some(mut scroll) = scroll {
             let retained_chrome = scroll.chrome.take();
             let chrome_memo = scroll.chrome_memo.take();
-            // Window-relative y past which a row is not visible.
-            let visible_bottom = geometry.visibility_bottom_y - params.bounds.y;
+            // Window-relative physical text-area bottom (never the vscroll-lifted
+            // `walk_bottom_y`), used for cursor visibility checks, retry bounds,
+            // and `edit_sync` row placement.
+            let visible_bottom = geometry.physical_text_bottom_y() - params.bounds.y;
             // P3.5 G2: arm the walk to stop where it synchronizes with the
             // rows below the edit (GNU try_window_id's stop_pos).
             let preparation = scroll.sync.take();
@@ -1416,7 +1420,7 @@ impl BufferSourceOutputSetup {
                 self.begin_request,
                 preparation,
                 &mut output,
-                font_metrics,
+                font_metrics.reborrow(),
                 face_resolver,
                 &mut face_ids,
                 &mut line_numbers,
@@ -1589,7 +1593,7 @@ impl BufferSourceOutputSetup {
             }
 
             let mut render_services = ChromeRowRenderServices::new(
-                font_metrics,
+                font_metrics.reborrow(),
                 face_resolver.resolver(),
                 &mut face_ids,
                 crate::string_property_snapshot::StringSourceRootScope::Rooted(
@@ -1611,14 +1615,33 @@ impl BufferSourceOutputSetup {
                     buf_access.charpos_to_bytepos(pos.get() as i64) as usize,
                 )
             };
-            let scroll_positions = (!below_reused).then(|| {
-                TextWindowRedisplayPositions::from_output_rows(
-                    &output_emitter,
-                    scroll.new_window_start,
-                    source.walk_end(),
-                    char_to_byte,
-                )
-            });
+            if geometry.bottom_chrome_rows > 0 {
+                let mode_line_row = geometry.allocated_mode_line_row();
+                let collides_with_mode_line = scroll
+                    .reused_rows
+                    .iter()
+                    .any(|(idx, _)| *idx >= mode_line_row)
+                    || output_emitter
+                        .rows()
+                        .iter()
+                        .any(|row| usize::try_from(row.row).is_ok_and(|idx| idx >= mode_line_row));
+                if collides_with_mode_line {
+                    crate::window_output::restore_text_window_retry_checkpoint(
+                        output.reborrow(),
+                        retry_checkpoint,
+                    );
+                    return BufferSourceRenderAttemptOutcome::ReplayMispredicted;
+                }
+            }
+            let scroll_positions =
+                (!below_reused && !output_emitter.rows().is_empty()).then(|| {
+                    TextWindowRedisplayPositions::from_output_rows(
+                        &output_emitter,
+                        scroll.new_window_start,
+                        source.walk_end(),
+                        char_to_byte,
+                    )
+                });
 
             // Install the reused (shifted, already-finalized) rows and splice
             // their snapshots/points into the emitter.
@@ -1680,14 +1703,19 @@ impl BufferSourceOutputSetup {
                 let point_row_on_screen = match cursor_status {
                     // `output_emitter.phys_cursor().y` is window-top relative
                     // (including any header/tab line height `text_top`), so the
-                    // text area spans `[text_top, visible_bottom]`. A settled
-                    // tall row at window-absolute vpos 0 (no header-line above
-                    // it) cannot be scrolled any higher (GNU xdisp.c:19333), so
-                    // replay accepts it without forcing ReplayMispredicted.
+                    // physical text area spans `[text_top, visible_bottom]`.
+                    // Both top-clipped (e.g. `vscroll > 0` row 0) and bottom-
+                    // clipped cursor rows must fail here so replay falls back
+                    // to the same visibility/vscroll adjustment as full layout.
+                    // A settled tall row at window-absolute vpos 0 (no
+                    // header-line above it) cannot be scrolled any higher (GNU
+                    // xdisp.c:19333), so replay accepts it without forcing
+                    // ReplayMispredicted.
                     TextWindowCursorPublishStatus::Published => {
                         output_emitter.phys_cursor().is_some_and(|cursor| {
                             let rel_y = (cursor.y as f32) - text_top;
-                            ((cursor.y + cursor.height) as f32 <= visible_bottom + 0.5
+                            ((cursor.y as f32) >= text_top - 0.5
+                                && (cursor.y + cursor.height) as f32 <= visible_bottom + 0.5
                                 && outside_scroll_margin(rel_y))
                                 || (cursor.row == 0
                                     && cursor.y >= 0
@@ -1701,9 +1729,11 @@ impl BufferSourceOutputSetup {
                     }
                     TextWindowCursorPublishStatus::NoWindowCursor => {
                         scroll_margin <= 0
-                            && output
-                                .builder()
-                                .current_window_shows_charpos(point, visible_bottom)
+                            && output.builder().current_window_shows_charpos(
+                                point,
+                                text_top,
+                                visible_bottom,
+                            )
                     }
                     TextWindowCursorPublishStatus::Clipped => false,
                     TextWindowCursorPublishStatus::NotRequested
@@ -1712,7 +1742,8 @@ impl BufferSourceOutputSetup {
                         .find_current_window_cursor_row(point)
                         .and_then(|row| output.builder().current_window_row(row))
                         .is_some_and(|row| {
-                            row.pixel_y + row.height_px <= visible_bottom + 0.5
+                            row.pixel_y >= text_top - 0.5
+                                && row.pixel_y + row.height_px <= visible_bottom + 0.5
                                 && outside_scroll_margin(row.pixel_y - text_top)
                         }),
                 };
@@ -1840,6 +1871,10 @@ impl BufferSourceOutputSetup {
                 }
             }
             output_emitter.note_window_line_number_cols(i64::from(line_number_field.columns()));
+            if scroll.reused_line_number_pixel_width > 0 {
+                output_emitter
+                    .note_window_line_number_pixels(scroll.reused_line_number_pixel_width as f32);
+            }
             output_emitter
                 .note_window_line_number_row_capacity(line_number_field.row_capacity() as i64);
             output_emitter.push_reused_body(
@@ -2047,6 +2082,37 @@ impl BufferSourceOutputSetup {
                 );
                 return BufferSourceRenderAttemptOutcome::OverlayViewUnusable(reason);
             }
+            if !below_reused
+                && params.source_extent != crate::types::WindowSourceExtent::AccessibleEnd
+                && !output_emitter.query_target_reached()
+                && !output_emitter.measurement_stop_reached()
+            {
+                let remaining_body_rows = geometry.display_text_rows.saturating_sub(
+                    geometry
+                        .display_text_row_base
+                        .saturating_sub(geometry.body_text_row_base),
+                );
+                let window_faces = FrameFaces::new(face_resolver).for_window(buffer);
+                EndOfBufferRowsFillRequest::new(
+                    params,
+                    geometry.display_text_row_base,
+                    remaining_body_rows,
+                    geometry.text_y,
+                    geometry.text_height,
+                    geometry.char_height,
+                    window_metrics.ascent(),
+                    line_number_field,
+                    walk_setup.beyond_accessible_end_line_prefix.as_ref(),
+                )
+                .fill(
+                    buffer,
+                    output.reborrow(),
+                    evaluator,
+                    window_faces,
+                    render_services.face_ids(),
+                    &walk_setup.row_geometry,
+                );
+            }
             let freshness_before_chrome = match freshness_before_window_chrome(
                 evaluator,
                 publish_request.frame_id(),
@@ -2086,7 +2152,8 @@ impl BufferSourceOutputSetup {
             }
             return BufferSourceRenderAttemptOutcome::Finished {
                 redisplay_positions,
-                query_restart_rows: Vec::new(),
+                query_translation_proof:
+                    crate::buffer_source::render_attempt::QueryTranslationProof::Inexact,
                 query_row_coverage:
                     crate::buffer_source::render_attempt::QueryRowCoverage::Complete,
                 query_target_prefix_policy: params.wrap_mode
@@ -2106,7 +2173,7 @@ impl BufferSourceOutputSetup {
             self.begin_request,
             None,
             &mut output,
-            font_metrics,
+            font_metrics.reborrow(),
             face_resolver,
             &mut face_ids,
             &mut line_numbers,
@@ -2340,7 +2407,7 @@ impl BufferSourceOutputSetup {
         let (mut output, evaluator) = output.into_parts();
         let window_faces = FrameFaces::new(face_resolver).for_window(buffer);
         let mut render_services = ChromeRowRenderServices::new(
-            font_metrics,
+            font_metrics.reborrow(),
             face_resolver.resolver(),
             &mut face_ids,
             crate::string_property_snapshot::StringSourceRootScope::Rooted(
@@ -2590,7 +2657,7 @@ impl BufferSourceOutputSetup {
             Ok(metrics) => metrics,
             Err(changed) => return changed.into(),
         };
-        let query_restart_rows = output_emitter.take_query_restart_rows();
+        let query_translation_proof = output_emitter.take_query_translation_proof();
         let query_row_coverage = if output_emitter.query_target_reached() {
             crate::buffer_source::render_attempt::QueryRowCoverage::TargetPrefix
         } else {
@@ -2603,7 +2670,7 @@ impl BufferSourceOutputSetup {
         );
         BufferSourceRenderAttemptOutcome::Finished {
             redisplay_positions,
-            query_restart_rows,
+            query_translation_proof,
             query_row_coverage,
             query_target_prefix_policy: params.wrap_mode == crate::types::LineWrapMode::Truncate
                 && !params.word_wrap,

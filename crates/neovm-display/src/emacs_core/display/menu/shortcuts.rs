@@ -26,7 +26,7 @@ pub(super) fn resolve(
     };
     let mut keys = Value::NIL;
     if let Some(hint) = hints.sequence.filter(|value| !value.is_nil()) {
-        let binding = neovm_eval::emacs_core::eval::lifecycle::key_binding(ctx, vec![hint])?;
+        let binding = neovm_eval::emacs_core::eval::lifecycle::key_binding(ctx, &[hint])?;
         let alias = command
             .as_symbol_name(symbol_mode)
             .and_then(|name| ctx.obarray().symbol_function(name));
@@ -37,7 +37,7 @@ pub(super) fn resolve(
     if keys.is_nil() {
         keys = neovm_eval::emacs_core::eval::lifecycle::where_is_internal(
             ctx,
-            vec![command, Value::NIL, Value::T, Value::NIL, Value::NIL],
+            &[command, Value::NIL, Value::T, Value::NIL, Value::NIL],
         )?;
     }
     if keys.is_nil() {

@@ -5,8 +5,6 @@
 //! structure, LRU cache, trie with prefix search, and priority queue
 //! (min-heap with sift operations).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_ds_adv_doubly_linked_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each node is a 3-element vector: [prev-idx, value, next-idx].
     // Sentinel head/tail nodes at indices 0 and 1.
     // Free list managed via a counter.
@@ -109,8 +105,6 @@ fn oracle_prop_ds_adv_doubly_linked_list() {
 
 #[test]
 fn oracle_prop_ds_adv_avl_bst() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // AVL tree stored in vectors: nodes[i] = [key, left, right, height].
     // -1 means null. Supports insert with rebalancing, in-order traversal.
     let form = "(let ((nodes (make-vector 30 nil))
@@ -226,8 +220,6 @@ fn oracle_prop_ds_adv_avl_bst() {
 
 #[test]
 fn oracle_prop_ds_adv_skip_list_like() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Deterministic "skip list": multiple sorted layers.
     // Layer 0 has all elements, layer 1 has every 2nd, layer 2 every 4th.
     // Search starts at highest layer, drops down.
@@ -297,8 +289,6 @@ fn oracle_prop_ds_adv_skip_list_like() {
 
 #[test]
 fn oracle_prop_ds_adv_lru_cache_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full LRU cache: O(1) get/put using a hash table for lookup
     // and a doubly-linked list (vector-based) for ordering.
     // Nodes: [prev, next, key, value]. Sentinel head=0, tail=1.
@@ -313,8 +303,6 @@ fn oracle_prop_ds_adv_lru_cache_full() {
 
 #[test]
 fn oracle_prop_ds_adv_trie_autocomplete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full trie: insert words, exact search, prefix check,
     // and auto-complete (collect all words with given prefix).
     let form = r#"(let ((make-trie-node
@@ -408,8 +396,6 @@ fn oracle_prop_ds_adv_trie_autocomplete() {
 
 #[test]
 fn oracle_prop_ds_adv_priority_queue_heap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Min-heap with (priority . value) pairs. Supports push, pop,
     // peek, decrease-key (by index).
     let form = "(let ((heap (make-vector 20 nil))

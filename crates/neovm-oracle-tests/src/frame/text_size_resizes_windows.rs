@@ -5,12 +5,8 @@
 //! initial frame keeps its delayed 80x25 frame size while its windows follow
 //! the requested text size.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_set_frame_height_and_width_resize_the_windows_like_set_frame_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((47 46 180) (31 30 180) (31 30 100) (19 18 100) (399 398 100))""#
     ]];

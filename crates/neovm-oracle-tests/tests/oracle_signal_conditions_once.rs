@@ -21,7 +21,6 @@ use crate::common;
 
 #[test]
 fn signal_conditions_read_once_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (define-error 'peer-mid "Peer mid" '(error))
   (define-error 'peer-other "Peer other" '(error))
@@ -41,7 +40,6 @@ fn signal_conditions_read_once_oracle() {
 
 #[test]
 fn condition_clause_membership_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (define-error 'probe-sym "Probe" '(error))
   (put 'probe-sym 'error-conditions '(some-parent error))
@@ -58,7 +56,6 @@ fn condition_clause_membership_oracle() {
 /// `error` signal (src/eval.c:1978-1980).
 #[test]
 fn invalid_error_symbol_reissues_with_hook_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((calls nil))
   (let ((signal-hook-function
          (lambda (sym data) (push (list sym data) calls))))
@@ -72,7 +69,6 @@ fn invalid_error_symbol_reissues_with_hook_oracle() {
 
 #[test]
 fn handler_bind_mid_walk_keeps_conditions_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (define-error 'peer-walk-err "Peer walk" '(error))
   (define-error 'peer-other "Peer other" '(error))

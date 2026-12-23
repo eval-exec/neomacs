@@ -516,7 +516,7 @@ impl ConfigurationContext<'_> {
         {
             crate::emacs_core::frame::builtin_select_frame(
                 self.eval,
-                vec![Value::make_frame(frame.0), Value::T],
+                &[Value::make_frame(frame.0), Value::T],
             )
         } else {
             Ok(Value::NIL)
@@ -554,7 +554,7 @@ impl SelectedWindowContext<'_> {
         }) {
             crate::emacs_core::window_cmds::builtin_select_window(
                 self.eval,
-                vec![Value::make_window(window.0), Value::T],
+                &[Value::make_window(window.0), Value::T],
             )
         } else {
             Ok(Value::NIL)
@@ -633,7 +633,7 @@ pub(super) fn run_configuration(
         if saved_frame.is_some() {
             crate::emacs_core::frame::builtin_select_frame(
                 scope.eval,
-                vec![Value::make_frame(frame.0), Value::T],
+                &[Value::make_frame(frame.0), Value::T],
             )?;
         }
         // Fwindow_list starts at the frame's selected window, then cycles the
@@ -672,7 +672,7 @@ pub(super) fn run_configuration(
             let result = (|| {
                 crate::emacs_core::window_cmds::builtin_select_window(
                     window_scope.eval,
-                    vec![Value::make_window(window.0), Value::T],
+                    &[Value::make_window(window.0), Value::T],
                 )?;
                 let local = window_scope
                     .eval

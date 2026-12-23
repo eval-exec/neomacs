@@ -22,11 +22,18 @@ use x509_parser::prelude::{FromDer, X509Certificate, parse_x509_pem};
 
 #[doc(hidden)]
 pub fn gnutls_available_capabilities() -> &'static [&'static str] {
-    &["ciphers", "macs", "digests", "gnutls3", "gnutls"]
+    &[
+        "macs",
+        "AEAD-ciphers",
+        "ciphers",
+        "digests",
+        "gnutls3",
+        "gnutls",
+    ]
 }
 
 #[doc(hidden)]
-pub(crate) fn builtin_neomacs_tls_available_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_neomacs_tls_available_p(args: &[Value]) -> EvalResult {
     expect_args("neomacs-tls-available-p", &args, 0)?;
     Ok(Value::T)
 }

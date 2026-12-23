@@ -10,13 +10,11 @@
 //! format-with-line-numbers.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// detect-coding-string with various byte sequences:
 /// Neomacs returns (undecided) for everything (stub).
 #[test]
 fn div_cx405_detect_coding_string_stub() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((undecided) (utf-8 utf-8-auto japanese-shift-jis raw-text) (utf-8 utf-8-auto iso-2022-7bit) (no-conversion))""#
     ]];
@@ -35,7 +33,6 @@ fn div_cx405_detect_coding_string_stub() {
 /// the newer time-convert API correctly.
 #[test]
 fn div_cx405_time_convert_float_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (error 1704085200 (26002 18128 0 0) (26002 18128 0 0))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -54,7 +51,6 @@ fn div_cx405_time_convert_float_nil() {
 /// should match lower↔upper in both directions.
 #[test]
 fn div_cx405_char_equal_greek_casefold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -73,7 +69,6 @@ fn div_cx405_char_equal_greek_casefold() {
 /// string-greaterp with mixed case multibyte strings.
 #[test]
 fn div_cx405_string_greaterp_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -90,7 +85,6 @@ fn div_cx405_string_greaterp_multibyte() {
 /// reverse / nreverse on strings with multibyte characters.
 #[test]
 fn div_cx405_reverse_string_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"éfac\" \"界世\" \"abc\" \"εδγβα\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -106,7 +100,6 @@ fn div_cx405_reverse_string_multibyte() {
 /// sort with string-lessp vs string-greaterp on multibyte list.
 #[test]
 fn div_cx405_sort_multibyte_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"alpha\" \"café\" \"über\" \"βeta\" \"世界\" \"世界abc\") (\"世界abc\" \"世界\" \"βeta\" \"über\" \"café\" \"alpha\"))""#
     ]];
@@ -124,7 +117,6 @@ fn div_cx405_sort_multibyte_predicates() {
 /// to latin-1 bytes, may differ for non-encodeable chars.
 #[test]
 fn div_cx405_encode_coding_latin1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"caf�\" \"abc\" \"  \")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -140,7 +132,6 @@ fn div_cx405_encode_coding_latin1() {
 /// Neomacs and GNU for the same timestamp.
 #[test]
 fn div_cx405_current_time_zone() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((-18000 \"EST\") -18000 (\"EST\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -156,7 +147,6 @@ fn div_cx405_current_time_zone() {
 /// float-time with encode-time value and t (error type differs).
 #[test]
 fn div_cx405_float_time_fixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1704085200.0 error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -171,7 +161,6 @@ fn div_cx405_float_time_fixed() {
 /// seconds-to-time and time-to-seconds roundtrip.
 #[test]
 fn div_cx405_seconds_to_time_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((0 3600 0 0) 86400.0 0.5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -186,7 +175,6 @@ fn div_cx405_seconds_to_time_roundtrip() {
 /// color-distance between two named colors.
 #[test]
 fn div_cx405_color_distance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (327669 0 589805)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -201,7 +189,6 @@ fn div_cx405_color_distance() {
 /// display-color-p and display-color-cells in batch.
 #[test]
 fn div_cx405_display_color_capabilities() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 0 nil static-gray)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -218,7 +205,6 @@ fn div_cx405_display_color_capabilities() {
 /// font families or nil.
 #[test]
 fn div_cx405_font_family_list_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -235,7 +221,6 @@ fn div_cx405_font_family_list_batch() {
 /// getenv with multibyte environment variable names/values.
 #[test]
 fn div_cx405_getenv_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"café世界\" \"[ORACLE-HOME]\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -251,7 +236,6 @@ fn div_cx405_getenv_multibyte() {
 /// featurep after provide: feature registration differences.
 #[test]
 fn div_cx405_featurep_after_provide() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil neo-cx405-feat t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -268,7 +252,6 @@ fn div_cx405_featurep_after_provide() {
 /// Neomacs may resolve paths differently.
 #[test]
 fn div_cx405_require_path_resolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (file-missing nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -283,7 +266,6 @@ fn div_cx405_require_path_resolution() {
 /// prog1 / prog2 edge cases with multiple values.
 #[test]
 fn div_cx405_prog1_prog2_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 3 2 70)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -299,7 +281,6 @@ fn div_cx405_prog1_prog2_edge() {
 /// format-with-line-numbers: line number formatting.
 #[test]
 fn div_cx405_format_with_line_numbers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"line 0001: hello\" \"line   42: world\" \"0000012345\")""#
     ]];
@@ -316,7 +297,6 @@ fn div_cx405_format_with_line_numbers() {
 /// string-pad / string-limit with multibyte strings.
 #[test]
 fn div_cx405_string_pad_limit_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"café世界      \" \"      café世界\" \"café\" \"café世界\")""#
     ]];

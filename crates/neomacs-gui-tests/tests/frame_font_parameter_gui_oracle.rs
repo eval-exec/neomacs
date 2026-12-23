@@ -25,8 +25,6 @@ fn run_fixture(
     session_env: &[(String, String)],
 ) -> Vec<String> {
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/frame-font-parameter-oracle.el");
-    let _ = fs::remove_dir_all(artifacts);
-    fs::create_dir_all(artifacts).unwrap();
     let result_path = artifacts.join("probe-result.txt");
     let mut plan = GuiTestPlan::new(
         backend,
@@ -83,9 +81,7 @@ fn run_fixture(
 #[test]
 fn explicit_frame_font_and_default_face_font_parameters_match_gnu_on_x11() {
     let root = neomacs_infra::workspace_root();
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),

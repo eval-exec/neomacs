@@ -5,11 +5,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_o1_hash_table_copy_independence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function hash-table-copy)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -31,7 +29,6 @@ fn div_o1_hash_table_copy_independence() {
 
 #[test]
 fn div_o1_map_char_table_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (2 (((123 . 4194303) range-val) ((123 . 4194303) val)))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -62,7 +59,6 @@ fn div_o1_map_char_table_iteration() {
 
 #[test]
 fn div_o1_with_demoted_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 3 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -78,7 +74,6 @@ fn div_o1_with_demoted_errors() {
 
 #[test]
 fn div_o1_define_inline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (7 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

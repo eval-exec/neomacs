@@ -94,9 +94,7 @@ impl VerifiedBufferedSortBody {
                     return None;
                 };
                 if entry.min_args > 2
-                    || entry.max_args.is_some_and(|maximum| maximum < 2)
-                    || crate::emacs_core::eval::subr_abi::fixed_subr_width(entry.max_args)
-                        .is_some_and(|width| width != 2)
+                    || entry.max_args.is_some()
                     || !std::ptr::fn_addr_eq(
                         actual,
                         builtins::builtin_num_lt_slice as SubrFnManySlice,

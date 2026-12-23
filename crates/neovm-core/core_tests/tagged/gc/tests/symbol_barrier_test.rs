@@ -57,16 +57,10 @@ fn weak_symbol_key_survives_full_collections(mapped: bool, with_position: bool) 
         HashTableTest::Eq,
         4,
         Some(HashTableWeakness::Key),
-        1.5,
-        0.8,
     ));
     roots.keep(table);
     crate::tagged::mutate::with_hash_table_mut(table, |table| {
-        table.insert(
-            symbol.to_hash_key(&HashTableTest::Eq),
-            symbol,
-            TaggedValue::fixnum(37),
-        );
+        table.insert_value_unchecked(symbol, TaggedValue::fixnum(37));
     });
     for _ in 0..3 {
         heap.collect_rooted([owner, table].into_iter());

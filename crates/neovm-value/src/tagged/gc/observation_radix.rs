@@ -30,6 +30,11 @@ struct Leaf {
 pub(super) struct ObservationBits {
     pub(super) cons: [AtomicU64; CONS_OBSERVED_WORDS],
     pub(super) noncons: [AtomicU64; CONS_OBSERVED_WORDS],
+    /// Sticky bits for cons cells belonging to text-property interval plists
+    /// exposed to Lisp (`text-properties-at` / `object-intervals`). Cleared
+    /// alongside `cons` on GC reclamation so address reuse cannot cause false
+    /// positives.
+    pub(super) exposed_plist: [AtomicU64; CONS_OBSERVED_WORDS],
 }
 
 static ROOT: [AtomicPtr<Middle>; RADIX_SIZE] =

@@ -6,12 +6,9 @@
 //! string bytes alone.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_md5_string_honors_coding_system_argument() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (md5 "é")
@@ -31,8 +28,6 @@ fn oracle_md5_string_honors_coding_system_argument() {
 
 #[test]
 fn oracle_hashes_keep_original_iv_auto_after_reinterning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU fns.c:6247 compares against the DEFSYM identity Qiv_auto, retained
     // independently of the current obarray entry with that spelling.
     let form = r#"

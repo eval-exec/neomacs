@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use neomacs_display_protocol::{
     ImageEmbeddedMetadata, ImageId, ImageLayoutExtent, ImageLoadAttempt, ImageLoadToken,
-    ImageMaskKind, ImageReportedExtent,
+    ImageMaskKind,
 };
 use neovm_core::emacs_core::eval::{DisplayHost, GuiFrameHostRequest};
 use neovm_core::emacs_core::image_catalog::{
@@ -35,7 +35,6 @@ fn ready_image(id: u32, width: u32, height: u32) -> ImageSyncResolution {
         load: test_load(id),
         metadata: ResolvedImageMetadata {
             layout: extent,
-            reported: ImageReportedExtent::new(width, height),
             background: 0,
             background_transparent: true,
             mask: ImageMaskKind::None,
@@ -763,7 +762,6 @@ fn resolved_header_image_is_what_the_publication_walk_measures() {
                     load,
                     metadata: ResolvedImageMetadata {
                         layout: extent,
-                        reported: ImageReportedExtent::new(80, 40),
                         background: 0,
                         background_transparent: true,
                         mask: ImageMaskKind::None,
@@ -1069,7 +1067,6 @@ fn timed_out_load_survives_later_resolve_pass_and_shares_frame_budget() {
                     load: test_load(102),
                     metadata: ResolvedImageMetadata {
                         layout: ImageLayoutExtent::new(16, 16),
-                        reported: ImageReportedExtent::new(16, 16),
                         background: 0,
                         background_transparent: true,
                         mask: ImageMaskKind::None,
@@ -1228,12 +1225,12 @@ fn timed_out_image_inhibits_fast_replay_only_for_window_showing_it() {
     let disp_img = DisplayWindowId::new(win_img.0 as i64);
     let disp_plain = DisplayWindowId::new(win_plain.0 as i64);
     assert!(
-        !engine.cursor_only_window_ids.contains(&disp_img)
+        !engine.verbatim_body_replays.contains_key(&disp_img)
             && !engine.gnu_skipped_window_ids.contains(&disp_img),
         "window displaying the timed-out image must lose fast replay so it probes again"
     );
     assert!(
-        engine.cursor_only_window_ids.contains(&disp_plain)
+        engine.verbatim_body_replays.contains_key(&disp_plain)
             || engine.gnu_skipped_window_ids.contains(&disp_plain),
         "sibling window without the timed-out image must keep fast replay"
     );

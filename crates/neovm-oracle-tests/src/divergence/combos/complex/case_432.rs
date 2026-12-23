@@ -3,12 +3,10 @@
 //! connection, and remaining pixel/frame edge operations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// x-create-frame / x-focus-frame: frame creation and focus.
 #[test]
 fn div_cx432_x_create_focus_frame() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (error ((height . 24) (width . 80) (top . 0) (left . 0)))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -23,7 +21,6 @@ fn div_cx432_x_create_focus_frame() {
 /// x-dnd-*: drag and drop functions (likely stubbed).
 #[test]
 fn div_cx432_x_dnd_protocol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -36,7 +33,6 @@ fn div_cx432_x_dnd_protocol() {
 /// x-own-selection-internal / x-get-selection-internal.
 #[test]
 fn div_cx432_x_own_get_selection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (error wrong-number-of-arguments)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -50,7 +46,6 @@ fn div_cx432_x_own_get_selection() {
 /// x-set-cut-buffer / x-get-cut-buffer (X11 cut buffers).
 #[test]
 fn div_cx432_x_cut_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (void-function void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -64,7 +59,6 @@ fn div_cx432_x_cut_buffer() {
 /// x-display-list / x-open-connection / x-close-connection.
 #[test]
 fn div_cx432_x_display_connect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -77,7 +71,6 @@ fn div_cx432_x_display_connect() {
 /// x-window-property / x-change-window-property.
 #[test]
 fn div_cx432_x_window_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (error error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -91,7 +84,6 @@ fn div_cx432_x_window_property() {
 /// x-get-atom-name / x-intern-atom.
 #[test]
 fn div_cx432_x_atom_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (void-function error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -105,7 +97,6 @@ fn div_cx432_x_atom_ops() {
 /// x-select-font / x-list-fonts deep.
 #[test]
 fn div_cx432_x_select_list_fonts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (error error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -119,7 +110,6 @@ fn div_cx432_x_select_list_fonts() {
 /// gui-backend-* selection functions.
 #[test]
 fn div_cx432_gui_backend_selection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (wrong-number-of-arguments nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -134,7 +124,6 @@ fn div_cx432_gui_backend_selection() {
 /// face-attribute with multiple resolution frames.
 #[test]
 fn div_cx432_face_attribute_multi_frame() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold italic nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -149,7 +138,6 @@ fn div_cx432_face_attribute_multi_frame() {
 /// window-state-put with ignore-window-parameters.
 #[test]
 fn div_cx432_window_state_put_ignore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -165,7 +153,6 @@ fn div_cx432_window_state_put_ignore() {
 /// display-pixel-dimensions / display-mm-dimensions (monitor).
 #[test]
 fn div_cx432_display_pixel_mm_monitor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (80 25 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -179,7 +166,6 @@ fn div_cx432_display_pixel_mm_monitor() {
 /// font-get with custom font property.
 #[test]
 fn div_cx432_font_get_custom_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (custom-value Monospace)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -195,7 +181,6 @@ fn div_cx432_font_get_custom_property() {
 /// menu-bar-open / tooltip functions in batch.
 #[test]
 fn div_cx432_menu_tooltip_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (wrong-type-argument \"test\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -209,7 +194,6 @@ fn div_cx432_menu_tooltip_batch() {
 /// x-send-client-message (X11 client messaging).
 #[test]
 fn div_cx432_x_send_client_message() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK wrong-number-of-arguments""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

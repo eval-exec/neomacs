@@ -2,11 +2,9 @@
 //! syntax-table lookups, `char-syntax` matrix, category set operations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx174_char_syntax_matrix_per_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((97 119) (65 119) (48 119) (57 119) (95 95) (45 95) (40 40) (41 41) (91 40) (93 41) (123 95) (125 95) (34 34) (39 39) (96 39) (59 60) (44 39) (46 95) (92 92) (63 95) (33 95) (35 39) (36 95) (37 95) (38 95) (42 95) (43 95) (60 95) (62 95) (64 95) (47 95) (124 95) (126 95) (94 95))""#
     ]];
@@ -24,7 +22,6 @@ fn div_cx174_char_syntax_matrix_per_class() {
 
 #[test]
 fn div_cx174_string_to_syntax_class_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -39,7 +36,6 @@ fn div_cx174_string_to_syntax_class_lookup() {
 
 #[test]
 fn div_cx174_syntax_class_to_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-type-argument)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -59,7 +55,6 @@ fn div_cx174_syntax_class_to_char() {
 
 #[test]
 fn div_cx174_category_set_manipulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-number-of-arguments)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -85,7 +80,6 @@ fn div_cx174_category_set_manipulation() {
 
 #[test]
 fn div_cx174_char_table_range_query_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:all-default :lowercase :uppercase :digit :underscore :paren-family :default :lowercase)""#
     ]];
@@ -113,7 +107,6 @@ fn div_cx174_char_table_range_query_complex() {
 
 #[test]
 fn div_cx174_with_syntax_table_local_scope() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (119 95 95 95)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -133,7 +126,6 @@ fn div_cx174_with_syntax_table_local_scope() {
 
 #[test]
 fn div_cx174_char_table_parent_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:in-child :child-default :child-default :in-parent t t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -157,7 +149,6 @@ fn div_cx174_char_table_parent_inheritance() {
 
 #[test]
 fn div_cx174_map_char_table_collect_counts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:special . 1) (:vowel-or-low . 1) (:vowel-or-up . 1))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -183,7 +174,6 @@ fn div_cx174_map_char_table_collect_counts() {
 
 #[test]
 fn div_cx174_char_table_extra_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-number-of-arguments)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -205,7 +195,6 @@ fn div_cx174_char_table_extra_slots() {
 
 #[test]
 fn div_cx174_syntax_table_per_buffer_switch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (119 46)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -229,7 +218,6 @@ fn div_cx174_syntax_table_per_buffer_switch() {
 
 #[test]
 fn div_cx174_syntax_char_table_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

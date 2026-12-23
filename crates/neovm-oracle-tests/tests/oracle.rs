@@ -151,6 +151,9 @@ mod oracle_green_two_owner;
 #[path = "oracle_integer_width.rs"]
 mod oracle_integer_width;
 
+#[path = "oracle_kboard_per_terminal.rs"]
+mod oracle_kboard_per_terminal;
+
 #[path = "oracle_kill_emacs_shutdown.rs"]
 mod oracle_kill_emacs_shutdown;
 
@@ -168,6 +171,9 @@ mod oracle_mode_line_live_spine;
 
 #[path = "oracle_network_interface_info.rs"]
 mod oracle_network_interface_info;
+
+#[path = "oracle_next_previous_window.rs"]
+mod oracle_next_previous_window;
 
 #[path = "oracle_org_mode.rs"]
 mod oracle_org_mode;
@@ -246,3 +252,6 @@ mod oracle_nmjit_slice_3_1;
 
 #[path = "oracle_phase2_p1.rs"]
 mod oracle_phase2_p1;
+
+#[path = "oracle_scale_perf_parity.rs"]
+mod oracle_scale_perf_parity;

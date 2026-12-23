@@ -173,3 +173,70 @@ fn pdump_reconstructed_rows_become_permanent_at_the_first_partition_cycle() {
         assert!(header.generation.permanent());
     }
 }
+
+/// Issue #1014: a weak hash table is an ephemeron table, not a GC root.
+/// Once the table itself is unreachable, neither its live-keyed values nor a
+/// value that points back to the table may be marked through it. Before the
+/// fix, `always_swept_weak_tables` seeded dead pre-first-GC tables into every
+/// major GC's weak worklist: `t2` resurrected itself permanently and `v1`/`v3`
+/// survived one extra cycle after their owning tables were freed.
+#[test]
+fn unreachable_weak_table_does_not_retain_values_or_resurrect_itself() {
+    let mut ev = runtime_startup_context();
+    ev.eval_str(
+        "(progn
+           (setq wgt-live-key (cons 'live-key nil)
+                 wgt-obs-t1 (make-hash-table :test 'eq :weakness 'key)
+                 wgt-obs-v1 (make-hash-table :test 'eq :weakness 'key)
+                 wgt-obs-t2 (make-hash-table :test 'eq :weakness 'key)
+                 wgt-obs-v2 (make-hash-table :test 'eq :weakness 'key)
+                 wgt-obs-t3 (make-hash-table :test 'eq :weakness 'key)
+                 wgt-obs-v3 (make-hash-table :test 'eq :weakness 'key)
+                 wgt-hold-t1 nil wgt-hold-t2 nil wgt-hold-t3 nil)
+           (let ((t1 (make-hash-table :test 'eq :weakness 'key))
+                 (v1 (cons 'only-v1 nil))
+                 (t2 (make-hash-table :test 'eq :weakness 'key))
+                 (v2 (cons 'only-v2 nil))
+                 (t3 (make-hash-table :test 'eq :weakness 'key)))
+             (puthash wgt-live-key v1 t1)
+             (puthash wgt-live-key (cons t2 v2) t2)
+             (puthash t1 t wgt-obs-t1)
+             (puthash v1 t wgt-obs-v1)
+             (puthash t2 t wgt-obs-t2)
+             (puthash v2 t wgt-obs-v2)
+             (puthash t3 t wgt-obs-t3)
+             (setq wgt-hold-t1 t1 wgt-hold-t2 t2 wgt-hold-t3 t3))
+           nil)",
+    )
+    .expect("allocate weak tables");
+    ev.eval_str("(progn (garbage-collect) nil)")
+        .expect("rooted collection");
+    ev.eval_str(
+        "(progn
+           (let ((v3 (cons 'dirty-v3 nil)))
+             (puthash wgt-live-key v3 wgt-hold-t3)
+             (puthash v3 t wgt-obs-v3))
+           (setq wgt-hold-t1 nil wgt-hold-t2 nil wgt-hold-t3 nil)
+           nil)",
+    )
+    .expect("drop tables");
+    let snapshot = |ev: &mut crate::emacs_core::eval::Context| {
+        let result = ev.eval_str(
+            "(list (hash-table-count wgt-obs-t1)
+                   (hash-table-count wgt-obs-v1)
+                   (hash-table-count wgt-obs-t2)
+                   (hash-table-count wgt-obs-v2)
+                   (hash-table-count wgt-obs-t3)
+                   (hash-table-count wgt-obs-v3))",
+        );
+        crate::emacs_core::format_eval_result(&result)
+    };
+    ev.eval_str("(progn (garbage-collect) nil)")
+        .expect("first post-drop collection");
+    let first = snapshot(&mut ev);
+    ev.eval_str("(progn (garbage-collect) nil)")
+        .expect("second post-drop collection");
+    let second = snapshot(&mut ev);
+    assert_eq!(first, "OK (0 0 0 0 0 0)", "first post-drop GC");
+    assert_eq!(second, "OK (0 0 0 0 0 0)", "second post-drop GC");
+}

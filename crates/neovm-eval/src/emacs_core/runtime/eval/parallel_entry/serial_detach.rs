@@ -328,7 +328,13 @@ impl DetachedSnapshot {
             QuitFlagBinding::Global
         };
         let throw_on_input = if ev.has_local_binding_for_quit_symbol(ev.throw_on_input_symbol) {
-            QuitFlagBinding::Local(!ev.variable_value_or_nil(ev.throw_on_input_symbol).is_nil())
+            QuitFlagBinding::Local(
+                !ev.variable_value_or_nil_without_buffer(
+                    neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+                    ev.throw_on_input_symbol,
+                )
+                .is_nil(),
+            )
         } else {
             QuitFlagBinding::Global
         };

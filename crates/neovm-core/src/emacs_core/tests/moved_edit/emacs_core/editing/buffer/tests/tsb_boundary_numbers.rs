@@ -39,21 +39,30 @@ fn tsb_constrain_to_field_checks_exposed_property_names_together() {
         eval.eval_str("(constrain-to-field 6 3)")
             .expect("constrain-to-field succeeds")
     };
+    let exposed_inspections = |eval: &crate::emacs_core::Context| {
+        eval.edit
+            .buffers
+            .current_buffer()
+            .expect("live field buffer")
+            .text_props_exposed_name_inspections_for_test()
+    };
     assert_eq!(constrain(&mut eval), Value::fixnum(6));
-    let before = eval
-        .edit
-        .buffers
-        .current_buffer()
-        .expect("live field buffer")
-        .text_props_exposed_name_inspections_for_test();
+    // An exposed plist unwritten since it was exposed is covered by the
+    // property-name index (#1130): no exposed-name inspection at all.
+    let before = exposed_inspections(&eval);
     assert_eq!(constrain(&mut eval), Value::fixnum(6));
-    let inspections = eval
-        .edit
-        .buffers
-        .current_buffer()
-        .expect("live field buffer")
-        .text_props_exposed_name_inspections_for_test()
-        - before;
+    assert_eq!(
+        exposed_inspections(&eval) - before,
+        0,
+        "a clean exposure is answered by the index"
+    );
+    // A write through the exposed plist makes the index stale for it, so
+    // the next query inspects the exposed names, once for both.
+    eval.eval_str("(setcar live-field-plist 'mouse-face)")
+        .expect("rename the exposed property to a neutral name");
+    let before = exposed_inspections(&eval);
+    assert_eq!(constrain(&mut eval), Value::fixnum(6));
+    let inspections = exposed_inspections(&eval) - before;
 
     for name in ["field", "category"] {
         eval.eval_str(&format!("(setcar live-field-plist '{name})"))

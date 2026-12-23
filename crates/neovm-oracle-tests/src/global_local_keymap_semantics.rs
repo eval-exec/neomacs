@@ -3,13 +3,10 @@
 //!
 //! GNU implements these in `src/keymap.c`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_err_kind, assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_current_global_map_returns_keymap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (oracle, neovm) =
         crate::common::eval_oracle_and_neovm_expect("(keymapp (current-global-map))", expect);
@@ -18,8 +15,6 @@ fn oracle_current_global_map_returns_keymap() {
 
 #[test]
 fn oracle_current_global_map_is_independent_of_dynamic_global_map_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((saved-map (current-global-map))
        (installed-map (make-keymap))
@@ -48,7 +43,6 @@ fn oracle_current_global_map_is_independent_of_dynamic_global_map_binding() {
 
 #[test]
 fn oracle_current_local_map_nil_by_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         "(with-temp-buffer (current-local-map))",
@@ -59,7 +53,6 @@ fn oracle_current_local_map_nil_by_default() {
 
 #[test]
 fn oracle_use_global_map_returns_keymap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         "(use-global-map (current-global-map))",
@@ -70,7 +63,6 @@ fn oracle_use_global_map_returns_keymap() {
 
 #[test]
 fn oracle_use_local_map_returns_keymap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         "(let ((m (make-sparse-keymap))) (use-local-map m))",
@@ -81,7 +73,6 @@ fn oracle_use_local_map_returns_keymap() {
 
 #[test]
 fn oracle_global_set_key_no_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -94,7 +85,6 @@ fn oracle_global_set_key_no_error() {
 
 #[test]
 fn oracle_local_set_key_no_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -107,8 +97,6 @@ fn oracle_local_set_key_no_error() {
 
 #[test]
 fn oracle_global_key_binding_and_unset_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((old-global-map (current-global-map)))
   (unwind-protect
@@ -127,8 +115,6 @@ fn oracle_global_key_binding_and_unset_semantics() {
 
 #[test]
 fn oracle_local_key_binding_and_unset_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (let ((map (make-sparse-keymap)))
@@ -145,7 +131,6 @@ fn oracle_local_key_binding_and_unset_semantics() {
 
 #[test]
 fn oracle_current_local_map_wrong_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments current-local-map 1)""#]];
     let (oracle, neovm) =
         crate::common::eval_oracle_and_neovm_expect("(current-local-map 42)", expect);

@@ -245,7 +245,7 @@ fn release_unreached_uninterned_symbols_evicts_world_side_attachments() {
     neovm_value::symbol::SymbolPropertyRevision::observe(sym);
 
     assert!(ctx.watchers.has_watchers(sym));
-    assert!(ctx.named_call_cache.contains_key(&sym));
+    assert!(ctx.named_call_cache.contains_key(sym));
     assert!(neovm_value::symbol::SymbolPropertyRevision::is_observed_for_test(sym));
 
     // Drop all Lisp references and run a full GC.
@@ -260,7 +260,7 @@ fn release_unreached_uninterned_symbols_evicts_world_side_attachments() {
         "watchers entry must be evicted on symbol release"
     );
     assert!(
-        !ctx.named_call_cache.contains_key(&sym),
+        !ctx.named_call_cache.contains_key(sym),
         "named_call_cache entry must be evicted on symbol release"
     );
     assert!(
@@ -806,4 +806,65 @@ fn releasing_gensym_with_swept_bytecode_function_does_not_pin_freed_bytecode() {
         )
         .expect("call function on reused symbol after GC");
     assert_eq!(res.as_fixnum(), Some(7));
+}
+
+#[test]
+fn releasing_unreached_gensym_evicts_all_three_symbol_dispatch_caches() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    // Evaluate bytecode before creating unrooted `sym` so `NEOVM_GC_STRESS=1`
+    // cannot trigger a safepoint collection of `sym` prior to the pre-GC
+    // assertions below.
+    let bc = ctx
+        .eval_str(r#"(make-byte-code 0 "\300\207" [1] 1)"#)
+        .expect("bytecode");
+    let released_before = ctx.tagged_heap.released_symbol_count();
+    let sym = ctx
+        .eval_str(r#"(make-symbol "evict-all-caches-gensym")"#)
+        .expect("make-symbol")
+        .as_bare_symbol_id()
+        .expect("bare symbol");
+    assert!(neovm_value::intern::is_collectable_for_test(sym));
+    let epoch = ctx.obarray.function_epoch();
+
+    // Populate all three per-Context symbol dispatch caches for `sym` WITHOUT
+    // installing a function cell in `obarray`, so releasing `sym` does NOT bump
+    // `function_epoch` (`had_function == false`).
+    ctx.named_call_cache
+        .insert(sym, epoch, NamedCallTarget::Void);
+    ctx.form_head_cache
+        .push(sym, epoch, super::super::dispatch_class::FormHead::EMPTY);
+    static DUMMY_OPS: [crate::emacs_core::bytecode::Op; 1] =
+        [crate::emacs_core::bytecode::Op::Return];
+    ctx.symbol_bytecode_call_cache
+        .plant_prepared_bytecode_for_test(sym, epoch, bc, &DUMMY_OPS, 0, 0, true);
+
+    assert!(ctx.named_call_cache.contains_key(sym));
+    assert!(!ctx.form_head_cache.is_empty_at(sym));
+    assert!(!ctx.symbol_bytecode_call_cache.is_empty_at(sym));
+
+    let epoch_before_gc = ctx.obarray.function_epoch();
+    ctx.gc_collect_exact();
+    assert_eq!(
+        ctx.tagged_heap.released_symbol_count(),
+        released_before + 1,
+        "unreached gensym must be released by GC"
+    );
+    assert!(!neovm_value::intern::is_collectable_for_test(sym));
+    assert_eq!(
+        ctx.obarray.function_epoch(),
+        epoch_before_gc,
+        "releasing a functionless gensym must not depend on function_epoch bumping"
+    );
+    assert!(
+        !ctx.named_call_cache.contains_key(sym),
+        "named_call_cache must evict released uninterned symbol"
+    );
+    assert!(
+        ctx.form_head_cache.is_empty_at(sym),
+        "form_head_cache must evict released uninterned symbol"
+    );
+    assert!(
+        ctx.symbol_bytecode_call_cache.is_empty_at(sym),
+        "symbol_bytecode_call_cache must evict released uninterned symbol"
+    );
 }

@@ -65,7 +65,6 @@ fn toolbar_reuses_unchanged_icons_and_retires_unreferenced_variants() {
 fn toolbar_decode_completion_redraws_without_an_evaluator_frame() {
     use neomacs_display_protocol::{
         FrameGlyphBuffer, ImageLayoutExtent, ImageLoadAttempt, ImageLoadToken, ImageMaskKind,
-        ImageReportedExtent,
     };
     use neomacs_renderer_wgpu::{ImageCacheEvent, ImageMetadata};
     let mut app = super::super::tests::make_test_app();
@@ -82,7 +81,6 @@ fn toolbar_decode_completion_redraws_without_an_evaluator_frame() {
         load: ImageLoadToken::new(image, ImageLoadAttempt::new(1).unwrap()),
         metadata: ImageMetadata {
             layout: ImageLayoutExtent::new(24, 24),
-            reported: ImageReportedExtent::new(24, 24),
             background: 0,
             background_transparent: true,
             mask: ImageMaskKind::Clipping,

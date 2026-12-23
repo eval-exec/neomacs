@@ -3,8 +3,6 @@
 //! random priorities. Tests cover insert with rotations, search, in-order
 //! traversal, split, merge, and range count operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_treap_insert_search_traverse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Node: (key priority left right), nil = empty
     // Insert maintains BST on key, max-heap on priority (higher priority = closer to root)
     let form = r#"(progn
@@ -182,8 +178,6 @@ fn oracle_prop_treap_insert_search_traverse() {
 
 #[test]
 fn oracle_prop_treap_split() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Split treap into two: all keys < pivot go left, >= pivot go right
     let form = r#"(progn
   (fset 'neovm--tr-key (lambda (n) (car n)))
@@ -338,8 +332,6 @@ fn oracle_prop_treap_split() {
 
 #[test]
 fn oracle_prop_treap_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Merge two treaps where all keys in left < all keys in right
     let form = r#"(progn
   (fset 'neovm--tr-key (lambda (n) (car n)))
@@ -467,8 +459,6 @@ fn oracle_prop_treap_merge() {
 
 #[test]
 fn oracle_prop_treap_range_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count keys within a range [lo, hi] using tree traversal
     let form = r#"(progn
   (fset 'neovm--tr-key (lambda (n) (car n)))
@@ -617,8 +607,6 @@ fn oracle_prop_treap_range_count() {
 
 #[test]
 fn oracle_prop_treap_split_merge_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Alternative insert using split + merge (more elegant approach)
     let form = r#"(progn
   (fset 'neovm--tr-key (lambda (n) (car n)))
@@ -766,8 +754,6 @@ fn oracle_prop_treap_split_merge_insert() {
 
 #[test]
 fn oracle_prop_treap_kth_smallest() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find k-th smallest element using in-order traversal
     let form = r#"(progn
   (fset 'neovm--tr-key (lambda (n) (car n)))

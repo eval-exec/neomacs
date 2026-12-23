@@ -150,8 +150,24 @@ pub(crate) fn apply_frame_position(
         .as_frame_id()
         .map(FrameId)
         .and_then(|id| frames.get(id));
-    let left = left.map(|spec| spec.resolve(parent.map(|p| p.width), frame.width));
-    let top = top.map(|spec| spec.resolve(parent.map(|p| p.height), frame.height));
+    // GNU `x_calc_absolute_position` (`src/xterm.c:27539, 27570-27572`):
+    // child-frame negative/fractional coordinates resolve against the parent's
+    // native dimensions (`FRAME_PIXEL_WIDTH/HEIGHT (p)`), excluding
+    // client-drawn external bars.
+    let parent_width = parent.map(crate::window::Frame::native_width_px);
+    let own_width = if parent.is_some() {
+        frame.native_width_px()
+    } else {
+        frame.width
+    };
+    let left = left.map(|spec| spec.resolve(parent_width, own_width));
+    let parent_height = parent.map(crate::window::Frame::native_height_px);
+    let own_height = if parent.is_some() {
+        frame.native_height_px()
+    } else {
+        frame.height
+    };
+    let top = top.map(|spec| spec.resolve(parent_height, own_height));
     let frame = frames
         .get_mut(fid)
         .expect("position target was just resolved");
@@ -206,5 +222,40 @@ mod tests {
                 .is_none(),
             "uninterned \"-\" in cons must not parse as far-edge offset"
         );
+    }
+
+    #[test]
+    fn apply_frame_position_resolves_child_vertical_specs_against_parent_native_height() {
+        use super::{FrameCoordinateOrigin, apply_frame_position};
+        use crate::window::DisplayFrameManagerExt;
+        use neovm_edit::buffer::BufferId;
+        use neovm_eval::emacs_core::eval::data::window_state::FrameManager;
+
+        crate::test_utils::init_test_tracing();
+        let mut mgr = FrameManager::new();
+        let parent_id = mgr.create_frame("parent", 672, 675, BufferId(1));
+        {
+            let parent = mgr.get_mut(parent_id).expect("parent");
+            parent.tool_bar_height = 41;
+            parent.tab_bar_height = 22;
+        }
+        let child_id = mgr.create_frame("child", 200, 100, BufferId(1));
+        {
+            let child = mgr.get_mut(child_id).expect("child");
+            child.parent_frame = Value::make_frame(parent_id.0);
+        }
+
+        // Parent native height is 675 - 41 = 634 (tab bar stays inside native).
+        let neg_y = FramePositionSpec::from_coordinate(
+            Value::fixnum(-36),
+            FrameCoordinateOrigin::SignedEdges,
+        )
+        .expect("signed -36");
+        assert!(apply_frame_position(&mut mgr, child_id, None, Some(neg_y)));
+        assert_eq!(mgr.get(child_id).expect("child").top_pos, 634 - 100 - 36);
+
+        let frac_y = FramePositionSpec::from_lisp(Value::make_float(0.5)).expect("fraction 0.5");
+        assert!(apply_frame_position(&mut mgr, child_id, None, Some(frac_y)));
+        assert_eq!(mgr.get(child_id).expect("child").top_pos, (634 - 100) / 2);
     }
 }

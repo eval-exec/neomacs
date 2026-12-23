@@ -7,11 +7,10 @@
 //! affiliated on keyword elements, org-store-link with agenda,
 //! and org-capture with template finalization.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn combo67_babel_ref_resolution_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (8 (:result-count 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -36,7 +35,6 @@ fn combo67_babel_ref_resolution_chain() {
 
 #[test]
 fn combo67_element_create_for_keyword() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:keyword-type keyword) (:keyword-key \"TITLE\") (:keyword-value \"My Title\") (:interpreted-length t) (:re-keywords 1) (:re-tables 1))""#
     ]];
@@ -73,7 +71,6 @@ fn combo67_element_create_for_keyword() {
 
 #[test]
 fn combo67_export_to_file_various_backends() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:ascii-written t) (:html-written t) (:latex-written t))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -100,7 +97,6 @@ fn combo67_export_to_file_various_backends() {
 
 #[test]
 fn combo67_agenda_prefix_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:prefix-fbound t :default-prefix ((agenda . \" %i %-12:c%?-12t% s\") (todo . \" %i %-12:c\") (tags . \" %i %-12:c\") (search . \" %i %-12:c\")) :tags-prefix (tags . \" %i %-12:c\") :todo-prefix (todo . \" %i %-12:c\"))""#
     ]];
@@ -122,7 +118,6 @@ fn combo67_agenda_prefix_format() {
 
 #[test]
 fn combo67_table_iterate_stability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:after-iterate #(\"| a | a |\\n| 1 | 1 |\\n| 1 | 1 |\\n#+TBLFM: @>$1=vsum(@2..@-1)::$2=$1+0\\n\" 0 5 (face org-table) 5 9 (face org-table) 9 10 (face org-table-row) 10 15 (face org-table) 15 19 (face org-table) 19 20 (face org-table-row) 20 21 (face org-table) 21 24 (face org-table :org-untouchable t) 24 25 (face org-table) 25 29 (face org-table) 29 30 (face org-table-row))) (:iterate-error t))""#
     ]];
@@ -147,7 +142,6 @@ fn combo67_table_iterate_stability() {
 
 #[test]
 fn combo67_cycle_separator_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:separator-lines-fbound t :separator-lines 2 :empty-lines-before-fbound t)""#
     ]];
@@ -166,7 +160,6 @@ fn combo67_cycle_separator_lines() {
 
 #[test]
 fn combo67_element_affiliated_on_keyword() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:keyword-count 1) (:keyword-keys (\"END\")) (:keyword-values (\"\")))""#
     ]];
@@ -189,7 +182,6 @@ fn combo67_element_affiliated_on_keyword() {
 
 #[test]
 fn combo67_table_formula_arithmetic_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:after-recalc #(\"| a | b | b / a |\\n| 0 | 5 | 5/0   |\\n| 2 | 0 | 0     |\\n#+TBLFM: $3=$2/$1\\n\" 0 17 (face org-table) 17 18 (face org-table-row) 18 19 (face org-table) 19 20 (face org-table rear-nonsticky t display (space :relative-width 1)) 20 21 (face org-table) 21 22 (face org-table display (space :relative-width 1.001)) 22 23 (face org-table) 23 24 (face org-table rear-nonsticky t display (space :relative-width 1)) 24 25 (face org-table) 25 26 (face org-table display (space :relative-width 1.001)) 26 27 (face org-table) 27 28 (face org-table rear-nonsticky t display (space :relative-width 1)) 28 31 (face org-table) 31 33 (face org-table) 33 34 (face org-table display (space :relative-width 1.001)) 34 35 (face org-table) 35 36 (face org-table-row) 36 37 (face org-table) 37 38 (face org-table rear-nonsticky t display (space :relative-width 1)) 38 39 (face org-table) 39 40 (face org-table display (space :relative-width 1.001)) 40 41 (face org-table) 41 42 (face org-table rear-nonsticky t display (space :relative-width 1)) 42 43 (face org-table) 43 44 (face org-table display (space :relative-width 1.001)) 44 45 (face org-table) 45 46 (face org-table rear-nonsticky t display (space :relative-width 1)) 46 47 (face org-table) 47 51 (face org-table) 51 52 (face org-table display (space :relative-width 1.001)) 52 53 (face org-table) 53 54 (face org-table-row))) (:to-lisp ((#(\"a\" 0 1 (face org-table)) #(\"b\" 0 1 (face org-table)) #(\"b / a\" 0 5 (face org-table))) (#(\"0\" 0 1 (face org-table)) #(\"5\" 0 1 (face org-table)) #(\"5/0\" 0 3 (face org-table))) (#(\"2\" 0 1 (face org-table)) #(\"0\" 0 1 (face org-table)) #(\"0\" 0 1 (face org-table))))))""#
     ]];
@@ -214,7 +206,6 @@ fn combo67_table_formula_arithmetic_errors() {
 
 #[test]
 fn combo67_babel_insert_result() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:insert-result-fbound t :result-end-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -231,7 +222,6 @@ fn combo67_babel_insert_result() {
 
 #[test]
 fn combo67_org_property_inheritance_settings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:use-prop-inherit-fbound t :use-prop-inherit nil :prop-inherit-var-bound t)""#
     ]];

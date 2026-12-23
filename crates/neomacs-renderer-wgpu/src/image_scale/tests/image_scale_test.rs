@@ -451,6 +451,9 @@ fn the_weight_table_is_the_size_the_bound_promised() {
                 continue;
             }
             let bound = max_run(input, output);
+            if bound > MAX_TAPS {
+                continue;
+            }
             let axis = Axis::new(input, output).unwrap_or_else(|| {
                 panic!("{input} -> {output}: a table inside the limit ({bound})")
             });
@@ -492,11 +495,11 @@ fn a_reduction_too_deep_for_its_weight_table_is_declined() {
     let at = |width| {
         RasterTarget::new(
             ImageNativeExtent::new(width, 1),
-            ImageRasterExtent::new(4096, 1),
+            ImageRasterExtent::new(16_384, 1),
         )
     };
-    assert!(at(340_000).is_some(), "a table inside the limit is built");
-    assert!(at(360_000).is_none(), "a table past it is declined");
+    assert!(at(346_000).is_some(), "a table inside the limit is built");
+    assert!(at(350_000).is_none(), "a table past it is declined");
 }
 
 /// The rows a band hands over are the rows built since the caller's mark:
@@ -562,4 +565,176 @@ fn a_partially_fed_target_is_not_a_finished_image() {
         whole.push_row(row);
     }
     assert!(whole.into_pixels().is_some(), "a whole source is");
+}
+
+/// The multiply-shift divisor must be exact floor division across the whole
+/// weighted-sum range, both signs included, for every divisor an axis can
+/// produce.
+#[test]
+fn exact_divisor_matches_div_euclid_across_the_weighted_sum_range() {
+    let maximum = i32::try_from(MAX_DIVIDEND).expect("the dividend bound fits i32");
+    let span = u64::try_from(i64::from(maximum) * 2 + 1).expect("span is positive");
+    for divisor in [
+        1,
+        2,
+        3,
+        5,
+        7,
+        17,
+        255,
+        256,
+        257,
+        32768,
+        59060,
+        65535,
+        65536,
+        65537,
+        100_000,
+        MAX_WEIGHT_SUM as i32,
+    ] {
+        let exact = ExactDivisor::new(divisor);
+        let check = |numerator: i32| {
+            assert_eq!(
+                exact.divide_floor(numerator),
+                numerator.div_euclid(divisor),
+                "numerator {numerator} divisor {divisor}"
+            );
+        };
+        for numerator in [
+            0,
+            1,
+            -1,
+            divisor,
+            -divisor,
+            divisor - 1,
+            -(divisor - 1),
+            divisor + 1,
+            -(divisor + 1),
+            maximum,
+            -maximum,
+            maximum - 1,
+            -(maximum - 1),
+        ] {
+            check(numerator);
+        }
+        let mut state = 0x1234_5678_9abc_def0_u64;
+        for _ in 0..1_000 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let offset = ((state >> 16) % span) as i64 - i64::from(maximum);
+            check(i32::try_from(offset).expect("offset is inside i32"));
+        }
+    }
+}
+
+/// The accumulator's `i32` proof rests on two properties of every run the
+/// builder makes: total weight magnitude within `MAX_WEIGHT_SUM` and the run
+/// total no lower than `MIN_RUN_TOTAL`. Sweep many ratios including
+/// near-identity reductions, where Lanczos3's negative lobes ring most, and
+/// very deep reductions with long tap runs.
+#[test]
+fn normalized_lanczos_runs_fit_the_i32_accumulator_bounds() {
+    let mut pairs = Vec::new();
+    for input in [
+        2_u32, 3, 5, 7, 13, 37, 64, 97, 128, 251, 372, 498, 1000, 4096,
+    ] {
+        for output in [
+            1,
+            2,
+            3,
+            input / 3,
+            input / 2,
+            input.saturating_sub(3),
+            input.saturating_sub(2),
+            input.saturating_sub(1),
+        ] {
+            if output >= 1 && output <= input && max_run(input, output) <= MAX_TAPS {
+                pairs.push((input, output));
+            }
+        }
+    }
+    pairs.extend([(10_000, 250), (4_096, 1_000), (5_000, 120), (1_000, 24)]);
+    for (input, output) in pairs {
+        let axis = Axis::new(input, output).expect("a supported axis");
+        for o in 0..axis.output {
+            let (run, weights) = axis.run(o);
+            let mut magnitudes = 0_i64;
+            let mut total = 0_i64;
+            for weight in weights {
+                let weight = i64::from(*weight);
+                magnitudes += weight.abs();
+                total += weight;
+            }
+            assert!(
+                magnitudes <= MAX_WEIGHT_SUM,
+                "{input} -> {output} output {o}: magnitude sum {magnitudes} exceeds {MAX_WEIGHT_SUM}"
+            );
+            assert!(
+                total >= MIN_RUN_TOTAL,
+                "{input} -> {output} output {o}: total {total} below {MIN_RUN_TOTAL}"
+            );
+            assert_eq!(
+                run.divisor.raw(),
+                i32::try_from(total).expect("total fits i32")
+            );
+            assert_eq!(weights.len(), run.len as usize);
+        }
+    }
+}
+
+/// The AVX2 kernels must produce exactly the scalar bytes, including odd tap
+/// counts (the vector loop consumes two taps per iteration) and line lengths
+/// that are not multiples of eight.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn avx2_resample_and_accumulate_are_bit_identical_to_scalar() {
+    if !std::is_x86_feature_detected!("avx2") {
+        return;
+    }
+    for (input, output) in [
+        (2_u32, 1_u32),
+        (5, 3),
+        (37, 23),
+        (372, 366),
+        (1000, 100),
+        (4096, 1000),
+        (4097, 1001),
+    ] {
+        let axis = Axis::new(input, output).expect("a supported axis");
+        let pixels = source(input, 1);
+        let mut scalar = vec![0_i32; output as usize * 4];
+        let mut vector = scalar.clone();
+        resample_row_scalar(&axis, &pixels, &mut scalar);
+        // SAFETY: the test checked AVX2 is available above.
+        unsafe { resample_row_avx2(&axis, &pixels, &mut vector) };
+        assert_eq!(scalar, vector, "{input} -> {output}: AVX2 row differs");
+
+        let mut row: Vec<i32> = (0..output as usize * 4)
+            .map(|index| ((index as i32 * 37) % 2001) - 500)
+            .collect();
+        row.truncate((output as usize * 4).saturating_sub(3).max(1));
+        let mut sums_scalar: Vec<i32> = row.iter().map(|value| value * 3 - 11).collect();
+        let mut sums_vector = sums_scalar.clone();
+        let weight = -1234;
+        add_scalar(&mut sums_scalar, &row, weight);
+        // SAFETY: the test checked AVX2 is available above.
+        unsafe { add_avx2(&mut sums_vector, &row, weight) };
+        assert_eq!(
+            sums_scalar,
+            sums_vector,
+            "AVX2 accumulator differs at length {}",
+            row.len()
+        );
+    }
+}
+
+/// A run so deep that the 16-bit normalized weights can no longer carry the
+/// Lanczos shape is declined, rather than collapsing to a box average.
+#[test]
+fn a_reduction_too_deep_to_preserve_the_filter_weights_is_declined() {
+    assert!(
+        target((65_000, 1), (1, 1)).is_none(),
+        "a 65000:1 reduction would quantize every tap to the same weight"
+    );
 }

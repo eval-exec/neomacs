@@ -486,11 +486,13 @@ impl Context {
         }
         self.cconv_memo.trace_roots(visit);
         self.itu.trace_roots(visit);
-        for entry in self.named_call_cache.values() {
-            if let NamedCallTarget::Obarray(val) = &entry.target {
-                visit(*val);
-            }
-        }
+        self.key_reader_scopes.trace_roots_with(visit);
+        // `named_call_cache` is deliberately NOT traced as a strong GC root
+        // (matching `FormHeadCache` and `SymbolByteCodeCallCache`; see
+        // `NamedCallCache`'s soundness invariants in `eval/mod.rs`). Any live
+        // cached target is already rooted by its symbol's function cell in
+        // `obarray` while `function_epoch` is unchanged, and tracing stale
+        // entries would pin superseded closures after `fmakunbound`/`fset`.
         for hook in self.edit.last_overlay_modification_hooks() {
             visit(hook.hook_list());
             visit(hook.overlay());
@@ -764,10 +766,20 @@ impl Context {
             .unwrap_or(GC_DEFAULT_THRESHOLD_BYTES);
         // GNU's consing_threshold only interprets FLOATP values. Preserve
         // the double itself: scaling rounds tiny fractions and drops infinity.
-        self.gc_runtime_settings_cache.gc_cons_percentage =
-            self.variable_value_or_nil(syms.percentage).as_float();
-        self.gc_runtime_settings_cache.memory_full =
-            GcMemoryPressure::from_full(!self.variable_value_or_nil(syms.memory_full).is_nil());
+        self.gc_runtime_settings_cache.gc_cons_percentage = self
+            .variable_value_or_nil_without_buffer(
+                neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+                syms.percentage,
+            )
+            .as_float();
+        self.gc_runtime_settings_cache.memory_full = GcMemoryPressure::from_full(
+            !self
+                .variable_value_or_nil_without_buffer(
+                    neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+                    syms.memory_full,
+                )
+                .is_nil(),
+        );
     }
 
     #[doc(hidden)]
@@ -782,11 +794,14 @@ impl Context {
             self.gc_cons_percentage_live_bytes(),
             self.tagged_heap.bytes_since_gc(),
         );
-        if self
-            .gc_runtime_settings_cache
-            .syms
-            .is_some_and(|syms| !self.variable_value_or_nil(syms.startup_ceiling).is_nil())
-        {
+        if self.gc_runtime_settings_cache.syms.is_some_and(|syms| {
+            !self
+                .variable_value_or_nil_without_buffer(
+                    neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+                    syms.startup_ceiling,
+                )
+                .is_nil()
+        }) {
             threshold = threshold.min(GC_STARTUP_THRESHOLD_CEILING_BYTES);
         }
         gc_threshold_cap_from_env().map_or(threshold, |cap| threshold.min(cap))
@@ -1212,6 +1227,7 @@ impl Context {
     }
 
     pub fn set_display_host(&mut self, mut host: Box<dyn DisplayHost>) {
+        super::data::face::bump_font_cache_generation();
         let _ = host.set_visual_config(self.visual_config().clone());
         // A dump or an earlier init form can set the variable before the
         // native host exists. Reattachment must inherit its current value.
@@ -1248,6 +1264,75 @@ impl Context {
 
     pub fn set_tty_frame_host_factory(&mut self, factory: Box<dyn TtyFrameHostFactory>) {
         self.tty_frame_host_factory = Some(factory);
+    }
+
+    /// Install a late graphical-connection establisher on this `Context`.
+    pub fn set_graphical_connection_establisher(
+        &mut self,
+        establisher: Box<dyn super::protocol::GraphicalConnectionEstablisher>,
+    ) {
+        self.graphical_connection_establisher =
+            super::protocol::GraphicalConnectionEstablisherSlot::Available(establisher);
+    }
+
+    /// Ask the frontend's establisher to open and install a graphical
+    /// connection that appeared after startup. `Ok(None)` means nothing was
+    /// opened and the caller keeps its refusal.
+    ///
+    /// Transitions [`GraphicalConnectionEstablisherSlot`] atomically through
+    /// `Available -> InProgress -> Established`, preventing re-entrant double
+    /// opens and verifying that `install` actually installed a display host.
+    pub fn open_graphical_connection(
+        &mut self,
+        display: Option<&str>,
+    ) -> Result<Option<neomacs_display_protocol::GraphicalDisplayIdentity>, String> {
+        let mut establisher = match std::mem::replace(
+            &mut self.graphical_connection_establisher,
+            super::protocol::GraphicalConnectionEstablisherSlot::InProgress,
+        ) {
+            super::protocol::GraphicalConnectionEstablisherSlot::Available(establisher) => {
+                establisher
+            }
+            other => {
+                self.graphical_connection_establisher = other;
+                return Ok(None);
+            }
+        };
+
+        let open_result = self
+            .with_reclaim_suspended_for_os_wait("eval::open_graphical_connection", |_| {
+                establisher.open(display)
+            });
+        match open_result {
+            Ok(Some(opened)) => {
+                let identity = opened.identity;
+                if let Err(error) = (opened.install)(self) {
+                    self.graphical_connection_establisher =
+                        super::protocol::GraphicalConnectionEstablisherSlot::Exhausted;
+                    return Err(error);
+                }
+                if self.display_host.is_none() {
+                    self.graphical_connection_establisher =
+                        super::protocol::GraphicalConnectionEstablisherSlot::Exhausted;
+                    return Err(
+                        "late graphical connection did not install a display host".to_owned()
+                    );
+                }
+                self.graphical_connection_establisher =
+                    super::protocol::GraphicalConnectionEstablisherSlot::Established;
+                Ok(Some(identity))
+            }
+            Ok(None) => {
+                self.graphical_connection_establisher =
+                    super::protocol::GraphicalConnectionEstablisherSlot::Available(establisher);
+                Ok(None)
+            }
+            Err(error) => {
+                self.graphical_connection_establisher =
+                    super::protocol::GraphicalConnectionEstablisherSlot::Available(establisher);
+                Err(error)
+            }
+        }
     }
 }
 

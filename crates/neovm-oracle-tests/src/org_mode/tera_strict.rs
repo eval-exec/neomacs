@@ -1,7 +1,6 @@
 //! Tera-strict combo tests for org-mode extreme edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Tera: org-element with all org-element-create combinations
@@ -9,7 +8,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn tera_all_org_element_create_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (paragraph 3 (#(\"body\" 0 4 (:parent (section nil #(\"body\" 0 4 (:parent #4)))))) (1 section) \"foo\" 1 t)""#
     ]];
@@ -45,7 +43,6 @@ fn tera_all_org_element_create_combinations() {
 
 #[test]
 fn tera_all_org_element_copy_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold 2 nil nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -73,7 +70,6 @@ fn tera_all_org_element_copy_combinations() {
 
 #[test]
 fn tera_all_org_element_set_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (bar nil #(\"test\" 0 4 (:parent (#(\"test\" 0 4 (:parent #3))))))""#
     ]];
@@ -109,7 +105,6 @@ fn tera_all_org_element_set_combinations() {
 
 #[test]
 fn tera_all_org_element_adopt_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((paragraph paragraph) section section)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -134,7 +129,6 @@ fn tera_all_org_element_adopt_combinations() {
 
 #[test]
 fn tera_all_org_element_extract_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((paragraph) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -159,7 +153,6 @@ fn tera_all_org_element_extract_combinations() {
 
 #[test]
 fn tera_all_org_element_insert_before_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (paragraph paragraph paragraph)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -181,7 +174,6 @@ fn tera_all_org_element_insert_before_combinations() {
 
 #[test]
 fn tera_all_org_element_swap_a_b_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument integer-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -203,7 +195,6 @@ fn tera_all_org_element_swap_a_b_combinations() {
 
 #[test]
 fn tera_all_org_element_uniq_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-uniq)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -229,7 +220,6 @@ fn tera_all_org_element_uniq_combinations() {
 
 #[test]
 fn tera_all_org_element_lineage_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((paragraph center-block section headline headline org-data) (bold paragraph center-block section headline headline org-data) (nil :standard-properties section) (nil :standard-properties paragraph) (nil :standard-properties plain-text))""#
     ]];
@@ -265,7 +255,6 @@ fn tera_all_org_element_lineage_combinations() {
 
 #[test]
 fn tera_all_org_element_lineage_map_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((paragraph center-block section headline headline org-data) (bold paragraph center-block section headline headline org-data) (\"H2\" \"H1\") bold)""#
     ]];
@@ -301,7 +290,6 @@ fn tera_all_org_element_lineage_map_combinations() {
 
 #[test]
 fn tera_all_org_element_property_inherited_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 3 (1 2 3) (\"p\") (\"c\") (\"gc\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -332,7 +320,6 @@ fn tera_all_org_element_property_inherited_combinations() {
 
 #[test]
 fn tera_all_org_element_normalize_contents_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((paragraph nil \"Two spaces\\n Three spaces\") (paragraph nil #(\"  Two spaces\\nNo space\" 0 2 (org-ind 2))) (paragraph nil \"Two spaces\\n\\n\\nTwo spaces\") (paragraph nil \"No space\\nTwo spaces\\n Three spaces\") (paragraph nil \"1 space\" (line-break) \" 2 spaces\") (verse-block nil \"line 1\\n\\nline 2\") (paragraph nil \" Two spaces \" (bold nil \" and\\nOne space\")))""#
     ]];
@@ -371,7 +358,6 @@ fn tera_all_org_element_normalize_contents_combinations() {
 
 #[test]
 fn tera_all_org_element_secondary_p_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:title :foo nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -407,7 +393,6 @@ fn tera_all_org_element_secondary_p_combinations() {
 
 #[test]
 fn tera_all_org_element_map_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (16 1 1 (bold italic) \"H1\" 0 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -444,7 +429,6 @@ fn tera_all_org_element_map_combinations() {
 
 #[test]
 fn tera_all_org_element_ast_map_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((plain-text plain-text bold) (plain-text plain-text) (bold bold) (bold) (dummy bold))""#
     ]];
@@ -495,7 +479,6 @@ fn tera_all_org_element_ast_map_combinations() {
 
 #[test]
 fn tera_all_org_element_properties_mapc_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -529,7 +512,6 @@ fn tera_all_org_element_properties_mapc_combinations() {
 
 #[test]
 fn tera_all_org_element_properties_map_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1 2 3) (1 2 nil) (1 2 4))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -558,7 +540,6 @@ fn tera_all_org_element_properties_map_combinations() {
 
 #[test]
 fn tera_all_org_element_deferred_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-deferred-force-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -592,7 +573,6 @@ fn tera_all_org_element_deferred_combinations() {
 
 #[test]
 fn tera_all_org_element_property_raw_setter_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (42 baz 3.14)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -615,7 +595,6 @@ fn tera_all_org_element_property_raw_setter_combinations() {
 
 #[test]
 fn tera_all_org_element_at_point_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (paragraph paragraph paragraph headline drawer)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -652,7 +631,6 @@ fn tera_all_org_element_at_point_combinations() {
 
 #[test]
 fn tera_all_org_element_context_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (search-failed \"Para\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -687,7 +665,6 @@ fn tera_all_org_element_context_combinations() {
 
 #[test]
 fn tera_all_org_element_interpret_data_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Simple paragraph.\\n\" \"* H1\\nBody 1\\n** H2\\nBody 2\\n\" \"| a | b |\\n| c | d |\\n\" \"- Item 1\\n- Item 2\\n  - Sub\\n\")""#
     ]];

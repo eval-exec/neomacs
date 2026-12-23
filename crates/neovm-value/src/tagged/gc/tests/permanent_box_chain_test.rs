@@ -14,11 +14,7 @@ fn every_boxed_image_resident_keeps_its_cons_child_after_partition() {
     ];
     let owners = children.map(|child| {
         let mut table = LispHashTable::new(HashTableTest::Eq);
-        table.insert(
-            TaggedValue::T.to_hash_key(&HashTableTest::Eq),
-            TaggedValue::T,
-            child,
-        );
+        table.insert_value_unchecked(TaggedValue::T, child);
         let owner = heap.alloc_hash_table(table);
         assert_eq!(heap.note_image_object(owner), ImageStamp::Stamped);
         owner
@@ -45,11 +41,7 @@ fn every_boxed_image_resident_keeps_its_cons_child_after_partition() {
     // that set re-traces them (the byte-compile repro's resurrection path).
     for owner in owners {
         crate::tagged::mutate::with_hash_table_mut(owner, |table| {
-            table.insert(
-                TaggedValue::fixnum(7).to_hash_key(&HashTableTest::Eq),
-                TaggedValue::fixnum(7),
-                anchor,
-            );
+            table.insert_value_unchecked(TaggedValue::fixnum(7), anchor);
         });
     }
     heap.collect_rooted(owners.into_iter().chain([anchor]));

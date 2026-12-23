@@ -53,7 +53,7 @@ fn decode_toolbar_pixels(data: &[u8]) -> Vec<u8> {
         &neomacs_display_protocol::ImageFontContext::Standalone,
         &neomacs_display_protocol::ImageColorSymbols::empty(),
         &neomacs_display_protocol::PlatformColorMap::empty(),
-        ImageRealization::with_device_scale(1.0, 1.0),
+        ImageRealization::new(1.0, 1.0),
         ImageMaskPolicy::Preserve,
         ImageAnimationPolicy::disabled(),
         ImageFrameIndex::default(),
@@ -178,7 +178,7 @@ fn decoder_worker_survives_a_panicking_request() {
             source: ImageSource::Panic,
             size: Default::default(),
             rotation: Default::default(),
-            realization: ImageRealization::with_device_scale(1.0, 1.0),
+            realization: ImageRealization::new(1.0, 1.0),
             colors: ImageColorContext::default(),
             font: neomacs_display_protocol::ImageFontContext::Standalone,
             color_symbols: Default::default(),
@@ -200,7 +200,7 @@ fn decoder_worker_survives_a_panicking_request() {
             },
             size: Default::default(),
             rotation: Default::default(),
-            realization: ImageRealization::with_device_scale(1.0, 1.0),
+            realization: ImageRealization::new(1.0, 1.0),
             colors: ImageColorContext::default(),
             font: neomacs_display_protocol::ImageFontContext::Standalone,
             color_symbols: Default::default(),
@@ -1338,7 +1338,7 @@ fn hidpi_svg_keeps_logical_layout_extent_and_uses_device_pixel_raster_extent() {
         data,
         ImageSizeSpec::new(AxisSize::Native, AxisSize::AtMost(24)),
         ImageRotation::None,
-        neomacs_display_protocol::ImageRealization::with_device_scale(1.0, 1.75),
+        neomacs_display_protocol::ImageRealization::new(1.0, 1.75),
         ImageColorContext::default(),
         &neomacs_display_protocol::ImageFontContext::Standalone,
         crate::svg::SvgResourceContext::Isolated,
@@ -1403,7 +1403,7 @@ fn resolved_auto_scale_controls_both_svg_layout_and_raster_extents() {
         data,
         ImageSizeSpec::new(AxisSize::Native, AxisSize::AtMost(24)),
         ImageRotation::None,
-        neomacs_display_protocol::ImageRealization::with_device_scale(1.3 / 1.75, 1.75),
+        neomacs_display_protocol::ImageRealization::new(1.3 / 1.75, 1.75),
         ImageColorContext::default(),
         &neomacs_display_protocol::ImageFontContext::Standalone,
         crate::svg::SvgResourceContext::Isolated,
@@ -1452,8 +1452,6 @@ fn hidpi_svg_decode_metadata_stays_logical_while_texture_pixels_are_physical() {
     .expect("SVG decode");
 
     assert_eq!(decoded.metadata.layout.dimensions(), (48, 24));
-    // report_scale=1 when layout already lives in image-pixel space.
-    assert_eq!(decoded.metadata.reported.dimensions(), (48, 24));
     assert_eq!(decoded.geometry.raster().dimensions(), (84, 42));
 }
 
@@ -1478,23 +1476,17 @@ fn splash_svg_native_extent_is_333_by_233() {
         (333, 233),
         "native layout extent"
     );
-    assert_eq!(
-        decoded.metadata.reported.dimensions(),
-        (333, 233),
-        "image-pixel extent matches layout when report_scale=1"
-    );
 }
 
-/// `:scale default` on 1.25× HiDPI: layout shrinks for redisplay; pixel_*
-/// recovers GNU Fimage_size (333×233) via report_scale.
+/// `:scale default` on 1.25× HiDPI keeps logical layout at GNU's `333×233`
+/// while rasterizing the physical texture at `ceil(333*1.25)×ceil(233*1.25)`.
 #[test]
-fn splash_svg_scale_default_hidpi_preserves_gnu_image_pixel_extent() {
+fn splash_svg_scale_default_hidpi_preserves_logical_layout_and_hidpi_raster() {
     let path = neomacs_infra::workspace_root()
         .as_path()
         .join("etc/images/splash.svg");
     let data = std::fs::read(&path).expect("splash.svg");
-    // layout_scale = 1/1.25, report_scale = 1.25 (ImageScalePolicy::Default).
-    let realization = ImageRealization::new(1.0 / 1.25, 1.25, 1.25);
+    let realization = ImageRealization::new(1.0, 1.25);
     let decoded = ImageCache::decode_data_with_metadata_at_full_realization(
         &data,
         ImageSizeSpec::default(),
@@ -1503,21 +1495,12 @@ fn splash_svg_scale_default_hidpi_preserves_gnu_image_pixel_extent() {
         realization,
     )
     .expect("splash.svg HiDPI decode");
-    // scale_image_size ceils: ceil(333*0.8)=267, ceil(233*0.8)=187.
     assert_eq!(
         decoded.metadata.layout.dimensions(),
-        (267, 187),
-        "logical layout for :scale default @ 1.25"
-    );
-    // Pixel extent re-runs compute_image_size at layout×report (=1.0), not
-    // ceil(layout×report), so we recover the true native 333×233.
-    assert_eq!(
-        decoded.metadata.reported.dimensions(),
         (333, 233),
-        "Fimage_size PIXELS recovers native via layout×report scale"
+        "logical layout stays 333x233 at :scale default @ 1.25"
     );
-    // Texture is physical: ceil(267*1.25)=334, ceil(187*1.25)=234.
-    assert_eq!(decoded.geometry.raster().dimensions(), (334, 234));
+    assert_eq!(decoded.geometry.raster().dimensions(), (417, 292));
 }
 
 #[test]
@@ -1860,8 +1843,8 @@ fn header_layout_equals_the_decoded_layout_for_every_probed_format() {
     ];
     let realizations = [
         ImageRealization::default(),
-        ImageRealization::with_device_scale(1.0, 2.0),
-        ImageRealization::new(1.30 / 1.75, 1.75, 1.75),
+        ImageRealization::new(1.0, 2.0),
+        ImageRealization::new(1.30, 1.75),
     ];
 
     for (name, format) in formats {
@@ -2024,7 +2007,7 @@ fn decode_with_bands(
         &neomacs_display_protocol::ImageFontContext::Standalone,
         &neomacs_display_protocol::ImageColorSymbols::empty(),
         &neomacs_display_protocol::PlatformColorMap::empty(),
-        ImageRealization::with_device_scale(scale, scale),
+        ImageRealization::new(scale, scale),
         ImageMaskPolicy::Preserve,
         ImageAnimationPolicy::disabled(),
         ImageFrameIndex::default(),
@@ -2212,7 +2195,7 @@ fn every_band_lands_in_the_raster_the_finished_upload_resolves() {
         (0.5, (500, 500)),
     ];
     for (scale, expected) in scales {
-        let realization = ImageRealization::with_device_scale(scale, scale);
+        let realization = ImageRealization::new(scale, scale);
         let mut bands = Vec::new();
         let decoded = ImageCache::decode_data(
             EncodedBytes::copy_of(&data),
@@ -2440,13 +2423,12 @@ fn test_band() -> DecodedBand {
     DecodedBand::new(rows, RasterBand::new(placement, vec![0u8; 4].into()))
 }
 
-/// Below the banding threshold nothing about the decode changes. The source
-/// goes through the whole-image path, which resamples with the filter it has
-/// always resampled with — so the cheaper filter the banded path now uses
-/// reaches no image small enough not to band, and the wording "nothing below
-/// the threshold changes" is a test rather than a hope.
+/// Below the banding threshold the source still decodes whole rather than in
+/// bands, but its reduction uses the same fixed-point resampler as the banded
+/// path — one filter for every image, so a preview and its finished upload
+/// cannot disagree about a pixel.
 #[test]
-fn a_source_below_the_threshold_keeps_the_whole_image_paths_filter() {
+fn a_source_below_the_threshold_uses_the_shared_fixed_point_resampler() {
     let (width, height) = (40_u32, 30_u32);
     assert!(
         u64::from(width) * u64::from(height) < crate::image_bands::BANDING_MIN_PIXELS,
@@ -2476,12 +2458,67 @@ fn a_source_below_the_threshold_keeps_the_whole_image_paths_filter() {
 
     let whole = image::load_from_memory(&data)
         .expect("the fixture decodes")
-        .to_rgba8();
-    let expected =
-        image::imageops::resize(&whole, 20, 15, image::imageops::FilterType::Lanczos3).into_raw();
+        .to_rgba8()
+        .into_raw();
+    let mut target = crate::image_scale::RasterTarget::new(
+        ImageNativeExtent::new(width, height),
+        ImageRasterExtent::new(20, 15),
+    )
+    .expect("a reducible extent");
+    for row in whole.chunks_exact(width as usize * 4) {
+        target.push_row(row);
+    }
+    let expected = target.into_pixels().expect("every row was pushed");
     assert_eq!(
         decoded.rgba, expected,
-        "a source below the threshold is still resampled the old way"
+        "a source below the threshold is resampled by the shared fixed-point filter"
+    );
+}
+
+/// The banded and whole-image decode paths end in the same pixels at a reduced
+/// raster: both feed source rows through the same `RasterTarget`, so the
+/// streamed preview is not one filter's answer and the finished upload another's.
+#[test]
+fn a_banded_reduction_matches_the_whole_image_path_byte_for_byte() {
+    let (width, height) = (2000_u32, 2000_u32);
+    assert!(u64::from(width) * u64::from(height) >= crate::image_bands::BANDING_MIN_PIXELS);
+    let data = varying_png(width, height);
+    let size = ImageSizeSpec::new(AxisSize::Exact(500), AxisSize::Exact(500));
+
+    let mut bands = Vec::new();
+    let decoded = ImageCache::decode_data(
+        EncodedBytes::copy_of(&data),
+        size,
+        ImageRotation::None,
+        ImageColorContext::default(),
+        &neomacs_display_protocol::ImageFontContext::Standalone,
+        &neomacs_display_protocol::ImageColorSymbols::empty(),
+        &neomacs_display_protocol::PlatformColorMap::empty(),
+        ImageRealization::default(),
+        ImageMaskPolicy::Preserve,
+        ImageAnimationPolicy::disabled(),
+        ImageFrameIndex::default(),
+        crate::svg::SvgResourceContext::Isolated,
+        &ImageSequenceCache::new(),
+        ImageSequenceId::new(1).expect("non-zero test sequence"),
+        Some(&mut |band| bands.push(band)),
+    )
+    .expect("banded decode");
+    assert!(!bands.is_empty(), "a four-megapixel source bands");
+
+    let whole = ImageCache::decode_whole(EncodedBytes::copy_of(&data))
+        .expect("whole decode")
+        .realize_bitmap(
+            size,
+            ImageRotation::None,
+            ImageRealization::default(),
+            ImageMaskPolicy::Preserve,
+        )
+        .expect("realize");
+    assert_eq!(decoded.geometry.raster(), whole.geometry.raster());
+    assert_eq!(
+        decoded.rgba, whole.rgba,
+        "banded and whole-image reductions must share the fixed-point resampler"
     );
 }
 
@@ -2728,19 +2765,9 @@ fn a_large_baseline_jpeg_bands_that_add_up_to_the_whole_image() {
 /// Two things are pinned. **The bands are slices of the finished pixels** —
 /// they assemble into exactly the raster the decode ends with, so the preview
 /// during a decode is not an approximation of the image but the part of it that
-/// exists. And **the finished texture is the whole-image path's**: the same
-/// kernel over the same source rows, differing only where two implementations
-/// of one kernel round differently, by at most one level of 255 here.
-///
-/// That last clause is the same one the PNG arm carries and is not new here:
-/// `RasterTarget` accumulates in `i32` and clamps once at the end, where
-/// `image::imageops::resize` clamps per axis, so the two agree exactly wherever
-/// the filter is the identity — which is what
-/// `a_large_baseline_jpeg_bands_that_add_up_to_the_whole_image` pins byte for
-/// byte — and differ by rounding at a reduced raster. The bound is asserted
-/// rather than the equality so that a wrong kernel, a dropped band or a band at
-/// the wrong offset, all of which move a channel by far more than one level,
-/// still fail this test.
+/// exists. And **the finished texture is the whole-image path's**, byte for
+/// byte: both paths now reduce through the same fixed-point `RasterTarget`,
+/// accumulate in `i32`, and clamp once at the end.
 #[test]
 fn a_clamped_baseline_jpeg_ends_as_the_whole_image_paths_texture() {
     let (width, height) = (4400_u32, 1000_u32);
@@ -2792,30 +2819,16 @@ fn a_clamped_baseline_jpeg_ends_as_the_whole_image_paths_texture() {
         )
         .expect("realize");
     assert_eq!(whole.geometry.raster(), raster);
-    let (mut differing, mut worst) = (0_usize, 0_i32);
-    for (banded, whole) in decoded.rgba.iter().zip(&whole.rgba) {
-        let delta = i32::from(*banded) - i32::from(*whole);
-        if delta != 0 {
-            differing += 1;
-        }
-        worst = worst.max(delta.abs());
-    }
-    assert!(
-        worst <= 1,
-        "the banded raster is {worst} levels from the whole-image path's; \
-         one level is the filter's rounding, more is a different filter"
-    );
-    assert!(
-        differing * 4 < decoded.rgba.len(),
-        "{differing} of {} bytes differ, which is more than rounding",
-        decoded.rgba.len()
-    );
-    tracing::debug!(
-        differing,
-        worst,
-        width = raster.width(),
-        height = raster.height(),
-        "banded against whole at the clamped raster"
+    let differing = decoded
+        .rgba
+        .iter()
+        .zip(&whole.rgba)
+        .filter(|(banded, whole)| banded != whole)
+        .count();
+    assert_eq!(
+        differing, 0,
+        "{differing} bytes differ between the banded and whole-image reductions; \
+         both paths use the same fixed-point RasterTarget and must agree exactly"
     );
 }
 
@@ -3054,4 +3067,90 @@ fn emacs_mask_bytes_matches_gnu_cairo_a8_stride_policy() {
         ),
         84
     );
+}
+
+/// A reduction whose tap run is too long for the fixed-point weight table is
+/// realized by the float Lanczos3 path, so the filter's shape survives.
+#[test]
+fn a_whole_image_reduction_too_deep_for_fixed_point_weights_matches_float_lanczos() {
+    let (width, height) = (65_000_u32, 1_u32);
+    let mut rgba = vec![0_u8; width as usize * height as usize * 4];
+    for x in (width / 4)..(width * 3 / 4) {
+        let at = x as usize * 4;
+        rgba[at..at + 4].copy_from_slice(&[255, 0, 0, 255]);
+    }
+    let realized = NativePixels::raster(width, height, rgba.clone())
+        .realize_bitmap(
+            ImageSizeSpec::new(AxisSize::Exact(1), AxisSize::Exact(1)),
+            ImageRotation::None,
+            ImageRealization::default(),
+            ImageMaskPolicy::Preserve,
+        )
+        .expect("realized");
+    let source = image::RgbaImage::from_raw(width, height, rgba).expect("source");
+    let expected =
+        image::imageops::resize(&source, 1, 1, image::imageops::FilterType::Lanczos3).into_raw();
+    assert_eq!(
+        realized.rgba, expected,
+        "a deep reduction must use the float Lanczos3 resizer"
+    );
+    assert!(
+        realized.rgba[0] > 140,
+        "the red band's weight shape must survive: got {:?}",
+        realized.rgba
+    );
+}
+
+/// Within the tap cap, fixed-point reductions stay within one level of the
+/// float Lanczos3 resize they replaced, including high-contrast patterns.
+#[test]
+fn fixed_point_reductions_within_the_tap_cap_stay_within_one_level_of_float_lanczos() {
+    let cases = [
+        ((100_u32, 80_u32), (20_u32, 16_u32)),
+        ((500, 40), (12, 1)),
+        ((1_000, 2), (24, 1)),
+        ((255, 255), (6, 6)),
+    ];
+    for (native, raster) in cases {
+        let (width, height) = native;
+        let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+        for y in 0..height {
+            for x in 0..width {
+                let pixel = match (x / 3 + y / 5) % 4 {
+                    0 => [0, 0, 0, 255],
+                    1 => [255, 255, 255, 255],
+                    2 => [255, 0, 0, 255],
+                    _ => [(x * 37 + y * 53) as u8, (x * 11 ^ y * 97) as u8, 128, 255],
+                };
+                rgba.extend_from_slice(&pixel);
+            }
+        }
+        let realized = NativePixels::raster(width, height, rgba.clone())
+            .realize_bitmap(
+                ImageSizeSpec::new(AxisSize::Exact(raster.0), AxisSize::Exact(raster.1)),
+                ImageRotation::None,
+                ImageRealization::default(),
+                ImageMaskPolicy::Preserve,
+            )
+            .expect("realized");
+        let source = image::RgbaImage::from_raw(width, height, rgba).expect("source");
+        let expected = image::imageops::resize(
+            &source,
+            raster.0,
+            raster.1,
+            image::imageops::FilterType::Lanczos3,
+        )
+        .into_raw();
+        let max_diff = realized
+            .rgba
+            .iter()
+            .zip(&expected)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_diff <= 1,
+            "{native:?} -> {raster:?}: fixed point differs from float Lanczos3 by {max_diff}"
+        );
+    }
 }

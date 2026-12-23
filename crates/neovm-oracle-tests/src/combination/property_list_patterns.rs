@@ -3,8 +3,6 @@
 //! plist-member existence checking, plist<->alist conversion,
 //! plist merging, schema validation, and message serialization.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_plist_deep_chain_building() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (unwind-protect
       (let ((build-person
@@ -75,8 +71,6 @@ fn oracle_prop_plist_deep_chain_building() {
 
 #[test]
 fn oracle_prop_plist_as_struct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (unwind-protect
       (let ()
@@ -132,8 +126,6 @@ fn oracle_prop_plist_as_struct() {
 
 #[test]
 fn oracle_prop_plist_member_existence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((pl '(:a 1 :b nil :c 3 :d nil :e 5)))
   ;; plist-get cannot distinguish nil-valued key from absent key
   ;; plist-member can (returns tail or nil)
@@ -177,8 +169,6 @@ fn oracle_prop_plist_member_existence() {
 
 #[test]
 fn oracle_prop_plist_alist_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((plist-to-alist
          (lambda (pl)
            (let ((result nil)
@@ -231,8 +221,6 @@ fn oracle_prop_plist_alist_conversion() {
 
 #[test]
 fn oracle_prop_plist_merge_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((plist-merge
          ;; Merge overlay onto base; overlay values win
          (lambda (base overlay)
@@ -308,8 +296,6 @@ fn oracle_prop_plist_merge_override() {
 
 #[test]
 fn oracle_prop_plist_schema_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (unwind-protect
       (let ((validate-field
@@ -370,8 +356,6 @@ fn oracle_prop_plist_schema_validation() {
 
 #[test]
 fn oracle_prop_plist_message_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (unwind-protect
       (let ((encode-message
@@ -450,8 +434,6 @@ fn oracle_prop_plist_message_format() {
 
 #[test]
 fn oracle_prop_plist_event_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (unwind-protect
       (let ((make-event

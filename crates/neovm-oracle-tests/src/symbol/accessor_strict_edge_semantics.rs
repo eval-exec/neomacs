@@ -3,13 +3,10 @@
 //! GNU src/data.c: `symbol-name`, `symbol-function`, `symbol-value`,
 //! `symbol-plist`, `boundp`, `fboundp`, `makunbound`, `fmakunbound`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_err_kind, assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_symbol_name_of_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"nil\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(symbol-name nil)"#, expect);
     assert_ok_eq("\"nil\"", &o, &n);
@@ -17,7 +14,6 @@ fn oracle_symbol_name_of_nil() {
 
 #[test]
 fn oracle_symbol_name_of_t() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"t\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(symbol-name t)"#, expect);
     assert_ok_eq("\"t\"", &o, &n);
@@ -25,8 +21,6 @@ fn oracle_symbol_name_of_t() {
 
 #[test]
 fn oracle_symbol_name_returns_live_symbol_name_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
       (let* ((sym (make-symbol "abc"))
              (name1 (symbol-name sym))
@@ -44,7 +38,6 @@ fn oracle_symbol_name_returns_live_symbol_name_string() {
 
 #[test]
 fn oracle_symbol_function_of_subr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect(r#"(subrp (symbol-function 'car))"#, expect);
@@ -53,7 +46,6 @@ fn oracle_symbol_function_of_subr() {
 
 #[test]
 fn oracle_symbol_function_of_void() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(symbol-function 'nonexistent-symbol-xyz999)"#,
@@ -64,7 +56,6 @@ fn oracle_symbol_function_of_void() {
 
 #[test]
 fn oracle_symbol_value_of_t() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(symbol-value t)"#, expect);
     assert_ok_eq("t", &o, &n);
@@ -72,7 +63,6 @@ fn oracle_symbol_value_of_t() {
 
 #[test]
 fn oracle_boundp_on_bound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (set 'neovm--test-bp 42) (boundp 'neovm--test-bp))"#,
@@ -83,7 +73,6 @@ fn oracle_boundp_on_bound() {
 
 #[test]
 fn oracle_boundp_on_void() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (makunbound 'neovm--test-bp2) (boundp 'neovm--test-bp2))"#,
@@ -94,7 +83,6 @@ fn oracle_boundp_on_void() {
 
 #[test]
 fn oracle_signal_void_variable_for_unbound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK void""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(condition-case err (symbol-value 'neovm--test-void-xy) (void-variable 'void))"#,

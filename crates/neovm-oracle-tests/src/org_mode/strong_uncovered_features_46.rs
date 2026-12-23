@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-cycle overview
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn uf46_cycle_overview() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -29,7 +28,6 @@ fn uf46_cycle_overview() {
 
 #[test]
 fn uf46_cycle_content() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -47,7 +45,6 @@ fn uf46_cycle_content() {
 
 #[test]
 fn uf46_cycle_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -65,7 +62,6 @@ fn uf46_cycle_all() {
 
 #[test]
 fn uf46_cycle_children() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H\\n** H2\\n*** H3\\nBody\\n* H1b\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -84,7 +80,6 @@ fn uf46_cycle_children() {
 
 #[test]
 fn uf46_cycle_subtree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H\\n** H2\\n*** H3\\nBody\\n* H1b\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -103,7 +98,6 @@ fn uf46_cycle_subtree() {
 
 #[test]
 fn uf46_global_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:first \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\") (:second \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\") (:third \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\"))""#
     ]];
@@ -129,7 +123,6 @@ fn uf46_global_cycle() {
 
 #[test]
 fn uf46_startup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK \"#+STARTUP: overview\\n* H1\\n** H2\\n*** H3\\nBody\\n* H1b\"""##
     ]];
@@ -149,7 +142,6 @@ fn uf46_startup() {
 
 #[test]
 fn uf46_show_context() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -170,7 +162,6 @@ fn uf46_show_context() {
 
 #[test]
 fn uf46_show_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -191,7 +182,6 @@ fn uf46_show_set() {
 
 #[test]
 fn uf46_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:hidden org-hide-block) (:shown nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -213,7 +203,6 @@ fn uf46_flag() {
 
 #[test]
 fn uf46_block_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:hidden nil) (:shown nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -236,7 +225,6 @@ fn uf46_block_toggle() {
 
 #[test]
 fn uf46_drawer_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"nil@1: Not at a drawer\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -259,7 +247,6 @@ fn uf46_drawer_toggle() {
 
 #[test]
 fn uf46_hide_drawers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (search-failed \"A\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -282,7 +269,6 @@ fn uf46_hide_drawers() {
 
 #[test]
 fn uf46_reveal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -304,7 +290,6 @@ fn uf46_reveal() {
 
 #[test]
 fn uf46_show_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -323,7 +308,6 @@ fn uf46_show_all() {
 
 #[test]
 fn uf46_overview() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -341,7 +325,6 @@ fn uf46_overview() {
 
 #[test]
 fn uf46_content() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -359,7 +342,6 @@ fn uf46_content() {
 
 #[test]
 fn uf46_cycle_tab() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:after1 \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\") (:after2 \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\") (:after3 \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\"))""#
     ]];
@@ -386,7 +368,6 @@ fn uf46_cycle_tab() {
 
 #[test]
 fn uf46_cycle_stab() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:after1 \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\") (:after2 \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\") (:after3 \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\"))""#
     ]];

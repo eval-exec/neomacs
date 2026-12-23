@@ -5,8 +5,6 @@
 //! `command-execute` vs `funcall`, prefix-arg interaction, and
 //! `current-prefix-arg`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_interactive_form_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Define various kinds of interactive functions
@@ -60,8 +56,6 @@ fn oracle_prop_interactive_form_extraction() {
 
 #[test]
 fn oracle_builtin_delete_region_uses_registered_region_interactive_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU editfns.c registers delete-region with intspec "r".  data.c
     // exposes it through interactive-form, and callint.c expands it into
     // point and mark rather than invoking the two-argument subr with no args.
@@ -85,8 +79,6 @@ fn oracle_builtin_delete_region_uses_registered_region_interactive_spec() {
 
 #[test]
 fn oracle_prop_interactive_commandp_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Interactive lambda: t
@@ -135,8 +127,6 @@ fn oracle_prop_interactive_commandp_comprehensive() {
 
 #[test]
 fn oracle_prop_interactive_spec_codes_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // We can't actually read user input in tests, but we CAN verify
     // that functions with these specs are valid commands and that
     // interactive-form returns the correct spec string
@@ -205,8 +195,6 @@ fn oracle_prop_interactive_spec_codes_basic() {
 
 #[test]
 fn oracle_prop_interactive_spec_codes_buffer_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; b: existing buffer name, B: buffer name (may not exist)
@@ -254,8 +242,6 @@ fn oracle_prop_interactive_spec_codes_buffer_file() {
 
 #[test]
 fn oracle_prop_interactive_multi_arg_specs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Multiple args separated by \n in spec string
@@ -309,8 +295,6 @@ fn oracle_prop_interactive_multi_arg_specs() {
 
 #[test]
 fn oracle_prop_interactive_list_form_advanced() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; List form: arguments computed at call time
@@ -362,8 +346,6 @@ fn oracle_prop_interactive_list_form_advanced() {
 
 #[test]
 fn oracle_prop_interactive_prefix_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; prefix-numeric-value converts various prefix arg forms
@@ -388,8 +370,6 @@ fn oracle_prop_interactive_prefix_arg() {
 
 #[test]
 fn oracle_prop_interactive_defun_command() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; defun with interactive creates a command
@@ -445,8 +425,6 @@ fn oracle_prop_interactive_defun_command() {
 
 #[test]
 fn oracle_prop_interactive_command_execute_vs_funcall() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neovm--test-exec-log nil)
@@ -497,8 +475,6 @@ fn oracle_prop_interactive_command_execute_vs_funcall() {
 
 #[test]
 fn oracle_prop_interactive_defalias() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--test-defalias-orig
@@ -530,8 +506,6 @@ fn oracle_prop_interactive_defalias() {
 
 #[test]
 fn oracle_prop_interactive_command_framework() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neovm--test-fw-registry (make-hash-table))
@@ -594,8 +568,6 @@ fn oracle_prop_interactive_command_framework() {
 
 #[test]
 fn oracle_prop_interactive_optional_rest_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Command with optional params
@@ -639,8 +611,6 @@ fn oracle_prop_interactive_optional_rest_params() {
 
 #[test]
 fn oracle_prop_interactive_spec_char_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Spec code c: read a character
@@ -692,8 +662,6 @@ fn oracle_prop_interactive_spec_char_key() {
 
 #[test]
 fn oracle_prop_interactive_list_spec_buffer_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Command that computes its args from buffer state
@@ -739,8 +707,6 @@ fn oracle_prop_interactive_list_spec_buffer_state() {
 
 #[test]
 fn oracle_prop_interactive_spec_special_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; * at beginning: signal error if buffer is read-only

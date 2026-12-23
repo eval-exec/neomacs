@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_sort_native_frames_and_signals_inside_nested_calls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
       (defun neovm--gde-stack-nest (levels function)
         (if (= levels 0) (funcall function)

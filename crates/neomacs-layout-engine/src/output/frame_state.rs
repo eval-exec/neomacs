@@ -55,6 +55,7 @@ pub(crate) struct OutputFrameBuildState {
     parent_id: DisplayFrameId,
     parent_x: f32,
     parent_y: f32,
+    external_bar_insets: neomacs_display_protocol::ExternalBarInsets,
     z_order: i32,
     undecorated: bool,
     border_width: f32,
@@ -92,6 +93,7 @@ impl OutputFrameBuildState {
             parent_id: DisplayFrameId::new(0),
             parent_x: 0.0,
             parent_y: 0.0,
+            external_bar_insets: neomacs_display_protocol::ExternalBarInsets::ZERO,
             z_order: 0,
             undecorated: false,
             border_width: 0.0,
@@ -200,6 +202,7 @@ impl OutputFrameBuildState {
         self.parent_id = DisplayFrameId::new(0);
         self.parent_x = 0.0;
         self.parent_y = 0.0;
+        self.external_bar_insets = neomacs_display_protocol::ExternalBarInsets::ZERO;
         self.z_order = 0;
         self.undecorated = false;
         self.border_width = 0.0;
@@ -353,6 +356,7 @@ impl OutputFrameBuildState {
                 self.parent_id = identity.parent_id;
                 self.parent_x = identity.parent_x;
                 self.parent_y = identity.parent_y;
+                self.external_bar_insets = identity.external_bar_insets;
                 self.z_order = identity.z_order;
                 self.undecorated = identity.undecorated;
                 self.border_width = identity.border_width;
@@ -431,7 +435,8 @@ impl OutputFrameBuildState {
             )
             .expect("output frame placement is valid"),
             self.z_order,
-        );
+        )
+        .with_external_bar_insets(self.external_bar_insets);
         state.undecorated = self.undecorated;
         state.border_width = self.border_width;
         state.border_color = self.border_color;

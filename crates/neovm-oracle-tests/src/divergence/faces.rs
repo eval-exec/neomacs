@@ -7,11 +7,9 @@
 //! colors are resolved against the batch tty frame, identical in both engines.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_face_make_face_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] \"neo-face-x\" t)""#
     ]];
@@ -26,7 +24,6 @@ fn div_face_make_face_basics() {
 
 #[test]
 fn div_face_set_attribute_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"red\" bold italic)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -42,7 +39,6 @@ fn div_face_set_attribute_query() {
 
 #[test]
 fn div_face_defface_attribute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] \"blue\" bold)""#
     ]];
@@ -60,7 +56,6 @@ fn div_face_defface_attribute() {
 
 #[test]
 fn div_face_inheritance_resolves() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (unspecified bold neo-parent-face)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -77,7 +72,6 @@ fn div_face_inheritance_resolves() {
 
 #[test]
 fn div_face_bold_italic_underline_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((bold extra-bold ultra-bold) (italic oblique) t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -92,7 +86,6 @@ fn div_face_bold_italic_underline_p() {
 
 #[test]
 fn div_face_default_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"unspecified-fg\" \"unspecified-bg\" normal bold italic)""#
     ]];
@@ -110,7 +103,6 @@ fn div_face_default_attributes() {
 
 #[test]
 fn div_face_all_attributes_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:family . unspecified) (:foundry . unspecified) (:width . unspecified) (:height . unspecified) (:weight . bold) (:slant . unspecified) (:underline . unspecified) (:overline . unspecified) (:extend . unspecified) (:strike-through . unspecified) (:box . unspecified) (:inverse-video . unspecified) (:foreground . \"red\") (:background . unspecified) (:stipple . unspecified) (:inherit . unspecified))""#
     ]];
@@ -126,7 +118,6 @@ fn div_face_all_attributes_vector() {
 
 #[test]
 fn div_face_documentation_builtins() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Basic bold face.\" \"Basic default face.\" \"Basic face for highlighting.\")""#
     ]];
@@ -142,7 +133,6 @@ fn div_face_documentation_builtins() {
 
 #[test]
 fn div_face_list_count_and_known_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] 186)""#
     ]];
@@ -158,7 +148,6 @@ fn div_face_list_count_and_known_faces() {
 
 #[test]
 fn div_color_defined_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list (color-defined-p \"red\") (color-defined-p \"blue\") (color-defined-p \"nonexistent\") (color-defined-p \"#ff0000\") (color-defined-p \"#000000\"))",
@@ -168,7 +157,6 @@ fn div_color_defined_p() {
 
 #[test]
 fn div_color_resolution_r1_tty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK ((\"rgb:ff/00/00\" t (65535 0 0) (65535 0 0) \"rgb:ff/00/00\") (\"RGB:ff/00/00\" t (65535 0 0) nil \"RGB:ff/00/00\") (\"RGBI:1/0/0\" t (65535 0 0) nil \"RGBI:1/0/0\") (\"Rgbi:0/1/0\" t (0 65535 0) nil \"Rgbi:0/1/0\") (\"rgbi:1/0/0\" t (65535 0 0) (65535 0 0) \"rgbi:1/0/0\") (\" red\" t (65535 0 0) nil \" red\") (\"Red\" t (65535 0 0) nil \"Red\") (\"red \" t (65535 0 0) nil \"red \") (\"#000100020003\" t (0 0 0) (1 2 3) \"#000100020003\") (\"#fff\" t (65535 65535 65535) (65535 65535 65535) \"#fff\") (\"\" nil nil nil (error \"Empty foreground color value\" \"\")) (\"Grey50\" t (0 0 0) nil \"Grey50\") (\"light blue\" t (0 65535 65535) nil \"light blue\") (\"LightBlue\" t (0 65535 65535) nil \"LightBlue\"))""##
     ]];
@@ -194,7 +182,6 @@ fn div_color_resolution_r1_tty() {
 
 #[test]
 fn div_color_values_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((65535 0 0) (0 65535 0) (0 0 0) (65535 65535 65535))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -205,7 +192,6 @@ fn div_color_values_basic() {
 
 #[test]
 fn div_color_rgb_hex_distance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r##""OK (\"#ffff00000000\" \"#7fff7fff7fff\" 327669 589805)""##]];
     crate::common::assert_oracle_parity_expect(
@@ -216,7 +202,6 @@ fn div_color_rgb_hex_distance() {
 
 #[test]
 fn div_color_defined_colors_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (8 (\"red\" \"green\" \"yellow\" \"blue\" \"magenta\" \"cyan\" \"white\") (\"black\" \"red\" \"green\" \"yellow\" \"blue\" \"magenta\" \"cyan\" \"white\"))""#
     ]];
@@ -232,7 +217,6 @@ fn div_color_defined_colors_list() {
 
 #[test]
 fn div_face_unspecified_and_reset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"

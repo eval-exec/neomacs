@@ -400,6 +400,7 @@ fn both_phase_a_face_collectors_admit_deferred_candidates_without_materializing(
         sync: Some(plan(&source, 4, DeferShiftMode::On).into()),
         edit: true,
         face_generation: FrameFaceGeneration::default(),
+        reused_line_number_pixel_width: 0,
     };
     let expected = vec![FaceId::new(3), FaceId::new(7), FaceId::new(11)];
     assert_eq!(replay.retained_face_ids(), expected);
@@ -459,7 +460,7 @@ fn fixture_key(window_start: i64, point: i64) -> RetainedWindowKey {
             },
         ),
         hscroll: 0,
-        vscroll: 0,
+        vscroll: crate::incremental_layout::VscrollMode::ZERO_GUI,
         wrap_mode: LineWrapMode::Truncate,
         word_wrap: false,
         word_wrap_policy: Default::default(),
@@ -499,6 +500,7 @@ fn fixture_key(window_start: i64, point: i64) -> RetainedWindowKey {
         face_change_count: 5,
         display_vars: neovm_core::window::DisplayVarFingerprint::Cached(5),
         window_display_table: neovm_core::window::DisplayVarFingerprint::Cached(0),
+        face_remapping_alist: neovm_core::window::DisplayVarFingerprint::Cached(0),
     }
 }
 
@@ -543,6 +545,8 @@ fn fixture_matrix(base: i64, n_body: usize) -> RetainedWindowMatrix {
         }),
         presented_cursor: None,
         face_generation: FrameFaceGeneration::default(),
+        text_props_mutation_tick: None,
+        unchanged_modified_tick: None,
         chrome_uses_column: false,
         chrome_modified_flag: false,
         chrome_fingerprints: None,

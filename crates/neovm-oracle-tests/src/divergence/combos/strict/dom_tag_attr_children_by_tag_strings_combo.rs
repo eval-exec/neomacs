@@ -4,11 +4,8 @@
 //! dom-remove-node.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_dom_tag_attr_children_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'dom)
 (let ((node '(html nil (body nil (p ((class . "greeting")) "hello") (a ((href . "u")) "link")))))
@@ -25,7 +22,6 @@ fn div_v8_dom_tag_attr_children_strings() {
 
 #[test]
 fn div_v8_dom_by_tag_class_attribute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'dom)
 (let ((node '(root nil (div ((class . "a")) "one") (span ((id . "s")) "two") (div ((class . "b")) "three"))))
@@ -41,7 +37,6 @@ fn div_v8_dom_by_tag_class_attribute() {
 
 #[test]
 fn div_v8_dom_parent_remove_child_manipulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'dom)
 (let* ((child '(p nil "text"))

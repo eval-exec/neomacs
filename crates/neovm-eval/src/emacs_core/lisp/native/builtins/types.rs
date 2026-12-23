@@ -1,18 +1,17 @@
 use super::*;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodePolicyExt;
-use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
-use neovm_edit::emacs_core::buffer::builtin_bufferp;
+use crate::emacs_core::subr::{FixedMin1, SubrSpec};
 #[doc(hidden)]
 pub use neovm_value::error::{expect_args, expect_args_range};
 use neovm_value::intern::{NIL_SYM_ID, T_SYM_ID, WellKnown};
 use neovm_value::value::{ValueKind, VecLikeType};
 
-/// Canonical production/unit descriptor; retain the original Core closure and metadata.
+/// Canonical production/unit descriptor (zero-allocation fixed 1-arg).
 #[doc(hidden)]
-pub static BUFFERP_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static BUFFERP_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "bufferp",
-    NativeFn::ContextVec(|_ctx, args| builtin_bufferp(args)),
-    SubrArity::new(1, Some(1)),
+    |_ctx, value| Ok(Value::bool_val(value.is_buffer())),
+    FixedMin1::One,
 ));
 
 // Fixed spellings compared by the function probes, interned once per registry
@@ -107,45 +106,68 @@ pub fn builtin_eq_2(eval: &mut super::eval::Context, left: Value, right: Value) 
 // here: GNU has no DEFUN for them, only `defun's at lisp/subr.el:4768, :4809
 // and :4762.  DIVERGENCES.md 148.
 
+#[inline]
 #[doc(hidden)]
-pub fn builtin_integer_or_marker_p(args: Vec<Value>) -> EvalResult {
-    expect_args("integer-or-marker-p", &args, 1)?;
+pub fn builtin_integer_or_marker_p_1(val: Value) -> EvalResult {
     // Mirrors GNU `INTEGERP || MARKERP` (data.c). `INTEGERP`
     // covers both fixnums and bignums.
-    let is_integer_or_marker =
-        args[0].is_integer() || args[0].is_char() || super::marker::is_marker(&args[0]);
+    let is_integer_or_marker = val.is_integer() || val.is_char() || super::marker::is_marker(&val);
     Ok(Value::bool_val(is_integer_or_marker))
 }
 
 #[doc(hidden)]
-pub fn builtin_number_or_marker_p(args: Vec<Value>) -> EvalResult {
-    expect_args("number-or-marker-p", &args, 1)?;
+pub fn builtin_integer_or_marker_p(args: &[Value]) -> EvalResult {
+    expect_args("integer-or-marker-p", &args, 1)?;
+    builtin_integer_or_marker_p_1(args[0])
+}
+
+#[inline]
+#[doc(hidden)]
+pub fn builtin_number_or_marker_p_1(val: Value) -> EvalResult {
     // Mirrors GNU `NUMBERP || MARKERP` (data.c). `NUMBERP`
-    // covers fixnums, bignums, and floats.
+    // covers both fixnums, bignums, and floats.
     let is_number_or_marker =
-        args[0].is_number() || args[0].as_char().is_some() || super::marker::is_marker(&args[0]);
+        val.is_number() || val.as_char().is_some() || super::marker::is_marker(&val);
     Ok(Value::bool_val(is_number_or_marker))
 }
 
 #[doc(hidden)]
-pub fn builtin_vector_or_char_table_p(args: Vec<Value>) -> EvalResult {
-    expect_args("vector-or-char-table-p", &args, 1)?;
+pub fn builtin_number_or_marker_p(args: &[Value]) -> EvalResult {
+    expect_args("number-or-marker-p", &args, 1)?;
+    builtin_number_or_marker_p_1(args[0])
+}
+
+#[inline]
+#[doc(hidden)]
+pub fn builtin_vector_or_char_table_p_1(val: Value) -> EvalResult {
     Ok(Value::bool_val(
-        args[0].is_vector() || super::chartable::is_char_table(&args[0]),
+        val.is_vector() || super::chartable::is_char_table(&val),
     ))
 }
 
 #[doc(hidden)]
-pub fn builtin_characterp(args: Vec<Value>) -> EvalResult {
-    expect_args_range("characterp", &args, 1, 2)?;
+pub fn builtin_vector_or_char_table_p(args: &[Value]) -> EvalResult {
+    expect_args("vector-or-char-table-p", &args, 1)?;
+    builtin_vector_or_char_table_p_1(args[0])
+}
+
+#[inline]
+#[doc(hidden)]
+pub fn builtin_characterp_1(val: Value) -> EvalResult {
     // Official Emacs: characterp accepts both Char values and integers
-    // in the valid Unicode range (0..MAX_CHAR).  Its obsolete second
+    // in the valid Unicode range (0..MAX_CHAR). Its obsolete second
     // argument is accepted for compatibility and ignored.
-    let is_char = match args[0].kind() {
+    let is_char = match val.kind() {
         ValueKind::Fixnum(n) => (0..=0x3F_FFFF).contains(&n), // MAX_CHAR in Emacs
         _ => false,
     };
     Ok(Value::bool_val(is_char))
+}
+
+#[doc(hidden)]
+pub fn builtin_characterp(args: &[Value]) -> EvalResult {
+    expect_args_range("characterp", &args, 1, 2)?;
+    builtin_characterp_1(args[0])
 }
 
 // `char-uppercase-p' is NOT here either: it is `(defun char-uppercase-p
@@ -195,7 +217,7 @@ fn is_runtime_function_object(value: &Value) -> bool {
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_functionp(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_functionp(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("functionp", &args, 1)?;
     builtin_functionp_1(eval, args[0])
 }
@@ -258,10 +280,17 @@ pub fn builtin_functionp_1(eval: &mut super::eval::Context, arg: Value) -> EvalR
     Ok(Value::bool_val(value_is_function(eval, arg)))
 }
 
+/// `(hash-table-p OBJECT)` -- zero-allocation 1-arg entry point.
+#[inline]
 #[doc(hidden)]
-pub fn builtin_hash_table_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_hash_table_p_1(arg: Value) -> EvalResult {
+    Ok(Value::bool_val(arg.is_hash_table()))
+}
+
+#[doc(hidden)]
+pub fn builtin_hash_table_p(args: &[Value]) -> EvalResult {
     expect_args("hash-table-p", &args, 1)?;
-    Ok(Value::bool_val(args[0].is_hash_table()))
+    builtin_hash_table_p_1(args[0])
 }
 
 pub(crate) fn builtin_type_of(
@@ -388,17 +417,23 @@ pub fn builtin_cl_type_of(args: &[Value]) -> EvalResult {
     Ok(Value::symbol(name))
 }
 
+#[inline]
 #[doc(hidden)]
-pub fn builtin_sequencep(args: Vec<Value>) -> EvalResult {
-    expect_args("sequencep", &args, 1)?;
+pub fn builtin_sequencep_1(val: Value) -> EvalResult {
     // GNU: sequences are lists, vectors, strings, bool-vectors, char-tables.
     // Lambdas and records are NOT sequences.
-    let is_seq = args[0].is_list()
-        || args[0].is_vector()
-        || args[0].is_string()
-        || chartable::is_char_table(&args[0])
-        || chartable::is_bool_vector(&args[0]);
+    let is_seq = val.is_list()
+        || val.is_vector()
+        || val.is_string()
+        || chartable::is_char_table(&val)
+        || chartable::is_bool_vector(&val);
     Ok(Value::bool_val(is_seq))
+}
+
+#[doc(hidden)]
+pub fn builtin_sequencep(args: &[Value]) -> EvalResult {
+    expect_args("sequencep", &args, 1)?;
+    builtin_sequencep_1(args[0])
 }
 
 #[doc(hidden)]
@@ -428,7 +463,7 @@ pub fn builtin_eql_2(eval: &mut super::eval::Context, a: Value, b: Value) -> Eva
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_equal(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_equal(args: &[Value]) -> EvalResult {
     expect_args("equal", &args, 2)?;
     Ok(Value::bool_val(try_equal_value_swp(
         &args[0], &args[1], 0, false,
@@ -446,22 +481,40 @@ pub fn builtin_equal_2(eval: &mut super::eval::Context, a: Value, b: Value) -> E
     )?))
 }
 
+#[inline]
 #[doc(hidden)]
-pub fn builtin_function_equal(args: Vec<Value>) -> EvalResult {
+pub fn builtin_function_equal_2(a: Value, b: Value) -> EvalResult {
+    Ok(Value::bool_val(a.function_equal(b)))
+}
+
+#[doc(hidden)]
+pub fn builtin_function_equal(args: &[Value]) -> EvalResult {
     expect_args("function-equal", &args, 2)?;
-    Ok(Value::bool_val(args[0].function_equal(args[1])))
+    builtin_function_equal_2(args[0], args[1])
+}
+
+#[inline]
+#[doc(hidden)]
+pub fn builtin_module_function_p_1(val: Value) -> EvalResult {
+    Ok(Value::bool_val(val.is_module_function()))
 }
 
 #[doc(hidden)]
-pub fn builtin_module_function_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_module_function_p(args: &[Value]) -> EvalResult {
     expect_args("module-function-p", &args, 1)?;
-    Ok(Value::bool_val(args[0].is_module_function()))
+    builtin_module_function_p_1(args[0])
+}
+
+#[inline]
+#[doc(hidden)]
+pub fn builtin_user_ptrp_1(val: Value) -> EvalResult {
+    Ok(Value::bool_val(val.is_user_ptr()))
 }
 
 #[doc(hidden)]
-pub fn builtin_user_ptrp(args: Vec<Value>) -> EvalResult {
+pub fn builtin_user_ptrp(args: &[Value]) -> EvalResult {
     expect_args("user-ptrp", &args, 1)?;
-    Ok(Value::bool_val(args[0].is_user_ptr()))
+    builtin_user_ptrp_1(args[0])
 }
 
 #[doc(hidden)]
@@ -487,7 +540,7 @@ fn builtin_symbol_with_pos_pos_1_value(arg: Value) -> EvalResult {
 
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_char_equal(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_char_equal(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     neovm_value::error::expect_args("char-equal", &args, 2)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
     builtin_char_equal_2(eval, arg(0), arg(1))
@@ -506,13 +559,14 @@ pub fn builtin_char_equal_2(eval: &mut super::eval::Context, c1: Value, c2: Valu
     if left == right {
         return Ok(Value::bool_val(true));
     }
-    let case_fold = super::misc_eval::dynamic_or_global_symbol_value_in_state(
-        eval.variables(),
-        &[],
-        "case-fold-search",
-    )
-    .map(|v| !v.is_nil())
-    .unwrap_or(true);
+    static CASE_FOLD_SEARCH: std::sync::OnceLock<neovm_value::intern::SymId> =
+        std::sync::OnceLock::new();
+    let case_fold_sym =
+        *CASE_FOLD_SEARCH.get_or_init(|| neovm_value::intern::intern("case-fold-search"));
+    let case_fold = eval
+        .variables()
+        .value_in_buffer(eval.edit.buffers.current_buffer(), case_fold_sym)
+        .is_none_or(|v| !v.is_nil());
     if !case_fold {
         return Ok(Value::bool_val(false));
     }

@@ -77,6 +77,7 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
     fn list_font_families(
         &mut self,
         _frame_id: neovm_value::display_vocab::FrameId,
+        _drivers: &[neovm_value::font_driver::FontDriverKind],
     ) -> Result<Vec<AvailableFontFamilyName>, String> {
         if self.state.fail_families.get() {
             return Err("font catalog closed".to_owned());
@@ -100,6 +101,7 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
         }
         Ok(Some(
             neovm_eval::emacs_core::eval::ResolvedFontEntityMetrics {
+                driver_pixel_size: neovm_eval::emacs_core::eval::DriverPixelSize::opened_strike(13),
                 metrics: neovm_eval::emacs_core::eval::FontPxProbeResult {
                     pixel_size: 13,
                     height: 16,
@@ -118,15 +120,16 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
         &mut self,
         file: &str,
         _index: u32,
-    ) -> Result<Option<neovm_eval::emacs_core::eval::FontOtfCapability>, String> {
+    ) -> Result<Option<std::sync::Arc<neovm_eval::emacs_core::eval::FontOtfCapability>>, String>
+    {
         Ok((file == "/fonts/neo-mono.ttf").then(|| {
-            neovm_eval::emacs_core::eval::FontOtfCapability {
+            std::sync::Arc::new(neovm_eval::emacs_core::eval::FontOtfCapability {
                 gsub: vec![("latn".to_owned(), vec![(None, vec!["liga".to_owned()])])],
                 gpos: vec![(
                     "latn".to_owned(),
                     vec![(Some("TRK ".to_owned()), vec!["kern".to_owned()])],
                 )],
-            }
+            })
         }))
     }
     fn font_character_coverage(
@@ -247,8 +250,8 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
                     width: neovm_value::display_vocab::FontWidth::from_gnu_numeric(100),
                     spacing: Some(100),
                     postscript_name: None,
+                    size: Some(neovm_eval::emacs_core::eval::EntityPixelSize::Scalable),
                 },
-                pixel_size: Some(0),
                 average_width: Some(0),
             };
             if let Some(filter) = filter.as_mut()
@@ -285,6 +288,7 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
         };
         Ok(Some(neovm_eval::emacs_core::eval::OpenedFontEntity {
             font: neo_mono_opened(pixels),
+            driver_pixel_size: neovm_eval::emacs_core::eval::DriverPixelSize::opened_strike(pixels),
             reported_size: request.reported_size.unwrap_or(i64::from(pixels)),
             spacing: Some(100),
         }))
@@ -340,13 +344,21 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
             .family
             .as_ref()
             .map(|family| family.as_bytes().to_vec());
-        if wanted.as_deref() != Some(b"Neo Mono".as_slice()) {
-            return Ok(None);
-        }
+        // "Neo Strike" is the same face published as a fixed 18px strike.
+        let (family, size) = match wanted.as_deref() {
+            Some(b"Neo Mono") => ("Neo Mono", None),
+            Some(b"Neo Strike") => (
+                "Neo Strike",
+                Some(neovm_eval::emacs_core::eval::EntityPixelSize::Fixed(
+                    std::num::NonZeroU32::new(18).expect("nonzero"),
+                )),
+            ),
+            _ => return Ok(None),
+        };
         Ok(Some(neovm_eval::emacs_core::eval::ResolvedFontSpecMatch {
             coverage_handle: neovm_value::display_vocab::FontEntityHandle::new(3),
             driver: Some(neovm_value::intern::intern("neo-driver")),
-            family: LispString::new("Neo Mono".to_owned(), false),
+            family: LispString::new(family.to_owned(), false),
             foundry: Some(LispString::new("neo".to_owned(), false)),
             registry: Some(LispString::new("iso10646-1".to_owned(), false)),
             file: Some(LispString::new(
@@ -358,6 +370,7 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
             width: neovm_value::display_vocab::FontWidth::from_gnu_numeric(100),
             spacing: Some(100),
             postscript_name: Some(LispString::new("NeoMono-Bold".to_owned(), false)),
+            size,
         }))
     }
 }
@@ -412,6 +425,7 @@ fn neo_mono_opened(pixels: u32) -> neovm_eval::emacs_core::eval::ResolvedOpenedF
 /// A hosted Green World with the catalog host (cut-4b activation).
 fn hosted() -> (Context, Rc<Catalog>) {
     let mut ev = Context::new(crate::test_utils::unit_runtime());
+    ev.set_variable("noninteractive", Value::NIL);
     let buf = ev.edit.buffers.create_buffer("*scratch*");
     ev.edit.buffers.set_current(buf);
     let root = ev.frame_manager_mut().create_frame("Root", 800, 600, buf);
@@ -443,14 +457,26 @@ fn on_worker(form: &str) -> String {
     )
 }
 
-const QUERIES: &str = "(list (font-family-list) (font-get-system-font) \
-                             (font-get-system-normal-font))";
+/// `font-get-system-font` and `font-get-system-normal-font` exist only where
+/// GNU builds `xsettings.c` (X and pgtk), so the catalog row is narrower
+/// elsewhere.
+const QUERIES: &str = if cfg!(target_os = "linux") {
+    "(list (font-family-list) (font-get-system-font) \
+           (font-get-system-normal-font))"
+} else {
+    "(list (font-family-list))"
+};
 
 #[test]
 fn a_worker_reads_the_font_catalog_like_main() {
     let (mut ev, _state) = hosted();
     let on_main = eval(&mut ev, QUERIES);
-    assert_eq!(on_main, "((\"Neo Mono\" \"Neo Sans\") \"Neo Mono 11\" nil)");
+    let expected = if cfg!(target_os = "linux") {
+        "((\"Neo Mono\" \"Neo Sans\") \"Neo Mono 11\" nil)"
+    } else {
+        "((\"Neo Mono\" \"Neo Sans\"))"
+    };
+    assert_eq!(on_main, expected);
     assert_eq!(eval(&mut ev, &on_worker(QUERIES)), on_main);
 }
 
@@ -1149,4 +1175,20 @@ fn a_workers_face_support_keeps_its_faces_rooted_across_a_hop_gc() {
     crate::emacs_core::xfaces::sync_runtime_face_table_from_frame_lisp_faces(&mut ev, frame);
     collect_and_churn(&mut ev);
     assert_eq!(eval(&mut ev, "(thread-join support-worker)"), "t");
+}
+
+/// GNU `font_open_entity` opens a fixed-size entity at its own size whatever
+/// `open-font`'s operand (`src/font.c:2943-2944`), stores that size as the
+/// object's `:size`, and caches the object per final pixel size, so every
+/// operand returns the same object. On a scalable entity an explicit 0
+/// becomes 120 (`Fopen_font`), the same object as 120 itself.
+#[test]
+fn open_font_uses_a_fixed_entity_size_and_caches_by_final_pixel_size() {
+    let form = "(let* ((strike (find-font (font-spec :family \"Neo Strike\"))) \
+                       (a (open-font strike 20)) (b (open-font strike 9.0)) (c (open-font strike)) \
+                       (mono (find-font (font-spec :family \"Neo Mono\")))) \
+                  (list (font-get strike :size) (font-get a :size) (aref (query-font a) 2) \
+                        (eq a b) (eq a c) \
+                        (eq (open-font mono 0) (open-font mono 120))))";
+    assert_eq!(on_fresh_main(form).0, "(18 18 18 t t t)");
 }

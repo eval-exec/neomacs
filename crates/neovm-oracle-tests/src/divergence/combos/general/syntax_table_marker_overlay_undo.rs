@@ -8,12 +8,9 @@
 //! with buffer-local overrides.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_syntax_ppss_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -51,8 +48,6 @@ fn combo_syntax_ppss_marker_overlay_undo() {
 
 #[test]
 fn combo_modify_syntax_entry_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((#(\"AAAA-BBBB-CCCC\" 0 4 (zone a) 5 9 (zone b) 10 14 (zone c)) 5 10 1 15 a b 119) (32 5 10 1 15 a b c))""#
     ]];
@@ -94,8 +89,6 @@ fn combo_modify_syntax_entry_marker_overlay_undo() {
 
 #[test]
 fn combo_forward_sexp_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -137,8 +130,6 @@ fn combo_forward_sexp_marker_overlay_undo() {
 
 #[test]
 fn combo_forward_comment_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 31 34)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -183,8 +174,6 @@ fn combo_forward_comment_marker_overlay_undo() {
 
 #[test]
 fn combo_syntax_table_buffer_local_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

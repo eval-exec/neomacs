@@ -6,12 +6,9 @@
 //! `after-change-major-mode-hook` and delayed derived-mode `:after-hook` forms.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_run_mode_hooks_delayed_order_and_after_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neovm--rmh-a nil)
@@ -66,8 +63,6 @@ fn oracle_run_mode_hooks_delayed_order_and_after_hooks() {
 
 #[test]
 fn oracle_delay_mode_hooks_macroexpansion_and_dynamic_scope() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (list

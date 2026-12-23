@@ -40,7 +40,6 @@
 
 use proptest::prelude::*;
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{ORACLE_PROP_CASES, eval_oracle_and_neovm};
 
 /// How many random sequences to run.
@@ -361,7 +360,7 @@ proptest! {
     /// regressions — to actually *hunt*, raise the depth:
     ///
     /// ```text
-    /// NEOVM_FORCE_ORACLE_PATH=/path/to/emacs NEOVM_ORACLE_MODE=live \
+    /// GNU_EMACS_ORACLE_BIN=/path/to/emacs NEOVM_ORACLE_MODE=live \
     /// NEOVM_WINDOW_PROP_CASES=800 \
     /// cargo nextest run --release -p neovm-oracle-tests \
     ///   -E 'test(oracle_prop_window_tree_survives_random_operation_sequences)' --no-capture
@@ -393,8 +392,6 @@ proptest! {
     fn oracle_prop_window_tree_survives_random_operation_sequences(
         ops in prop::collection::vec(op_strategy(), 2..9),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = program(&ops);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
         prop_assert_eq!(

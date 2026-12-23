@@ -75,6 +75,7 @@ macro_rules! well_known_table {
             assert!(names_are_unique(CODING_DEFSYM_KEYWORDS));
             assert!(names_are_unique(BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS));
             assert!(names_are_unique(IMAGE_DEFSYM_KEYWORDS));
+            assert!(names_are_unique(HASH_TABLE_DEFSYM_KEYWORDS));
             assert!(keyword_groups_are_disjoint(
                 CODING_DEFSYM_KEYWORDS,
                 BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS,
@@ -82,10 +83,15 @@ macro_rules! well_known_table {
             assert!(names_exclude_seeds_and_keywords(NAMES));
             assert!(keyword_groups_are_disjoint(IMAGE_DEFSYM_KEYWORDS, CODING_DEFSYM_KEYWORDS));
             assert!(keyword_groups_are_disjoint(IMAGE_DEFSYM_KEYWORDS, BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS));
+            assert!(keyword_groups_are_disjoint(HASH_TABLE_DEFSYM_KEYWORDS, FACE_DEFSYM_KEYWORDS));
+            assert!(keyword_groups_are_disjoint(HASH_TABLE_DEFSYM_KEYWORDS, CODING_DEFSYM_KEYWORDS));
+            assert!(keyword_groups_are_disjoint(HASH_TABLE_DEFSYM_KEYWORDS, BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS));
+            assert!(keyword_groups_are_disjoint(HASH_TABLE_DEFSYM_KEYWORDS, IMAGE_DEFSYM_KEYWORDS));
             assert!(keyword_group_is_seeded(NAMES, FACE_DEFSYM_KEYWORDS));
             assert!(keyword_group_is_seeded(NAMES, CODING_DEFSYM_KEYWORDS));
             assert!(keyword_group_is_seeded(NAMES, BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS));
             assert!(keyword_group_is_seeded(NAMES, IMAGE_DEFSYM_KEYWORDS));
+            assert!(keyword_group_is_seeded(NAMES, HASH_TABLE_DEFSYM_KEYWORDS));
         };
     };
 }
@@ -234,6 +240,16 @@ const fn keyword_groups_are_disjoint(left: &[&str], right: &[&str]) -> bool {
     true
 }
 
+/// Keyword spellings GNU keeps as `DEFSYM` statics in `src/fns.c:6741-6746`.
+const HASH_TABLE_DEFSYM_KEYWORDS: &[&str] = &[
+    ":test",
+    ":size",
+    ":purecopy",
+    ":rehash-size",
+    ":rehash-threshold",
+    ":weakness",
+];
+
 const fn keyword_list_contains(keywords: &[&str], name: &str) -> bool {
     let mut index = 0;
     while index < keywords.len() {
@@ -270,6 +286,7 @@ const fn names_exclude_seeds_and_keywords(names: &[&str]) -> bool {
             && !keyword_list_contains(CODING_DEFSYM_KEYWORDS, name)
             && !keyword_list_contains(BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS, name)
             && !keyword_list_contains(IMAGE_DEFSYM_KEYWORDS, name)
+            && !keyword_list_contains(HASH_TABLE_DEFSYM_KEYWORDS, name)
         {
             return false;
         }
@@ -299,6 +316,7 @@ well_known_table! {
     BufferPosition = "buffer-position",
     Category = "category",
     CharScriptTable = "char-script-table",
+    Charset = "charset",
     ChildFrameBorder = "child-frame-border",
     ChildFrameBorderWidth = "child-frame-border-width",
     ClearMessageFunction = "clear-message-function",
@@ -744,6 +762,24 @@ well_known_table! {
     // GNU buffer.c:6135 retains this primitive identity as Qset_buffer_multibyte.
     // The edit host invokes its canonical native body by id. Append only.
     SetBufferMultibyte = "set-buffer-multibyte",
+
+    // GNU `src/fns.c:6738-6751` hash-table DEFSYMs. Compile-time constant
+    // identities preserve GNU `BASE_EQ` semantics across unintern/reintern and
+    // pdump restore without runtime `OnceLock` caches. Append only.
+    Eq = "eq",
+    Eql = "eql",
+    Equal = "equal",
+    KeywordTest = ":test",
+    KeywordSize = ":size",
+    KeywordPurecopy = ":purecopy",
+    KeywordRehashSize = ":rehash-size",
+    KeywordRehashThreshold = ":rehash-threshold",
+    KeywordWeakness = ":weakness",
+    Key = "key",
+    Value = "value",
+    HashTableTest = "hash-table-test",
+    KeyOrValue = "key-or-value",
+    KeyAndValue = "key-and-value",
 }
 
 #[cfg(test)]
@@ -961,10 +997,40 @@ mod image_keyword_tests {
             WellKnown::SetBufferMultibyte.id().0,
             WellKnown::MakePointerInvisible.id().0 + 1,
         );
+        let hash_table_syms = [
+            WellKnown::Eq,
+            WellKnown::Eql,
+            WellKnown::Equal,
+            WellKnown::KeywordTest,
+            WellKnown::KeywordSize,
+            WellKnown::KeywordPurecopy,
+            WellKnown::KeywordRehashSize,
+            WellKnown::KeywordRehashThreshold,
+            WellKnown::KeywordWeakness,
+            WellKnown::Key,
+            WellKnown::Value,
+            WellKnown::HashTableTest,
+            WellKnown::KeyOrValue,
+            WellKnown::KeyAndValue,
+        ];
+        for (offset, sym) in hash_table_syms.into_iter().enumerate() {
+            assert_eq!(
+                sym.id().0,
+                WellKnown::SetBufferMultibyte.id().0 + 1 + offset as u32
+            );
+        }
         assert_eq!(
-            WellKnown::SetBufferMultibyte.id().0,
+            WellKnown::KeyAndValue.id().0,
             FIRST_ID + WellKnown::COUNT as u32 - 1,
         );
+    }
+
+    #[test]
+    fn hash_table_keywords_are_seeded_and_disjoint() {
+        assert!(names_are_unique(HASH_TABLE_DEFSYM_KEYWORDS));
+        assert!(keyword_group_is_seeded(NAMES, HASH_TABLE_DEFSYM_KEYWORDS));
+        assert!(names_exclude_seeds_and_keywords(HASH_TABLE_DEFSYM_KEYWORDS));
+        assert!(!names_exclude_seeds_and_keywords(&[":unknown-hash-key"]));
     }
 
     #[test]

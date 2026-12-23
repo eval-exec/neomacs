@@ -4,8 +4,6 @@
 //! interest, geometric series, logarithmic scale conversion, and
 //! Newton's method root finding.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_expt_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Integer base, integer exponent
   (expt 2 0)
@@ -51,8 +47,6 @@ fn oracle_prop_expt_comprehensive() {
 
 #[test]
 fn oracle_prop_expt_laws_verification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify exponent laws hold with float arithmetic
     let form = r#"(let ((a 2.0) (b 3.0) (m 4.0) (n 5.0))
   (list
@@ -85,8 +79,6 @@ fn oracle_prop_expt_laws_verification() {
 
 #[test]
 fn oracle_prop_sqrt_precision_and_identities() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Perfect squares
   (sqrt 0.0)
@@ -131,8 +123,6 @@ fn oracle_prop_sqrt_precision_and_identities() {
 
 #[test]
 fn oracle_prop_log_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Natural log (base e)
   (log 1)       ;; 0.0
@@ -180,8 +170,6 @@ fn oracle_prop_log_comprehensive() {
 
 #[test]
 fn oracle_prop_compound_interest_calculations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; A = P * (1 + r/n)^(n*t)
   ;; P=principal, r=annual rate, n=compounds per year, t=years
@@ -259,8 +247,6 @@ fn oracle_prop_compound_interest_calculations() {
 
 #[test]
 fn oracle_prop_geometric_series_and_log_scale() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Geometric series sum: a * (1 - r^n) / (1 - r)
   (fset 'neovm--test-geometric-sum
@@ -335,8 +321,6 @@ fn oracle_prop_geometric_series_and_log_scale() {
 
 #[test]
 fn oracle_prop_newtons_method_root_finding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Generic Newton's method: find x where f(x) = 0
   ;; x_{n+1} = x_n - f(x_n) / f'(x_n)
@@ -445,8 +429,6 @@ fn oracle_prop_newtons_method_root_finding() {
 
 #[test]
 fn oracle_prop_exp_log_numerical_algorithms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Sigmoid: 1 / (1 + exp(-x))
   (fset 'neovm--test-sigmoid

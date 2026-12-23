@@ -5,12 +5,10 @@
 //! org-footnote, org-capture, org-agenda.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// org-mode activation and basic buffer properties.
 #[test]
 fn div_cx433_org_mode_activate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (org-mode org-mode t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -26,7 +24,6 @@ fn div_cx433_org_mode_activate() {
 /// org-element: parsing org document structure.
 #[test]
 fn div_cx433_org_element_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (org-data t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-element)
@@ -42,7 +39,6 @@ fn div_cx433_org_element_parse() {
 /// org-export: basic export to ASCII.
 #[test]
 fn div_cx433_org_export_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"1 Hello\\n=======\\n\\n  World\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ox)
@@ -57,7 +53,6 @@ fn div_cx433_org_export_basic() {
 /// org-hide: hide/reveal subtree.
 #[test]
 fn div_cx433_org_hide_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -73,7 +68,6 @@ fn div_cx433_org_hide_ops() {
 /// org-table: creating and manipulating org tables.
 #[test]
 fn div_cx433_org_table_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \" 2 \"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-table)
@@ -89,7 +83,6 @@ fn div_cx433_org_table_ops() {
 /// org-link: inserting and resolving org links.
 #[test]
 fn div_cx433_org_link_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable org-link-any-regexp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ol)
@@ -106,7 +99,6 @@ fn div_cx433_org_link_ops() {
 /// org-heading: heading todo and level.
 #[test]
 fn div_cx433_org_heading_todo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"TODO\" 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -123,7 +115,6 @@ fn div_cx433_org_heading_todo() {
 /// org-tags: tag operations on headings.
 #[test]
 fn div_cx433_org_tags_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"tag1\" \"tag2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -139,7 +130,6 @@ fn div_cx433_org_tags_ops() {
 /// org-priority: priority cookies.
 #[test]
 fn div_cx433_org_priority_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2000""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -155,7 +145,6 @@ fn div_cx433_org_priority_ops() {
 /// org-clock: clock operations.
 #[test]
 fn div_cx433_org_clock_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-clock)
@@ -171,7 +160,6 @@ fn div_cx433_org_clock_ops() {
 /// org-src: source block detection.
 #[test]
 fn div_cx433_org_src_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-src-in-org-buffer-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-src)
@@ -186,7 +174,6 @@ fn div_cx433_org_src_ops() {
 /// org-babel: executing source blocks.
 #[test]
 fn div_cx433_org_babel_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further code blocks\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ob-core)
@@ -205,7 +192,6 @@ fn div_cx433_org_babel_ops() {
 /// org-list: list structure detection.
 #[test]
 fn div_cx433_org_list_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-list)
@@ -221,7 +207,6 @@ fn div_cx433_org_list_ops() {
 /// org-footnote: footnote detection.
 #[test]
 fn div_cx433_org_footnote_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil (\"1\" 18 45 \"Footnote definition\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-footnote)
@@ -237,7 +222,6 @@ fn div_cx433_org_footnote_ops() {
 /// org-capture: capture template functions.
 #[test]
 fn div_cx433_org_capture_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-capture)
@@ -250,7 +234,6 @@ fn div_cx433_org_capture_ops() {
 /// org-agenda: agenda function availability.
 #[test]
 fn div_cx433_org_agenda_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-agenda)

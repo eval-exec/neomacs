@@ -18,7 +18,7 @@ fn propertize_preserves_supplied_character_count_and_source_bytes() {
         let input = Value::heap_string(string);
         let expected = input.as_lisp_string().expect("test input").clone();
         for args in [vec![input], vec![input, property, Value::fixnum(17)]] {
-            let output = builtin_propertize(args).expect("copy properties");
+            let output = builtin_propertize(&args).expect("copy properties");
             let actual = output.as_lisp_string().expect("string result");
             assert_eq!(actual.schars(), expected.schars());
             assert_eq!(actual.sbytes(), expected.sbytes());

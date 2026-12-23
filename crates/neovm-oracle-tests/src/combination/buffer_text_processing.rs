@@ -4,8 +4,6 @@
 //! XML/HTML tag matching, table extraction and reformatting, undo simulation,
 //! and comment stripping from pseudo-code.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_btp_line_by_line_transform() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Apply a transformation function to each line: number the lines,
     // uppercase the first word, and append line length
     let form = r#"(progn
@@ -68,8 +64,6 @@ fn oracle_prop_btp_line_by_line_transform() {
 
 #[test]
 fn oracle_prop_btp_search_replace_with_stats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multi-pattern search and replace: track count per pattern,
     // positions of replacements, and final buffer state
     let form = r#"(with-temp-buffer
@@ -103,8 +97,6 @@ fn oracle_prop_btp_search_replace_with_stats() {
 
 #[test]
 fn oracle_prop_btp_html_tag_matching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse pseudo-HTML, extract tag tree structure, detect mismatches
     let form = r#"(progn
                     (defvar neovm--test-tag-stack nil)
@@ -153,8 +145,6 @@ fn oracle_prop_btp_html_tag_matching() {
 
 #[test]
 fn oracle_prop_btp_table_extract_reformat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse a pipe-separated table, compute column widths, and reformat
     // with proper alignment
     let form = r#"(progn
@@ -226,8 +216,6 @@ fn oracle_prop_btp_table_extract_reformat() {
 
 #[test]
 fn oracle_prop_btp_undo_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a simple undo log: record each buffer modification,
     // then replay them in reverse to restore original state
     let form = r#"(progn
@@ -302,8 +290,6 @@ fn oracle_prop_btp_undo_simulation() {
 
 #[test]
 fn oracle_prop_btp_comment_stripping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Strip single-line (//) and multi-line (/* ... */) comments from
     // C-like pseudo-code, preserving strings that contain comment-like sequences
     let form = r#"(progn
@@ -351,8 +337,6 @@ fn oracle_prop_btp_comment_stripping() {
 
 #[test]
 fn oracle_prop_btp_line_dedup_preserve_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Remove duplicate lines while preserving first-occurrence order,
     // and track duplicate count per line
     let form = r#"(with-temp-buffer

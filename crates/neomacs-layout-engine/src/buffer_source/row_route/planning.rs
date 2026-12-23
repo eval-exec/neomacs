@@ -21,6 +21,7 @@ pub(crate) fn plan_plain_row_classified<B: LayoutBufferView>(
         fit,
         policy,
         crate::neovm_bridge::TtyGlyphlessCharDisplay::capture(buffer),
+        None,
     )
 }
 
@@ -30,6 +31,7 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     fit: RowRouteFit<'_>,
     policy: RowRouteWindowPolicy,
     tty_glyphless: crate::neovm_bridge::TtyGlyphlessCharDisplay,
+    viewport_overlays: Option<&mut ViewportOverlayCache>,
 ) -> Result<PlainRowPlan, RouteRefusal> {
     if policy.hscroll_active {
         return Err(RouteRefusal::PolicyHscroll);
@@ -85,19 +87,9 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     //   tail the inclusive upper bound is one past the last char — GNU
     //   places the EOB cursor on that row (xdisp.c:26811, first ends_at_zv
     //   row wins).
-    let mut line_byte_len = 0usize;
-    let mut line_char_len = 0usize;
-    while line_char_len < policy.scan_window_chars.max(1) {
-        match row.text.get(row.byte_idx + line_byte_len) {
-            None | Some(&b'\n') => break,
-            Some(&byte) => {
-                line_byte_len += 1;
-                if (byte & 0xC0) != 0x80 {
-                    line_char_len += 1;
-                }
-            }
-        }
-    }
+    let text = EmacsTextSlice::new(row.text, buffer.layout_text_storage());
+    let (line_byte_len, line_char_len) =
+        text.scan_line_prefix(row.byte_idx, policy.scan_window_chars.max(1));
     if policy.point_charpos >= row.charpos
         && policy.point_charpos <= row.charpos + line_byte_len as i64
         && policy.point_charpos <= row.charpos + line_char_len as i64
@@ -140,25 +132,36 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     let display_scan =
         routed_row_replacement_scan(buffer, row.charpos, start_byte, start_byte + line_byte_len)?;
 
-    // Fused single-pass overlay scan over the line: walks the overlay
-    // interval tree and each overlay's plist ONCE for both overlay-string
-    // anchors and post-fit face/hazard classification.
-    let mut line_overlays = routed_row_line_overlay_scan(
-        buffer,
-        policy.overlay_string_window,
-        row.charpos,
-        start_byte,
-        start_byte + line_byte_len,
-    )?;
-    let mut overlay_strings = std::mem::take(&mut line_overlays.strings.anchors);
-    let overlay_string_hazards = std::mem::take(&mut line_overlays.strings.hazards);
+    // Fused single-pass overlay scan over the line: reuses the walk-scoped
+    // `ViewportOverlayCache` when available so the overlay interval tree and
+    // each hunk-spanning overlay's plist are walked once per viewport.
+    let overlay_scan_end_byte = start_byte + line_byte_len;
+    let line_overlays = match viewport_overlays {
+        Some(cache) => cache.scan_line(
+            buffer,
+            policy.overlay_string_window,
+            row.charpos,
+            start_byte,
+            overlay_scan_end_byte,
+        )?,
+        None => routed_row_line_overlay_scan(
+            buffer,
+            policy.overlay_string_window,
+            row.charpos,
+            start_byte,
+            overlay_scan_end_byte,
+        )?,
+    };
+    let mut overlay_strings = line_overlays.strings.anchors.clone();
+    let overlay_string_hazards = &line_overlays.strings.hazards;
     // A row carries EITHER anchors OR replacements, never both: their pen
     // bookkeeping would have to interleave (an anchor exactly at a covered
     // range's start has no defined order against it), and neither the plan's
     // parts nor the fit walk encode that precedence.
-    if !overlay_strings.is_empty() && !display_scan.replacements.is_empty() {
-        return Err(RouteRefusal::Overlay);
-    }
+    let decorations = super::scan::RoutedLineDecorations::from_scans(
+        &display_scan.replacements,
+        &overlay_strings,
+    )?;
 
     // One pass scans the chars (refusing anything the pipeline would
     // compose) AND applies the strict logical-cell fit: a line exactly
@@ -166,11 +169,10 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     // policy owns that edge).
     let scan = routed_line_scan(
         tty_glyphless,
-        row.text,
+        text,
         row.byte_idx,
         fit,
-        &display_scan.replacements,
-        &overlay_strings,
+        decorations,
         policy.source_end,
     )?;
 
@@ -220,12 +222,10 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     // Unroutable display props refuse when they touch the routed coverage
     // (inclusive of the end position, mirroring the historical hazard walk
     // which probed the newline / handoff char too).
-    if let Some(&(_, reason)) = display_scan
-        .hazards
-        .iter()
-        .find(|&&(offset, _)| offset <= scan.char_len)
+    if let Some(hazard) = display_scan.first_hazard
+        && hazard.offset <= scan.char_len
     {
-        return Err(reason);
+        return Err(hazard.reason);
     }
     // Keep only the replacements the routed coverage actually consumed; a
     // candidate at or beyond an overflow handoff is unrouted remainder.
@@ -252,6 +252,14 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     // segment boundaries below. Anything else — strings, display, invisible,
     // window restriction, category indirection — keeps the buffer pipeline.
     let routed_end_byte = start_byte + scan.byte_len;
+    // Zero-width combining marks advance 0 columns, so `routed_line_scan` can
+    // consume more source characters than the initial `scan_window_chars`
+    // pre-scan covered (used by automatic-composition, `display` replacement,
+    // and overlay pre-scans). Refuse routing when coverage exceeds that bound
+    // so every pre-scan holds over the entire `[start_byte, routed_end_byte]`.
+    if routed_end_byte > overlay_scan_end_byte {
+        return Err(RouteRefusal::ScanCompose);
+    }
     let overlay_scan = line_overlays
         .finish_for_coverage(buffer, row.charpos, start_byte, routed_end_byte)
         .ok_or(RouteRefusal::Overlay)?;
@@ -299,21 +307,30 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     // face-segment boundaries. The row may be multibyte, so boundary BYTE
     // positions convert to CHAR offsets through the buffer's own mapping.
     let mut face_boundaries = Vec::new();
+    let check_hazard: [bool; ROUTE_HAZARD_TEXT_PROPS.len()] = std::array::from_fn(|i| {
+        buffer.layout_text_prop_present_anywhere(Value::symbol(ROUTE_HAZARD_TEXT_PROPS[i]))
+    });
+    let check_any_hazard = check_hazard.iter().any(|&present| present);
+    let check_composition =
+        buffer.layout_text_prop_present_anywhere(Value::symbol(crate::fixed_symbols::COMPOSITION));
     let mut probe_byte = start_byte;
     loop {
         let probe = EmacsBytePos::new(probe_byte);
-        for prop in ROUTE_HAZARD_TEXT_PROPS {
-            if buffer
-                .layout_text_prop_at_emacs_byte_pos(probe, Value::symbol(prop))
-                .is_some()
-            {
-                return Err(RouteRefusal::HazardProp);
+        if check_any_hazard {
+            for (i, prop) in ROUTE_HAZARD_TEXT_PROPS.iter().enumerate() {
+                if check_hazard[i]
+                    && buffer
+                        .layout_text_prop_at_emacs_byte_pos(probe, Value::symbol(*prop))
+                        .is_some()
+                {
+                    return Err(RouteRefusal::HazardProp);
+                }
             }
         }
         // Static composition: refuse exactly when the pipeline's replacement
         // predicate would fire (an inert prop still segments below, like any
         // other property change).
-        if routed_composition_prop_replaces(buffer, probe) {
+        if check_composition && routed_composition_prop_replaces(buffer, probe) {
             return Err(RouteRefusal::HazardProp);
         }
         let Some(change) = buffer.layout_next_text_prop_boundary_after_emacs_byte_pos(probe) else {
@@ -388,10 +405,12 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     Ok(PlainRowPlan {
         line_byte_len: scan.byte_len,
         line_char_len: scan.char_len,
+        routed_end_byte: EmacsBytePos::new(routed_end_byte),
         has_tab: scan.has_tab,
         has_wide: scan.has_wide,
         has_overlay: overlay_scan.has_overlay,
         face_boundaries,
+        line_overlays: overlay_scan.line_overlays,
         elided,
         composed: scan.composed,
         replacements,
@@ -521,14 +540,31 @@ pub(crate) fn routed_segment_item_face_diverges_with_realizer<B: LayoutBufferVie
     let sources = face_lookup
         .overlay_faces_at(buffer, bytepos, face_resolver.current_window_id())
         .into_sources(text_face);
-    if sources.is_empty() {
-        // No face sources: the run resolves `Inherit` -> the active
+    let preferred_charset =
+        LayoutCharPropertyLookup::new(buffer, Value::symbol(crate::fixed_symbols::CHARSET))
+            .overlay_or_text_value_at(buffer, bytepos, None)
+            .and_then(|prop| {
+                face_resolver.resolve_preferred_charset_prop(
+                    buffer.layout_buffer_local_value(
+                        crate::neovm_bridge::LayoutVar::FontEncodingCharsetAlist,
+                    ),
+                    prop,
+                )
+            });
+    if sources.is_empty() && preferred_charset == default_resolved.preferred_charset {
+        // No face or charset sources: the run resolves `Inherit` -> the active
         // (checkpoint) face id, which IS `expected_face_id`.
         return false;
     }
-    let Some(mut resolved) =
+    let mut resolved = if sources.is_empty() {
+        default_resolved.clone()
+    } else if let Some(resolved) =
         face_resolver.resolve_buffer_face_sources_over(buffer, default_resolved, &sources)
-    else {
+    {
+        resolved
+    } else if preferred_charset != default_resolved.preferred_charset {
+        default_resolved.clone()
+    } else {
         // Every source contributed nothing: the ref stays `Inherit` ->
         // active (checkpoint) face id.
         return false;
@@ -536,6 +572,7 @@ pub(crate) fn routed_segment_item_face_diverges_with_realizer<B: LayoutBufferVie
     if let Some(realize) = realize {
         realize(&mut resolved);
     }
+    resolved.preferred_charset = preferred_charset;
     let current_id =
         if crate::display_source_resolver::same_resolved_face(&resolved, default_resolved) {
             default_face_id

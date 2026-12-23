@@ -862,18 +862,26 @@ fn prepared_call_cache_adaptive_pre_era_hits_symbol_cache_without_bypassing_jit_
     );
     #[cfg(feature = "jit")]
     {
-        // Pre-era Adaptive deliberately never promotes a bytecode slot to
-        // `PreparedByteCode`: returning `Interpreter` would bypass
-        // `dispatch_bytecode_tier` (heat bumping and armed JIT leaf entry).
+        // Pre-era Adaptive promotes eligible bytecode slots to
+        // `PreparedByteCode` so cold/deferred/rejected calls enter the
+        // iterative interpreter directly while advancing `jit_runtime().heat()`,
+        // and yields `ByteCode` (handing off to `dispatch_bytecode_tier`) as
+        // soon as the callee reaches hot threshold or has an armed leaf.
         assert_eq!(
             ctx.symbol_bytecode_call_cache
                 .is_prepared_bytecode(sym_a, epoch),
-            None,
-            "pre-era Adaptive must keep bytecode slot as ByteCode so JIT tier dispatch runs"
+            Some((1, 1, false)),
+            "pre-era Adaptive caches iterative-eligible bytecode as PreparedByteCode"
         );
-        // Directly exercise `resolve_interpreter_stack_call_target_miss` on the
-        // warm symbol cache slots: Builtin returns Builtin/BuiltinLeaf and
-        // ByteCode returns ByteCode (not Interpreter).
+        let callee_a = ctx
+            .obarray
+            .symbol_function_id(sym_a)
+            .expect("pcc-adapt-a defined");
+        let heat_before = callee_a
+            .get_bytecode_data()
+            .expect("pcc-adapt-a is bytecode")
+            .jit_runtime()
+            .heat();
         let mut vm = Vm::from_context(&mut ctx);
         assert!(matches!(
             vm.resolve_interpreter_stack_call_target_miss(
@@ -883,6 +891,27 @@ fn prepared_call_cache_adaptive_pre_era_hits_symbol_cache_without_bypassing_jit_
             ),
             ResolvedStackCallTarget::Builtin { .. } | ResolvedStackCallTarget::BuiltinLeaf { .. }
         ));
+        // While cold, adaptive resolution returns `Interpreter` and increments heat.
+        assert!(matches!(
+            vm.resolve_interpreter_stack_call_target_miss(Value::from_sym_id(sym_a), 1, epoch),
+            ResolvedStackCallTarget::Interpreter { .. }
+        ));
+        let heat_after = callee_a
+            .get_bytecode_data()
+            .expect("pcc-adapt-a is bytecode")
+            .jit_runtime()
+            .heat();
+        assert_eq!(
+            heat_after,
+            heat_before + 1,
+            "adaptive fast-path Interpreter entry must advance JIT heat"
+        );
+        // Once hot, adaptive resolution hands off to `ByteCode` so JIT tier dispatch runs.
+        callee_a
+            .get_bytecode_data()
+            .expect("pcc-adapt-a is bytecode")
+            .jit_runtime()
+            .set_hot_for_test();
         assert!(matches!(
             vm.resolve_interpreter_stack_call_target_miss(Value::from_sym_id(sym_a), 1, epoch),
             ResolvedStackCallTarget::ByteCode { .. }

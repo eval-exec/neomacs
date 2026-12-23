@@ -8,7 +8,10 @@
 
 use super::super::{CoreTextCoverageBitmap, FontSlant, FontWidth, PlatformFontDesignMetrics};
 use super::{CandidateQueryKey, CandidateRequiredKey, CandidateScopeKey};
-use neomacs_display_protocol::font::{FontBackendKind, FontVariationCoord, ResolvedFontIdentity};
+use neomacs_display_protocol::font::{
+    FontBackendKind, FontFilePath, FontVariationCoord, ResolvedFontIdentity,
+};
+use neovm_core::emacs_core::display_host::NonPositivePixelSize;
 use objc2_core_foundation::{
     CFArray, CFCharacterSet, CFDictionary, CFMutableCharacterSet, CFNumber, CFRange, CFRetained,
     CFString, CFURL, CFURLPathStyle, CGRect, CGSize,
@@ -20,6 +23,7 @@ use objc2_core_text::{
     kCTFontVariationAxisIdentifierKey, kCTFontWeightTrait, kCTFontWidthTrait,
 };
 use std::collections::VecDeque;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
 
@@ -33,6 +37,9 @@ pub(super) struct Candidate {
     pub(super) width: FontWidth,
     pub(super) spacing: i32,
     pub(super) variation_coords: Vec<FontVariationCoord>,
+    /// CoreText's `kCTFontTraitBold` symbolic trait, which GNU's driver uses
+    /// (with `kCTFontTraitItalic`) to decide which styles to synthesize.
+    pub(super) bold_trait: bool,
 }
 
 pub(super) fn available_family_names() -> Vec<String> {
@@ -222,6 +229,23 @@ pub(super) fn design_metrics(
     font_design_metrics(&font)
 }
 
+/// The size CoreText opens for a requested size of zero or less.
+///
+/// GNU `macfont_open` hands the request to `CTFontCreateWithName` unchanged
+/// and adopts the opened font's `pointSize`, truncated to `int`, as the font's
+/// pixel size (`src/macfont.m:2682-2690`). CoreText documents that a size of
+/// 0.0 selects its default size; the attested oracle also shows negative
+/// requests opening at that default. Ask CoreText rather than assume it.
+pub(super) fn driver_chosen_point_size(
+    identity: &ResolvedFontIdentity,
+    requested: NonPositivePixelSize,
+) -> Option<NonZeroU32> {
+    let font = open_exact_coretext_font(identity, requested.get() as f32).ok()?;
+    // SAFETY: `font` is a live retained CTFont.
+    let point_size = unsafe { font.size() };
+    NonZeroU32::new(point_size as u32)
+}
+
 /// Copy one selected native face into a standalone SFNT owned by safe Rust.
 ///
 /// CoreText returns unboxed table tags in a CFArray, so the two raw calls stay
@@ -384,37 +408,61 @@ fn fonts_from_descriptors(
 
 enum CoverageFilter {
     Any,
-    Required(CFRetained<CFCharacterSet>),
+    Required {
+        all_of: Option<CFRetained<CFCharacterSet>>,
+        any_of: Option<Vec<u32>>,
+    },
 }
 
 impl CoverageFilter {
     fn new(query: &CandidateQueryKey) -> Option<Self> {
-        if matches!(&query.required, CandidateRequiredKey::Any) && query.charset_ranges.is_empty() {
+        let needs_all = !matches!(&query.required, CandidateRequiredKey::Any)
+            || !query.charset_ranges.is_empty();
+        if !needs_all && query.any_of_chars.is_none() {
             return Some(Self::Any);
         }
-        // SAFETY: `None` requests CoreFoundation's default allocator.
-        let required = unsafe { CFMutableCharacterSet::new(None) }?;
-        for &(first, second) in &query.charset_ranges {
-            add_scalar_range(&required, first, second)?;
-        }
-        for ch in query.required.chars() {
-            add_scalar_range(&required, u32::from(ch), u32::from(ch))?;
-        }
-        // SAFETY: copying a valid retained mutable set produces an immutable
-        // set with independent Create ownership.
-        let required = unsafe { CFCharacterSet::new_copy(None, Some(&required)) }?;
-        Some(Self::Required(required))
+        let all_of = if needs_all {
+            // SAFETY: `None` requests CoreFoundation's default allocator.
+            let required = unsafe { CFMutableCharacterSet::new(None) }?;
+            for &(first, second) in &query.charset_ranges {
+                add_scalar_range(&required, first, second)?;
+            }
+            for ch in query.required.chars() {
+                add_scalar_range(&required, u32::from(ch), u32::from(ch))?;
+            }
+            // SAFETY: copying a valid retained mutable set produces an immutable
+            // set with independent Create ownership.
+            Some(unsafe { CFCharacterSet::new_copy(None, Some(&required)) }?)
+        } else {
+            None
+        };
+        Some(Self::Required {
+            all_of,
+            any_of: query.any_of_chars.clone(),
+        })
     }
 
     fn accepts(&self, font: &CTFont) -> bool {
-        let Self::Required(required) = self else {
+        let Self::Required { all_of, any_of } = self else {
             return true;
         };
         // SAFETY: `font` is a live retained CoreText object. The generated
         // Copy wrapper returns an independently retained character set.
         let available = unsafe { font.character_set() };
-        // SAFETY: `Some` proves the argument is non-null and of the exact type.
-        unsafe { available.is_superset_of_set(Some(required)) }
+        if let Some(required) = all_of.as_deref() {
+            // SAFETY: `Some` proves the argument is non-null and of the exact type.
+            if !unsafe { available.is_superset_of_set(Some(required)) } {
+                return false;
+            }
+        }
+        if let Some(any_of) = any_of.as_deref() {
+            if !any_of.iter().any(|&cp| {
+                char::from_u32(cp).is_some_and(|_| available.is_long_character_member(cp))
+            }) {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -476,6 +524,7 @@ fn candidate_from_font(font: CFRetained<CTFont>) -> Option<Candidate> {
             0
         },
         variation_coords: realized_variations(&font),
+        bold_trait: symbolic.contains(CTFontSymbolicTraits::TraitBold),
     })
 }
 
@@ -630,7 +679,7 @@ pub(crate) fn reset_font_enumerations_for_test() {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CoreTextFaceCacheKey {
-    file_path: Option<String>,
+    file_path: Option<FontFilePath>,
     file_face_index: u32,
     postscript_name: Option<String>,
     variation_coords: Vec<FontVariationCoord>,

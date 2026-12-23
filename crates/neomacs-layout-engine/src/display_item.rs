@@ -307,6 +307,11 @@ pub(crate) struct DisplayItem {
     pub(crate) face: RenderFaceRef,
     pub(crate) kind: DisplayItemKind,
     pub(crate) layout: DisplayItemLayout,
+    /// GNU `(min-width (WIDTH))` modifier (`src/xdisp.c:6264-6278`).
+    /// Kept on `DisplayItem` (not `DisplayItemLayout`) because `DisplayMinWidthSpec`
+    /// holds a thread-confined Lisp `Value` identity token while `DisplayItemLayout`
+    /// is sent across threads in offscreen `RowProgram` jobs.
+    pub(crate) min_width: Option<neovm_core::emacs_core::display_spec::DisplayMinWidthSpec>,
     pub(crate) pointer_appearance: Option<DisplayPointerAppearance>,
     /// GNU `start_of_box_run_p` / `end_of_box_run_p` for this logical
     /// source item.  Layout resolves these from the adjacent *source* faces;
@@ -329,6 +334,7 @@ impl DisplayItem {
                 space_width: None,
                 break_after_row: false,
             },
+            min_width: None,
             pointer_appearance: None,
             // Synthetic items are closed runs unless their source owner gives
             // us stronger continuation facts.  Buffer and Lisp-string cursors
@@ -340,6 +346,14 @@ impl DisplayItem {
 
     pub(crate) const fn with_layout(mut self, layout: DisplayItemLayout) -> Self {
         self.layout = layout;
+        self
+    }
+
+    pub(crate) const fn with_min_width(
+        mut self,
+        min_width: Option<neovm_core::emacs_core::display_spec::DisplayMinWidthSpec>,
+    ) -> Self {
+        self.min_width = min_width;
         self
     }
 
@@ -559,6 +573,7 @@ impl BufferDisplayReplacementSource {
         };
         self.item_with_face(item.face, kind)
             .with_layout(item.layout)
+            .with_min_width(item.min_width)
             .with_box_run_topology(box_run_membership.is_boxed(), box_vertical_edges)
             .with_pointer_appearance(item.pointer_appearance)
     }
@@ -642,7 +657,7 @@ pub(crate) struct BufferDisplayPropertyFallbackItem {
     item: DisplayItem,
     start_byte_idx: usize,
     start_charpos: i64,
-    source_char: Option<char>,
+    source_char: Option<EmacsChar>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -720,24 +735,50 @@ impl BufferDisplayPropertyReplacementItem {
     pub(crate) fn source_text<'a>(
         &self,
         text_start_byte: usize,
-        text: &'a [u8],
-    ) -> Option<&'a [u8]> {
-        text.get(self.start_byte_idx(text_start_byte)?..)
+        text: crate::unicode::EmacsTextSlice<'a>,
+    ) -> Option<crate::unicode::EmacsTextSlice<'a>> {
+        let start = self.start_byte_idx(text_start_byte)?;
+        (start <= text.len()).then(|| text.slice_from(start))
     }
 
     pub(crate) fn fallback_display_item(
         &self,
         text_start_byte: usize,
-        text: &[u8],
+        text: crate::unicode::EmacsTextSlice<'_>,
         face: RenderFaceRef,
     ) -> Option<BufferDisplayPropertyFallbackItem> {
         let start_byte_idx = self.start_byte_idx(text_start_byte)?;
         let end_byte_idx = self.end_byte_pos.get().checked_sub(text_start_byte)?;
-        let source_text = std::str::from_utf8(text.get(start_byte_idx..end_byte_idx)?).ok()?;
-        if source_text.is_empty() {
+        let slice = text.slice_range(start_byte_idx..end_byte_idx)?;
+        if slice.is_empty() {
             return None;
         }
-        let source_char = source_text.chars().next();
+        let (first_char, _) = slice.decode_first()?;
+        let kind = match slice {
+            crate::unicode::EmacsTextSlice::Multibyte(bytes) => {
+                let source_text = std::str::from_utf8(bytes).ok()?;
+                DisplayItemKind::TextRun(DisplayTextRun::independent(source_text.to_owned()))
+            }
+            crate::unicode::EmacsTextSlice::Unibyte(bytes) => {
+                if bytes.is_ascii() {
+                    let source_text = std::str::from_utf8(bytes).ok()?;
+                    DisplayItemKind::TextRun(DisplayTextRun::independent(source_text.to_owned()))
+                } else {
+                    // Unibyte raw bytes >= 0x80 never decode as UTF-8; render
+                    // ASCII bytes directly and raw high bytes as 4-column octal.
+                    let mut rendered = String::with_capacity(bytes.len());
+                    for &byte in bytes {
+                        if byte < 0x80 {
+                            rendered.push(byte as char);
+                        } else {
+                            use std::fmt::Write;
+                            let _ = write!(rendered, "\\{byte:03o}");
+                        }
+                    }
+                    DisplayItemKind::SourceMappedText(DisplaySourceMappedText::new(rendered))
+                }
+            }
+        };
         let replacement_source = self.descriptor.replacement_source();
         let item = DisplayItem::new(
             SourceSpan::new(
@@ -753,7 +794,7 @@ impl BufferDisplayPropertyReplacementItem {
                 ),
             ),
             face,
-            DisplayItemKind::TextRun(DisplayTextRun::independent(source_text.to_owned())),
+            kind,
         )
         .with_box_vertical_edges(self.descriptor.box_vertical_edges())
         .with_pointer_appearance(self.descriptor.pointer_appearance().cloned());
@@ -761,13 +802,13 @@ impl BufferDisplayPropertyReplacementItem {
             item,
             start_byte_idx,
             start_charpos: self.start_charpos(),
-            source_char,
+            source_char: Some(first_char),
         })
     }
 }
 
 impl BufferDisplayPropertyFallbackItem {
-    pub(crate) fn into_parts(self) -> (DisplayItem, usize, i64, Option<char>) {
+    pub(crate) fn into_parts(self) -> (DisplayItem, usize, i64, Option<EmacsChar>) {
         (
             self.item,
             self.start_byte_idx,
@@ -1743,21 +1784,23 @@ impl DisplayLineSpacingPolicy {
                 reference: DisplayLineSpacingReference::Default,
             },
             Some(value) if value.is_cons() => {
-                let face = value.cons_car();
-                let amount = value.cons_cdr();
-                let factor = if amount.is_float() {
-                    amount.xfloat() as f32
-                } else if amount.is_fixnum() {
-                    amount.as_fixnum().unwrap_or(1) as f32
-                } else {
-                    1.0
-                };
-                let reference = if face.is_nil() {
-                    DisplayLineSpacingReference::Current
-                } else {
-                    DisplayLineSpacingReference::Named(face)
-                };
-                Self::Scale { factor, reference }
+                crate::cursor_source_dependencies::observe_heap_projection(value, || {
+                    let face = value.cons_car();
+                    let amount = value.cons_cdr();
+                    let factor = if amount.is_float() {
+                        amount.xfloat() as f32
+                    } else if amount.is_fixnum() {
+                        amount.as_fixnum().unwrap_or(1) as f32
+                    } else {
+                        1.0
+                    };
+                    let reference = if face.is_nil() {
+                        DisplayLineSpacingReference::Current
+                    } else {
+                        DisplayLineSpacingReference::Named(face)
+                    };
+                    Self::Scale { factor, reference }
+                })
             }
             _ => Self::Inherit,
         }

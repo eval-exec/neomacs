@@ -2,8 +2,6 @@
 //! `split-string`, `string-join`, `string-trim`, `string-prefix-p`,
 //! `string-suffix-p`, `replace-regexp-in-string` in combination.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_split_string_default_sep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hello\" \"world\")""#]];
     // Default separator is split-string-default-separators
     crate::common::assert_oracle_parity_expect(r#"(split-string "  hello   world  ")"#, expect);
@@ -23,8 +19,6 @@ fn oracle_prop_split_string_default_sep() {
 
 #[test]
 fn oracle_prop_split_string_custom_separator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"a\" \"b\" \"c\" \"d\")""#]];
     crate::common::assert_oracle_parity_expect(r#"(split-string "a,b,c,d" ",")"#, expect);
     let expect = expect_test::expect![[r#""OK (\"a\" \"b\" \"c\")""#]];
@@ -35,8 +29,6 @@ fn oracle_prop_split_string_custom_separator() {
 
 #[test]
 fn oracle_prop_split_string_omit_nulls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"a\" \"b\" \"c\")""#]];
     // OMIT-NULLS parameter (3rd arg)
     crate::common::assert_oracle_parity_expect(r#"(split-string ",a,,b,c," "," t)"#, expect);
@@ -46,8 +38,6 @@ fn oracle_prop_split_string_omit_nulls() {
 
 #[test]
 fn oracle_prop_split_string_trim() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"a\" \"b\" \"c\")""#]];
     // TRIM parameter (4th arg) — regex to trim from each result
     crate::common::assert_oracle_parity_expect(
@@ -62,8 +52,6 @@ fn oracle_prop_split_string_trim() {
 
 #[test]
 fn oracle_prop_string_trim_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(string-trim "  hello  ")"#, expect);
     let expect = expect_test::expect![[r#""OK \"hello  \"""#]];
@@ -76,8 +64,6 @@ fn oracle_prop_string_trim_patterns() {
 
 #[test]
 fn oracle_prop_string_trim_custom_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello---\"""#]];
     // Custom trim characters
     crate::common::assert_oracle_parity_expect(r#"(string-trim "---hello---" "-+")"#, expect);
@@ -94,8 +80,6 @@ fn oracle_prop_string_trim_custom_chars() {
 
 #[test]
 fn oracle_prop_string_prefix_suffix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(r#"(string-prefix-p "hel" "hello")"#, expect);
     let expect = expect_test::expect![[r#""OK nil""#]];
@@ -115,8 +99,6 @@ fn oracle_prop_string_prefix_suffix() {
 
 #[test]
 fn oracle_prop_string_prefix_ignore_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     // IGNORE-CASE parameter (3rd arg)
     crate::common::assert_oracle_parity_expect(r#"(string-prefix-p "HEL" "hello" t)"#, expect);
@@ -132,8 +114,6 @@ fn oracle_prop_string_prefix_ignore_case() {
 
 #[test]
 fn oracle_prop_string_search_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 6""#]];
     crate::common::assert_oracle_parity_expect(r#"(string-search "world" "hello world")"#, expect);
     let expect = expect_test::expect![[r#""OK nil""#]];
@@ -144,8 +124,6 @@ fn oracle_prop_string_search_positions() {
 
 #[test]
 fn oracle_prop_string_search_start_pos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 7""#]];
     // START-POS parameter
     crate::common::assert_oracle_parity_expect(r#"(string-search "o" "hello world" 5)"#, expect);
@@ -155,8 +133,6 @@ fn oracle_prop_string_search_start_pos() {
 
 #[test]
 fn oracle_prop_string_replace_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello emacs\"""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(string-replace "world" "emacs" "hello world")"#,
@@ -177,8 +153,6 @@ fn oracle_prop_string_replace_basic() {
 
 #[test]
 fn oracle_prop_string_csv_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse CSV-like data into structured form
     let form = r####"(let ((csv "name,age,role\nAlice,30,engineer\nBob,25,designer"))
                     (let ((lines (split-string csv "\n"))
@@ -203,8 +177,6 @@ fn oracle_prop_string_csv_parser() {
 
 #[test]
 fn oracle_prop_string_path_manipulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Path manipulation: split, normalize, rebuild
     let form = r####"(let ((path "/home/user/../user/./docs/file.txt"))
                     ;; Split into components
@@ -226,8 +198,6 @@ fn oracle_prop_string_path_manipulation() {
 
 #[test]
 fn oracle_prop_string_word_wrap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Word-wrap text at given width
     let form = r####"(let ((text "the quick brown fox jumps over the lazy dog")
                         (width 15))
@@ -253,8 +223,6 @@ fn oracle_prop_string_word_wrap() {
 
 #[test]
 fn oracle_prop_string_camelcase_to_kebab() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert camelCase to kebab-case
     let form = r####"(let ((convert
                      (lambda (s)
@@ -286,8 +254,6 @@ fn oracle_prop_string_camelcase_to_kebab() {
 
 #[test]
 fn oracle_prop_string_frequency_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Character frequency analysis
     let form = r####"(let ((text "hello world")
                         (freq (make-hash-table)))

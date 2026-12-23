@@ -4,8 +4,6 @@
 //! Euler path detection, minimum spanning tree (Prim's),
 //! and graph cycle detection with path reporting.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_graph_adv_dijkstra_shortest_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Weighted directed graph. Dijkstra finds shortest distance from source
     // to all reachable nodes. Priority queue simulated with sorted insertion.
     let form = r#"(progn
@@ -81,8 +77,6 @@ fn oracle_prop_graph_adv_dijkstra_shortest_path() {
 
 #[test]
 fn oracle_prop_graph_adv_topological_sort_kahn() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Kahn's algorithm: repeatedly remove nodes with in-degree 0.
     // Returns a valid topological ordering or nil if cycle exists.
     let form = r#"(progn
@@ -156,8 +150,6 @@ NODES: list of node symbols. EDGES: list of (from . to) pairs."
 
 #[test]
 fn oracle_prop_graph_adv_tarjan_scc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tarjan's SCC algorithm using iterative DFS with explicit stack.
     let form = r#"(progn
   (fset 'neovm--ga-tarjan-scc
@@ -237,8 +229,6 @@ fn oracle_prop_graph_adv_tarjan_scc() {
 
 #[test]
 fn oracle_prop_graph_adv_bipartite_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Check if an undirected graph is bipartite using two-coloring BFS.
     let form = r#"(progn
   (fset 'neovm--ga-is-bipartite
@@ -299,8 +289,6 @@ fn oracle_prop_graph_adv_bipartite_check() {
 
 #[test]
 fn oracle_prop_graph_adv_euler_path_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An undirected connected graph has an Euler path iff it has 0 or 2
     // vertices of odd degree. An Euler circuit iff all vertices have even degree.
     let form = r#"(progn
@@ -361,8 +349,6 @@ Returns 'circuit if Euler circuit, 'path if Euler path, 'neither otherwise."
 
 #[test]
 fn oracle_prop_graph_adv_prim_mst() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Prim's algorithm for MST. Weighted undirected graph.
     // Uses a list-based priority queue for simplicity.
     let form = r#"(progn
@@ -438,8 +424,6 @@ fn oracle_prop_graph_adv_prim_mst() {
 
 #[test]
 fn oracle_prop_graph_adv_cycle_detection_with_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // DFS-based cycle detection in a directed graph.
     // Returns nil if no cycle, or the cycle path if found.
     let form = r#"(progn
@@ -516,8 +500,6 @@ fn oracle_prop_graph_adv_cycle_detection_with_path() {
 
 #[test]
 fn oracle_prop_graph_adv_floyd_warshall() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Floyd-Warshall computes shortest paths between all pairs.
     // Uses a 2D hash table (pair -> distance).
     let form = r#"(progn

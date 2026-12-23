@@ -1363,8 +1363,6 @@ fn b14a_supported_at_classifies_transient_busy_vs_stopped_vs_structural_poisoned
         HashTableTest::Eq,
         4,
         Some(HashTableWeakness::Key),
-        1.5,
-        0.8125,
     ));
     let ptr = table
         .as_veclike_ptr()

@@ -3,7 +3,7 @@
 //! eval.c:3194-3216 retains that frame and depth until the body returns.
 #![deny(clippy::wildcard_enum_match_arm)]
 use crate::emacs_core::builtins::higher_order_test_support::{
-    CapturedSortPredicate, builtin_sort_slice, resolve_sort_predicate_for_test,
+    CapturedSortPredicate, builtin_sort, resolve_sort_predicate_for_test,
 };
 use crate::emacs_core::eval::{
     Context, EVAL_STACK_RED_ZONE, STACK_GROWTH_PROBE_INTERVAL, STACK_GROWTH_PROBE_START_DEPTH,
@@ -243,7 +243,7 @@ fn native_sort_batches_at_sampled_depths_on_both_stack_placements() {
                             let _ = vector.as_vector_data().unwrap();
                             placement.run(|| {
                                 let before = LispCollectionRevision::current();
-                                let returned = builtin_sort_slice(
+                                let returned = builtin_sort(
                                     caller_depth.context(),
                                     &[vector, predicate.callable()],
                                 );
@@ -328,9 +328,8 @@ fn published_native_sort_calls_restore_frames_on_success_and_signal() {
                         eval.push_specpdl_root(list);
                         pressure.apply(&mut eval);
                         let mut caller = SampledCallerDepth::enter(&mut eval, sampled);
-                        let result = placement.run(|| {
-                            builtin_sort_slice(caller.context(), &[list, predicate.callable()])
-                        });
+                        let result = placement
+                            .run(|| builtin_sort(caller.context(), &[list, predicate.callable()]));
                         match outcome {
                             NativeCallOutcome::Success => {
                                 assert_eq!(result.unwrap(), list);

@@ -3,8 +3,6 @@
 //! common prefix (LCP) computation, pattern occurrence counting,
 //! longest repeated substring, and multi-pattern search.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_suffix_array_build() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build suffix array: for a string of length N, create all N suffixes,
     // pair them with their starting index, and sort lexicographically.
     let form = r#"(progn
@@ -58,8 +54,6 @@ fn oracle_prop_suffix_array_build() {
 
 #[test]
 fn oracle_prop_suffix_array_binary_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Given a suffix array (as a sorted vector of (index . suffix) pairs),
     // use binary search to find if a pattern exists as a prefix of any suffix.
     let form = r#"(progn
@@ -148,8 +142,6 @@ fn oracle_prop_suffix_array_binary_search() {
 
 #[test]
 fn oracle_prop_suffix_array_lcp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute the LCP array from a suffix array. LCP[i] = length of the
     // longest common prefix between suffix[i] and suffix[i-1] in the
     // sorted suffix array.
@@ -226,8 +218,6 @@ fn oracle_prop_suffix_array_lcp() {
 
 #[test]
 fn oracle_prop_suffix_array_count_occurrences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count how many times a pattern appears as a substring by
     // finding all suffixes that start with the pattern.
     let form = r#"(progn
@@ -292,8 +282,6 @@ fn oracle_prop_suffix_array_count_occurrences() {
 
 #[test]
 fn oracle_prop_suffix_array_longest_repeated() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The longest repeated substring can be found by building the suffix
     // array, computing the LCP array, and finding the maximum LCP value.
     let form = r#"(progn
@@ -364,8 +352,6 @@ fn oracle_prop_suffix_array_longest_repeated() {
 
 #[test]
 fn oracle_prop_suffix_array_multi_pattern_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Given a text and multiple patterns, use the suffix array to
     // find all occurrences of each pattern efficiently.
     let form = r#"(progn

@@ -9,12 +9,9 @@
 //! the wait and read process output, which defeats the probe.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn process_status_after_a_pure_spin_reaches_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK \"early=exit late=exit buffer=\\\"hello-token<NL><NL>Process neo-pty-probe2 finished<NL>\\\"\"""#
     ]];
@@ -42,8 +39,6 @@ fn process_status_after_a_pure_spin_reaches_exit() {
 
 #[test]
 fn process_status_change_during_a_wait_is_notified_before_it_returns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r##""OK \"status=exit sentinel-inside=t\"""##]];
     assert_oracle_parity_expect(
         r##"(let ((observed 'never))

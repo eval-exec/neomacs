@@ -5,8 +5,6 @@
 //! pattern detection (still lifes, oscillators), population counting,
 //! and grid operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cellular_elementary_multi_rule() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ca-step-1d
     (lambda (cells rule)
@@ -111,8 +107,6 @@ fn oracle_prop_cellular_elementary_multi_rule() {
 
 #[test]
 fn oracle_prop_cellular_rule110_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ca-step-1d
     (lambda (cells rule)
@@ -211,8 +205,6 @@ fn oracle_prop_cellular_rule110_patterns() {
 
 #[test]
 fn oracle_prop_cellular_game_of_life_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Grid is a hash-table mapping (row . col) -> 1 for live cells (sparse)
   (fset 'neovm--gol-make-grid
@@ -331,8 +323,6 @@ fn oracle_prop_cellular_game_of_life_basic() {
 
 #[test]
 fn oracle_prop_cellular_gol_pattern_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--gol-make-grid
     (lambda (live-cells)
@@ -458,8 +448,6 @@ fn oracle_prop_cellular_gol_pattern_detection() {
 
 #[test]
 fn oracle_prop_cellular_gol_generation_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--gol-make-grid
     (lambda (live-cells)
@@ -558,8 +546,6 @@ fn oracle_prop_cellular_gol_generation_tracking() {
 
 #[test]
 fn oracle_prop_cellular_grid_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--gol-make-grid
     (lambda (live-cells)
@@ -688,8 +674,6 @@ fn oracle_prop_cellular_grid_operations() {
 
 #[test]
 fn oracle_prop_cellular_1d_spacetime_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ca-step-1d
     (lambda (cells rule)

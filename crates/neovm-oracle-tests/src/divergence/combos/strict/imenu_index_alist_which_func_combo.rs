@@ -3,11 +3,8 @@
 //! mode hooks.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_imenu_index_alist_elisp_defuns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'imenu)
 (with-temp-buffer
@@ -26,7 +23,6 @@ fn div_v8_imenu_index_alist_elisp_defuns() {
 
 #[test]
 fn div_v8_imenu_rescan_and_subindex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'imenu)
 (with-temp-buffer
@@ -42,7 +38,6 @@ fn div_v8_imenu_rescan_and_subindex() {
 
 #[test]
 fn div_v8_which_function_mode_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'imenu)
 (with-current-buffer (get-buffer-create " *probe-wfm*")

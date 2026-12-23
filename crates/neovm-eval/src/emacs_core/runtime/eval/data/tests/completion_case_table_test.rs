@@ -9,7 +9,7 @@ fn context_with_mappings(mappings: &[(u32, u32)]) -> Context {
     crate::test_utils::init_test_tracing();
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
     let standard =
-        crate::emacs_core::eval::case_table_adapter::builtin_standard_case_table(&mut ctx, vec![])
+        crate::emacs_core::eval::case_table_adapter::builtin_standard_case_table(&mut ctx, &[])
             .unwrap();
     let table = chartable::copy_char_table(standard).unwrap();
     let up = chartable::copy_char_table(table.as_char_table_obj().unwrap().extras.as_slice()[0])
@@ -18,7 +18,7 @@ fn context_with_mappings(mappings: &[(u32, u32)]) -> Context {
         chartable::ct_set_single(&up, code as i64, Value::fixnum(mapped as i64));
     }
     table.with_char_table_mut(|obj| obj.set_extra(0, up));
-    crate::emacs_core::eval::case_table_adapter::builtin_set_case_table(&mut ctx, vec![table])
+    crate::emacs_core::eval::case_table_adapter::builtin_set_case_table(&mut ctx, &[table])
         .unwrap();
     ctx
 }
@@ -85,7 +85,7 @@ fn completion_compare_case_table_state_is_resolved_for_each_comparison() {
         completion_equals_with_parity(&mut ctx, &string, &prefix, &completion, true, true).unwrap()
     );
     let current =
-        crate::emacs_core::eval::case_table_adapter::builtin_current_case_table(&mut ctx, vec![])
+        crate::emacs_core::eval::case_table_adapter::builtin_current_case_table(&mut ctx, &[])
             .unwrap();
     let up = current.as_char_table_obj().unwrap().extras.as_slice()[0];
     chartable::ct_set_single(&up, b'a' as i64, Value::fixnum(b'A' as i64));

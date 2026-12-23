@@ -4,12 +4,9 @@
 //! `lisp/window.el` computes the minimum size from root and minibuffer windows.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_frame_windows_min_size_matches_loaded_window_el() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (frame-windows-min-size nil nil nil nil)

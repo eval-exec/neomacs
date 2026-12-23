@@ -5,16 +5,6 @@ use neovm_value::tagged::value::{CanonicalSubrFactory, TaggedValue};
 /// Heap-allocated built-in function (like GNU's PVEC_SUBR).
 /// Contains a GNU-shaped fixed-arity or variadic entry point together with
 /// arity metadata stored on the SubrObj itself.
-pub(crate) type SubrFnMany = fn(
-    &mut crate::emacs_core::eval::Context,
-    Vec<neovm_value::tagged::value::TaggedValue>,
-) -> neovm_value::error::EvalResult;
-/// Variadic native subroutine that does not need evaluator state.
-///
-/// Keeping this shape distinct avoids erasing the implementation's actual
-/// dependency behind an adapter closure that accepts and discards `Context`.
-pub(crate) type SubrFnManyNoContext =
-    fn(Vec<neovm_value::tagged::value::TaggedValue>) -> neovm_value::error::EvalResult;
 pub(crate) type SubrFnManySlice = fn(
     &mut crate::emacs_core::eval::Context,
     &[neovm_value::tagged::value::TaggedValue],
@@ -86,8 +76,6 @@ pub(crate) type SubrFn8 = fn(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
 pub enum SubrFn {
-    Many(SubrFnMany),
-    ManyNoContext(SubrFnManyNoContext),
     ManySlice(SubrFnManySlice),
     A0(SubrFn0),
     A1(SubrFn1),
@@ -297,32 +285,4 @@ pub(crate) struct SubrEntry {
     pub(crate) dispatch_kind: neovm_value::tagged::header::SubrDispatchKind,
     pub(crate) interactive_spec:
         Option<crate::emacs_core::eval::interactive_registry::BuiltinInteractiveSpec>,
-}
-
-/// GNU eval.c `funcall_subr`: finite widths through eight use fixed slots;
-/// MANY and larger n-adic entrypoints retain their supplied slice.
-#[inline]
-pub(crate) fn fixed_subr_width(max_args: Option<u16>) -> Option<usize> {
-    max_args.filter(|&max| max <= 8).map(usize::from)
-}
-
-/// The legacy Vec carrier for a resolved entry. Allocate its physical width
-/// once; `to_vec` followed by `resize` would reallocate omitted optionals.
-/// The caller already roots every supplied value. Padding adds only NIL and
-/// does not change that caller's original argument count or frame metadata.
-#[inline]
-pub(crate) fn padded_fixed_subr_args(
-    args: &[TaggedValue],
-    max_args: Option<u16>,
-) -> Vec<TaggedValue> {
-    if let Some(width) = fixed_subr_width(max_args)
-        && args.len() < width
-    {
-        let mut padded = Vec::with_capacity(width);
-        padded.extend_from_slice(args);
-        padded.resize(width, TaggedValue::NIL);
-        padded
-    } else {
-        args.to_vec()
-    }
 }

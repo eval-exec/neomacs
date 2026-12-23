@@ -3,11 +3,8 @@
 //! abbrev system table interaction, and window-size-change-functions.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v5_advice_reapply_after_fset_redefinition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((log nil))
   (defun probe-adv-rd (x) (push 'orig log) (* x 2))
@@ -27,7 +24,6 @@ fn div_v5_advice_reapply_after_fset_redefinition() {
 
 #[test]
 fn div_v5_condition_case_unwind_catch_deep_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((log nil))
   (catch 'outer
@@ -52,7 +48,6 @@ fn div_v5_condition_case_unwind_catch_deep_combo() {
 
 #[test]
 fn div_v5_abbrev_system_table_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((local-table (make-abbrev-table)))
   (define-abbrev local-table "exp1" "expanded1")
@@ -81,7 +76,6 @@ fn div_v5_abbrev_system_table_interaction() {
 
 #[test]
 fn div_v5_window_size_change_functions_hook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((log nil))
   (let ((b (get-buffer-create " *probe-wscf*")))
@@ -110,7 +104,6 @@ fn div_v5_window_size_change_functions_hook() {
 
 #[test]
 fn div_v5_coding_system_priority_set_prefer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((orig (coding-system-priority-list)))
   (prefer-coding-system 'latin-1)

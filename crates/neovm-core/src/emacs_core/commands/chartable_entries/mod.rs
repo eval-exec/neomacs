@@ -27,7 +27,7 @@ fn char_code_property_cell(eval: &Context, prop: Value) -> Result<Value, Flow> {
 /// generated tables use byte-code decoder functions in extra slots.
 pub(crate) fn builtin_unicode_property_table_internal(
     eval: &mut Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("unicode-property-table-internal", &args, 1)?;
     let prop = args[0];

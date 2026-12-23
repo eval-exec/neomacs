@@ -7,11 +7,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_f3_string_make_unibyte_nonlatin1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"�,\" \"caf�\" 4 \"abc\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -27,7 +25,6 @@ fn div_f3_string_make_unibyte_nonlatin1() {
 
 #[test]
 fn div_f3_tab_motion_widths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (9 17 (4 3))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -54,7 +51,6 @@ fn div_f3_tab_motion_widths() {
 
 #[test]
 fn div_f3_invisible_buffer_substring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function buffer-invisibility-spec)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -72,7 +68,6 @@ fn div_f3_invisible_buffer_substring() {
 
 #[test]
 fn div_f3_char_table_extra_slots_filled() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (args-out-of-range #^[0 nil display-table 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] 0)""#
     ]];
@@ -92,7 +87,6 @@ fn div_f3_char_table_extra_slots_filled() {
 
 #[test]
 fn div_f3_window_hscroll_body_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (10 80 80)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -114,7 +108,6 @@ fn div_f3_window_hscroll_body_width() {
 
 #[test]
 fn div_f3_overlay_string_vs_buffer_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"abcdef\" \"<B>\" \"<A>\" 1 2 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -136,7 +129,6 @@ fn div_f3_overlay_string_vs_buffer_string() {
 
 #[test]
 fn div_f3_decode_char_out_of_charset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 65 nil 65 wrong-type-argument)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

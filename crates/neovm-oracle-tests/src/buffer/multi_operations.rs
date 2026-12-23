@@ -5,8 +5,6 @@
 //! buffer-local variables, operations across multiple buffers,
 //! and buffer lifecycle patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_multi_buffer_create_switch_isolate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create several named buffers, insert different content, switch between
     // them, and verify content isolation.
     let form = r#"(let ((buf-a (get-buffer-create " *neovm-test-buf-a*"))
@@ -74,8 +70,6 @@ fn oracle_prop_multi_buffer_create_switch_isolate() {
 
 #[test]
 fn oracle_prop_buffer_rename_and_uniquify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create buffers, rename them, check that names update correctly,
     // and that get-buffer finds them by new name.
     let form = r#"(let ((buf1 (get-buffer-create " *neovm-rename-test-1*"))
@@ -123,8 +117,6 @@ fn oracle_prop_buffer_rename_and_uniquify() {
 
 #[test]
 fn oracle_prop_buffer_kill_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create buffers, verify they are live, kill some, check dead status,
     // and verify killed buffers vanish from buffer-list.
     let form = r#"(let ((b1 (get-buffer-create " *neovm-lifecycle-1*"))
@@ -173,8 +165,6 @@ fn oracle_prop_buffer_kill_lifecycle() {
 
 #[test]
 fn oracle_prop_buffer_local_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use make-local-variable to create buffer-local bindings,
     // verify they are independent per buffer.
     let form = r#"(progn
@@ -223,8 +213,6 @@ fn oracle_prop_buffer_local_variables() {
 
 #[test]
 fn oracle_prop_cross_buffer_text_aggregation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create multiple source buffers, each with lines of data.
     // Aggregate all lines into a destination buffer, sort them, deduplicate,
     // and produce a summary.
@@ -293,8 +281,6 @@ fn oracle_prop_cross_buffer_text_aggregation() {
 
 #[test]
 fn oracle_prop_nested_with_current_buffer_save_excursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Deeply nest with-current-buffer and save-excursion to verify
     // that point, buffer context, and restriction are all properly
     // saved and restored.
@@ -347,8 +333,6 @@ fn oracle_prop_nested_with_current_buffer_save_excursion() {
 
 #[test]
 fn oracle_prop_buffer_local_default_and_kill_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that killing a buffer-local variable reverts to default,
     // and make-variable-buffer-local vs make-local-variable semantics.
     let form = r#"(progn
@@ -395,8 +379,6 @@ fn oracle_prop_buffer_local_default_and_kill_local() {
 
 #[test]
 fn oracle_prop_buffer_list_batch_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create a set of buffers with a naming convention, use buffer-list
     // to find them, perform batch operations, and verify results.
     let form = r#"(let ((bufs nil))

@@ -128,15 +128,13 @@ fn command_loop_uses_selected_buffers_map_after_async_switch() {
     let frame = ev.frame_manager_mut().create_frame("F1", 80, 24, scratch);
     assert!(ev.frame_manager_mut().select_frame(frame));
     let _input_owner = InputGateOwner::install(&mut ev);
-    fn stop(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn stop(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
-        "neo-stop-async-map-test",
-        NativeFn::ContextVec(stop),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev.register_subr(SubrSpec::fixed0("neo-stop-async-map-test", |ctx| {
+        stop(ctx, &[])
+    }));
     ev.eval_str(
         r#"(progn
              (setq timer-list nil timer-idle-list nil neo-old-map-count 0)
@@ -166,6 +164,83 @@ fn command_loop_uses_selected_buffers_map_after_async_switch() {
     );
 }
 
+/// A nested key read started by a timer while the command loop is waiting in
+/// `read_char` must not leak its events into the outer key-sequence reader.
+#[test]
+fn command_loop_first_key_after_nested_timer_key_sequence_starts_fresh() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = runtime_startup_context();
+    let old = ev.edit.buffers.create_buffer("*nested-read-old*");
+    ev.edit.buffers.set_current(old);
+    let frame = ev.frame_manager_mut().create_frame("F1", 80, 24, old);
+    assert!(ev.frame_manager_mut().select_frame(frame));
+    let _input_owner = InputGateOwner::install(&mut ev);
+    fn stop(ctx: &mut Context, _args: &[Value]) -> EvalResult {
+        ctx.command_loop_mut().running = false;
+        Ok(Value::NIL)
+    }
+    ev.register_subr(SubrSpec::fixed0("neo-stop-nested-read-test", |ctx| {
+        stop(ctx, &[])
+    }));
+    if let Err(err) = ev.eval_str(
+        r#"(progn
+             (setq timer-list nil timer-idle-list nil
+                   neo-nested-read-hits 0
+                   neo-nested-read-buffers nil)
+             (switch-to-buffer "*nested-read-old*")
+             (use-local-map (make-sparse-keymap))
+             (with-current-buffer (get-buffer-create "*nested-read-new*")
+               (let ((map (make-sparse-keymap)))
+                 (define-key map (kbd "M-2")
+                   (lambda ()
+                     (interactive)
+                     (setq neo-nested-read-hits (1+ neo-nested-read-hits))
+                     (push (buffer-name (current-buffer))
+                           neo-nested-read-buffers)))
+                 (define-key map "s"
+                   (lambda ()
+                     (interactive)
+                     (neo-stop-nested-read-test)))
+                 (use-local-map map)))
+             (run-at-time
+              0.02 nil
+              (lambda ()
+                (save-current-buffer
+                  (setq unread-command-events
+                        (list ?\r
+                              (aref (kbd "M-2") 0)
+                              (aref (kbd "M-2") 0)
+                              ?s))
+                  (read-key-sequence "nested: ")
+                  (select-window
+                   (display-buffer "*nested-read-new*"
+                                   '(display-buffer-same-window)))))))"#,
+    ) {
+        let message = match &err {
+            neovm_value::error::EvalError::Signal { data, .. } => data
+                .iter()
+                .map(|value| crate::emacs_core::print::print_value(value))
+                .collect::<Vec<_>>()
+                .join(" "),
+            other => format!("{other:?}"),
+        };
+        panic!("setup eval failed: {message}");
+    }
+    ev.command_loop_mut().running = true;
+    ev.recursive_edit_inner().unwrap();
+    assert_eq!(
+        ev.eval_symbol("neo-nested-read-hits").unwrap(),
+        Value::fixnum(2)
+    );
+    assert_eq!(
+        ev.eval_str("(nreverse neo-nested-read-buffers)").unwrap(),
+        Value::list(vec![
+            Value::string("*nested-read-new*"),
+            Value::string("*nested-read-new*"),
+        ])
+    );
+}
+
 /// E7-P.2 end-to-end interactive `command_loop_1` integration test:
 /// verifies `run_exit_wrapped_command_loop` establishes the D1
 /// `CommandLoopBaseline` witness, defers `PendingUpgrade` inside nested
@@ -182,7 +257,7 @@ fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() 
     let frame = ev.frame_manager_mut().create_frame("F1", 80, 24, scratch);
     assert!(ev.frame_manager_mut().select_frame(frame));
 
-    fn arm_and_probe(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn arm_and_probe(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         assert!(
             ctx.is_command_loop_baseline_active_for_test(),
             "D1: interactive command_loop_1 must carry an active CommandLoopBaseline witness"
@@ -192,32 +267,26 @@ fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() 
             ctx.is_parallel_activation_active_for_test(),
         ))
     }
-    fn probe_active(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn probe_active(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         Ok(Value::list(vec![
             Value::bool_val(ctx.is_parallel_activation_active_for_test()),
             Value::bool_val(ctx.legacy_jit_withdrawn_for_test()),
         ]))
     }
-    fn stop_loop(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn stop_loop(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
 
-    ev.register_subr(SubrSpec::new(
-        "e7p2-test-arm",
-        NativeFn::ContextVec(arm_and_probe),
-        SubrArity::new(0, Some(0)),
-    ));
-    ev.register_subr(SubrSpec::new(
-        "e7p2-test-probe",
-        NativeFn::ContextVec(probe_active),
-        SubrArity::new(0, Some(0)),
-    ));
-    ev.register_subr(SubrSpec::new(
-        "e7p2-test-stop",
-        NativeFn::ContextVec(stop_loop),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev.register_subr(SubrSpec::fixed0("e7p2-test-arm", |ctx| {
+        arm_and_probe(ctx, &[])
+    }));
+    ev.register_subr(SubrSpec::fixed0("e7p2-test-probe", |ctx| {
+        probe_active(ctx, &[])
+    }));
+    ev.register_subr(SubrSpec::fixed0("e7p2-test-stop", |ctx| {
+        stop_loop(ctx, &[])
+    }));
 
     // Start Green on Main after registering subrs and before attaching the
     // thread-affine input host (E4 hosted Green startup order).
@@ -296,21 +365,15 @@ fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() 
     ev2.edit.buffers.set_current(scratch2);
     let frame2 = ev2.frame_manager_mut().create_frame("F2", 80, 24, scratch2);
     assert!(ev2.frame_manager_mut().select_frame(frame2));
-    ev2.register_subr(SubrSpec::new(
-        "e7p2-test-arm",
-        NativeFn::ContextVec(arm_and_probe),
-        SubrArity::new(0, Some(0)),
-    ));
-    ev2.register_subr(SubrSpec::new(
-        "e7p2-test-probe",
-        NativeFn::ContextVec(probe_active),
-        SubrArity::new(0, Some(0)),
-    ));
-    ev2.register_subr(SubrSpec::new(
-        "e7p2-test-stop",
-        NativeFn::ContextVec(stop_loop),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev2.register_subr(SubrSpec::fixed0("e7p2-test-arm", |ctx| {
+        arm_and_probe(ctx, &[])
+    }));
+    ev2.register_subr(SubrSpec::fixed0("e7p2-test-probe", |ctx| {
+        probe_active(ctx, &[])
+    }));
+    ev2.register_subr(SubrSpec::fixed0("e7p2-test-stop", |ctx| {
+        stop_loop(ctx, &[])
+    }));
     neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev2)
         .expect("start Green runtime before attaching input host");
     let _input_owner2 = InputGateOwner::install(&mut ev2);

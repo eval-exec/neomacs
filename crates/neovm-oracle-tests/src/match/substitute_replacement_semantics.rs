@@ -4,12 +4,9 @@
 //! match data to the matched substring and then delegating to `replace-match`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_match_substitute_basic_backrefs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s "name=alice age=42"))
   (string-match "\\([a-z]+\\)=\\([a-z0-9]+\\)" s)
@@ -27,8 +24,6 @@ fn oracle_match_substitute_basic_backrefs() {
 
 #[test]
 fn oracle_match_substitute_literal_backslashes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s "a-10 b-20"))
   (string-match "\\([a-z]\\)-\\([0-9]+\\)" s)
@@ -49,8 +44,6 @@ fn oracle_match_substitute_literal_backslashes() {
 
 #[test]
 fn oracle_match_substitute_fixedcase_case_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((cases '("hello" "Hello" "HELLO" "HeLLo")))
   (mapcar
@@ -70,8 +63,6 @@ fn oracle_match_substitute_fixedcase_case_conversion() {
 
 #[test]
 fn oracle_match_substitute_subexp_replacement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s "prefix [alpha:beta:gamma] suffix"))
   (string-match "\\[\\([^:]+\\):\\([^:]+\\):\\([^]]+\\)\\]" s)
@@ -90,8 +81,6 @@ fn oracle_match_substitute_subexp_replacement() {
 
 #[test]
 fn oracle_match_substitute_unmatched_optional_group() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s "key="))
   (string-match "\\([^=]+\\)=\\([[:alpha:]]+\\)?" s)
@@ -110,8 +99,6 @@ fn oracle_match_substitute_unmatched_optional_group() {
 
 #[test]
 fn oracle_match_substitute_preserves_outer_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s "foo=10 bar=20"))
   (string-match "\\([a-z]+\\)=\\([0-9]+\\)" s)

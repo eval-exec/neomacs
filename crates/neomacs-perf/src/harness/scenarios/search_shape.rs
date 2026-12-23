@@ -9,6 +9,7 @@ use std::path::Path;
 use neomacs_melpa_test_support::MelpaSandbox;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::{SearchDirection, SearchKind, SearchShapeScenario};
 use crate::harness::{
     CorrectnessMismatch, EditorProvenance, HostProvenance, Measurement, MetricName,
     PreparedScenario, PreparedWorkload, RunRequest, SCENARIO_RESULT_SCHEMA_VERSION, ScenarioId,
@@ -80,7 +81,7 @@ pub(crate) fn prepare(
         gui_weston_log: run_directory.join("weston.log"),
         gui_runtime_directory: prepare_gui_runtime_directory(workspace_root)?,
         sandbox,
-        workload: PreparedWorkload::SearchShape,
+        workload: PreparedWorkload::FixtureOnly,
     })
 }
 
@@ -144,22 +145,22 @@ impl SearchShapeResult {
     }
 }
 
-fn expected(scenario: ScenarioId) -> (u32, &'static str) {
-    match scenario {
-        ScenarioId::SearchLiteralForward => (4, "(2 4 t)"),
-        ScenarioId::SearchLiteralBackward => (5, "(5 7 t)"),
-        ScenarioId::SearchRegexpForward | ScenarioId::SearchPosixForward => (4, "(2 4 2 4 t)"),
-        ScenarioId::SearchRegexpBackward | ScenarioId::SearchPosixBackward => (5, "(5 7 5 7 t)"),
-        _ => unreachable!("search shape adapter requires a search shape scenario"),
+const fn expected(shape: SearchShapeScenario) -> (u32, &'static str) {
+    match (shape.kind, shape.direction) {
+        (SearchKind::Literal, SearchDirection::Forward) => (4, "(2 4 t)"),
+        (SearchKind::Literal, SearchDirection::Backward) => (5, "(5 7 t)"),
+        (SearchKind::Regexp | SearchKind::Posix, SearchDirection::Forward) => (4, "(2 4 2 4 t)"),
+        (SearchKind::Regexp | SearchKind::Posix, SearchDirection::Backward) => (5, "(5 7 5 7 t)"),
     }
 }
 
 pub(crate) fn validate(
     request: &RunRequest,
+    shape: SearchShapeScenario,
     result: &SearchShapeResult,
 ) -> Vec<CorrectnessMismatch> {
     let r = &result.wire;
-    let (value, match_data) = expected(request.scenario);
+    let (value, match_data) = expected(shape);
     let mut mismatches = Vec::new();
     mismatch(
         &mut mismatches,
@@ -249,7 +250,8 @@ pub(crate) fn measurements(result: &SearchShapeResult, process_us: u128) -> Vec<
     )
 }
 
-fn search_measurements(
+/// Shared by the search families: totals and per-operation times.
+pub(super) fn search_measurements(
     iterations: u32,
     completed: u32,
     cpu_us: u64,

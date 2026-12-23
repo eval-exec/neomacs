@@ -3,11 +3,8 @@
 //! and make-button/make-text-button with a custom type.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_button_type_supertype_inheritance_get_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'button)
 (define-button-type 'probe-btn-base 'face 'bold 'help-echo "base-tooltip")
@@ -23,7 +20,6 @@ fn div_v8_button_type_supertype_inheritance_get_put() {
 
 #[test]
 fn div_v8_make_button_with_type_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'button)
 (define-button-type 'probe-typed-btn 'face 'underline 'help-echo "typed-tip")
@@ -43,7 +39,6 @@ fn div_v8_make_button_with_type_properties() {
 
 #[test]
 fn div_v8_insert_button_default_subtype_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'button)
 (with-temp-buffer

@@ -83,14 +83,10 @@ fn production_case_conversion_roundtrip() {
 #[test]
 fn builtin_case_table_p_on_non_table() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_case_table_p(vec![Value::NIL]).unwrap().is_nil());
+    assert!(builtin_case_table_p(&[Value::NIL]).unwrap().is_nil());
+    assert!(builtin_case_table_p(&[Value::fixnum(42)]).unwrap().is_nil());
     assert!(
-        builtin_case_table_p(vec![Value::fixnum(42)])
-            .unwrap()
-            .is_nil()
-    );
-    assert!(
-        builtin_case_table_p(vec![Value::string("hello")])
+        builtin_case_table_p(&[Value::string("hello")])
             .unwrap()
             .is_nil()
     );
@@ -101,21 +97,21 @@ fn builtin_case_table_p_on_char_table() {
     crate::test_utils::init_test_tracing();
     // A proper char-table with case-table subtype.
     let ct = make_empty_case_table();
-    assert!(builtin_case_table_p(vec![ct]).unwrap().is_t());
+    assert!(builtin_case_table_p(&[ct]).unwrap().is_t());
 }
 
 #[test]
 fn builtin_case_table_p_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_case_table_p(vec![]).is_err());
-    assert!(builtin_case_table_p(vec![Value::NIL, Value::NIL]).is_err());
+    assert!(builtin_case_table_p(&[]).is_err());
+    assert!(builtin_case_table_p(&[Value::NIL, Value::NIL]).is_err());
 }
 
 #[test]
 fn builtin_current_case_table_returns_case_table() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::test_utils::new_context();
-    let result = builtin_current_case_table(&mut ctx, vec![]).unwrap();
+    let result = builtin_current_case_table(&mut ctx, &[]).unwrap();
     assert!(is_case_table_with_symbols(&result, SymbolMode::Bare));
 }
 
@@ -123,14 +119,14 @@ fn builtin_current_case_table_returns_case_table() {
 fn builtin_current_case_table_wrong_args() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::test_utils::new_context();
-    assert!(builtin_current_case_table(&mut ctx, vec![Value::NIL]).is_err());
+    assert!(builtin_current_case_table(&mut ctx, &[Value::NIL]).is_err());
 }
 
 #[test]
 fn builtin_standard_case_table_returns_case_table() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::test_utils::new_context();
-    let result = builtin_standard_case_table(&mut ctx, vec![]).unwrap();
+    let result = builtin_standard_case_table(&mut ctx, &[]).unwrap();
     assert!(is_case_table_with_symbols(&result, SymbolMode::Bare));
 }
 
@@ -138,7 +134,7 @@ fn builtin_standard_case_table_returns_case_table() {
 fn builtin_standard_case_table_wrong_args() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::test_utils::new_context();
-    assert!(builtin_standard_case_table(&mut ctx, vec![Value::NIL]).is_err());
+    assert!(builtin_standard_case_table(&mut ctx, &[Value::NIL]).is_err());
 }
 
 #[test]
@@ -146,7 +142,7 @@ fn builtin_set_case_table_returns_arg() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::test_utils::new_context();
     let table = make_empty_case_table();
-    let result = builtin_set_case_table(&mut ctx, vec![table]).unwrap();
+    let result = builtin_set_case_table(&mut ctx, &[table]).unwrap();
     assert_eq!(result, table);
 }
 
@@ -154,15 +150,15 @@ fn builtin_set_case_table_returns_arg() {
 fn builtin_set_case_table_rejects_non_table() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::test_utils::new_context();
-    assert!(builtin_set_case_table(&mut ctx, vec![Value::fixnum(1)]).is_err());
+    assert!(builtin_set_case_table(&mut ctx, &[Value::fixnum(1)]).is_err());
 }
 
 #[test]
 fn builtin_set_case_table_wrong_args() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::test_utils::new_context();
-    assert!(builtin_set_case_table(&mut ctx, vec![]).is_err());
-    assert!(builtin_set_case_table(&mut ctx, vec![Value::NIL, Value::NIL]).is_err());
+    assert!(builtin_set_case_table(&mut ctx, &[]).is_err());
+    assert!(builtin_set_case_table(&mut ctx, &[Value::NIL, Value::NIL]).is_err());
 }
 
 #[test]
@@ -170,7 +166,7 @@ fn builtin_set_standard_case_table_returns_arg() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::test_utils::new_context();
     let table = make_empty_case_table();
-    let result = builtin_set_standard_case_table(&mut ctx, vec![table]).unwrap();
+    let result = builtin_set_standard_case_table(&mut ctx, &[table]).unwrap();
     assert_eq!(result, table);
 }
 
@@ -178,22 +174,22 @@ fn builtin_set_standard_case_table_returns_arg() {
 fn builtin_set_standard_case_table_rejects_non_table() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::test_utils::new_context();
-    assert!(builtin_set_standard_case_table(&mut ctx, vec![Value::fixnum(1)]).is_err());
+    assert!(builtin_set_standard_case_table(&mut ctx, &[Value::fixnum(1)]).is_err());
 }
 
 #[test]
 fn builtin_set_standard_case_table_wrong_args() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::test_utils::new_context();
-    assert!(builtin_set_standard_case_table(&mut ctx, vec![]).is_err());
+    assert!(builtin_set_standard_case_table(&mut ctx, &[]).is_err());
 }
 
 #[test]
 fn evaluator_case_table_roundtrip_and_isolation() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let standard = builtin_standard_case_table(&mut eval, vec![]).unwrap();
-    let current = builtin_current_case_table(&mut eval, vec![]).unwrap();
+    let standard = builtin_standard_case_table(&mut eval, &[]).unwrap();
+    let current = builtin_current_case_table(&mut eval, &[]).unwrap();
     assert_eq!(standard, current);
 
     let current_id = eval
@@ -205,16 +201,16 @@ fn evaluator_case_table_roundtrip_and_isolation() {
     let other_id = eval.edit.buffers.create_buffer("*case-other*");
 
     let custom = make_empty_case_table();
-    builtin_set_case_table(&mut eval, vec![custom]).unwrap();
-    let after_set = builtin_current_case_table(&mut eval, vec![]).unwrap();
+    builtin_set_case_table(&mut eval, &[custom]).unwrap();
+    let after_set = builtin_current_case_table(&mut eval, &[]).unwrap();
     assert_eq!(after_set, custom);
 
     eval.edit.buffers.set_current(other_id);
-    let other_current = builtin_current_case_table(&mut eval, vec![]).unwrap();
+    let other_current = builtin_current_case_table(&mut eval, &[]).unwrap();
     assert_eq!(other_current, standard);
 
     eval.edit.buffers.set_current(current_id);
-    let restored = builtin_current_case_table(&mut eval, vec![]).unwrap();
+    let restored = builtin_current_case_table(&mut eval, &[]).unwrap();
     assert_eq!(restored, custom);
 }
 
@@ -240,11 +236,8 @@ fn custom_case_table_overrides_upcase_region() {
     let mut ev = ctx_with_pair('z' as i64, 'A' as i64);
     let buffer_id = ev.edit.buffers.current_buffer_id().expect("current buffer");
     ev.edit.buffers.insert_into_buffer(buffer_id, "Az");
-    super::super::casefiddle::builtin_upcase_region(
-        &mut ev,
-        vec![Value::fixnum(1), Value::fixnum(3)],
-    )
-    .expect("upcase-region");
+    super::super::casefiddle::builtin_upcase_region(&mut ev, &[Value::fixnum(1), Value::fixnum(3)])
+        .expect("upcase-region");
     let buffer = ev.edit.buffers.get(buffer_id).expect("buffer");
     assert_eq!(buffer.buffer_string(), "zz");
 }
@@ -366,6 +359,6 @@ fn the_standard_case_tables_and_replace_match_case_answer_like_gnu() {
 fn ctx_with_pair(uc: i64, lc: i64) -> crate::emacs_core::eval::Context {
     let mut ev = crate::test_utils::new_context();
     let table = make_case_table_with_pair(uc, lc);
-    builtin_set_case_table(&mut ev, vec![table]).expect("set-case-table");
+    builtin_set_case_table(&mut ev, &[table]).expect("set-case-table");
     ev
 }

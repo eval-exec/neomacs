@@ -3,8 +3,6 @@
 //! multiple properties, object systems, property inheritance, and metadata
 //! annotation systems.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_symbol_plist_basic_get_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (setplist 'neovm--spp-basic nil)
   (unwind-protect
@@ -51,8 +47,6 @@ fn oracle_prop_symbol_plist_basic_get_put() {
 
 #[test]
 fn oracle_prop_symbol_plist_setplist_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (setplist 'neovm--spp-repl nil)
   (unwind-protect
@@ -96,8 +90,6 @@ fn oracle_prop_symbol_plist_setplist_replace() {
 
 #[test]
 fn oracle_prop_symbol_plist_full_list_retrieval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (setplist 'neovm--spp-full nil)
   (unwind-protect
@@ -139,8 +131,6 @@ fn oracle_prop_symbol_plist_full_list_retrieval() {
 
 #[test]
 fn oracle_prop_symbol_plist_multiple_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (setplist 'neovm--spp-multi nil)
   (unwind-protect
@@ -182,8 +172,6 @@ fn oracle_prop_symbol_plist_multiple_properties() {
 
 #[test]
 fn oracle_prop_symbol_plist_object_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each "object" is a symbol. Properties are fields. Methods are
     // lambda-valued properties. Constructor sets initial fields.
     let form = r#"(progn
@@ -257,8 +245,6 @@ fn oracle_prop_symbol_plist_object_system() {
 
 #[test]
 fn oracle_prop_symbol_plist_property_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement property inheritance where a child symbol's get first
     // checks its own plist, then walks up a :parent chain.
     let form = r#"(progn
@@ -333,8 +319,6 @@ fn oracle_prop_symbol_plist_property_inheritance() {
 
 #[test]
 fn oracle_prop_symbol_plist_metadata_annotations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build an annotation system: annotate symbols with typed metadata,
     // query by annotation type, validate annotation constraints.
     let form = r#"(progn

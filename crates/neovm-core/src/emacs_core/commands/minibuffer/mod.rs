@@ -13,13 +13,18 @@ use crate::emacs_core::eval::VariableView;
 use crate::emacs_core::eval::data::minibuffer_entry::{
     CompletionStateVariable, completion_display_string_from_value, expect_lisp_string,
 };
+#[cfg(test)]
 pub(crate) use crate::emacs_core::eval::data::minibuffer_entry::{
     builtin_all_completions, builtin_test_completion, builtin_try_completion,
+};
+pub(crate) use crate::emacs_core::eval::data::minibuffer_entry::{
     completion_ignore_case, completion_regexp_lisp_list, lisp_string_matches_completion_regexps,
 };
 use crate::emacs_core::keyboard::CommandLoopHost;
 
-use crate::buffer::{BufferId, BufferManager, EmacsBytePos, EmacsByteRange, LispCharPos1};
+use crate::buffer::{
+    BufferId, BufferManager, EmacsBytePos, EmacsByteRange, LispCharPos1, MinibufferDepth,
+};
 use crate::heap_types::LispString;
 
 pub(crate) mod read_entries;
@@ -126,7 +131,12 @@ fn format_default_prompt(format: &LispString, default: &LispString) -> LispStrin
     result
 }
 
-fn read_buffer_prompt(vars: VariableView<'_>, raw_prompt: Value, default: Value) -> Value {
+fn read_buffer_prompt(
+    vars: VariableView<'_>,
+    buf: Option<&crate::buffer::Buffer>,
+    raw_prompt: Value,
+    default: Value,
+) -> Value {
     if default.is_nil() {
         return raw_prompt;
     }
@@ -139,7 +149,7 @@ fn read_buffer_prompt(vars: VariableView<'_>, raw_prompt: Value, default: Value)
         && !default_text.as_bytes().is_empty()
     {
         let default_prompt_format = vars
-            .value_by_name("minibuffer-default-prompt-format")
+            .value_in_buffer(buf, intern("minibuffer-default-prompt-format"))
             .and_then(|value| value.as_lisp_string().cloned())
             .unwrap_or_else(|| LispString::from_unibyte(b" (default %s)".to_vec()));
         formatted = formatted.concat(&format_default_prompt(&default_prompt_format, default_text));
@@ -153,8 +163,8 @@ fn read_buffer_prompt(vars: VariableView<'_>, raw_prompt: Value, default: Value)
 // ---------------------------------------------------------------------------
 
 pub use crate::emacs_core::eval::data::minibuffer::{
-    CompletionDirectory, CompletionStyle, CompletionTable, MinibufferHistory, MinibufferManager,
-    MinibufferState,
+    CommandLoopLevel, CompletionDirectory, CompletionStyle, CompletionTable, MinibufferHistory,
+    MinibufferManager, MinibufferState,
 };
 
 #[cfg(test)]
@@ -311,9 +321,9 @@ fn apply_minibuffer_prompt_properties(
 ///
 /// Read a buffer name from the minibuffer with completion.
 /// In interactive mode, delegates to completing-read with buffer name candidates.
-pub(crate) fn builtin_read_buffer(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_read_buffer(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     execute_read_buffer_plan(eval, &args, |eval, completing_args| {
-        builtin_completing_read(eval, completing_args.to_vec())
+        builtin_completing_read(eval, completing_args)
     })
 }
 
@@ -414,7 +424,7 @@ pub(crate) fn read_buffer_completing_args(
 ) -> [Value; 7] {
     let default =
         normalize_buffer_reader_default(buffers, args.get(1).copied().unwrap_or(Value::NIL));
-    let prompt = read_buffer_prompt(vars, args[0], default);
+    let prompt = read_buffer_prompt(vars, buffers.current_buffer(), args[0], default);
     let require_match = args.get(2).copied().unwrap_or(Value::NIL);
     let predicate = args.get(3).copied().unwrap_or(Value::NIL);
 
@@ -441,10 +451,7 @@ pub(crate) fn read_buffer_completing_args(
 ///
 /// Read a command name from the minibuffer.
 /// In interactive mode, uses read-from-minibuffer and interns the result.
-pub(crate) fn builtin_read_command(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_read_command(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     builtin_read_command_in_runtime(eval, &args)?;
     finish_read_command_in_eval(eval, &args)
 }
@@ -454,7 +461,7 @@ pub(crate) fn finish_read_command_in_eval(
     args: &[Value],
 ) -> EvalResult {
     finish_read_command_with_minibuffer(args, |minibuffer_args| {
-        builtin_read_from_minibuffer(eval, minibuffer_args.to_vec())
+        builtin_read_from_minibuffer(eval, minibuffer_args)
     })
 }
 
@@ -519,10 +526,7 @@ pub(crate) fn finish_read_command_with_minibuffer(
 ///
 /// Read a variable name from the minibuffer.
 /// In interactive mode, uses read-from-minibuffer and interns the result.
-pub(crate) fn builtin_read_variable(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_read_variable(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     builtin_read_variable_in_runtime(eval, &args)?;
     finish_read_variable_in_eval(eval, &args)
 }
@@ -532,7 +536,7 @@ pub(crate) fn finish_read_variable_in_eval(
     args: &[Value],
 ) -> EvalResult {
     finish_read_variable_with_minibuffer(args, |minibuffer_args| {
-        builtin_read_from_minibuffer(eval, minibuffer_args.to_vec())
+        builtin_read_from_minibuffer(eval, minibuffer_args)
     })
 }
 
@@ -561,7 +565,7 @@ pub(crate) fn finish_read_variable_with_minibuffer(
 /// Stub: returns nil (no active minibuffer in non-interactive mode).
 pub(crate) fn builtin_minibuffer_prompt_ctx(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("minibuffer-prompt", &args, 0)?;
     Ok(eval
@@ -573,20 +577,18 @@ pub(crate) fn builtin_minibuffer_prompt_ctx(
 
 pub(crate) fn builtin_minibuffer_prompt_end_ctx(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("minibuffer-prompt-end", &args, 0)?;
 
     Ok(Value::fixnum(
-        minibuffer_prompt_end_in_state(eval.variables(), &eval.edit.buffers, &eval.minibuffers())?
-            .as_i64(),
+        minibuffer_prompt_end_in_state(eval.variables(), &eval.edit.buffers)?.as_i64(),
     ))
 }
 
 fn minibuffer_prompt_end_in_state(
     vars: VariableView<'_>,
     buffers: &BufferManager,
-    minibuffers: &MinibufferManager,
 ) -> Result<LispCharPos1, Flow> {
     let Some((current_id, point_min, point_max)) = buffers.current_buffer().map(|buffer| {
         (
@@ -598,10 +600,9 @@ fn minibuffer_prompt_end_in_state(
         return Ok(LispCharPos1::new(1));
     };
 
-    let Some(state) = minibuffers.current() else {
-        return Ok(LispCharPos1::new(point_min));
-    };
-    if state.buffer_id != current_id {
+    // GNU `Fminibuffer_prompt_end` (`src/minibuf.c:515-517`): any member of
+    // `Vminibuffer_list`, active or not, has its prompt measured.
+    if buffers.pooled_minibuffer(current_id).is_none() {
         return Ok(LispCharPos1::new(point_min));
     }
 
@@ -639,7 +640,7 @@ fn minibuffer_prompt_end_in_state(
 /// In non-interactive batch mode, Emacs exposes current buffer contents.
 pub(crate) fn builtin_minibuffer_contents_ctx(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("minibuffer-contents", &args, 0)?;
     Ok(Value::heap_string(minibuffer_contents_lisp_string(
@@ -651,7 +652,7 @@ pub(crate) fn builtin_minibuffer_contents_ctx(
 /// without text properties.
 pub(crate) fn builtin_minibuffer_contents_no_properties_ctx(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("minibuffer-contents-no-properties", &args, 0)?;
     Ok(Value::heap_string(minibuffer_contents_lisp_string(
@@ -663,14 +664,14 @@ pub(crate) fn builtin_minibuffer_contents_no_properties_ctx(
 ///
 /// Stub: returns 0.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_minibuffer_depth(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_minibuffer_depth(args: &[Value]) -> EvalResult {
     expect_args("minibuffer-depth", &args, 0)?;
     Ok(Value::fixnum(0))
 }
 
 pub(crate) fn builtin_minibuffer_depth_ctx(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("minibuffer-depth", &args, 0)?;
     Ok(Value::fixnum(eval.minibuffers().depth() as i64))
@@ -681,65 +682,74 @@ pub(crate) fn builtin_minibuffer_depth_ctx(
 /// Batch-compatible behavior: accepts 0..=2 args, validates BUFFER-like first
 /// arg shape, and returns nil (no active minibuffer).
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_minibufferp(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_minibufferp(args: &[Value]) -> EvalResult {
     validate_minibufferp_args(&args)?;
     Ok(Value::NIL)
 }
 
+/// GNU `this_minibuffer_depth` (`src/minibuf.c:457-470`): the active
+/// session BUFFER serves, if any.
+fn active_minibuffer_session<'a>(
+    buffers: &BufferManager,
+    minibuffers: &'a MinibufferManager,
+    buffer: BufferId,
+) -> Option<&'a MinibufferState> {
+    let minibuffer = buffers.active_minibuffer(buffer, minibuffers.innermost_depth())?;
+    minibuffers.session(minibuffer.depth())
+}
+
 pub(crate) fn builtin_minibufferp_ctx(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     validate_minibufferp_args(&args)?;
     let live_only = args.get(1).is_some_and(|v| v.is_truthy());
     let Some(buffer_id) = resolve_minibuffer_buffer_arg(&eval.edit.buffers, args.first())? else {
         return Ok(Value::NIL);
     };
-    let is_live = eval.minibuffers().has_buffer(buffer_id);
-    let is_minibuffer =
-        is_live
-            || eval.edit.buffers.get(buffer_id).is_some_and(|buffer| {
-                is_minibuffer_buffer_name(&buffer.name_runtime_string_owned())
-            });
+    // GNU `Fminibufferp` (`src/minibuf.c:418-421`): membership in
+    // `Vminibuffer_list` by identity, never by name.
+    let buffers = &eval.edit.buffers;
     Ok(Value::bool_val(if live_only {
-        is_live
+        buffers.is_live_minibuffer(buffer_id, eval.minibuffers().innermost_depth())
     } else {
-        is_minibuffer
+        buffers.pooled_minibuffer(buffer_id).is_some()
     }))
 }
 
 pub(crate) fn builtin_minibuffer_innermost_command_loop_p_ctx(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("minibuffer-innermost-command-loop-p", &args, 0, 1)?;
     let Some(buffer_id) = resolve_minibuffer_buffer_arg(&eval.edit.buffers, args.first())? else {
         return Ok(Value::NIL);
     };
-    let recursive_depth = eval.recursive_command_loop_depth();
-    let command_loop_depth = eval
-        .minibuffers()
-        .state_stack
-        .iter()
-        .find(|state| state.buffer_id == buffer_id)
-        .map(|state| state.command_loop_depth);
+    // GNU (`src/minibuf.c:444-450`): `minibuf_c_loop_level (depth) ==
+    // command_loop_level` for the active depth BUFFER serves.
+    let current = eval.command_loop_level();
     Ok(Value::bool_val(
-        command_loop_depth.is_some_and(|depth| depth == recursive_depth),
+        active_minibuffer_session(&eval.edit.buffers, eval.minibuffers(), buffer_id)
+            .is_some_and(|session| session.command_loop_level() == current),
     ))
 }
 
 pub(crate) fn builtin_innermost_minibuffer_p_ctx(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("innermost-minibuffer-p", &args, 0, 1)?;
     let Some(buffer_id) = resolve_minibuffer_buffer_arg(&eval.edit.buffers, args.first())? else {
         return Ok(Value::NIL);
     };
+    // GNU `Finnermost_minibuffer_p` (`src/minibuf.c:432-433`): `(nth
+    // minibuf_level Vminibuffer_list)`, which at level 0 is ` *Minibuf-0*`.
+    let level = MinibufferDepth::new(eval.minibuffers().depth());
     Ok(Value::bool_val(
-        eval.minibuffers()
-            .current()
-            .is_some_and(|state| state.buffer_id == buffer_id),
+        eval.edit
+            .buffers
+            .minibuffer_at(level)
+            .is_some_and(|minibuffer| minibuffer.buffer() == buffer_id),
     ))
 }
 
@@ -772,7 +782,7 @@ fn validate_minibufferp_args(args: &[Value]) -> Result<(), Flow> {
 /// Mirrors GNU Emacs keyboard.c:772 `Frecursive_edit`.
 pub(crate) fn builtin_recursive_edit(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("recursive-edit", &args, 0)?;
     let restore = RecursiveEditBuffer::record(eval);
@@ -828,7 +838,7 @@ impl RecursiveEditBuffer {
 ///
 /// Mirrors GNU Emacs keyboard.c:1187 `Ftop_level`.
 /// Throws to the `top-level` tag to unwind all recursive edits.
-pub(crate) fn builtin_top_level(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_top_level(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("top-level", &args, 0)?;
     Err(Flow::throw_with_symbols(
         Value::symbol("top-level"),
@@ -843,7 +853,7 @@ pub(crate) fn builtin_top_level(eval: &mut super::eval::Context, args: Vec<Value
 /// Throws to the `exit` tag with nil value.
 pub(crate) fn builtin_exit_recursive_edit(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("exit-recursive-edit", &args, 0)?;
     // GNU Emacs checks: command_loop_level > 0 || minibuf_level > 0
@@ -867,7 +877,7 @@ pub(crate) fn builtin_exit_recursive_edit(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_exit_minibuffer(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("exit-minibuffer", &args, 0)?;
     Err(Flow::throw_with_symbols(
@@ -882,22 +892,19 @@ pub(crate) fn builtin_exit_minibuffer(
 /// Batch/non-interactive mode has no active minibuffer, so this matches GNU
 /// Emacs by signaling a plain `error`.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_abort_minibuffers(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_abort_minibuffers(args: &[Value]) -> EvalResult {
     expect_args("abort-minibuffers", &args, 0)?;
     Err(signal("error", vec![Value::string("Not in a minibuffer")]))
 }
 
-/// GNU minibuf.c `this_minibuffer_depth`: the 1-based minibuffer level of the
-/// current buffer, or 0 when it is not one of the active minibuffers.
-fn this_minibuffer_depth(eval: &super::eval::Context) -> usize {
-    let Some(buffer_id) = eval.edit.buffers.current_buffer_id() else {
-        return 0;
-    };
-    eval.minibuffers()
-        .state_stack
-        .iter()
-        .position(|state| state.buffer_id == buffer_id)
-        .map_or(0, |index| index + 1)
+/// GNU minibuf.c `this_minibuffer_depth (Qnil)`: the active depth the
+/// current buffer serves.
+fn current_minibuffer_depth(eval: &super::eval::Context) -> Option<MinibufferDepth> {
+    let buffer = eval.edit.buffers.current_buffer_id()?;
+    eval.edit
+        .buffers
+        .active_minibuffer(buffer, eval.minibuffers().innermost_depth())
+        .map(|minibuffer| minibuffer.depth())
 }
 
 /// Mirrors GNU minibuf.c `Fabort_minibuffers`.
@@ -908,26 +915,25 @@ fn this_minibuffer_depth(eval: &super::eval::Context) -> usize {
 /// throws a thunk signaling the distinguishable `minibuffer-quit`.
 pub(crate) fn builtin_abort_minibuffers_ctx(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("abort-minibuffers", &args, 0)?;
-    let minibuf_depth = this_minibuffer_depth(eval);
-    if minibuf_depth == 0 {
+    let Some(minibuf_depth) = current_minibuffer_depth(eval) else {
         return Err(signal("error", vec![Value::string("Not in a minibuffer")]));
-    }
-    if builtin_minibuffer_innermost_command_loop_p_ctx(eval, vec![])?.is_nil() {
+    };
+    if builtin_minibuffer_innermost_command_loop_p_ctx(eval, &[])?.is_nil() {
         return Err(signal(
             "error",
             vec![Value::string("Not in most nested command loop")],
         ));
     }
 
-    let minibuf_level = eval.minibuffers().depth();
+    let minibuf_level = eval.minibuffers().innermost_depth();
     let quit_recursive_edit = Value::symbol("minibuffer-quit-recursive-edit");
     if minibuf_depth < minibuf_level {
         // Aborting this minibuffer also aborts every one nested inside it, so
         // GNU confirms first and then quits that many recursive edits at once.
-        let levels = minibuf_level - minibuf_depth + 1;
+        let levels = minibuf_level.get() - minibuf_depth.get() + 1;
         let prompt = Value::string(format!("Abort {levels} minibuffer levels? "));
         if eval
             .apply(Value::symbol("yes-or-no-p"), vec![prompt])?
@@ -944,7 +950,6 @@ pub(crate) fn builtin_abort_minibuffers_ctx(
 pub(crate) fn minibuffer_contents_lisp_string_in_state(
     vars: VariableView<'_>,
     buffers: &BufferManager,
-    minibuffers: &MinibufferManager,
     preserve_properties: bool,
 ) -> Result<LispString, Flow> {
     let Some((point_max, current_id)) = buffers
@@ -953,7 +958,7 @@ pub(crate) fn minibuffer_contents_lisp_string_in_state(
     else {
         return Ok(LispString::from_utf8(""));
     };
-    let prompt_end = minibuffer_prompt_end_in_state(vars, buffers, minibuffers)?;
+    let prompt_end = minibuffer_prompt_end_in_state(vars, buffers)?;
     let buffer = buffers
         .get(current_id)
         .expect("current buffer must remain available");
@@ -973,7 +978,6 @@ fn minibuffer_contents_lisp_string(
     minibuffer_contents_lisp_string_in_state(
         eval.variables(),
         &eval.edit.buffers,
-        &eval.minibuffers(),
         preserve_properties,
     )
 }
@@ -998,17 +1002,13 @@ fn resolve_minibuffer_buffer_arg(
     }
 }
 
-fn is_minibuffer_buffer_name(name: &str) -> bool {
-    name.starts_with(" *Minibuf-") && name.ends_with('*')
-}
-
 /// `(abort-recursive-edit)` — abort the innermost recursive edit.
 ///
 /// Mirrors GNU Emacs keyboard.c:1222 `Fabort_recursive_edit`.
 /// Throws to the `exit` tag with `t` value (signals quit on catch).
 pub(crate) fn builtin_abort_recursive_edit(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("abort-recursive-edit", &args, 0)?;
     // GNU Emacs checks: command_loop_level > 0 || minibuf_level > 0
@@ -1085,7 +1085,7 @@ fn value_to_string_list(val: &Value) -> Vec<String> {
 /// (src/minibuf.c:2334).
 pub(crate) fn builtin_flex_cost_gotoh(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     // Pre-allocated matrix size limits, mirroring the C macros.
     const FLEX_MAX_STR_SIZE: usize = 512;

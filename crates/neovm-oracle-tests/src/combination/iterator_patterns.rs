@@ -4,8 +4,6 @@
 //! and complex lazy evaluation pipelines using composed iterator closures.
 //! Each iterator is a closure returning the next value or 'done.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_iter_range_iterator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--iter-range
     (lambda (from to step)
@@ -66,8 +62,6 @@ fn oracle_prop_iter_range_iterator() {
 
 #[test]
 fn oracle_prop_iter_filter_iterator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--iter-range
     (lambda (from to step)
@@ -148,8 +142,6 @@ fn oracle_prop_iter_filter_iterator() {
 
 #[test]
 fn oracle_prop_iter_map_iterator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--iter-range
     (lambda (from to step)
@@ -222,8 +214,6 @@ fn oracle_prop_iter_map_iterator() {
 
 #[test]
 fn oracle_prop_iter_take_drop_iterators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--iter-range
     (lambda (from to step)
@@ -310,8 +300,6 @@ fn oracle_prop_iter_take_drop_iterators() {
 
 #[test]
 fn oracle_prop_iter_chain_iterator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--iter-range
     (lambda (from to step)
@@ -389,8 +377,6 @@ fn oracle_prop_iter_chain_iterator() {
 
 #[test]
 fn oracle_prop_iter_zip_iterator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--iter-range
     (lambda (from to step)
@@ -464,8 +450,6 @@ fn oracle_prop_iter_zip_iterator() {
 
 #[test]
 fn oracle_prop_iter_lazy_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compose all iterator types into a complex lazy pipeline:
     // Generate 1..100, filter to primes, map to (p, p^2), take first 8,
     // chain with [(0 . 0)], then collect.
@@ -623,8 +607,6 @@ fn oracle_prop_iter_lazy_pipeline() {
 
 #[test]
 fn oracle_prop_iter_enumerate_reduce() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build enumerate (index-value pairs) and reduce (fold) combinators
     let form = r#"(progn
   (fset 'neovm--iter-range

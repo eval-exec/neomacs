@@ -13,8 +13,8 @@ pub use neomacs_display_protocol::image_diagnostic::{ImageDiagnosticSubject, Ima
 pub use neomacs_display_protocol::{
     AxisSize, ImageColorContext, ImageColorSymbols, ImageEmbeddedMetadata, ImageFrameDelay,
     ImageFrameIndex, ImageHeuristicMask, ImageId, ImageLayoutExtent, ImageLoadAttempt,
-    ImageLoadToken, ImageMaskKind, ImageMaskPolicy, ImageNativeExtent, ImageReportedExtent,
-    ImageRotation, ImageSizeLimit, ImageSizeSpec, ImageStateEvent, OversizedImage,
+    ImageLoadToken, ImageMaskKind, ImageMaskPolicy, ImageNativeExtent, ImageRotation,
+    ImageSizeLimit, ImageSizeSpec, ImageStateEvent, OversizedImage,
 };
 use neovm_value::intern::{SymId, WellKnown};
 use neovm_value::value::Value;
@@ -283,35 +283,28 @@ impl ImageScaleEnvironment {
     #[must_use]
     pub fn resolve(self, policy: ImageScalePolicy) -> ResolvedImageRealization {
         let device_scale = self.device_scale.get();
-        // `report_scale` maps logical layout pixels → GNU Fimage_size pixels.
-        // Only `:scale default` divides layout by device_scale; report multiplies
-        // it back. Other policies leave layout already in image-pixel space.
-        let (layout_scale, report_scale) = match policy {
-            ImageScalePolicy::Unspecified => (1.0, 1.0),
-            ImageScalePolicy::Explicit(scale) => (scale.get(), 1.0),
-            ImageScalePolicy::Default => {
-                let device_factor = match self.default_scale {
-                    ImageDefaultScale::Auto => {
-                        // GNU's FRAME_COLUMN_WIDTH is an integer device-pixel
-                        // font metric.  Neomacs stores frame geometry in
-                        // logical pixels, so recover the enclosing device
-                        // column instead of rounding to the nearest pixel:
-                        // the latter turns a 7px cell at 1.75 scale into 12px
-                        // and loses the 13th pixel occupied by the font.
-                        let device_column_width =
-                            (self.frame_column_width.get() * device_scale).ceil();
-                        if device_column_width > 10.0 {
-                            device_column_width / 10.0
-                        } else {
-                            1.0
-                        }
+        let layout_scale = match policy {
+            ImageScalePolicy::Unspecified => 1.0,
+            ImageScalePolicy::Explicit(scale) => scale.get(),
+            ImageScalePolicy::Default => match self.default_scale {
+                ImageDefaultScale::Auto => {
+                    // GNU `image_compute_scale` (`src/image.c:2715-2716`):
+                    // `FRAME_COLUMN_WIDTH (f) > 10 ? FRAME_COLUMN_WIDTH (f) / 10.0f : 1`.
+                    // Frame column width, `image-size`, `image-display-size`,
+                    // and redisplay layout all live in the frame's logical
+                    // pixel space (matching GNU macOS NS and PGTK/Wayland);
+                    // `device_scale` only drives physical GPU rasterization.
+                    let column_width = self.frame_column_width.get().trunc();
+                    if column_width > 10.0 {
+                        column_width / 10.0
+                    } else {
+                        1.0
                     }
-                    ImageDefaultScale::Explicit(scale) => scale.get(),
-                };
-                (device_factor / device_scale, device_scale)
-            }
+                }
+                ImageDefaultScale::Explicit(scale) => scale.get(),
+            },
         };
-        ResolvedImageRealization::new(layout_scale, device_scale, report_scale)
+        ResolvedImageRealization::new(layout_scale, device_scale)
     }
 }
 
@@ -321,15 +314,17 @@ impl Default for ImageScaleEnvironment {
     }
 }
 
-/// Resolve GNU's dynamically bound `image-scaling-factor` together with the
-/// selected frame facts.  Redisplay and synchronous image builtins share this
-/// entry point so the same image spec cannot acquire two geometries.
+/// Resolve GNU's `image-scaling-factor` and `max-image-size` in `buffer`
+/// together with the selected frame facts.  Redisplay and synchronous image
+/// builtins share this entry point so the same image spec cannot acquire two
+/// geometries.
 #[must_use]
 pub fn image_scale_environment(
     frame: &Frame,
     vars: neovm_eval::emacs_core::eval::VariableView<'_>,
+    buffer: Option<&neovm_edit::buffer::Buffer>,
 ) -> ImageScaleEnvironment {
-    let default_scale = match vars.value(ImageVariable::ScalingFactor.sym_id()) {
+    let default_scale = match vars.value_in_buffer(buffer, ImageVariable::ScalingFactor.sym_id()) {
         Some(value) if value.is_bare_symbol_named("auto") => ImageDefaultScale::Auto,
         Some(value) => numeric_image_scale(value)
             .map(ImageDefaultScale::Explicit)
@@ -350,25 +345,24 @@ pub fn image_scale_environment(
         frame.char_height,
         frame.char_width,
     ))
-    .with_size_limit(image_size_limit(frame, vars))
+    .with_size_limit(image_size_limit(frame, vars, buffer))
 }
 
-/// GNU's `max-image-size` (`src/image.c:13037`), resolved against FRAME.
+/// GNU's `max-image-size` (`src/image.c:13037`), resolved against FRAME and
+/// BUFFER.
 ///
-/// `Vmax_image_size` is an ordinary special variable, so what counts is the
-/// binding in force when the lookup runs — a `let` around the call that makes
-/// the image visible is honoured, and a binding that has already been unwound
-/// is not, which is exactly GNU's behaviour for a load that happens during
-/// redisplay. `DEFVAR_LISP` keeps it out of every buffer, so there is no
-/// buffer-local case to consider.
+/// `Vmax_image_size` is a GNU `DEFVAR_LISP`, so it can hold a buffer-local
+/// binding (`setq-local max-image-size ...`) in addition to dynamic `let`
+/// bindings and the global default.
 #[must_use]
 pub(crate) fn image_size_limit(
     frame: &Frame,
     vars: neovm_eval::emacs_core::eval::VariableView<'_>,
+    buffer: Option<&neovm_edit::buffer::Buffer>,
 ) -> ImageSizeLimit {
     // GNU tests `FIXNUMP` before `FLOATP`; `Value` splits the same way, and
     // anything else (nil, a string, a symbol) is GNU's "no explicit limit".
-    match vars.value(ImageVariable::SizeLimit.sym_id()) {
+    match vars.value_in_buffer(buffer, ImageVariable::SizeLimit.sym_id()) {
         Some(value) if value.as_int().is_some() => {
             ImageSizeLimit::from_axis_pixels(value.as_int().expect("tested fixnum"))
         }

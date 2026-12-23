@@ -90,15 +90,17 @@ impl Context {
     /// Snapshot the actual cache, without filling or relabeling its target.
     #[doc(hidden)]
     pub fn c4_named_cache_for_test(&self, id: SymId) -> Option<(u64, Option<usize>)> {
-        self.named_call_cache.get(&id).map(|entry| {
-            let bits = match entry.target {
-                NamedCallTarget::Obarray(value) | NamedCallTarget::Subr(value) => {
-                    Some(value.bits())
-                }
-                NamedCallTarget::Void => None,
-            };
-            (entry.function_epoch, bits)
-        })
+        self.named_call_cache
+            .get_slot_for_test(id)
+            .map(|(function_epoch, target)| {
+                let bits = match target {
+                    NamedCallTarget::Obarray(value) | NamedCallTarget::Subr(value) => {
+                        Some(value.bits())
+                    }
+                    NamedCallTarget::Void => None,
+                };
+                (function_epoch, bits)
+            })
     }
 
     /// Warm through the production resolver; no synthetic cache insertion.

@@ -134,7 +134,7 @@ fn validate_subarray_indices(
 
 /// Context-backed `(compose-region-internal START END &optional COMPONENTS MODIFICATION-FUNC)`.
 #[doc(hidden)]
-pub fn compose_region_internal<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn compose_region_internal<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
     expect_args_range("compose-region-internal", &args, 2, 4)?;
     // GNU `Fcompose_region_internal` runs `validate_region (&start, &end)`
     // (buffer.c), which resolves markers, swaps so the lower bound comes first,
@@ -188,7 +188,7 @@ pub fn compose_region_internal<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> Ev
 /// `(compose-string-internal STRING START END &optional COMPONENTS MODIFICATION-FUNC)`
 ///
 /// Compose text in STRING between indices START and END.
-pub(crate) fn compose_string_internal(args: Vec<Value>) -> EvalResult {
+pub(crate) fn compose_string_internal(args: &[Value]) -> EvalResult {
     expect_args_range("compose-string-internal", &args, 3, 5)?;
     if !args[0].is_string() {
         return Err(signal(
@@ -876,10 +876,123 @@ impl AutomaticCompositionRules {
             category_table: self.category,
             word_boundary: super::regex_emacs::WordBoundaryLookup::default()
                 .with_symbol_mode(self.symbol_mode),
+            case_table: super::casetab::CaseTableOverride::none(),
         };
         select_automatic_composition_spans(self.table, &syntax, text, char_offset)
     }
+}
 
+/// In-place UTF-8 character/byte cursor over a `&str`, mirroring GNU
+/// `struct position_record` (`src/composite.c:1649`) without allocating a
+/// `Vec<usize>` byte-offset table per call.
+#[derive(Clone, Copy, Debug)]
+struct StrCursor {
+    char_pos: usize,
+    byte_pos: usize,
+}
+
+impl StrCursor {
+    fn from_char_pos(text: &str, target_char: usize) -> Option<Self> {
+        let (byte_pos, stepped) = step_forward_utf8_chars(text.as_bytes(), 0, target_char);
+        (stepped == target_char && byte_pos < text.len()).then_some(Self {
+            char_pos: target_char,
+            byte_pos,
+        })
+    }
+
+    #[inline]
+    fn char_at(self, text: &str) -> char {
+        text[self.byte_pos..]
+            .chars()
+            .next()
+            .expect("StrCursor byte_pos is inside text")
+    }
+
+    #[inline]
+    fn step_back(&mut self, text: &str) -> bool {
+        let Some(prev_byte) = step_back_utf8_chars(text.as_bytes(), self.byte_pos, 1) else {
+            return false;
+        };
+        self.byte_pos = prev_byte;
+        self.char_pos -= 1;
+        true
+    }
+
+    #[inline]
+    fn step_forward(&mut self, text: &str) -> bool {
+        if self.byte_pos >= text.len() {
+            return false;
+        }
+        let (next_byte, stepped) = step_forward_utf8_chars(text.as_bytes(), self.byte_pos, 1);
+        if stepped == 0 {
+            return false;
+        }
+        self.byte_pos = next_byte;
+        self.char_pos += 1;
+        true
+    }
+}
+
+/// In-place character/byte cursor over a live `Buffer`, mirroring GNU
+/// `struct position_record` (`src/composite.c:1649`) so `find-composition`
+/// scans buffer bytes directly without copying the line or building an offset
+/// table.
+#[derive(Clone, Copy, Debug)]
+struct BufferCursor {
+    char_pos: i64,
+    byte_pos: neovm_edit::buffer::EmacsBytePos,
+}
+
+impl BufferCursor {
+    fn at_char_pos(buf: &neovm_edit::buffer::Buffer, char_pos: i64) -> Self {
+        Self {
+            char_pos,
+            byte_pos: buf
+                .lisp_pos_to_emacs_byte_pos(neovm_edit::buffer::LispCharPos1::new(char_pos)),
+        }
+    }
+
+    #[inline]
+    fn char_code_at(self, buf: &neovm_edit::buffer::Buffer) -> Option<u32> {
+        buf.char_code_after_emacs_byte_pos(self.byte_pos)
+    }
+
+    #[inline]
+    fn step_back(
+        &mut self,
+        buf: &neovm_edit::buffer::Buffer,
+        min_byte: neovm_edit::buffer::EmacsBytePos,
+    ) -> bool {
+        if self.byte_pos <= min_byte {
+            return false;
+        }
+        let Some(len) = buf.char_before_emacs_byte_len(self.byte_pos) else {
+            return false;
+        };
+        self.byte_pos = self.byte_pos.saturating_sub_len(len);
+        self.char_pos -= 1;
+        true
+    }
+
+    #[inline]
+    fn step_forward(
+        &mut self,
+        buf: &neovm_edit::buffer::Buffer,
+        max_byte: neovm_edit::buffer::EmacsBytePos,
+    ) -> bool {
+        if self.byte_pos >= max_byte {
+            return false;
+        }
+        let Some(len) = buf.char_after_emacs_byte_len(self.byte_pos) else {
+            return false;
+        };
+        self.byte_pos = self.byte_pos.add_len(len);
+        self.char_pos += 1;
+        true
+    }
+}
+
+impl AutomaticCompositionRules {
     /// GNU `find_automatic_composition` over a text slice.
     ///
     /// `pos` and `limit` are character indices into `text`; `None` for the
@@ -902,27 +1015,23 @@ impl AutomaticCompositionRules {
         head: usize,
         shape: &mut dyn FnMut(usize, usize, Value) -> Option<Value>,
     ) -> Option<(usize, usize, Value)> {
-        if text.is_empty() {
+        if text.is_empty() || head > pos {
             return None;
         }
-        let mut byte_offsets = Vec::with_capacity(text.len() + 1);
-        byte_offsets.extend(text.char_indices().map(|(offset, _)| offset));
-        byte_offsets.push(text.len());
-        let char_count = byte_offsets.len() - 1;
-        if pos >= char_count || head > pos {
+        let Some(pos_cursor) = StrCursor::from_char_pos(text, pos) else {
             return None;
-        }
-        let char_at = |index: usize| {
-            text[byte_offsets[index]..]
-                .chars()
-                .next()
-                .expect("character index is inside the scanned text")
+        };
+        let char_count = if text.is_ascii() {
+            text.len()
+        } else {
+            pos + text[pos_cursor.byte_pos..].chars().count()
         };
         let syntax = super::regex_emacs::BufferSyntaxLookup {
             syntax_table: self.syntax,
             category_table: self.category,
             word_boundary: super::regex_emacs::WordBoundaryLookup::default()
                 .with_symbol_mode(self.symbol_mode),
+            case_table: super::casetab::CaseTableOverride::none(),
         };
 
         let limit = match limit {
@@ -935,22 +1044,21 @@ impl AutomaticCompositionRules {
         } else {
             ((limit.max(0) as usize) + MAX_AUTO_COMPOSITION_LOOKBACK).min(tail)
         };
-        let mut cur = pos;
+        let mut cur = pos_cursor;
         loop {
             let mut skip_rewind = false;
-            if !char_composable_p(char_at(cur)) {
+            if !char_composable_p(cur.char_at(text)) {
                 if limit <= pos as i64 {
                     // Case (1): back up to the previous composable character.
                     loop {
-                        if cur as i64 <= limit || cur == 0 {
+                        if cur.char_pos as i64 <= limit || !cur.step_back(text) {
                             return None;
                         }
-                        cur -= 1;
-                        if char_composable_p(char_at(cur)) {
+                        if char_composable_p(cur.char_at(text)) {
                             break;
                         }
                     }
-                    fore_check_limit = (cur + 1).min(tail);
+                    fore_check_limit = (cur.char_pos + 1).min(tail);
                 } else {
                     // Case (2): no rewinding; search forward from POS.
                     skip_rewind = true;
@@ -958,10 +1066,9 @@ impl AutomaticCompositionRules {
             }
             if !skip_rewind {
                 // Rewind to the start of the current composable run.
-                while head < cur {
+                while head < cur.char_pos {
                     let previous = cur;
-                    cur -= 1;
-                    if !char_composable_p(char_at(cur)) {
+                    if !cur.step_back(text) || !char_composable_p(cur.char_at(text)) {
                         cur = previous;
                         break;
                     }
@@ -970,11 +1077,11 @@ impl AutomaticCompositionRules {
 
             let scan_start = cur;
             let mut last: Option<(usize, usize, Value)> = None;
-            while cur < fore_check_limit {
+            while cur.char_pos < fore_check_limit {
                 let trigger = cur;
                 let rules = super::chartable::ct_lookup_with_symbols(
                     &self.table,
-                    i64::from(char_at(trigger) as u32),
+                    i64::from(trigger.char_at(text) as u32),
                     self.symbol_mode,
                 )
                 .unwrap_or(Value::NIL);
@@ -994,7 +1101,7 @@ impl AutomaticCompositionRules {
                         else {
                             continue;
                         };
-                        let Some(start) = trigger.checked_sub(lookback) else {
+                        let Some(start) = trigger.char_pos.checked_sub(lookback) else {
                             continue;
                         };
                         if start < head {
@@ -1011,6 +1118,11 @@ impl AutomaticCompositionRules {
                         // assigns the rule function's result to *gstring even
                         // when that result is nil.
                         last = None;
+                        let Some(check_byte) =
+                            step_back_utf8_chars(text.as_bytes(), trigger.byte_pos, lookback)
+                        else {
+                            continue;
+                        };
                         let pattern_value = fields.at(0);
                         let match_len = if pattern_value.is_nil() {
                             1
@@ -1018,7 +1130,7 @@ impl AutomaticCompositionRules {
                             let Some(pattern) = pattern_value.as_lisp_string() else {
                                 continue;
                             };
-                            let suffix = &text[byte_offsets[start]..];
+                            let suffix = &text[check_byte..];
                             let Ok(Some(match_len)) =
                                 super::regex::looking_at_lisp_pattern_length_with_syntax(
                                     pattern, suffix, &syntax,
@@ -1029,7 +1141,7 @@ impl AutomaticCompositionRules {
                             match_len
                         };
                         let end = start.saturating_add(match_len).min(tail);
-                        if start >= end || trigger >= end {
+                        if start >= end || trigger.char_pos >= end {
                             continue;
                         }
                         // GNU passes the matched rule's FUNC to
@@ -1047,13 +1159,18 @@ impl AutomaticCompositionRules {
                         if target {
                             return last;
                         }
-                        cur = end;
+                        let (end_byte, stepped) =
+                            step_forward_utf8_chars(text.as_bytes(), check_byte, end - start);
+                        cur = StrCursor {
+                            char_pos: start + stepped,
+                            byte_pos: end_byte,
+                        };
                         advanced_to_end = true;
                         break;
                     }
                 }
-                if !advanced_to_end {
-                    cur += 1;
+                if !advanced_to_end && !cur.step_forward(text) {
+                    break;
                 }
             }
 
@@ -1063,14 +1180,13 @@ impl AutomaticCompositionRules {
             if let Some(found) = last {
                 return Some(found);
             }
-            if scan_start == head {
+            if scan_start.char_pos == head {
                 return None;
             }
             cur = scan_start;
-            if cur == 0 {
+            if !cur.step_back(text) {
                 return None;
             }
-            cur -= 1;
         }
     }
 }
@@ -1366,10 +1482,9 @@ pub fn automatic_composition_for_terminal(text: &str) -> TerminalComposition {
 /// paragraph separators are the only non-composable characters.  This is a
 /// property of the character, not of whether the composition-function-table
 /// currently has a rule for it.
-fn char_composable_p(ch: char) -> bool {
+fn char_composable_code_p(code: u32) -> bool {
     use neovm_value::emacs_char::{UnicodeCategory, char_general_category};
 
-    let code = ch as u32;
     // GNU uses `c >= ' '` before consulting the category table.
     if code < ' ' as u32 {
         return false;
@@ -1382,6 +1497,10 @@ fn char_composable_p(ch: char) -> bool {
     }
     char_general_category(code)
         .is_some_and(|category| category <= UnicodeCategory::SpaceSeparator as i64)
+}
+
+fn char_composable_p(ch: char) -> bool {
+    char_composable_code_p(ch as u32)
 }
 
 /// The shared gates of GNU `find_automatic_composition` as reached from
@@ -1401,6 +1520,49 @@ fn automatic_composition_enabled<H: TextHost>(ctx: &H, multibyte: bool) -> bool 
             .is_nil()
 }
 
+/// Outcome of probing the gstring cache for one automatic-composition rule
+/// match before deciding whether Lisp (`auto-composition-function`) must run.
+enum GstringCacheProbe {
+    /// A cached shaped gstring was found (no Lisp execution required).
+    Hit(Value),
+    /// Cache miss: invoking `auto-composition-function` with this font/frame
+    /// object is required to shape (or reject) the match.
+    NeedsLisp(Value),
+    /// No font or gstring could be obtained (treat as rule non-match without
+    /// running Lisp).
+    Unavailable,
+}
+
+/// Probe the shaped-gstring cache without allocating or filling `gstring_work`
+/// twice on a cache miss, matching GNU `autocmp_chars`'s cache-hit fast path
+/// (`src/composite.c:929-973`).
+fn probe_cached_composition_gstring<H: TextHost>(
+    ctx: &mut H,
+    pass: Option<&mut H::CompositionFontPass>,
+    start: i64,
+    end: i64,
+    string: Value,
+) -> GstringCacheProbe {
+    let Some(font) = ctx.composition_font_or_frame_at(pass, start, string) else {
+        return GstringCacheProbe::Unavailable;
+    };
+    let Ok(codes) = extract_gstring_codes(ctx, Value::fixnum(start), Value::fixnum(end), string)
+    else {
+        return GstringCacheProbe::Unavailable;
+    };
+    let header_head = gstring_header_head(font);
+    if let Some(cached) =
+        ctx.composition_gstring_cache_lookup_header_codes(header_head, codes.as_slice())
+        && cached
+            .as_vector_data()
+            .and_then(|slots| slots.get(1))
+            .is_some_and(|id| !id.is_nil())
+    {
+        return GstringCacheProbe::Hit(cached);
+    }
+    GstringCacheProbe::NeedsLisp(font)
+}
+
 /// Build and shape the gstring of one composition as GNU's `autocmp_chars`
 /// does (src/composite.c:929-984): resolve `font_object` natively (the
 /// displaying window's frame on non-window/TTY frames, or the resolved font
@@ -1415,27 +1577,18 @@ fn automatic_composition_enabled<H: TextHost>(ctx: &H, multibyte: bool) -> bool 
 /// `font_range` walk (equivalent whenever one face covers the composition).
 fn shape_composition_gstring<H: TextHost>(
     ctx: &mut H,
+    mut pass: Option<&mut H::CompositionFontPass>,
     start: i64,
     end: i64,
     func: Value,
     string: Value,
 ) -> Option<Value> {
-    let font = ctx.composition_font_or_frame_at(start, string)?;
-    let gstring = composition_get_gstring(
-        ctx,
-        vec![Value::fixnum(start), Value::fixnum(end), font, string],
-    )
-    .ok()?;
-    // GNU `autocmp_chars` calls `auto-composition-function` only when the
-    // gstring has no ID (src/composite.c:973); a cached shaped gstring is
-    // reused as-is.
-    if gstring
-        .as_vector_data()
-        .and_then(|slots| slots.get(1))
-        .is_some_and(|id| !id.is_nil())
+    let font = match probe_cached_composition_gstring(ctx, pass.as_deref_mut(), start, end, string)
     {
-        return Some(gstring);
-    }
+        GstringCacheProbe::Hit(gstring) => return Some(gstring),
+        GstringCacheProbe::Unavailable => return None,
+        GstringCacheProbe::NeedsLisp(font) => font,
+    };
     // GNU `autocmp_chars` runs the default `auto-composition-function`
     // (`auto-compose-chars`) with the matched rule's FUNC and the metric-
     // filled gstring; that default builds/looks up the gstring and calls
@@ -1457,12 +1610,18 @@ fn shape_composition_gstring<H: TextHost>(
     if auto_composition.is_nil() {
         return None;
     }
-    // GNU `autocmp_chars` uses `safe_calln`, not `eval`: the arguments are
-    // VALUES (the rule's FUNC symbol, the font/frame object, STRING) and must
-    // not be evaluated as variables.  Its `record_unwind_save_match_data`
-    // (composite.c:941) and the point save around the call are mirrored by
-    // `save-match-data` + `save-excursion`, so a rule's `string-match` cannot
-    // leak out of the composition search.
+    // Invalidate the caller's composition font-resolution pass before
+    // entering Lisp so side effects on faces, remappings, overlays, or
+    // variables are observed by its next lookup. Re-entrant composition
+    // probes inside the rule run without a pass.
+    if let Some(pass) = pass {
+        H::invalidate_composition_font_pass(pass);
+    }
+    // GNU `autocmp_chars` uses `safe_calln` (`src/composite.c:941, 976-982`),
+    // not `eval`, with `record_unwind_save_match_data` and point saved on
+    // buffer compositions. `call_auto_composition_function` invokes `apply`
+    // directly with preserved match data and saved excursion without building
+    // a quoted Lisp form.
     //
     // DIRECTION is Qnil on purpose.  The `find-composition-internal` subr
     // matches GNU `Ffind_composition_internal`, which passes Qnil.  The
@@ -1473,30 +1632,7 @@ fn shape_composition_gstring<H: TextHost>(
     // from the script, so Arabic and Hebrew agree; Common/Inherited-script
     // clusters on odd levels diverge.  That pre-existing display-path gap is
     // named N-autocmp-direction.
-    let quote = |value: Value| {
-        Value::list(vec![
-            Value::symbol(neovm_value::intern::intern("quote")),
-            value,
-        ])
-    };
-    let call = Value::list(vec![
-        Value::symbol(neovm_value::intern::intern("save-match-data")),
-        Value::list(vec![
-            Value::symbol(neovm_value::intern::intern("save-excursion")),
-            Value::list(vec![
-                Value::symbol(neovm_value::intern::intern("funcall")),
-                quote(auto_composition),
-                quote(func),
-                Value::fixnum(start),
-                Value::fixnum(end),
-                quote(font),
-                quote(string),
-                Value::NIL,
-            ]),
-        ]),
-    ]);
-    let shaped = ctx.eval_sub(call).ok()?;
-    (!shaped.is_nil()).then_some(shaped)
+    ctx.call_auto_composition_function(auto_composition, func, start, end, font, string)
 }
 
 /// The string-arm automatic composition search: GNU
@@ -1522,7 +1658,7 @@ fn find_automatic_composition_in_string<H: TextHost>(
     };
     let limit = (limit >= 0).then_some(limit);
     let mut shape = |start: usize, end: usize, func: Value| {
-        shape_composition_gstring(ctx, start as i64, end as i64, func, string)
+        shape_composition_gstring(ctx, None, start as i64, end as i64, func, string)
     };
     rules
         .find_automatic_composition(text, pos, limit, 0, &mut shape)
@@ -1531,14 +1667,16 @@ fn find_automatic_composition_in_string<H: TextHost>(
 
 /// The buffer-arm automatic composition search: GNU
 /// `find_automatic_composition` for `Ffind_composition_internal`'s nil-string
-/// case.  `pos` and `to` are buffer positions (1-based; `to` negative means
-/// "at POS").
+/// case (`src/composite.c:1641-1845`). `pos` and `to` are buffer positions
+/// (1-based; `to` negative means "at POS").
 ///
-/// The scan is bounded to POS's line — "This assumes a newline can never be
-/// composed" — and to GNU's forward check limit.  The returned span is
-/// 1-based and end-exclusive, like the property-based search beside it.
+/// Walks buffer bytes in place via [`BufferCursor`] with zero heap allocation
+/// on lines without composition triggers, slicing buffer text for regex
+/// matching only when a trigger character has a non-nil entry in
+/// `composition-function-table`.
 fn find_automatic_composition_in_buffer<H: TextHost>(
     ctx: &mut H,
+    pass: Option<&mut H::CompositionFontPass>,
     pos: i64,
     to: i64,
 ) -> Option<(i64, i64, Value)> {
@@ -1550,84 +1688,721 @@ fn find_automatic_composition_in_buffer<H: TextHost>(
             buf.get_multibyte(),
         )
     };
-    if !automatic_composition_enabled(ctx, multibyte) {
+    if !automatic_composition_enabled(ctx, multibyte) || pos < begv || pos >= zv {
         return None;
     }
-    // GNU scans from the start of POS's line; a lookback that crosses a
-    // newline is as impossible as a match that spans one.
-    let head = {
-        let buf = ctx.buffers().current_buffer()?;
-        let mut byte = buf.lisp_pos_to_emacs_byte_pos(neovm_edit::buffer::LispCharPos1::new(pos));
-        let begv_byte = buf.lisp_pos_to_emacs_byte_pos(neovm_edit::buffer::LispCharPos1::new(begv));
-        while byte > begv_byte {
-            match buf.char_before_emacs_byte_pos(byte) {
-                Some('\n') | None => break,
-                Some(_) => {
-                    let Some(len) = buf.char_before_emacs_byte_len(byte) else {
-                        break;
-                    };
-                    byte = byte.saturating_sub_len(len);
-                }
-            }
-        }
-        buf.emacs_byte_pos_to_lisp_char_pos(byte).as_i64()
-    };
-    // The forward trigger limit past POS (or LIMIT): matches may run to the
-    // end of their line, but no trigger beyond this limit starts one.
-    let fore_check_limit = if to >= 0 && to > pos {
-        (to + MAX_AUTO_COMPOSITION_LOOKBACK as i64).min(zv)
-    } else {
-        (pos + 1 + MAX_AUTO_COMPOSITION_LOOKBACK as i64).min(zv)
-    };
-    let scan_end = {
-        let buf = ctx.buffers().current_buffer()?;
-        let mut cursor = fore_check_limit.max(head).min(zv);
-        while cursor < zv {
-            let byte =
-                buf.lisp_pos_to_emacs_byte_pos(neovm_edit::buffer::LispCharPos1::new(cursor));
-            if buf.char_code_after_emacs_byte_pos(byte) == Some('\n' as u32) {
-                break;
-            }
-            cursor += 1;
-        }
-        cursor
-    };
-    if scan_end <= head {
-        return None;
-    }
-    let text = {
-        let buf = ctx.buffers().current_buffer()?;
-        let byte_range =
-            neovm_edit::emacs_core::editfns::current_buffer_accessible_char_region_in_buffers(
-                ctx.buffers(),
-                &Value::fixnum(head),
-                &Value::fixnum(scan_end),
-            )
-            .ok()??;
-        buf.buffer_substring_lisp_string_range(byte_range)
-            .as_utf8_str()?
-            .to_owned()
-    };
     let table = ctx
         .visible_variable_value_or_nil(neovm_value::intern::intern("composition-function-table"));
     let rules = {
         let buf = ctx.buffers().current_buffer()?;
         AutomaticCompositionRules::new(&buf, table)?
     };
-    let pos_index = usize::try_from(pos - head).ok()?;
-    let limit = (to >= 0).then_some(to - head);
-    let mut shape = |start: usize, end: usize, func: Value| {
-        shape_composition_gstring(
-            ctx,
-            head + start as i64,
-            head + end as i64,
-            func,
-            Value::NIL,
-        )
+    let root_mark = ctx.save_specpdl_roots();
+    for root in rules.gc_roots() {
+        ctx.push_specpdl_root(root);
+    }
+    let rule_list_slot = ctx.push_specpdl_root_slot(Value::NIL);
+    let last_gstring_slot = ctx.push_specpdl_root_slot(Value::NIL);
+    let result = find_automatic_composition_in_buffer_rooted(
+        ctx,
+        pass,
+        pos,
+        to,
+        begv,
+        zv,
+        rules,
+        &rule_list_slot,
+        &last_gstring_slot,
+    );
+    ctx.restore_specpdl_roots(root_mark);
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn find_automatic_composition_in_buffer_rooted<H: TextHost>(
+    ctx: &mut H,
+    mut pass: Option<&mut H::CompositionFontPass>,
+    pos: i64,
+    to: i64,
+    mut begv: i64,
+    mut zv: i64,
+    rules: AutomaticCompositionRules,
+    rule_list_slot: &H::RootSlot,
+    last_gstring_slot: &H::RootSlot,
+) -> Option<(i64, i64, Value)> {
+    let syntax = super::regex_emacs::BufferSyntaxLookup {
+        syntax_table: rules.syntax,
+        category_table: rules.category,
+        word_boundary: super::regex_emacs::WordBoundaryLookup::default()
+            .with_symbol_mode(rules.symbol_mode),
+        case_table: super::casetab::CaseTableOverride::none(),
     };
-    rules
-        .find_automatic_composition(&text, pos_index, limit, 0, &mut shape)
-        .map(|(start, end, gstring)| (head + start as i64, head + end as i64, gstring))
+
+    let (mut begv_byte, mut zv_byte, head, mut cur) = {
+        let buf = ctx.buffers().current_buffer()?;
+        let begv_byte = buf.lisp_pos_to_emacs_byte_pos(neovm_edit::buffer::LispCharPos1::new(begv));
+        let zv_byte = buf.lisp_pos_to_emacs_byte_pos(neovm_edit::buffer::LispCharPos1::new(zv));
+        let pos_cursor = BufferCursor::at_char_pos(buf, pos);
+        let mut head_cursor = pos_cursor;
+        while head_cursor.byte_pos > begv_byte {
+            match buf.char_code_before_emacs_byte_pos(head_cursor.byte_pos) {
+                Some(0x0A) | None => break,
+                Some(_) => {
+                    if !head_cursor.step_back(buf, begv_byte) {
+                        break;
+                    }
+                }
+            }
+        }
+        (begv_byte, zv_byte, head_cursor.char_pos, pos_cursor)
+    };
+
+    let limit = if to >= 0 { to.min(zv) } else { pos };
+    let mut tail = zv;
+    let mut fore_check_limit = if limit <= pos {
+        (pos + 1 + MAX_AUTO_COMPOSITION_LOOKBACK as i64).min(tail)
+    } else {
+        (limit + MAX_AUTO_COMPOSITION_LOOKBACK as i64).min(tail)
+    };
+
+    loop {
+        let mut skip_rewind = false;
+        let scan_start = {
+            let buf = ctx.buffers().current_buffer()?;
+            let cur_code = cur.char_code_at(buf)?;
+            if !char_composable_code_p(cur_code) {
+                if limit <= pos {
+                    loop {
+                        if cur.char_pos <= limit || !cur.step_back(buf, begv_byte) {
+                            return None;
+                        }
+                        if char_composable_code_p(cur.char_code_at(buf)?) {
+                            break;
+                        }
+                    }
+                    fore_check_limit = (cur.char_pos + 1).min(tail);
+                } else {
+                    skip_rewind = true;
+                }
+            }
+            if !skip_rewind {
+                while head < cur.char_pos {
+                    let previous = cur;
+                    if !cur.step_back(buf, begv_byte)
+                        || !cur.char_code_at(buf).is_some_and(char_composable_code_p)
+                    {
+                        cur = previous;
+                        break;
+                    }
+                }
+            }
+            cur
+        };
+
+        let mut last: Option<(i64, i64, Value)> = None;
+        ctx.set_specpdl_root_slot(last_gstring_slot, Value::NIL);
+        let mut need_adjustment = false;
+        while cur.char_pos < fore_check_limit {
+            let (mut trigger, trigger_code) = {
+                let buf = ctx.buffers().current_buffer()?;
+                let Some(code) = cur.char_code_at(buf) else {
+                    break;
+                };
+                (cur, code)
+            };
+            if trigger_code == '\n' as u32 {
+                if limit <= pos {
+                    break;
+                }
+                let buf = ctx.buffers().current_buffer()?;
+                if !cur.step_forward(buf, zv_byte) {
+                    break;
+                }
+                continue;
+            }
+            let rule_list = super::chartable::ct_lookup_with_symbols(
+                &rules.table,
+                i64::from(trigger_code),
+                rules.symbol_mode,
+            )
+            .unwrap_or(Value::NIL);
+            ctx.set_specpdl_root_slot(rule_list_slot, rule_list);
+            let mut advanced_to_end = false;
+            if !rule_list.is_nil() {
+                for rule in neovm_value::value::list_iter(rule_list) {
+                    let Some(fields) = rule.as_vector_data() else {
+                        continue;
+                    };
+                    if fields.len() != 3 {
+                        continue;
+                    }
+                    let Some(lookback) = fields
+                        .at(1)
+                        .as_fixnum()
+                        .and_then(|value| i64::try_from(value).ok())
+                        .filter(|&v| v >= 0)
+                    else {
+                        continue;
+                    };
+                    let start = trigger.char_pos - lookback;
+                    if start < head {
+                        continue;
+                    }
+                    if limit <= pos {
+                        if pos < start {
+                            continue;
+                        }
+                    } else if limit <= start {
+                        continue;
+                    }
+                    last = None;
+                    ctx.set_specpdl_root_slot(last_gstring_slot, Value::NIL);
+                    let pattern_value = fields.at(0);
+                    let match_len = if pattern_value.is_nil() {
+                        1i64
+                    } else {
+                        let Some(pattern) = pattern_value.as_lisp_string() else {
+                            continue;
+                        };
+                        let suffix = {
+                            let buf = ctx.buffers().current_buffer()?;
+                            let mut check = trigger;
+                            let mut steps = lookback;
+                            let mut ok = true;
+                            while steps > 0 {
+                                if !check.step_back(buf, begv_byte) {
+                                    ok = false;
+                                    break;
+                                }
+                                steps -= 1;
+                            }
+                            if !ok {
+                                continue;
+                            }
+                            let mut line_end_byte = check.byte_pos;
+                            while line_end_byte < zv_byte {
+                                match buf.char_code_after_emacs_byte_pos(line_end_byte) {
+                                    Some(0x0A) | None => break,
+                                    Some(code) if char::from_u32(code).is_none() => break,
+                                    Some(_) => {
+                                        let Some(len) =
+                                            buf.char_after_emacs_byte_len(line_end_byte)
+                                        else {
+                                            break;
+                                        };
+                                        line_end_byte = line_end_byte.add_len(len);
+                                    }
+                                }
+                            }
+                            if line_end_byte <= check.byte_pos {
+                                continue;
+                            }
+                            let slice_str = buf.buffer_substring_lisp_string_range(
+                                EmacsByteRange::new(check.byte_pos, line_end_byte),
+                            );
+                            let Some(utf8) = slice_str.as_utf8_str() else {
+                                continue;
+                            };
+                            utf8.to_owned()
+                        };
+                        let Ok(Some(match_len)) =
+                            super::regex::looking_at_lisp_pattern_length_with_syntax(
+                                pattern, &suffix, &syntax,
+                            )
+                        else {
+                            continue;
+                        };
+                        match_len as i64
+                    };
+                    let end = start.saturating_add(match_len).min(tail);
+                    if start >= end || trigger.char_pos >= end {
+                        continue;
+                    }
+                    let gstring = shape_composition_gstring(
+                        ctx,
+                        pass.as_deref_mut(),
+                        start,
+                        end,
+                        fields.at(2),
+                        Value::NIL,
+                    );
+                    need_adjustment = true;
+                    // Refresh cached buffer bounds in case Lisp mutated or narrowed
+                    // the buffer while running `auto-composition-function`.
+                    {
+                        let Some(buf) = ctx.buffers().current_buffer() else {
+                            return None;
+                        };
+                        begv = buf.point_min_lisp_char_pos().as_i64();
+                        zv = buf.point_max_lisp_char_pos().as_i64();
+                        begv_byte = buf.lisp_pos_to_emacs_byte_pos(
+                            neovm_edit::buffer::LispCharPos1::new(begv),
+                        );
+                        zv_byte = buf
+                            .lisp_pos_to_emacs_byte_pos(neovm_edit::buffer::LispCharPos1::new(zv));
+                        tail = zv;
+                        fore_check_limit = fore_check_limit.min(tail);
+                    }
+                    let Some(gstring) = gstring else {
+                        let Some(buf) = ctx.buffers().current_buffer() else {
+                            return None;
+                        };
+                        if cur.char_pos < begv || cur.char_pos >= zv {
+                            return None;
+                        }
+                        cur = BufferCursor::at_char_pos(buf, cur.char_pos);
+                        trigger = cur;
+                        continue;
+                    };
+                    last = Some((start, end, gstring));
+                    ctx.set_specpdl_root_slot(last_gstring_slot, gstring);
+                    let target = if pos < limit {
+                        pos < end
+                    } else {
+                        start <= pos && pos < end
+                    };
+                    if target {
+                        return last;
+                    }
+                    let Some(buf) = ctx.buffers().current_buffer() else {
+                        return None;
+                    };
+                    let next_pos = end.clamp(begv, zv);
+                    cur = BufferCursor::at_char_pos(buf, next_pos);
+                    advanced_to_end = true;
+                    break;
+                }
+            }
+            if !advanced_to_end {
+                let buf = ctx.buffers().current_buffer()?;
+                if !cur.step_forward(buf, zv_byte) {
+                    break;
+                }
+            }
+        }
+
+        if pos < limit {
+            return None;
+        }
+        if let Some(found) = last {
+            return Some(found);
+        }
+        if scan_start.char_pos <= head {
+            return None;
+        }
+        let buf = ctx.buffers().current_buffer()?;
+        if need_adjustment {
+            if scan_start.char_pos < begv || scan_start.char_pos > zv {
+                return None;
+            }
+            cur = BufferCursor::at_char_pos(buf, scan_start.char_pos);
+        } else {
+            cur = scan_start;
+        }
+        if !cur.step_back(buf, begv_byte) {
+            return None;
+        }
+    }
+}
+
+/// Outcome of sweeping one line's automatic-composition targets in a single
+/// forward pass.
+enum LineSweepOutcome {
+    /// Every target on the line was resolved without invoking Lisp.
+    Completed,
+    /// Stop the fast sweep and resolve `line_targets[next_idx..]` via exact
+    /// per-target `find_composition_internal`, refreshing cached rules afterward.
+    FallbackFrom(usize),
+}
+
+/// Pre-decoded ASCII fast table for `composition-function-table` used across
+/// lines while no Lisp composition callback executes.
+struct AsciiCompositionRules {
+    entries: [Value; 128],
+    any_ascii_rule: bool,
+}
+
+impl AsciiCompositionRules {
+    fn from_rules(rules: AutomaticCompositionRules) -> Self {
+        let entries: [Value; 128] = std::array::from_fn(|ch| {
+            super::chartable::ct_lookup_with_symbols(&rules.table, ch as i64, rules.symbol_mode)
+                .unwrap_or(Value::NIL)
+        });
+        let any_ascii_rule = entries.iter().any(|entry| !entry.is_nil());
+        Self {
+            entries,
+            any_ascii_rule,
+        }
+    }
+}
+
+/// Resolve one target 0-based start via exact `find_composition_internal`,
+/// invoking `on_resolved(start_0, gstring)` only when an automatic composition
+/// starts at `start_0 + 1`.
+fn resolve_single_automatic_target<H: TextHost>(
+    ctx: &mut H,
+    pass: &mut H::CompositionFontPass,
+    start_0: usize,
+    on_resolved: &mut impl FnMut(&mut H, usize, Value),
+) {
+    let pos_1 = start_0 as i64 + 1;
+    let Ok(result) = find_composition_internal_in_pass(
+        ctx,
+        Some(pass),
+        &[Value::fixnum(pos_1), Value::NIL, Value::NIL, Value::NIL],
+    ) else {
+        return;
+    };
+    if !result.is_cons() || result.cons_car().as_int() != Some(pos_1) {
+        return;
+    }
+    let rest = result.cons_cdr();
+    if !rest.is_cons() {
+        return;
+    }
+    let gstring = rest.cons_cdr().cons_car();
+    if gstring.is_vector() {
+        on_resolved(ctx, start_0, gstring);
+    }
+}
+
+/// Resolve automatic-composition gstrings for a sorted slice of 0-based target
+/// span starts in the current buffer, sweeping each touched line once in
+/// `O(line_len + spans)` instead of `O(spans * line_len)` and `O(spans^2)`
+/// shape probes.
+///
+/// Semantics match calling `(find-composition-internal (1+ start) nil nil nil)`
+/// for each target start in order: stored `composition` text properties take
+/// precedence, rewind/lookback/rule order follow GNU
+/// `find_automatic_composition`, and any Lisp callback execution (cache miss)
+/// or non-monotonic rule start falls back cleanly to exact per-target
+/// `find_composition_internal`.
+#[doc(hidden)]
+pub fn resolve_automatic_composition_gstrings_in_buffer<H: TextHost>(
+    ctx: &mut H,
+    pass: &mut H::CompositionFontPass,
+    target_starts_0: &[usize],
+    mut on_resolved: impl FnMut(&mut H, usize, Value),
+) {
+    if target_starts_0.is_empty() {
+        return;
+    }
+    let comp = composition_prop_symbol();
+    let mut cached_rules: Option<(AutomaticCompositionRules, AsciiCompositionRules)> = None;
+    let mut idx = 0usize;
+
+    while idx < target_starts_0.len() {
+        let first_start_0 = target_starts_0[idx];
+        let (begv, zv, multibyte) = {
+            let Some(buf) = ctx.buffers().current_buffer() else {
+                return;
+            };
+            (
+                buf.point_min_lisp_char_pos().as_i64(),
+                buf.point_max_lisp_char_pos().as_i64(),
+                buf.get_multibyte(),
+            )
+        };
+        if !automatic_composition_enabled(ctx, multibyte) {
+            return;
+        }
+        let first_pos_1 = first_start_0 as i64 + 1;
+        if first_pos_1 < begv || first_pos_1 >= zv {
+            idx += 1;
+            continue;
+        }
+
+        // Refresh rules table if not yet built or invalidated by a Lisp callback.
+        let (rules, ascii_rules) = match cached_rules.take() {
+            Some(pair) => pair,
+            None => {
+                let table = ctx.visible_variable_value_or_nil(neovm_value::intern::intern(
+                    "composition-function-table",
+                ));
+                let Some(rules) = ctx
+                    .buffers()
+                    .current_buffer()
+                    .and_then(|buf| AutomaticCompositionRules::new(&buf, table))
+                else {
+                    return;
+                };
+                let ascii = AsciiCompositionRules::from_rules(rules);
+                (rules, ascii)
+            }
+        };
+
+        // Locate the line containing `first_start_0` using byte-stepping and
+        // collect every consecutive target that lies on the same line and is
+        // not covered by a stored `composition` text property.
+        let line_batch = {
+            let Some(buf) = ctx.buffers().current_buffer() else {
+                return;
+            };
+            let begv_byte =
+                buf.lisp_pos_to_emacs_byte_pos(neovm_edit::buffer::LispCharPos1::new(begv));
+            let zv_byte = buf.lisp_pos_to_emacs_byte_pos(neovm_edit::buffer::LispCharPos1::new(zv));
+            let first_byte =
+                buf.lisp_pos_to_emacs_byte_pos(neovm_edit::buffer::LispCharPos1::new(first_pos_1));
+            let mut head_byte = first_byte;
+            while head_byte > begv_byte {
+                match buf.char_before_emacs_byte_pos(head_byte) {
+                    Some('\n') | None => break,
+                    Some(_) => {
+                        let Some(len) = buf.char_before_emacs_byte_len(head_byte) else {
+                            break;
+                        };
+                        head_byte = head_byte.saturating_sub_len(len);
+                    }
+                }
+            }
+            let mut end_byte = first_byte;
+            while end_byte < zv_byte {
+                match buf.char_after_emacs_byte_pos(end_byte) {
+                    Some('\n') | None => break,
+                    Some(_) => {
+                        let Some(len) = buf.char_after_emacs_byte_len(end_byte) else {
+                            break;
+                        };
+                        end_byte = end_byte.add_len(len);
+                    }
+                }
+            }
+            let head_0 = buf
+                .emacs_byte_pos_to_lisp_char_pos(head_byte)
+                .to_char_pos()
+                .get();
+            let line_end_0 = buf
+                .emacs_byte_pos_to_lisp_char_pos(end_byte)
+                .to_char_pos()
+                .get();
+            let mut group_end = idx;
+            while group_end < target_starts_0.len() {
+                let s = target_starts_0[group_end];
+                if s < head_0 || s >= line_end_0 {
+                    break;
+                }
+                group_end += 1;
+            }
+            // Collect non-stored-composition relative targets on this line.
+            let has_any_composition_prop =
+                !buf.text_props_can_prove_name_absent_without_plist_read(comp);
+            let mut rel_targets = Vec::with_capacity(group_end - idx);
+            for &target_0 in &target_starts_0[idx..group_end] {
+                if has_any_composition_prop {
+                    let (prop, _, _) =
+                        buf.get_property_run_at_char_pos(CharPos0::new(target_0), comp);
+                    if prop.is_some_and(|p| !p.is_nil()) {
+                        continue;
+                    }
+                }
+                let rel = target_0 - head_0;
+                if rel_targets.last().copied() != Some(rel) {
+                    rel_targets.push(rel);
+                }
+            }
+            let text = if rel_targets.is_empty() || end_byte <= head_byte {
+                None
+            } else {
+                buf.buffer_substring_lisp_string_range(EmacsByteRange::new(head_byte, end_byte))
+                    .as_utf8_str()
+                    .map(str::to_owned)
+            };
+            (group_end, head_0, rel_targets, text)
+        };
+
+        let (group_end, head_0, rel_targets, maybe_text) = line_batch;
+        idx = group_end;
+
+        let Some(text) = maybe_text else {
+            cached_rules = Some((rules, ascii_rules));
+            continue;
+        };
+
+        let outcome = sweep_line_automatic_compositions(
+            ctx,
+            pass,
+            rules,
+            &ascii_rules,
+            &text,
+            head_0,
+            &rel_targets,
+            &mut on_resolved,
+        );
+
+        match outcome {
+            LineSweepOutcome::Completed => {
+                cached_rules = Some((rules, ascii_rules));
+            }
+            LineSweepOutcome::FallbackFrom(next_idx) => {
+                for &rel in &rel_targets[next_idx..] {
+                    resolve_single_automatic_target(ctx, pass, head_0 + rel, &mut on_resolved);
+                }
+                // Fallback may have invoked Lisp via `find_composition_internal`;
+                // always refresh cached rules before the next line.
+                cached_rules = None;
+            }
+        }
+    }
+}
+
+fn sweep_line_automatic_compositions<H: TextHost>(
+    ctx: &mut H,
+    pass: &mut H::CompositionFontPass,
+    rules: AutomaticCompositionRules,
+    ascii_rules: &AsciiCompositionRules,
+    text: &str,
+    head_0: usize,
+    rel_targets: &[usize],
+    on_resolved: &mut impl FnMut(&mut H, usize, Value),
+) -> LineSweepOutcome {
+    if text.is_empty() || rel_targets.is_empty() {
+        return LineSweepOutcome::Completed;
+    }
+    let mut byte_offsets = Vec::with_capacity(text.len() + 1);
+    byte_offsets.extend(text.char_indices().map(|(offset, _)| offset));
+    byte_offsets.push(text.len());
+    let char_count = byte_offsets.len() - 1;
+    let last_target = *rel_targets.last().expect("non-empty rel_targets");
+    if last_target >= char_count {
+        return LineSweepOutcome::FallbackFrom(0);
+    }
+
+    let char_at = |index: usize| -> char {
+        text[byte_offsets[index]..]
+            .chars()
+            .next()
+            .expect("character index is inside the scanned line")
+    };
+
+    // Require one contiguous composable run covering `0..=last_target`. Any
+    // control character inside the line triggers the exact single-target
+    // fallback so rewind boundaries are guaranteed identical to GNU.
+    for index in 0..=last_target {
+        if !char_composable_p(char_at(index)) {
+            return LineSweepOutcome::FallbackFrom(0);
+        }
+    }
+
+    let syntax = super::regex_emacs::BufferSyntaxLookup {
+        syntax_table: rules.syntax,
+        category_table: rules.category,
+        word_boundary: super::regex_emacs::WordBoundaryLookup::default()
+            .with_symbol_mode(rules.symbol_mode),
+        case_table: super::casetab::CaseTableOverride::none(),
+    };
+    let head_1 = head_0 as i64 + 1;
+    let tail = char_count;
+    let fore_check_limit = (last_target + 1 + MAX_AUTO_COMPOSITION_LOOKBACK).min(tail);
+    let bytes = text.as_bytes();
+
+    let mut cur = 0usize;
+    let mut target_idx = 0usize;
+
+    while target_idx < rel_targets.len() && cur < fore_check_limit {
+        let current_target = rel_targets[target_idx];
+        let byte_pos = byte_offsets[cur];
+        let lead = bytes[byte_pos];
+
+        let trigger_rules = if lead < 0x80 {
+            if !ascii_rules.any_ascii_rule {
+                cur += 1;
+                continue;
+            }
+            ascii_rules.entries[lead as usize]
+        } else {
+            super::chartable::ct_lookup_with_symbols(
+                &rules.table,
+                i64::from(char_at(cur) as u32),
+                rules.symbol_mode,
+            )
+            .unwrap_or(Value::NIL)
+        };
+
+        let mut advanced_to_end = false;
+        if !trigger_rules.is_nil() {
+            for rule in neovm_value::value::list_iter(trigger_rules) {
+                let Some(fields) = rule.as_vector_data() else {
+                    continue;
+                };
+                if fields.len() != 3 {
+                    continue;
+                }
+                let Some(lookback) = fields
+                    .at(1)
+                    .as_fixnum()
+                    .and_then(|value| usize::try_from(value).ok())
+                else {
+                    continue;
+                };
+                let Some(start) = cur.checked_sub(lookback) else {
+                    continue;
+                };
+                if start > current_target {
+                    return LineSweepOutcome::FallbackFrom(target_idx);
+                }
+                let pattern_value = fields.at(0);
+                let match_len = if pattern_value.is_nil() {
+                    1
+                } else {
+                    let Some(pattern) = pattern_value.as_lisp_string() else {
+                        continue;
+                    };
+                    let suffix = &text[byte_offsets[start]..];
+                    let Ok(Some(match_len)) =
+                        super::regex::looking_at_lisp_pattern_length_with_syntax(
+                            pattern, suffix, &syntax,
+                        )
+                    else {
+                        continue;
+                    };
+                    match_len
+                };
+                let end = start.saturating_add(match_len).min(tail);
+                if start >= end || cur >= end {
+                    continue;
+                }
+                // Only consume cached gstrings inside the line sweep; on any
+                // cache miss that needs Lisp (`auto-composition-function`),
+                // hand off to `resolve_single_automatic_target` BEFORE invoking
+                // Lisp so `auto-compose-chars` runs at most once per target and
+                // arbitrary Lisp side effects are handled by GNU's exact path.
+                let gstring = match probe_cached_composition_gstring(
+                    ctx,
+                    Some(&mut *pass),
+                    head_1 + start as i64,
+                    head_1 + end as i64,
+                    Value::NIL,
+                ) {
+                    GstringCacheProbe::Hit(gstring) => gstring,
+                    GstringCacheProbe::NeedsLisp(_) => {
+                        return LineSweepOutcome::FallbackFrom(target_idx);
+                    }
+                    GstringCacheProbe::Unavailable => continue,
+                };
+                if start <= current_target && current_target < end {
+                    if start == current_target {
+                        on_resolved(ctx, head_0 + start, gstring);
+                    }
+                    target_idx += 1;
+                    if target_idx < rel_targets.len() && rel_targets[target_idx] < end {
+                        return LineSweepOutcome::FallbackFrom(target_idx);
+                    }
+                }
+                cur = end;
+                advanced_to_end = true;
+                break;
+            }
+        }
+        if !advanced_to_end {
+            cur += 1;
+        }
+    }
+
+    if target_idx < rel_targets.len() {
+        LineSweepOutcome::FallbackFrom(target_idx)
+    } else {
+        LineSweepOutcome::Completed
+    }
 }
 
 /// `(find-composition-internal POS LIMIT STRING DETAIL-P)`
@@ -1638,7 +2413,17 @@ fn find_automatic_composition_in_buffer<H: TextHost>(
 /// automatic compositions; otherwise `(FROM TO COMPONENTS RELATIVE-P MOD-FUNC
 /// WIDTH)` for stored compositions or `(FROM TO GSTRING)` for automatic ones.
 #[doc(hidden)]
-pub fn find_composition_internal<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn find_composition_internal<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
+    find_composition_internal_in_pass(ctx, None, args)
+}
+
+/// [`find_composition_internal`] inside the caller's composition font PASS,
+/// when it runs one.
+fn find_composition_internal_in_pass<H: TextHost>(
+    ctx: &mut H,
+    mut pass: Option<&mut H::CompositionFontPass>,
+    args: &[Value],
+) -> EvalResult {
     expect_args("find-composition-internal", &args, 4)?;
     expect_integer_or_marker_p(&args[0])?;
     if !args[1].is_nil() {
@@ -1743,7 +2528,7 @@ pub fn find_composition_internal<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> 
             // automatic composition sits strictly closer to POS (GNU
             // Ffind_composition_internal's second branch).
             Some((start, end, property)) if !(start <= pos && pos < end) => {
-                match find_automatic_composition_in_buffer(ctx, pos, to) {
+                match find_automatic_composition_in_buffer(ctx, pass.as_deref_mut(), pos, to) {
                     Some((s, e, gstring)) if (if e <= pos { e > end } else { s < start }) => {
                         Some(LocatedComposition::Automatic {
                             start: s,
@@ -1766,13 +2551,13 @@ pub fn find_composition_internal<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> 
                 })
             }
             .or_else(|| {
-                find_automatic_composition_in_buffer(ctx, pos, to).map(|(s, e, gstring)| {
-                    LocatedComposition::Automatic {
+                find_automatic_composition_in_buffer(ctx, pass.as_deref_mut(), pos, to).map(
+                    |(s, e, gstring)| LocatedComposition::Automatic {
                         start: s,
                         end: e,
                         gstring,
-                    }
-                })
+                    },
+                )
             }),
         }
     };
@@ -1856,22 +2641,81 @@ pub fn find_composition_internal<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> 
     ]))
 }
 
-/// `(composition-get-gstring FROM TO FONT-OBJECT STRING)`
-///
-/// Return a gstring (grapheme cluster string) for composing characters
-/// between FROM and TO with FONT-OBJECT in STRING.
-///
-/// Stub: return nil (let the display engine handle shaping).
-#[doc(hidden)]
-pub fn composition_get_gstring<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> EvalResult {
-    expect_args("composition-get-gstring", &args, 4)?;
+/// Stack-inline character-code buffer for `composition-get-gstring` (avoids
+/// heap allocation for all compositions up to 16 characters).
+enum GstringCodeBuf {
+    Inline { len: usize, buf: [u32; 16] },
+    Heap(Vec<u32>),
+}
 
-    let codes = if args[3].is_nil() {
+impl GstringCodeBuf {
+    fn new() -> Self {
+        Self::Inline {
+            len: 0,
+            buf: [0; 16],
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, code: u32) {
+        match self {
+            Self::Inline { len, buf } => {
+                if *len < buf.len() {
+                    buf[*len] = code;
+                    *len += 1;
+                } else {
+                    let mut heap = Vec::with_capacity(buf.len() * 2);
+                    heap.extend_from_slice(buf);
+                    heap.push(code);
+                    *self = Self::Heap(heap);
+                }
+            }
+            Self::Heap(vec) => vec.push(code),
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[u32] {
+        match self {
+            Self::Inline { len, buf } => &buf[..*len],
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.as_slice().is_empty()
+    }
+}
+
+#[inline]
+fn utf8_unix_coding_symbol() -> Value {
+    static SYM: std::sync::OnceLock<neovm_value::intern::SymId> = std::sync::OnceLock::new();
+    Value::from_sym_id(*SYM.get_or_init(|| neovm_value::intern::intern("utf-8-unix")))
+}
+
+#[inline]
+fn gstring_header_head(font_object: Value) -> Value {
+    if font_object.is_font_object() {
+        font_object
+    } else {
+        utf8_unix_coding_symbol()
+    }
+}
+
+fn extract_gstring_codes<H: TextHost>(
+    ctx: &H,
+    from_val: Value,
+    to_val: Value,
+    string: Value,
+) -> Result<GstringCodeBuf, Flow> {
+    let mut codes = GstringCodeBuf::new();
+    if string.is_nil() {
         let byte_range =
             neovm_edit::emacs_core::editfns::current_buffer_accessible_char_region_in_buffers(
                 ctx.buffers(),
-                &args[0],
-                &args[1],
+                &from_val,
+                &to_val,
             )?;
         let Some(buf) = ctx.buffers().current_buffer() else {
             return Err(signal("error", vec![Value::string("No current buffer")]));
@@ -1885,67 +2729,96 @@ pub fn composition_get_gstring<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> Ev
         let Some(byte_range) = byte_range else {
             return Err(signal("error", vec![Value::string("No current buffer")]));
         };
-        let text = buf.buffer_substring_lisp_string_range(byte_range);
-        neovm_value::strings_core::lisp_string_char_codes(&text)
+        let mut cursor = byte_range.start();
+        let end_byte = byte_range.end();
+        while cursor < end_byte {
+            let Some(code) = buf.char_code_after_emacs_byte_pos(cursor) else {
+                break;
+            };
+            codes.push(code);
+            let Some(len) = buf.char_after_emacs_byte_len(cursor) else {
+                break;
+            };
+            cursor = cursor.add_len(len);
+        }
     } else {
-        let text = expect_string_value(&args[3])?;
+        let text = expect_string_value(&string)?;
         if !text.is_multibyte() && text.as_bytes().iter().any(|byte| *byte >= 0x80) {
             return Err(signal(
                 "error",
                 vec![Value::string("Attempt to shape unibyte text")],
             ));
         }
-        let codes = neovm_value::strings_core::lisp_string_char_codes(text);
-        let len = codes.len() as i64;
-        let (from, to) = validate_subarray_indices(args[3], args[0], args[1], len)?;
-        codes[from as usize..to as usize].to_vec()
-    };
-
+        let char_len = text.schars() as i64;
+        let (from, to) = validate_subarray_indices(string, from_val, to_val, char_len)?;
+        let from = from as usize;
+        let to = to as usize;
+        let bytes = text.as_bytes();
+        if !text.is_multibyte() || text.schars() == text.sbytes() {
+            for &b in &bytes[from..to] {
+                codes.push(u32::from(b));
+            }
+        } else {
+            let mut pos = 0usize;
+            for idx in 0..to {
+                let tail = bytes.get(pos..).unwrap_or_default();
+                let (cp, len) = neovm_value::heap_types::decode_declared_multibyte_char(tail);
+                if idx >= from {
+                    codes.push(cp.code());
+                }
+                pos += len;
+            }
+        }
+    }
     if codes.is_empty() {
         return Err(signal(
             "error",
             vec![Value::string("Attempt to shape zero-length text")],
         ));
     }
+    Ok(codes)
+}
 
-    let segment = &codes;
+/// `(composition-get-gstring FROM TO FONT-OBJECT STRING)`
+///
+/// Return a gstring (grapheme cluster string) for composing characters
+/// between FROM and TO with FONT-OBJECT in STRING (GNU `Fcomposition_get_gstring`,
+/// `src/composite.c:1936-1996`).
+#[doc(hidden)]
+pub fn composition_get_gstring<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
+    expect_args("composition-get-gstring", args, 4)?;
+
+    let codes = extract_gstring_codes(ctx, args[0], args[1], args[3])?;
+    let segment = codes.as_slice();
     let font_object = args[2];
-    let mut encoded = vec![if font_object.is_font_object() {
-        font_object
-    } else {
-        Value::symbol("utf-8-unix")
-    }];
-    encoded.extend(segment.iter().map(|code| Value::fixnum(*code as i64)));
+    let header_head = gstring_header_head(font_object);
 
     // GNU `Fcomposition_get_gstring` consults `gstring_hash_table` by the
     // header before building the body (src/composite.c:1981-1988).  A hit is
     // the previously SHAPED gstring with its ID set; returning it lets the
     // automatic-composition search skip the rule call entirely on re-display.
-    let header_value = Value::vector(encoded.clone());
-    if let Some(cached) = ctx.composition_gstring_cache_lookup(header_value) {
+    // Probe by `(header_head, segment)` directly so cache hits avoid
+    // allocating or overwriting a Lisp header vector.
+    if let Some(cached) = ctx.composition_gstring_cache_lookup_header_codes(header_head, segment) {
         return Ok(cached);
     }
-    let mut gstring = vec![Value::vector(encoded), Value::NIL];
-    // GNU `fill_gstring_body` sets each glyph's FROM and TO to the
-    // character's index in the gstring (src/composite.c:889-891).  With a
-    // font object it fills the driver's encoded code and text extents
-    // (`font_fill_lglyph_metrics`); a character the font cannot encode, and
-    // the terminal path, take the char-width-table fallback
-    // (src/composite.c:907-916).  Composition rules read those metrics
-    // (`compose-gstring-for-graphic` derives a lone mark's spacing
-    // adjustment from lbearing/rbearing/width), so a placeholder metric here
-    // changes the displayed advance.
+
+    // Reuse GNU's `gstring_work` / `gstring_work_headers` scratch vectors and
+    // mutate existing 10-slot glyph vectors in place (`src/composite.c:867-918,
+    // 1990-1995`), preserving GNU's `eq` reuse and zero-GC behavior for
+    // repeated uncached compositions.
+    let gstring = ctx.acquire_gstring_scratch(header_head, segment);
     let width_table = if font_object.is_font_object() {
         None
     } else {
         crate::encoding::char_width_table_value(ctx)
     };
-    for (i, code) in segment.iter().enumerate() {
-        let code = *code as i64;
+    for (i, &raw_code) in segment.iter().enumerate() {
+        let code = i64::from(raw_code);
         let index = Value::fixnum(i as i64);
         let (code_slot, width, lbearing, rbearing, ascent, descent) =
-            match (font_object.is_font_object(), u32::try_from(code).ok()) {
-                (true, Some(ch)) => match ctx.font_glyph_text_metrics(font_object, ch) {
+            if font_object.is_font_object() {
+                match ctx.font_glyph_text_metrics(font_object, raw_code) {
                     Some(metrics) => (
                         Value::fixnum(i64::from(metrics.code)),
                         metrics.width,
@@ -1955,34 +2828,51 @@ pub fn composition_get_gstring<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> Ev
                         metrics.descent,
                     ),
                     None => {
-                        let width = crate::encoding::char_width_in_table(width_table, ch);
+                        let width = crate::encoding::char_width_in_table(width_table, raw_code);
                         (Value::fixnum(code), width as i64, 0, width as i64, 1, 0)
                     }
-                },
-                (false, Some(ch)) => {
-                    let width = crate::encoding::char_width_in_table(width_table, ch);
-                    (Value::fixnum(code), width as i64, 0, width as i64, 1, 0)
                 }
-                _ => (Value::fixnum(code), 1, 0, 1, 1, 0),
+            } else {
+                let width = crate::encoding::char_width_in_table(width_table, raw_code);
+                (Value::fixnum(code), width as i64, 0, width as i64, 1, 0)
             };
-        gstring.push(Value::vector(vec![
-            index,
-            index,
-            Value::fixnum(code),
-            code_slot,
-            Value::fixnum(width),
-            Value::fixnum(lbearing),
-            Value::fixnum(rbearing),
-            Value::fixnum(ascent),
-            Value::fixnum(descent),
-            Value::NIL,
-        ]));
+        let existing_glyph = gstring
+            .as_vector_data()
+            .and_then(|slots| slots.get(2 + i))
+            .filter(|glyph| glyph.as_vector_data().is_some_and(|v| v.len() == 10));
+        if let Some(glyph) = existing_glyph {
+            glyph.set_vector_slot(0, index);
+            glyph.set_vector_slot(1, index);
+            glyph.set_vector_slot(2, Value::fixnum(code));
+            glyph.set_vector_slot(3, code_slot);
+            glyph.set_vector_slot(4, Value::fixnum(width));
+            glyph.set_vector_slot(5, Value::fixnum(lbearing));
+            glyph.set_vector_slot(6, Value::fixnum(rbearing));
+            glyph.set_vector_slot(7, Value::fixnum(ascent));
+            glyph.set_vector_slot(8, Value::fixnum(descent));
+            glyph.set_vector_slot(9, Value::NIL);
+        } else {
+            let glyph = Value::vector(vec![
+                index,
+                index,
+                Value::fixnum(code),
+                code_slot,
+                Value::fixnum(width),
+                Value::fixnum(lbearing),
+                Value::fixnum(rbearing),
+                Value::fixnum(ascent),
+                Value::fixnum(descent),
+                Value::NIL,
+            ]);
+            gstring.set_vector_slot(2 + i, glyph);
+        }
     }
-    while gstring.len() < 10 {
-        gstring.push(Value::NIL);
+    let total_len = gstring.as_vector_data().map_or(0, |slots| slots.len());
+    for slot_idx in (2 + segment.len())..total_len {
+        gstring.set_vector_slot(slot_idx, Value::NIL);
     }
 
-    Ok(Value::vector(gstring))
+    Ok(gstring)
 }
 
 /// GNU `composition_gstring_p`: validate the public glyph-string shape before
@@ -2037,7 +2927,7 @@ pub fn composition_gstring_p<H: TextHost>(ctx: &H, value: Value) -> bool {
 ///
 /// Stub: no cache to clear, return nil.
 #[cfg(test)]
-pub(crate) fn clear_composition_cache(args: Vec<Value>) -> EvalResult {
+pub(crate) fn clear_composition_cache(args: &[Value]) -> EvalResult {
     expect_max_args("clear-composition-cache", &args, 0)?;
     Ok(Value::NIL)
 }
@@ -2051,7 +2941,7 @@ pub(crate) fn clear_composition_cache(args: Vec<Value>) -> EvalResult {
 /// - non-list RULES => `(wrong-type-argument listp RULES)`
 /// - list entries that are not composition rules => generic invalid-rule error
 /// - otherwise return RULES unchanged
-pub(crate) fn composition_sort_rules(args: Vec<Value>) -> EvalResult {
+pub(crate) fn composition_sort_rules(args: &[Value]) -> EvalResult {
     expect_args("composition-sort-rules", &args, 1)?;
     if args[0].is_nil() {
         return Ok(Value::NIL);
@@ -2079,7 +2969,7 @@ pub(crate) fn composition_sort_rules(args: Vec<Value>) -> EvalResult {
 #[doc(hidden)]
 pub fn compose_string<H: crate::emacs_core::text_host::TextHost>(
     _ctx: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     compose_string_internal(args)
 }
@@ -2087,7 +2977,7 @@ pub fn compose_string<H: crate::emacs_core::text_host::TextHost>(
 #[doc(hidden)]
 pub fn clear_cache<H: crate::emacs_core::text_host::TextHost>(
     ctx: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("clear-composition-cache", &args, 0)?;
     ctx.composition_gstring_cache_clear()
@@ -2096,7 +2986,7 @@ pub fn clear_cache<H: crate::emacs_core::text_host::TextHost>(
 #[doc(hidden)]
 pub fn sort_rules<H: crate::emacs_core::text_host::TextHost>(
     _ctx: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     composition_sort_rules(args)
 }

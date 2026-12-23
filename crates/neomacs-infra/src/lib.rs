@@ -20,6 +20,7 @@
 
 pub mod config_env;
 pub mod display;
+pub mod generated_images;
 pub mod image_fixtures;
 pub mod inventory;
 pub mod packages;
@@ -31,7 +32,7 @@ pub use config_env::{
     ConfigEnvironment, DoomEnvironment, DoomSource, SpacemacsEnvironment, SpacemacsSource,
 };
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Whether a spawned child's address space can be capped with `RLIMIT_AS`.
 ///
@@ -88,6 +89,147 @@ pub fn melpa_cache_root() -> PathBuf {
         .join("melpa")
 }
 
+/// The outermost ancestor of `path` that carries a checkout marker.
+///
+/// The walk is lexical. Canonicalizing first would follow a
+/// `<worktree>/target` symlink onto another volume and miss the checkout that
+/// owns the link. Marker checks still use [`Path::exists`], which follows a
+/// symlink at the marker itself, matching `file-exists-p` in the
+/// auto-save-buffers-enhanced fixture.
+///
+/// The marker set and the "outermost wins" rule match the fixtures that read
+/// a checkout out of the sandbox path: auto-save-buffers-enhanced walks the
+/// whole ancestor chain and keeps the LAST `.git'/`.svn'/`.cvs' it sees
+/// (`auto-save-buffers-enhanced.el:288-305`), not the nearest one
+/// `locate-dominating-file` would return.
+pub fn outermost_checkout_root(path: &Path) -> Option<PathBuf> {
+    let mut directory = if path.is_dir() {
+        path.to_path_buf()
+    } else {
+        path.parent()?.to_path_buf()
+    };
+    let mut outermost = None;
+    loop {
+        if [".git", ".svn", ".cvs"]
+            .iter()
+            .any(|marker| directory.join(marker).exists())
+        {
+            outermost = Some(directory.clone());
+        }
+        match directory.parent() {
+            Some(parent) if parent != directory => directory = parent.to_path_buf(),
+            _ => break,
+        }
+    }
+    outermost
+}
+
+/// Resolved base directory for an ephemeral per-case MELPA sandbox.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CheckoutSandboxBase {
+    /// Persistent MELPA cache root (`<target>/melpa`), used whenever the
+    /// path from the workspace root to the cache crosses no symlink (or when
+    /// the cache root is outside any checkout, so `require_checkout_root`
+    /// still refuses an out-of-checkout `CARGO_TARGET_DIR`).
+    CacheRoot(PathBuf),
+    /// Physical checkout scratch directory (`<checkout>/tmp/melpa-sandboxes`),
+    /// used when `<checkout>/target` (or a component below it) is a symlink.
+    ///
+    /// Keeping ephemeral per-test sandboxes off the symlink guarantees that
+    /// POSIX `getcwd()`, `file-truename`, `git rev-parse --show-toplevel`,
+    /// `project-root`, and logical `default-directory` agree byte-for-byte
+    /// while persistent caches remain in [`melpa_cache_root`].
+    PhysicalCheckoutScratch(PathBuf),
+}
+
+impl CheckoutSandboxBase {
+    pub fn resolve(workspace: &Path, cache_root: &Path) -> Self {
+        if outermost_checkout_root(cache_root).is_none() {
+            return Self::CacheRoot(cache_root.to_path_buf());
+        }
+        let Ok(canonical_workspace) = std::fs::canonicalize(workspace) else {
+            return Self::CacheRoot(cache_root.to_path_buf());
+        };
+        let mut existing = cache_root;
+        while !existing.exists() {
+            let Some(parent) = existing.parent() else {
+                return Self::CacheRoot(cache_root.to_path_buf());
+            };
+            existing = parent;
+        }
+        let Ok(relative) = existing.strip_prefix(workspace) else {
+            return Self::CacheRoot(cache_root.to_path_buf());
+        };
+        let Ok(canonical_existing) = std::fs::canonicalize(existing) else {
+            return Self::CacheRoot(cache_root.to_path_buf());
+        };
+        let expected_canonical = canonical_workspace.join(relative);
+        if canonical_existing != expected_canonical {
+            let physical_root = strip_windows_verbatim_prefix(&canonical_workspace);
+            Self::PhysicalCheckoutScratch(physical_root.join("tmp").join("melpa-sandboxes"))
+        } else {
+            Self::CacheRoot(cache_root.to_path_buf())
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::CacheRoot(path) | Self::PhysicalCheckoutScratch(path) => path,
+        }
+    }
+
+    pub fn into_path_buf(self) -> PathBuf {
+        match self {
+            Self::CacheRoot(path) | Self::PhysicalCheckoutScratch(path) => path,
+        }
+    }
+}
+
+/// Base directory for a scenario's ephemeral case root.
+///
+/// Normally this returns [`melpa_cache_root`].  When `<worktree>/target` is a
+/// symlink onto another volume, [`CheckoutSandboxBase::resolve`] keeps
+/// persistent caches in [`melpa_cache_root`] while placing the short-lived
+/// per-case sandboxes in `<checkout>/tmp/melpa-sandboxes` so POSIX `getcwd()`
+/// and `file-truename` match the logical sandbox path.  An out-of-checkout
+/// `CARGO_TARGET_DIR` is never redirected, so `require_checkout_root` still
+/// refuses it with an actionable message.
+pub fn checkout_sandbox_base() -> PathBuf {
+    CheckoutSandboxBase::resolve(&workspace_root(), &melpa_cache_root()).into_path_buf()
+}
+
+#[cfg(any(windows, test))]
+fn strip_windows_verbatim_prefix_str(raw: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        if rest
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(r"UNC\"))
+            && rest.len() > 4
+        {
+            return std::borrow::Cow::Owned(format!(r"\\{}", &rest[4..]));
+        }
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'\\'
+        {
+            return std::borrow::Cow::Borrowed(rest);
+        }
+    }
+    std::borrow::Cow::Borrowed(raw)
+}
+
+fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(raw) = path.to_str() {
+            return PathBuf::from(strip_windows_verbatim_prefix_str(raw).as_ref());
+        }
+    }
+    path.to_path_buf()
+}
+
 /// The invoking crate's root directory, resolved on the machine *running*
 /// the code.
 ///
@@ -106,4 +248,44 @@ macro_rules! crate_root {
             Err(_) => compiled.to_path_buf(),
         }
     }};
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_windows_verbatim_prefix_str;
+
+    #[test]
+    fn strip_windows_verbatim_prefix_preserves_unc_and_volume_paths() {
+        assert_eq!(
+            strip_windows_verbatim_prefix_str(r"\\?\C:\Users\dev\neomacs"),
+            r"C:\Users\dev\neomacs"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix_str(r"\\?\UNC\server\share\neomacs"),
+            r"\\server\share\neomacs"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix_str(r"\\?\unc\server\share\neomacs"),
+            r"\\server\share\neomacs"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix_str(r"\\?\Unc\server\share\neomacs"),
+            r"\\server\share\neomacs"
+        );
+        assert_eq!(strip_windows_verbatim_prefix_str(r"\\?\UNC\"), r"\\?\UNC\");
+        assert_eq!(
+            strip_windows_verbatim_prefix_str(
+                r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\neomacs"
+            ),
+            r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\neomacs"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix_str(r"C:\Users\dev\neomacs"),
+            r"C:\Users\dev\neomacs"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix_str("/home/dev/neomacs"),
+            "/home/dev/neomacs"
+        );
+    }
 }

@@ -26,7 +26,7 @@ use neovm_value::value::{Value, ValueKind};
 /// boundary).
 pub(crate) fn builtin_forward_comment(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let delegated = eval
         .eval_symbol("forward-comment-function")
@@ -173,10 +173,7 @@ fn find_word_boundary_function_table_sym() -> neovm_value::intern::SymId {
 }
 
 /// `(forward-word &optional COUNT)` — move point forward COUNT words.
-pub(crate) fn builtin_forward_word(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_forward_word(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let count = if args.is_empty() || args[0].is_nil() {
         1
     } else {

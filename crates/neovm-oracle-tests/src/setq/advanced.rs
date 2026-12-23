@@ -2,8 +2,6 @@
 //! assignments, setq with side effects, setq-default, setq-local,
 //! and complex mutation patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_setq_multiple_assignments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // setq can assign multiple variables in one form
     let form = r#"(let ((a nil) (b nil) (c nil) (d nil))
                     (setq a 1 b 2 c 3 d 4)
@@ -24,8 +20,6 @@ fn oracle_prop_setq_multiple_assignments() {
 
 #[test]
 fn oracle_prop_setq_sequential_dependency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each assignment sees previous ones (sequential, not parallel)
     let form = r#"(let ((x 0) (y 0) (z 0))
                     (setq x 10
@@ -38,8 +32,6 @@ fn oracle_prop_setq_sequential_dependency() {
 
 #[test]
 fn oracle_prop_setq_return_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // setq returns the last value assigned
     let form = r#"(let ((a nil) (b nil))
                     (list (setq a 42)
@@ -55,8 +47,6 @@ fn oracle_prop_setq_return_value() {
 
 #[test]
 fn oracle_prop_setq_with_funcall() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((x nil) (y nil) (z nil))
                     (setq x (mapcar #'1+ '(1 2 3))
                           y (apply #'+ x)
@@ -68,8 +58,6 @@ fn oracle_prop_setq_with_funcall() {
 
 #[test]
 fn oracle_prop_setq_accumulation_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Common pattern: accumulate in setq
     let form = r#"(let ((result nil)
                         (sum 0))
@@ -87,8 +75,6 @@ fn oracle_prop_setq_accumulation_pattern() {
 
 #[test]
 fn oracle_prop_setq_in_buffer_context() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // setq in different buffer contexts
     let form = r#"(with-temp-buffer
                     (let ((fill-column 70))
@@ -105,8 +91,6 @@ fn oracle_prop_setq_in_buffer_context() {
 
 #[test]
 fn oracle_prop_setq_state_machine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse a simple expression like "3+4*2" using state machine
     let form = r#"(let ((input "3+14*2-5")
                         (pos 0)
@@ -149,8 +133,6 @@ fn oracle_prop_setq_state_machine() {
 
 #[test]
 fn oracle_prop_setq_parallel_swap_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Rotate values through 4 variables using temp + setq
     let form = r#"(let ((a 1) (b 2) (c 3) (d 4))
                     ;; Rotate: a→b→c→d→a
@@ -167,8 +149,6 @@ fn oracle_prop_setq_parallel_swap_chain() {
 
 #[test]
 fn oracle_prop_setq_let_shadowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((x 1))
                     (let ((log nil))
                       (setq log (cons (list 'outer x) log))
@@ -191,8 +171,6 @@ fn oracle_prop_setq_let_shadowing() {
 
 #[test]
 fn oracle_prop_setq_builder_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a complex data structure incrementally
     let form = r#"(let ((config nil))
                     (setq config (cons '(version . 2) config))

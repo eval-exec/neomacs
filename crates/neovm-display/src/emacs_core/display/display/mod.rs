@@ -30,8 +30,12 @@ use strum::{EnumString, IntoStaticStr};
 mod desktop;
 #[doc(hidden)]
 pub use desktop::monitor_rect_in_display_pixels;
+mod monitors;
+#[doc(hidden)]
+pub use monitors::builtin_neomacs_display_monitor_attributes_list;
 mod selection_step;
 mod tooltip;
+mod x11_compat;
 #[doc(hidden)]
 pub use neovm_edit::emacs_core::edit_host::EditHost;
 #[doc(hidden)]
@@ -67,7 +71,10 @@ fn dynamic_or_global_symbol_value_in_state_fixed(
     vars: VariableView<'_>,
     symbol: WellKnown,
 ) -> Option<Value> {
-    vars.value(symbol.id())
+    vars.value_without_buffer(
+        neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+        symbol.id(),
+    )
 }
 
 fn display_string_text(value: &Value) -> Option<String> {
@@ -334,6 +341,19 @@ pub fn gui_window_system_symbol() -> &'static str {
     "neo"
 }
 
+/// The Lisp window-system symbol for a native graphical backend.
+///
+/// X11 presents GNU's `x` symbol; every other backend keeps Neomacs's own
+/// `neo` symbol until its Lisp dispatch, selection, and GUI admission match
+/// the GNU backend identity.
+pub fn window_system_symbol_for_backend(
+    backend: neomacs_display_protocol::GraphicalBackend,
+) -> &'static str {
+    backend
+        .window_system_symbol()
+        .unwrap_or_else(gui_window_system_symbol)
+}
+
 #[doc(hidden)]
 pub fn gui_window_system_active_value(value: Value) -> bool {
     WindowSystemKind::from_symbol_value(&value)
@@ -344,18 +364,62 @@ fn active_window_system_symbol(eval: &neovm_eval::emacs_core::eval::Context) -> 
     selected_frame_window_system_symbol(eval).or_else(|| global_window_system_symbol(eval))
 }
 
-#[doc(hidden)]
-pub fn x_window_system_active(eval: &neovm_eval::emacs_core::eval::Context) -> bool {
-    active_window_system_symbol(eval).is_some_and(gui_window_system_active_value)
+/// Whether the process started on a GUI window system (`initial-window-system`,
+/// or `window-system` when that is unset) whose display terminal is not
+/// registered yet.  GNU opens that display before Lisp runs; once Neomacs has
+/// registered a window-system terminal, the terminal registry decides, so
+/// deleting the last GUI terminal closes the startup connection too.
+pub(crate) fn startup_display_awaits_its_terminal(
+    eval: &neovm_eval::emacs_core::eval::Context,
+) -> bool {
+    match super::terminal::pure::window_system_terminals() {
+        super::terminal::pure::WindowSystemTerminals::NeverRegistered => {
+            global_window_system_symbol(eval).is_some_and(gui_window_system_active_value)
+        }
+        super::terminal::pure::WindowSystemTerminals::Registered => false,
+    }
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn x_window_system_active_in_state(
-    vars: VariableView<'_>,
-    dynamic: &[neovm_value::value::OrderedRuntimeBindingMap],
-) -> bool {
-    let host_window_system = global_window_system_symbol_in_state(vars, dynamic);
-    host_window_system.is_some_and(gui_window_system_active_value)
+/// Proof that the process holds a window-system display connection: GNU's
+/// `check_window_system (NULL)` passed (`src/frame.c:134-142`).
+///
+/// GNU asks "is a window system usable" in two ways, and this type is only
+/// the process-wide one, `window_system_available (NULL)` =
+/// `display_available ()` (`src/frame.h:1495`, `src/frame.c:117`).  It does
+/// not depend on the selected frame: a daemon serving a GUI frame and a
+/// `-nw` client frame has a connection from either.  The per-frame question
+/// (`check_window_system (f)`, `decode_window_system_frame`) is
+/// `font::WindowSystemFrame`.
+#[derive(Clone, Copy, Debug)]
+pub struct DisplayConnection(());
+
+impl DisplayConnection {
+    /// GNU `check_window_system (NULL)`: the proof, or "Window system is not
+    /// in use or not initialized".
+    pub fn require(eval: &neovm_eval::emacs_core::eval::Context) -> Result<Self, Flow> {
+        if Self::is_open(eval) {
+            Ok(Self(()))
+        } else {
+            Err(window_system_not_initialized_error())
+        }
+    }
+
+    /// GNU `window_system_available (NULL)`.
+    ///
+    /// Each of these implies an open connection, as it does in GNU: a live
+    /// window-system terminal; a live window-system frame, whose display
+    /// stays on `x_display_list` while the frame lives; and the startup window
+    /// system, whose initial display GNU opens before Lisp runs, until a
+    /// window-system terminal is registered.
+    pub fn is_open(eval: &neovm_eval::emacs_core::eval::Context) -> bool {
+        super::terminal::pure::has_graphical_display()
+            || eval.frame_manager().frames().any(|frame| {
+                frame
+                    .effective_window_system()
+                    .is_some_and(gui_window_system_active_value)
+            })
+            || startup_display_awaits_its_terminal(eval)
+    }
 }
 
 #[doc(hidden)]
@@ -441,6 +505,109 @@ pub fn display_window_system_symbol_in_state(
 const GUI_X_DISPLAY_PLANES: i64 = 24;
 const GUI_X_DISPLAY_COLOR_CELLS: i64 = 16_777_216;
 const GUI_X_VISUAL_CLASS: &str = "true-color";
+
+/// The X display name backing FRAME-ARG, when it is an X11-backed GUI frame.
+///
+/// `None` for non-X frames (terminal frames, Wayland frames) and for invalid
+/// designators, so callers fall through to the synthetic answers.
+fn gui_x_display_for_frame(eval: &Context, frame_arg: Option<&Value>) -> Option<String> {
+    let frame = match frame_arg {
+        Some(value) if !value.is_nil() => {
+            let id = value.as_frame_id()?;
+            eval.frame_manager().get(FrameId(id))
+        }
+        _ => eval.frame_manager().selected_frame(),
+    };
+    frame
+        .and_then(|frame| frame.display_identity().x_display())
+        .map(str::to_owned)
+}
+
+/// Live root-relative origin of FRAME's native X11 window, in device pixels.
+///
+/// Neomacs never selects `StructureNotify` on its own frame window, so an
+/// external `ConfigureWindow` (EXWM repositioning a workspace or floating
+/// frame, or reparenting it into a floating container) is invisible to the
+/// Lisp `left`/`top` parameters.  GNU reads the window-manager-updated native
+/// edges instead; ask the server for the live position so `frame-edges`
+/// answers what X actually has and `window-inside-absolute-pixel-edges` (which
+/// EXWM uses to place managed clients) lands on the right monitor.
+///
+/// Returns `None` for child frames, non-X frames, or when the server query
+/// fails, so callers fall back to the Lisp-derived origin.
+pub(crate) fn gui_frame_native_root_position(
+    eval: &mut Context,
+    fid: FrameId,
+) -> Result<Option<(f32, f32)>, Flow> {
+    let Some(frame) = eval.frame_manager().get(fid) else {
+        return Ok(None);
+    };
+    if frame.parent_frame.as_frame_id().is_some() {
+        return Ok(None);
+    }
+    let Some(display) = frame.display_identity().x_display().map(str::to_owned) else {
+        return Ok(None);
+    };
+    let Some((client_window_id, _outer_window_id)) =
+        eval.native_x11_window_ids_where_hosted(fid)?
+    else {
+        return Ok(None);
+    };
+    // winit reports the client window id.  Its root position is the client
+    // origin (including the WM reparent chain); `outer-edges` separately asks
+    // for the container origin through `gui_frame_outer_root_position`.
+    Ok(
+        x11_compat::window_root_position(&display, client_window_id as u32)
+            .ok()
+            .map(|(x, y)| (x as f32, y as f32)),
+    )
+}
+
+/// Live root-relative origin of the WM container for an X11 frame, used by
+/// `outer-edges` so a decorated frame's outer box includes the reparenting
+/// window manager's border/frame.  Returns `None` for child frames, non-X
+/// frames, or a failed query.
+pub(crate) fn gui_frame_outer_root_position(
+    eval: &mut Context,
+    fid: FrameId,
+) -> Result<Option<(f32, f32)>, Flow> {
+    let Some(frame) = eval.frame_manager().get(fid) else {
+        return Ok(None);
+    };
+    if frame.parent_frame.as_frame_id().is_some() {
+        return Ok(None);
+    }
+    let Some(display) = frame.display_identity().x_display().map(str::to_owned) else {
+        return Ok(None);
+    };
+    let Some((client_window_id, outer_window_id)) = eval.native_x11_window_ids_where_hosted(fid)?
+    else {
+        return Ok(None);
+    };
+    let outer = x11_compat::outer_window_id(&display, outer_window_id as u32)
+        .map(u64::from)
+        .unwrap_or(client_window_id);
+    Ok(x11_compat::window_root_position(&display, outer as u32)
+        .ok()
+        .map(|(x, y)| (x as f32, y as f32)))
+}
+
+/// Resolve the live outer-window-id for an X11 frame.  GNU's
+/// `FRAME_OUTER_WINDOW` is the frame's own X window (or its parent frame's
+/// window for a child frame), not the window-manager container; EXWM records
+/// this id at creation and looks it up again at destruction.
+pub(crate) fn gui_frame_outer_window_id(
+    _eval: &Context,
+    _fid: FrameId,
+    outer_window_id: u64,
+) -> u64 {
+    outer_window_id
+}
+
+/// Signal a hard X connection/protocol failure in GNU's shape.
+fn x11_signal(error: x11_compat::X11Error) -> Flow {
+    signal("error", vec![Value::string(error.message())])
+}
 
 fn gui_x_query_target_eval(
     eval: &mut neovm_eval::emacs_core::eval::Context,
@@ -629,15 +796,15 @@ fn x_optional_display_query_error(name: &'static str, args: &[Value]) -> EvalRes
 fn x_optional_display_query_error_eval(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     name: &'static str,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    expect_max_args(name, &args, 1)?;
+    expect_max_args(name, args, 1)?;
     if let Some(display) = args.first()
         && live_frame_designator_p(eval, display)
     {
         return Err(x_window_system_frame_error());
     }
-    x_optional_display_query_error(name, &args)
+    x_optional_display_query_error(name, args)
 }
 
 // ---------------------------------------------------------------------------
@@ -649,7 +816,7 @@ fn x_optional_display_query_error_eval(
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn builtin_display_graphic_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-graphic-p", &args)?;
     // GNU lisp/frame.el:2735-2743: display-graphic-p answers
@@ -685,7 +852,7 @@ pub(crate) fn builtin_display_graphic_p(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_grayscale_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     display_optional_capability_p_eval(eval, "display-grayscale-p", &args)
 }
@@ -694,7 +861,7 @@ pub(crate) fn builtin_display_grayscale_p(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_mouse_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     display_optional_capability_p_eval(eval, "display-mouse-p", &args)
 }
@@ -703,7 +870,7 @@ pub(crate) fn builtin_display_mouse_p(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_popup_menus_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     display_optional_capability_p_eval(eval, "display-popup-menus-p", &args)
 }
@@ -712,7 +879,7 @@ pub(crate) fn builtin_display_popup_menus_p(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_symbol_keys_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     display_optional_capability_p_eval(eval, "display-symbol-keys-p", &args)
 }
@@ -721,7 +888,7 @@ pub(crate) fn builtin_display_symbol_keys_p(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_pixel_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-pixel-width", &args)?;
     Ok(Value::fixnum(80))
@@ -731,7 +898,7 @@ pub(crate) fn builtin_display_pixel_width(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_pixel_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-pixel-height", &args)?;
     Ok(Value::fixnum(25))
@@ -741,7 +908,7 @@ pub(crate) fn builtin_display_pixel_height(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_mm_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-mm-width", &args)?;
     Ok(Value::NIL)
@@ -751,7 +918,7 @@ pub(crate) fn builtin_display_mm_width(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_mm_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-mm-height", &args)?;
     Ok(Value::NIL)
@@ -761,7 +928,7 @@ pub(crate) fn builtin_display_mm_height(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_screens(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-screens", &args)?;
     Ok(Value::fixnum(1))
@@ -790,7 +957,7 @@ pub(crate) fn builtin_display_screens(
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn builtin_display_planes(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-planes", &args)?;
     if display_window_system_symbol_eval(eval, args.first())?
@@ -815,7 +982,7 @@ pub(crate) fn builtin_display_planes(
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn builtin_display_visual_class(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-visual-class", &args)?;
     if display_window_system_symbol_eval(eval, args.first())?
@@ -833,7 +1000,7 @@ pub(crate) fn builtin_display_visual_class(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_backing_store(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-backing-store", &args)?;
     Ok(Value::symbol("not-useful"))
@@ -843,7 +1010,7 @@ pub(crate) fn builtin_display_backing_store(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_save_under(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-save-under", &args)?;
     Ok(Value::symbol("not-useful"))
@@ -853,7 +1020,7 @@ pub(crate) fn builtin_display_save_under(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_selections_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-selections-p", &args)?;
     let window_system = display_window_system_symbol_eval(eval, args.first())?;
@@ -868,7 +1035,7 @@ pub(crate) fn builtin_display_selections_p(
 #[doc(hidden)]
 pub fn builtin_window_system(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-system", &args, 1)?;
     let window_system = if args.first().is_none_or(|v| v.is_nil()) {
@@ -897,7 +1064,7 @@ pub fn builtin_window_system(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_frame_edges(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("frame-edges", &args, 0, 2)?;
     if let Some(frame) = args.first()
@@ -1240,6 +1407,56 @@ impl GraphicalFaceRequest {
     }
 }
 
+/// Typed resolution of the optional `DISPLAY` argument to
+/// `display-supports-face-attributes-p` (`src/xfaces.c:5748-5766`).
+enum FaceSupportDisplayTarget {
+    SelectedFrame,
+    LiveFrame(FrameId),
+    DeadFrame(Value),
+    DisplayName(Value),
+}
+
+impl FaceSupportDisplayTarget {
+    fn from_arg(eval: &neovm_eval::emacs_core::eval::Context, arg: Option<&Value>) -> Self {
+        match arg {
+            None => Self::SelectedFrame,
+            Some(display) if display.is_nil() => Self::SelectedFrame,
+            Some(display) if display.is_frame() => match display
+                .as_frame_id()
+                .map(FrameId)
+                .filter(|id| eval.frame_manager().get(*id).is_some())
+            {
+                Some(id) => Self::LiveFrame(id),
+                None => Self::DeadFrame(*display),
+            },
+            Some(display) => Self::DisplayName(*display),
+        }
+    }
+
+    fn resolve(
+        self,
+        eval: &neovm_eval::emacs_core::eval::Context,
+    ) -> Result<Option<FrameId>, Flow> {
+        match self {
+            Self::SelectedFrame => Ok(eval.frame_manager().selected_frame().map(|frame| frame.id)),
+            Self::LiveFrame(id) => Ok(Some(id)),
+            Self::DeadFrame(display) => Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("frame-live-p"), display],
+            )),
+            Self::DisplayName(display) => {
+                use crate::window::DisplayFrameExt;
+                Ok(eval.frame_manager().frame_list().into_iter().find(|id| {
+                    eval.frame_manager()
+                        .get(*id)
+                        .and_then(|frame| frame.parameter("display"))
+                        .is_some_and(|param| neovm_value::value::equal_value(&param, &display, 0))
+                }))
+            }
+        }
+    }
+}
+
 /// Context-aware variant of `display-supports-face-attributes-p`.
 ///
 /// Emacs accepts broad argument shapes here in batch mode and still returns
@@ -1247,34 +1464,20 @@ impl GraphicalFaceRequest {
 #[doc(hidden)]
 pub fn builtin_display_supports_face_attributes_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    expect_args_range("display-supports-face-attributes-p", &args, 1, 2)?;
-    let Some(attributes) = neovm_value::value::list_to_vec(&args[0]) else {
-        return Ok(Value::NIL);
-    };
-    if let Some(display) = args.get(1)
-        && display.is_frame()
-        && !eval
-            .builtin_var_value_by_name("noninteractive")
-            .is_some_and(|v| !v.is_nil())
-        && display
-            .as_frame_id()
-            .is_none_or(|id| eval.frame_manager().get(FrameId(id)).is_none())
+    expect_args_range("display-supports-face-attributes-p", args, 1, 2)?;
+    if eval
+        .builtin_var_value_by_name("noninteractive")
+        .is_some_and(|v| !v.is_nil())
     {
-        // GNU `Fdisplay_supports_face_attributes_p` (src/xfaces.c:5750,5765):
-        // when DISPLAY is a frame, run CHECK_LIVE_FRAME.
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("frame-live-p"), *display],
-        ));
+        // GNU `Fdisplay_supports_face_attributes_p` (`src/xfaces.c:5742-5746`):
+        // return nil immediately in batch mode before resolving frames or
+        // evaluating `merge_face_ref` (including `:height` callbacks).
+        return Ok(Value::NIL);
     }
-    let Some(frame_id) = args
-        .get(1)
-        .filter(|display| !display.is_nil())
-        .and_then(|display| display.as_frame_id())
-        .map(FrameId)
-        .or_else(|| eval.frame_manager().selected_frame().map(|frame| frame.id))
+
+    let Some(frame_id) = FaceSupportDisplayTarget::from_arg(eval, args.get(1)).resolve(eval)?
     else {
         return Ok(Value::NIL);
     };
@@ -1286,18 +1489,21 @@ pub fn builtin_display_supports_face_attributes_p(
         return Ok(Value::NIL);
     };
 
-    // GNU realizes the requested attributes over the frame's default face,
-    // then verifies that the selected font both differs from the default and
-    // reasonably matches the request (`gui_supports_face_attributes_p`,
-    // xfaces.c).  Keep font selection behind DisplayHost: core owns GNU face
-    // semantics while the GUI host owns the platform font database.
+    // GNU merges `attributes` through `merge_face_ref` (src/xfaces.c:5770) so
+    // any face-ref shape works — flat plists `'(:box t)`, nested lists of
+    // face-refs `'((:box t))` (as `face-spec-set-match-display` passes for
+    // `(supports (:box t))`), named face symbols `'bold`, `:inherit`, and
+    // legacy `(foreground-color . "...")` conses.
+    let requested_lface = crate::emacs_core::xfaces::face_ref::merge_face_ref_for_frame(
+        eval,
+        Some(frame_id),
+        args[0],
+    )?;
     let default_face = eval.face_table().resolve("default");
     let platform_colors = eval.live_platform_colors_arc();
-    let requested_attributes = crate::face::Face::from_plist_realized_with_platform(
+    let requested_attributes = requested_lface.to_runtime_face(
         "anonymous",
-        &attributes,
-        None,
-        &platform_colors,
+        crate::emacs_core::xfaces::FaceColorResolver::Standard(&platform_colors),
     );
     let requested_face = default_face.merge(&requested_attributes);
     let graphical_request = GraphicalFaceRequest::from_faces(&default_face, &requested_attributes);
@@ -1390,7 +1596,7 @@ pub fn builtin_display_supports_face_attributes_p(
 /// never derived from frames or the DISPLAY variable — a connection outlives
 /// its last frame.
 #[doc(hidden)]
-pub fn builtin_x_display_list(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_display_list(args: &[Value]) -> EvalResult {
     expect_max_args("x-display-list", &args, 0)?;
     Ok(Value::list(
         super::terminal::pure::graphical_display_names()
@@ -1411,7 +1617,7 @@ pub fn builtin_x_display_list(args: Vec<Value>) -> EvalResult {
 /// without a window system (or an initial frame) has no rectangle to report
 /// and keeps GNU's nil answer.
 #[doc(hidden)]
-pub fn builtin_x_frame_edges(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_frame_edges(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_max_args("x-frame-edges", &args, 2)?;
     crate::emacs_core::window_cmds::gui_frame_edges_value(ctx, args.first(), args.get(1))
 }
@@ -1427,14 +1633,14 @@ pub fn builtin_x_frame_edges(ctx: &mut Context, args: Vec<Value>) -> EvalResult 
 /// (src/xfns.c:6783), so a frame value that is not live signals
 /// `wrong-type-argument frame-live-p` through the shared validation.
 #[doc(hidden)]
-pub fn builtin_x_frame_geometry(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_frame_geometry(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_max_args("x-frame-geometry", &args, 1)?;
     neovm_eval::emacs_core::builtins::neomacs_frame_geometry_value(ctx, args.first())
 }
 
 /// (x-frame-list-z-order &optional DISPLAY) -> error in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_frame_list_z_order(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_frame_list_z_order(args: &[Value]) -> EvalResult {
     expect_max_args("x-frame-list-z-order", &args, 1)?;
     match args.first() {
         None => Err(x_windows_not_initialized_error()),
@@ -1448,28 +1654,85 @@ pub fn builtin_x_frame_list_z_order(args: Vec<Value>) -> EvalResult {
 /// environment, so we only expose arity/fboundp compatibility surface and a
 /// conservative batch/no-X error result.
 #[doc(hidden)]
-pub fn builtin_x_frame_restack(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_frame_restack(args: &[Value]) -> EvalResult {
     expect_args_range("x-frame-restack", &args, 2, 3)?;
     Err(x_window_system_frame_error())
 }
 
-/// (x-mouse-absolute-pixel-position) -> nil in batch/no-X context.
-#[doc(hidden)]
-pub fn builtin_x_mouse_absolute_pixel_position(args: Vec<Value>) -> EvalResult {
-    expect_args("x-mouse-absolute-pixel-position", &args, 0)?;
-    Ok(Value::NIL)
+fn selected_live_x_frame_id(
+    eval: &neovm_eval::emacs_core::eval::Context,
+) -> Option<crate::window::FrameId> {
+    let frame = eval.frame_manager().selected_frame()?;
+    if frame.initial {
+        return None;
+    }
+    let is_x = frame
+        .effective_window_system()
+        .is_some_and(|ws| neovm_value::value::eq_value(&ws, &Value::symbol("x")));
+    is_x.then_some(frame.id)
 }
 
-/// (x-set-mouse-absolute-pixel-position X Y) -> nil in batch/no-X context.
+fn check_x_pointer_coordinate_i32(value: Value) -> Result<i32, Flow> {
+    let n = crate::emacs_core::window_cmds::expect_int(&value)?;
+    i32::try_from(n).map_err(|_| {
+        signal(
+            LispCondition::ArgsOutOfRange,
+            vec![
+                value,
+                Value::fixnum(i64::from(i32::MIN)),
+                Value::fixnum(i64::from(i32::MAX)),
+            ],
+        )
+    })
+}
+
+/// `(x-mouse-absolute-pixel-position)` -> `(X . Y)` on live X11 frames, `nil`
+/// on initial/non-X frames (GNU `Fx_mouse_absolute_pixel_position`,
+/// `src/xfns.c:7205-7228`).
 #[doc(hidden)]
-pub fn builtin_x_set_mouse_absolute_pixel_position(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_mouse_absolute_pixel_position(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_args("x-mouse-absolute-pixel-position", &args, 0)?;
+    let Some(frame_id) = selected_live_x_frame_id(eval) else {
+        return Ok(Value::NIL);
+    };
+    crate::emacs_core::window_cmds::query_mouse_absolute_pixel_position_for_gui_frame(
+        eval,
+        Some(frame_id),
+    )
+}
+
+/// `(x-set-mouse-absolute-pixel-position X Y)` -> `nil`.
+///
+/// Mirrors GNU `Fx_set_mouse_absolute_pixel_position` (`src/xfns.c:7230-7268`):
+/// returns `nil` immediately on initial/non-X frames before type-checking `X`/`Y`;
+/// on live X11 frames validates `X` and `Y` in `i32::MIN..=i32::MAX`, updates
+/// the frame-local snapshot, and warps the live X11 root pointer.
+#[doc(hidden)]
+pub fn builtin_x_set_mouse_absolute_pixel_position(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args("x-set-mouse-absolute-pixel-position", &args, 2)?;
-    Ok(Value::NIL)
+    let Some(frame_id) = selected_live_x_frame_id(eval) else {
+        return Ok(Value::NIL);
+    };
+    let x = check_x_pointer_coordinate_i32(args[0])?;
+    let y = check_x_pointer_coordinate_i32(args[1])?;
+    crate::emacs_core::window_cmds::set_mouse_absolute_pixel_position_for_frame(
+        eval,
+        frame_id,
+        true,
+        i64::from(x),
+        i64::from(y),
+    )
 }
 
 /// (x-send-client-message DISPLAY PROP VALUE-0 VALUE-1 VALUE-2 VALUE-3) -> error in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_send_client_message(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_send_client_message(args: &[Value]) -> EvalResult {
     expect_args("x-send-client-message", &args, 6)?;
     Err(x_display_query_first_arg_error(&args[0]))
 }
@@ -2207,6 +2470,18 @@ impl NativePopupSession<'_> {
         // callbacks may update echo-area state, but ordinary redisplay must
         // not paint through the popup before teardown.
         ctx.try_specbind_or_unwind_to(specpdl_count, intern("inhibit-redisplay"), Value::T)?;
+        // GNU `tty_menu_show` (src/term.c:3964): a tty menu reads only from
+        // its frame's keyboard, so another client's input cannot interleave.
+        if ctx
+            .frame_manager()
+            .get(self.frame_id)
+            .is_some_and(|frame| frame.effective_window_system().is_none())
+            && let Err(flow) = ctx.lock_input_to_single_kboard(
+                neovm_eval::emacs_core::eval::SingleKboardScope::TtyMenu(self.frame_id),
+            )
+        {
+            return ctx.unbind_to_with_result(specpdl_count, Err(flow));
+        }
 
         let mut token = neomacs_display_protocol::menu::MenuToken::fresh();
         let result = x_popup_menu_interactive_loop(
@@ -2265,7 +2540,7 @@ fn popup_menu_position_is_for_click(
 }
 
 #[doc(hidden)]
-pub fn builtin_x_popup_dialog(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_popup_dialog(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("x-popup-dialog", &args, 2, 3)?;
     let (frame_id, x, y) = popup_dialog_frame(ctx, args[0])?;
     validate_x_popup_dialog_contents(args[1])?;
@@ -2795,8 +3070,8 @@ fn decode_popup_menu_keymap_argument(ctx: &mut Context, menu: Value) -> Result<b
     Ok(false)
 }
 
-pub(crate) fn builtin_x_popup_menu_batch(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    expect_args("x-popup-menu", &args, 2)?;
+pub(crate) fn builtin_x_popup_menu_batch(ctx: &mut Context, args: &[Value]) -> EvalResult {
+    expect_args("x-popup-menu", args, 2)?;
     let position = &args[0];
     let menu = &args[1];
 
@@ -2891,7 +3166,7 @@ pub(crate) fn builtin_x_popup_menu_batch(ctx: &mut Context, args: Vec<Value>) ->
 
 /// (x-popup-menu POSITION MENU) -> selected event, nil, or GNU-compatible error.
 #[doc(hidden)]
-pub fn builtin_x_popup_menu(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_popup_menu(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("x-popup-menu", &args, 2)?;
     let position = args[0];
     let menu = args[1];
@@ -2927,18 +3202,18 @@ fn check_x_display_info_eval(
 ) -> Result<(), Flow> {
     match terminal {
         None => {
-            if x_window_system_active(eval)
-                || !crate::emacs_core::terminal::pure::graphical_display_names().is_empty()
-            {
+            // GNU `check_x_display_info (Qnil)`: the selected X frame's
+            // display, else any open one (`src/xfns.c:176-186`).
+            if DisplayConnection::is_open(eval) {
                 Ok(())
             } else {
                 Err(x_windows_not_initialized_error())
             }
         }
         Some(v) if v.is_nil() => {
-            if x_window_system_active(eval)
-                || !crate::emacs_core::terminal::pure::graphical_display_names().is_empty()
-            {
+            // GNU `check_x_display_info (Qnil)`: the selected X frame's
+            // display, else any open one (`src/xfns.c:176-186`).
+            if DisplayConnection::is_open(eval) {
                 Ok(())
             } else {
                 Err(x_windows_not_initialized_error())
@@ -3001,7 +3276,7 @@ fn check_x_display_info_eval(
 #[doc(hidden)]
 pub fn builtin_x_synchronize(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("x-synchronize", &args, 1, 2)?;
     #[cfg(windows)]
@@ -3018,21 +3293,21 @@ pub fn builtin_x_synchronize(
 
 /// (x-translate-coordinates DISPLAY X Y &optional FRAME SOURCE-FRAME) -> error in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_translate_coordinates(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_translate_coordinates(args: &[Value]) -> EvalResult {
     expect_args_range("x-translate-coordinates", &args, 1, 6)?;
     Err(x_display_query_first_arg_error(&args[0]))
 }
 
 /// (x-register-dnd-atom ATOM &optional OLD-ATOM) -> error in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_register_dnd_atom(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_register_dnd_atom(args: &[Value]) -> EvalResult {
     expect_args_range("x-register-dnd-atom", &args, 1, 2)?;
     Err(x_window_system_frame_error())
 }
 
 /// (x-export-frames &optional FRAME TYPE) -> error in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_export_frames(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_export_frames(args: &[Value]) -> EvalResult {
     expect_max_args("x-export-frames", &args, 2)?;
     match args.first() {
         None => Err(x_window_system_frame_error()),
@@ -3046,7 +3321,7 @@ pub fn builtin_x_export_frames(args: Vec<Value>) -> EvalResult {
 
 /// (x-focus-frame FRAME &optional NO-ACTIVATE) -> nil for live GUI frames.
 #[doc(hidden)]
-pub fn builtin_x_focus_frame(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_focus_frame(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("x-focus-frame", &args, 1, 2)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let fid = super::window_cmds::resolve_frame_id_in_state(
@@ -3061,18 +3336,65 @@ pub fn builtin_x_focus_frame(eval: &mut Context, args: Vec<Value>) -> EvalResult
         .and_then(|frame| frame.effective_window_system())
         .is_some_and(gui_window_system_active_value)
     {
-        // GNU calls the terminal's `focus_frame_hook` here (`src/frame.c:3767`); the win32 hook
-        // activates the frame window (`src/w32term.c:7386`). Selection alone
-        // leaves the OS focus where it was, which is what broke `other-frame`.
+        // GNU calls the terminal's `focus_frame_hook` here
+        // (`src/frame.c:3767`); the win32 hook activates the frame window
+        // (`src/w32term.c:7386`). Selection alone leaves the OS focus where it
+        // was, which is what broke `other-frame`.
         let no_activate = args.get(1).is_some_and(|value| value.is_truthy());
-        // Where the display host is: main directly, a hosted worker over
-        // the host-service hop (S3b.1 class 2).
-        eval.frame_host(
-            neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Focus {
-                frame: fid.0,
-                no_activate,
-            },
-        )?;
+        let root_fid = eval.frame_manager().root_frame_id(fid).unwrap_or(fid);
+        let has_child_frames = eval.frame_manager().has_child_frames(fid);
+        let target = if root_fid == fid {
+            neovm_eval::emacs_core::eval::frame_host::FrameFocusTarget::TopLevel { frame: fid.0 }
+        } else {
+            neovm_eval::emacs_core::eval::frame_host::FrameFocusTarget::Child {
+                root_frame: root_fid.0,
+                child_frame: fid.0,
+            }
+        };
+        // GNU `x-focus-frame' also moves the X input focus to the frame's X
+        // window. A window manager (EXWM) reparents that window and then
+        // relies on this call to route keyboard input to the frame, so a
+        // no-op here leaves the frame without key events.
+        let x_display = eval
+            .frame_manager()
+            .get(root_fid)
+            .and_then(|frame| frame.display_identity().x_display())
+            .map(str::to_owned);
+        // On X11 the host activation sends `_NET_ACTIVE_WINDOW`. NOACTIVATE
+        // must not: GNU's `x-focus-frame' with NOACTIVATE only sets input
+        // focus. EXWM handles `_NET_ACTIVE_WINDOW' for a workspace frame by
+        // calling `(x-focus-frame frame t)', so sending it here would feed
+        // straight back into EXWM and loop forever.
+        //
+        // When focusing a child frame (or a parent frame that owns child
+        // frames) with NOACTIVATE on X11, still update logical input focus in
+        // the render thread via `LogicalOnly`, which never calls
+        // `Window::focus_window()` / `_NET_ACTIVE_WINDOW`.
+        let activation = if x_display.is_some() && no_activate {
+            neovm_eval::emacs_core::eval::frame_host::FrameFocusActivation::LogicalOnly
+        } else if no_activate {
+            neovm_eval::emacs_core::eval::frame_host::FrameFocusActivation::ActivateNoRaise
+        } else {
+            neovm_eval::emacs_core::eval::frame_host::FrameFocusActivation::Activate
+        };
+        let skip_x11_top_level_no_activate =
+            x_display.is_some() && no_activate && root_fid == fid && !has_child_frames;
+        if !skip_x11_top_level_no_activate {
+            // Where the display host is: main directly, a hosted worker over
+            // the host-service hop (S3b.1 class 2).
+            eval.frame_host(
+                neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Focus {
+                    target,
+                    activation,
+                },
+            )?;
+        }
+        if let Some(display) = x_display
+            && let Some((window, _)) = eval.native_x11_window_ids_where_hosted(root_fid)?
+            && let Err(error) = x11_compat::focus_window(&display, window as u32)
+        {
+            return Err(x11_signal(error));
+        }
         Ok(Value::NIL)
     } else {
         Err(x_window_system_frame_error())
@@ -3081,14 +3403,14 @@ pub fn builtin_x_focus_frame(eval: &mut Context, args: Vec<Value>) -> EvalResult
 
 /// (x-get-clipboard) -> nil in batch/no-X context.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_x_get_clipboard(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_x_get_clipboard(args: &[Value]) -> EvalResult {
     expect_args("x-get-clipboard", &args, 0)?;
     Ok(Value::NIL)
 }
 
 /// (x-get-modifier-masks &optional DISPLAY) -> error in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_get_modifier_masks(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_get_modifier_masks(args: &[Value]) -> EvalResult {
     expect_max_args("x-get-modifier-masks", &args, 1)?;
     match args.first() {
         None => Err(x_windows_not_initialized_error()),
@@ -3103,7 +3425,7 @@ pub fn builtin_x_get_modifier_masks(args: Vec<Value>) -> EvalResult {
 /// The live subr is `builtin_x_hide_tip_eval`; this stub only pins the
 /// batch-context contract in the tests.
 #[cfg(test)]
-pub(crate) fn builtin_x_hide_tip(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_x_hide_tip(args: &[Value]) -> EvalResult {
     expect_args("x-hide-tip", &args, 0)?;
     Ok(Value::NIL)
 }
@@ -3113,7 +3435,7 @@ pub(crate) fn builtin_x_hide_tip(args: Vec<Value>) -> EvalResult {
 /// The live subr is `builtin_x_show_tip_eval`; this stub only pins the
 /// batch-context contract in the tests.
 #[cfg(test)]
-pub(crate) fn builtin_x_show_tip(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_x_show_tip(args: &[Value]) -> EvalResult {
     expect_args_range("x-show-tip", &args, 1, 6)?;
     if !args[0].is_string() {
         return Err(signal(
@@ -3126,14 +3448,14 @@ pub(crate) fn builtin_x_show_tip(args: Vec<Value>) -> EvalResult {
 
 /// (x-internal-focus-input-context FRAME) -> nil in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_internal_focus_input_context(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_internal_focus_input_context(args: &[Value]) -> EvalResult {
     expect_args("x-internal-focus-input-context", &args, 1)?;
     Ok(Value::NIL)
 }
 
 /// (x-wm-set-size-hint &optional FRAME) -> error in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_wm_set_size_hint(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_wm_set_size_hint(args: &[Value]) -> EvalResult {
     expect_max_args("x-wm-set-size-hint", &args, 1)?;
     match args.first() {
         None => Err(x_window_system_frame_error()),
@@ -3148,17 +3470,38 @@ pub fn builtin_x_wm_set_size_hint(args: Vec<Value>) -> EvalResult {
 
 /// (x-backspace-delete-keys-p &optional FRAME) -> error in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_backspace_delete_keys_p(args: Vec<Value>) -> EvalResult {
-    expect_max_args("x-backspace-delete-keys-p", &args, 1)?;
+pub fn builtin_x_backspace_delete_keys_p(args: &[Value]) -> EvalResult {
+    expect_max_args("x-backspace-delete-keys-p", args, 1)?;
     if let Some(frame) = args.first() {
         expect_optional_window_system_frame_arg(frame)?;
     }
     Err(x_window_system_frame_error())
 }
 
+/// `(x-backspace-delete-keys-p &optional FRAME)` with an evaluator context.
+///
+/// Live X11 frames ask the X server's keyboard map, matching GNU's query.
+/// Non-X and batch contexts keep the "Window system frame should be used"
+/// error shape. `normal-erase-is-backspace-setup-frame` reaches this during
+/// startup as soon as `window-system` reports `x`, so it must not error.
+#[doc(hidden)]
+pub fn builtin_x_backspace_delete_keys_p_eval(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_max_args("x-backspace-delete-keys-p", &args, 1)?;
+    if let Some(display) = gui_x_display_for_frame(eval, args.first()) {
+        // A live X11 frame already exists; if the auxiliary query connection
+        // cannot answer, assume the standard modern X keyboard (both keys).
+        let present = x11_compat::has_backspace_and_delete_keys(&display).unwrap_or(true);
+        return Ok(Value::bool_val(present));
+    }
+    builtin_x_backspace_delete_keys_p(args)
+}
+
 /// (x-family-fonts &optional FAMILY FRAME) -> nil in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_family_fonts(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_family_fonts(args: &[Value]) -> EvalResult {
     expect_max_args("x-family-fonts", &args, 2)?;
     if let Some(frame) = args.get(1) {
         expect_optional_window_system_frame_arg(frame)?;
@@ -3177,7 +3520,7 @@ pub fn builtin_x_family_fonts(args: Vec<Value>) -> EvalResult {
 
 /// (x-get-atom-name ATOM &optional FRAME) -> error in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_get_atom_name(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_get_atom_name(args: &[Value]) -> EvalResult {
     expect_args_range("x-get-atom-name", &args, 1, 2)?;
     if let Some(frame) = args.get(1) {
         expect_optional_window_system_frame_arg(frame)?;
@@ -3185,15 +3528,44 @@ pub fn builtin_x_get_atom_name(args: Vec<Value>) -> EvalResult {
     Err(x_window_system_frame_error())
 }
 
+/// (x-get-atom-name ATOM &optional FRAME) with an evaluator context.
+///
+/// A live X11 frame transparently queries the server; all other contexts keep
+/// GNU's "Window system frame should be used" shape.
+#[doc(hidden)]
+pub fn builtin_x_get_atom_name_eval(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_args_range("x-get-atom-name", &args, 1, 2)?;
+    if let Some(frame) = args.get(1) {
+        expect_optional_window_system_frame_arg(frame)?;
+    }
+    if let Some(display) = gui_x_display_for_frame(eval, args.get(1)) {
+        let Some(atom) = args[0].as_int() else {
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("integerp"), args[0]],
+            ));
+        };
+        let atom = u32::try_from(atom).unwrap_or(0);
+        return match x11_compat::atom_name(&display, atom) {
+            Ok(Some(name)) => Ok(Value::string(name)),
+            Ok(None) => Ok(Value::NIL),
+            Err(error) => Err(x11_signal(error)),
+        };
+    }
+    Err(x_window_system_frame_error())
+}
+
 #[doc(hidden)]
 pub fn builtin_x_get_resource(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("x-get-resource", &args, 2, 4)?;
-    if !x_window_system_active(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
     for (index, value) in args.iter().enumerate() {
         if !value.is_string() && (index < 2 || !value.is_nil()) {
             return Err(signal(
@@ -3244,11 +3616,10 @@ pub fn builtin_x_get_resource(
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn builtin_ns_get_resource(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_ns_get_resource(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("ns-get-resource", &args, 2)?;
-    if !x_window_system_active(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
     let name = display_string_text(&args[1]).ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
@@ -3262,11 +3633,10 @@ pub(crate) fn builtin_ns_get_resource(eval: &mut Context, args: Vec<Value>) -> E
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn builtin_ns_set_resource(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_ns_set_resource(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("ns-set-resource", &args, 3)?;
-    if !x_window_system_active(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
     let name = display_string_text(&args[1]).ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
@@ -3306,11 +3676,10 @@ pub(crate) fn classify_ns_hide_emacs_arg(
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn builtin_ns_hide_others(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_ns_hide_others(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("ns-hide-others", &args, 0)?;
-    if !x_window_system_active(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
     eval.platform_ns_hide_application(
         neomacs_display_protocol::NsApplicationHideAction::HideOthers,
     )?;
@@ -3318,11 +3687,10 @@ pub(crate) fn builtin_ns_hide_others(eval: &mut Context, args: Vec<Value>) -> Ev
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn builtin_ns_hide_emacs(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_ns_hide_emacs(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("ns-hide-emacs", &args, 1)?;
-    if !x_window_system_active(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
     let action = classify_ns_hide_emacs_arg(args[0]);
     eval.platform_ns_hide_application(action)?;
     Ok(Value::NIL)
@@ -3411,11 +3779,10 @@ pub(crate) fn build_ns_file_panel_request(
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn builtin_ns_read_file_name(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_ns_read_file_name(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("ns-read-file-name", &args, 1, 5)?;
-    if !x_window_system_active(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
     let default_dir = eval
         .eval_symbol_by_id(neovm_value::intern::intern("default-directory"))
         .ok()
@@ -3433,42 +3800,37 @@ pub(crate) fn builtin_ns_read_file_name(eval: &mut Context, args: Vec<Value>) ->
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn builtin_ns_popup_color_panel(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_ns_popup_color_panel(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_max_args("ns-popup-color-panel", &args, 1)?;
-    if !x_window_system_active(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
     eval.platform_ns_show_panel(neomacs_display_protocol::NsPanelKind::ColorPanel)?;
     Ok(Value::NIL)
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn builtin_ns_show_character_palette(
-    eval: &mut Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_ns_show_character_palette(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("ns-show-character-palette", &args, 0)?;
-    if !x_window_system_active(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
     eval.platform_ns_show_panel(neomacs_display_protocol::NsPanelKind::CharacterPalette)?;
     Ok(Value::NIL)
 }
 #[doc(hidden)]
 pub fn builtin_x_list_fonts(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("x-list-fonts", &args, 1, 5)?;
-    if !x_window_system_active(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    // GNU `check_window_system (NULL)`: any open display, not the selected
+    // frame's kind (xfaces.c:Fx_list_fonts).
+    DisplayConnection::require(eval)?;
     super::font::x_list_fonts(eval, args)
 }
 
 /// (x-parse-geometry STRING) -> alist or nil.
 #[doc(hidden)]
-pub fn builtin_x_parse_geometry(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_parse_geometry(args: &[Value]) -> EvalResult {
     expect_args("x-parse-geometry", &args, 1)?;
     match args[0].kind() {
         ValueKind::String => {
@@ -3485,7 +3847,7 @@ pub fn builtin_x_parse_geometry(args: Vec<Value>) -> EvalResult {
 /// (x-change-window-property PROPERTY VALUE &optional FRAME TYPE FORMAT OUTER-P DELETE-P)
 /// -> error in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_change_window_property(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_change_window_property(args: &[Value]) -> EvalResult {
     expect_args_range("x-change-window-property", &args, 2, 7)?;
     if let Some(frame) = args.get(2) {
         expect_optional_window_system_frame_arg(frame)?;
@@ -3495,7 +3857,7 @@ pub fn builtin_x_change_window_property(args: Vec<Value>) -> EvalResult {
 
 /// (x-delete-window-property PROPERTY &optional FRAME TYPE) -> error in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_delete_window_property(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_delete_window_property(args: &[Value]) -> EvalResult {
     expect_args_range("x-delete-window-property", &args, 1, 3)?;
     if let Some(frame) = args.get(1) {
         expect_optional_window_system_frame_arg(frame)?;
@@ -3505,14 +3867,14 @@ pub fn builtin_x_delete_window_property(args: Vec<Value>) -> EvalResult {
 
 /// (x-disown-selection-internal SELECTION &optional TYPE FRAME) -> nil.
 #[doc(hidden)]
-pub fn builtin_x_disown_selection_internal(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_disown_selection_internal(args: &[Value]) -> EvalResult {
     expect_args_range("x-disown-selection-internal", &args, 1, 3)?;
     Ok(Value::NIL)
 }
 
 /// (x-get-local-selection &optional SELECTION TYPE) -> nil/error.
 #[doc(hidden)]
-pub fn builtin_x_get_local_selection(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_get_local_selection(args: &[Value]) -> EvalResult {
     expect_max_args("x-get-local-selection", &args, 2)?;
     let selection = args.first().cloned().unwrap_or(Value::NIL);
     if !selection.is_cons() {
@@ -3527,7 +3889,7 @@ pub fn builtin_x_get_local_selection(args: Vec<Value>) -> EvalResult {
 /// (x-get-selection-internal SELECTION TYPE &optional DATA-TYPE FRAME)
 /// -> error in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_get_selection_internal(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_get_selection_internal(args: &[Value]) -> EvalResult {
     expect_args_range("x-get-selection-internal", &args, 2, 4)?;
     Err(x_selection_unavailable_error())
 }
@@ -3535,21 +3897,21 @@ pub fn builtin_x_get_selection_internal(args: Vec<Value>) -> EvalResult {
 /// (x-own-selection-internal SELECTION VALUE &optional FRAME)
 /// -> error in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_own_selection_internal(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_own_selection_internal(args: &[Value]) -> EvalResult {
     expect_args_range("x-own-selection-internal", &args, 2, 3)?;
     Err(x_selection_unavailable_error())
 }
 
 /// (gui-get-selection &optional TYPE DATA-TYPE) -> nil.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_gui_get_selection(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_gui_get_selection(args: &[Value]) -> EvalResult {
     expect_max_args("gui-get-selection", &args, 2)?;
     Ok(Value::NIL)
 }
 
 /// (gui-get-primary-selection) -> error in batch/no-X context.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_gui_get_primary_selection(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_gui_get_primary_selection(args: &[Value]) -> EvalResult {
     expect_args("gui-get-primary-selection", &args, 0)?;
     Err(signal(
         "error",
@@ -3559,28 +3921,28 @@ pub(crate) fn builtin_gui_get_primary_selection(args: Vec<Value>) -> EvalResult 
 
 /// (gui-select-text TEXT) -> nil.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_gui_select_text(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_gui_select_text(args: &[Value]) -> EvalResult {
     expect_args("gui-select-text", &args, 1)?;
     Ok(Value::NIL)
 }
 
 /// (gui-selection-value) -> nil.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_gui_selection_value(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_gui_selection_value(args: &[Value]) -> EvalResult {
     expect_args("gui-selection-value", &args, 0)?;
     Ok(Value::NIL)
 }
 
 /// (gui-set-selection TYPE VALUE) -> nil.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_gui_set_selection(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_gui_set_selection(args: &[Value]) -> EvalResult {
     expect_args("gui-set-selection", &args, 2)?;
     Ok(Value::NIL)
 }
 
 /// (x-selection-exists-p &optional SELECTION TYPE) -> nil in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_selection_exists_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_selection_exists_p(args: &[Value]) -> EvalResult {
     expect_max_args("x-selection-exists-p", &args, 2)?;
     if let Some(selection) = args.first()
         && !selection.is_nil()
@@ -3592,7 +3954,7 @@ pub fn builtin_x_selection_exists_p(args: Vec<Value>) -> EvalResult {
 
 /// (x-selection-owner-p &optional SELECTION TYPE) -> nil in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_selection_owner_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_selection_owner_p(args: &[Value]) -> EvalResult {
     expect_max_args("x-selection-owner-p", &args, 2)?;
     if let Some(selection) = args.first()
         && !selection.is_nil()
@@ -3604,14 +3966,14 @@ pub fn builtin_x_selection_owner_p(args: Vec<Value>) -> EvalResult {
 
 /// (x-uses-old-gtk-dialog) -> nil
 #[doc(hidden)]
-pub fn builtin_x_uses_old_gtk_dialog(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_uses_old_gtk_dialog(args: &[Value]) -> EvalResult {
     expect_args("x-uses-old-gtk-dialog", &args, 0)?;
     Ok(Value::NIL)
 }
 
 /// (x-window-property PROPERTY &optional FRAME TYPE DELETE-P VECTOR-RET-P) -> error in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_window_property(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_window_property(args: &[Value]) -> EvalResult {
     expect_args_range("x-window-property", &args, 1, 6)?;
     if let Some(frame) = args.get(1) {
         expect_optional_window_system_frame_arg(frame)?;
@@ -3621,7 +3983,7 @@ pub fn builtin_x_window_property(args: Vec<Value>) -> EvalResult {
 
 /// (x-window-property-attributes PROPERTY &optional FRAME TYPE) -> error in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_window_property_attributes(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_window_property_attributes(args: &[Value]) -> EvalResult {
     expect_args_range("x-window-property-attributes", &args, 1, 3)?;
     if let Some(frame) = args.get(1) {
         expect_optional_window_system_frame_arg(frame)?;
@@ -3633,8 +3995,23 @@ pub fn builtin_x_window_property_attributes(args: Vec<Value>) -> EvalResult {
 #[doc(hidden)]
 pub fn builtin_x_server_version(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
+    if gui_x_query_target_eval(eval, "x-server-version", &args)?
+        && let Some(display) = gui_x_display_for_frame(eval, args.first())
+    {
+        match x11_compat::server_info(&display) {
+            Ok(info) => {
+                let (major, minor, release) = info.version;
+                return Ok(Value::list(vec![
+                    Value::fixnum(i64::from(major)),
+                    Value::fixnum(i64::from(minor)),
+                    Value::fixnum(i64::from(release)),
+                ]));
+            }
+            Err(error) => return Err(x11_signal(error)),
+        }
+    }
     x_optional_display_query_error_eval(eval, "x-server-version", args)
 }
 
@@ -3642,7 +4019,7 @@ pub fn builtin_x_server_version(
 #[doc(hidden)]
 pub fn builtin_x_server_max_request_size(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     x_optional_display_query_error_eval(eval, "x-server-max-request-size", args)
 }
@@ -3651,7 +4028,7 @@ pub fn builtin_x_server_max_request_size(
 #[doc(hidden)]
 pub fn builtin_x_display_grayscale_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-grayscale-p", &args)? {
         return Ok(Value::T);
@@ -3663,7 +4040,7 @@ pub fn builtin_x_display_grayscale_p(
 #[doc(hidden)]
 pub fn builtin_x_display_backing_store(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-backing-store", &args)? {
         // GNU `nsfns.m:2045` reports `buffered' on macOS; the pinned
@@ -3683,7 +4060,7 @@ pub fn builtin_x_display_backing_store(
 #[doc(hidden)]
 pub fn builtin_x_display_color_cells(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-color-cells", &args)? {
         return Ok(Value::fixnum(GUI_X_DISPLAY_COLOR_CELLS));
@@ -3695,7 +4072,7 @@ pub fn builtin_x_display_color_cells(
 #[doc(hidden)]
 pub fn builtin_x_display_mm_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-mm-height", &args)? {
         return Ok(desktop::DesktopMmExtent::from_monitors(
@@ -3711,7 +4088,7 @@ pub fn builtin_x_display_mm_height(
 #[doc(hidden)]
 pub fn builtin_x_display_mm_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-mm-width", &args)? {
         return Ok(desktop::DesktopMmExtent::from_monitors(
@@ -3724,11 +4101,29 @@ pub fn builtin_x_display_mm_width(
 }
 
 /// Context-aware variant of `x-display-monitor-attributes-list`.
+///
+/// X11-dispatched monitor attributes: when the target is an active graphical
+/// X11 display (omitted/nil on a GUI frame, a live GUI frame, or a live GUI
+/// terminal), return the live Neomacs physical monitor snapshot instead of the
+/// batch/no-X error. All non-X targets and invalid designators fall through to
+/// `x_optional_display_query_error_eval` for GNU-faithful error shapes.
 #[doc(hidden)]
 pub fn builtin_x_display_monitor_attributes_list(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
+    expect_max_args("x-display-monitor-attributes-list", args, 1)?;
+    let can_query_gui = match args.first() {
+        None => true,
+        Some(v) if v.is_nil() => true,
+        Some(v) => live_frame_designator_p(eval, v) || terminal_designator_p(v),
+    };
+    if can_query_gui
+        && display_window_system_symbol_eval(eval, args.first())?
+            .is_some_and(gui_window_system_active_value)
+    {
+        return builtin_neomacs_display_monitor_attributes_list(eval, args);
+    }
     x_optional_display_query_error_eval(eval, "x-display-monitor-attributes-list", args)
 }
 
@@ -3736,7 +4131,7 @@ pub fn builtin_x_display_monitor_attributes_list(
 #[doc(hidden)]
 pub fn builtin_x_display_planes(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-planes", &args)? {
         return Ok(Value::fixnum(GUI_X_DISPLAY_PLANES));
@@ -3748,7 +4143,7 @@ pub fn builtin_x_display_planes(
 #[doc(hidden)]
 pub fn builtin_x_display_save_under(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-save-under", &args)? {
         // Matches GNU `pgtkfns.c:2120` and `nsfns.m:2063`.
@@ -3761,11 +4156,17 @@ pub fn builtin_x_display_save_under(
 #[doc(hidden)]
 pub fn builtin_x_display_screens(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-screens", &args)? {
-        // Matches GNU `xfns.c:5846` (single default screen), `pgtkfns.c:2036`,
-        // and `nsfns.m:1990`.
+        // On X11 report the server's real screen count; the pgtk and NS
+        // backends expose a single screen (GNU `pgtkfns.c:2036`,
+        // `nsfns.m:1990`), as does GNU's `xfns.c:5846` default.
+        if let Some(display) = gui_x_display_for_frame(eval, args.first())
+            && let Ok(info) = x11_compat::server_info(&display)
+        {
+            return Ok(Value::fixnum(info.screens as i64));
+        }
         return Ok(Value::fixnum(1));
     }
     x_optional_display_query_error_eval(eval, "x-display-screens", args)
@@ -3775,7 +4176,7 @@ pub fn builtin_x_display_screens(
 #[doc(hidden)]
 pub fn builtin_x_display_visual_class(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-visual-class", &args)? {
         return Ok(Value::from_sym_id(intern(GUI_X_VISUAL_CLASS)));
@@ -3787,7 +4188,7 @@ pub fn builtin_x_display_visual_class(
 #[doc(hidden)]
 pub fn builtin_x_server_input_extension_version(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     x_optional_display_query_error_eval(eval, "x-server-input-extension-version", args)
 }
@@ -3796,8 +4197,16 @@ pub fn builtin_x_server_input_extension_version(
 #[doc(hidden)]
 pub fn builtin_x_server_vendor(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
+    if gui_x_query_target_eval(eval, "x-server-vendor", &args)?
+        && let Some(display) = gui_x_display_for_frame(eval, args.first())
+    {
+        match x11_compat::server_info(&display) {
+            Ok(info) => return Ok(Value::string(info.vendor)),
+            Err(error) => return Err(x11_signal(error)),
+        }
+    }
     x_optional_display_query_error_eval(eval, "x-server-vendor", args)
 }
 
@@ -3808,10 +4217,10 @@ pub fn builtin_x_server_vendor(
 #[doc(hidden)]
 pub fn builtin_x_display_set_last_user_time(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    expect_args_range("x-display-set-last-user-time", &args, 1, 2)?;
-    let query_args: Vec<Value> = args.get(1).cloned().into_iter().collect();
+    expect_args_range("x-display-set-last-user-time", args, 1, 2)?;
+    let query_args = args.get(1).map_or(&[][..], std::slice::from_ref);
     x_optional_display_query_error_eval(eval, "x-display-set-last-user-time", query_args)
 }
 
@@ -3819,15 +4228,10 @@ fn display_cannot_be_opened_error(
     eval: &neovm_eval::emacs_core::eval::Context,
     display: &str,
 ) -> Flow {
-    let quoting = neovm_text::emacs_core::coding::effective_text_quoting_style(
-        eval.variables(),
-        eval.symbol_mode(),
-    );
-    let message = neovm_text::emacs_core::coding::requote_c_error_message(
-        &format!("Display {display} can't be opened"),
-        quoting,
-    );
-    signal("error", vec![Value::string(message)])
+    eval.signal_c_error(neovm_value::errors::CErrorMessage::with_string_arg(
+        "Display %s can't be opened",
+        display,
+    ))
 }
 
 /// Check DISPLAY and a non-nil XRM-STRING before admitting a connection.
@@ -3843,7 +4247,7 @@ fn display_cannot_be_opened_error(
 #[doc(hidden)]
 pub fn builtin_x_open_connection(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("x-open-connection", &args, 1, 3)?;
     // `android-win`, `ns-win` and `w32-win` pass their own non-nil names;
@@ -3894,7 +4298,10 @@ pub fn builtin_x_open_connection(
         return Ok(Value::NIL);
     }
     let requested_display = display_string_text(&args[0]).unwrap_or_default();
-    if x_window_system_active(eval) {
+    // GNU `x-open-connection` has no window-system precondition: it asks
+    // `x_term_init` to connect (`src/xfns.c`).  The host's admission answers
+    // every case, including a process without a display host.
+    {
         // GNU pgtk opens its empty name as the default display
         // (src/gtkutil.c:246-250). The host's None selector names its owned
         // default; an explicit empty X11/daemon name stays a strict request.
@@ -3974,8 +4381,17 @@ pub(crate) fn ensure_daemon_graphical_connection(
         ConnectionAdmission::Refused(message) => {
             return Err(signal("error", vec![Value::string(message)]));
         }
+        // A daemon started without a display can acquire one later: a
+        // compositor hosted in this process boots after Emacs starts, so the
+        // connection exists only once the first graphical frame is asked for.
+        // The frontend's establisher opens it and hands back the installation
+        // that completes it. Without an establisher this keeps the refusal.
         ConnectionAdmission::NoConnection | ConnectionAdmission::NoHost => {
-            return Err(refusal());
+            match eval.open_graphical_connection(display.as_deref()) {
+                Ok(Some(identity)) => identity,
+                Ok(None) => return Err(refusal()),
+                Err(message) => return Err(signal("error", vec![Value::string(message)])),
+            }
         }
     };
     // Reopening frames must not reset a live graphical keyboard's forwarded
@@ -4334,7 +4750,7 @@ fn load_platform_logical_colors(
 #[doc(hidden)]
 pub fn builtin_x_close_connection(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("x-close-connection", &args, 1)?;
     if let Some(display) = args.first()
@@ -4389,9 +4805,17 @@ fn graphical_desktop_extent() -> Result<desktop::DesktopExtent, Flow> {
 #[doc(hidden)]
 pub fn builtin_x_display_pixel_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-pixel-width", &args)? {
+        // The winit monitor snapshot can be empty (for example a nested Xephyr
+        // server before any monitor event); fall back to the X server's own
+        // root geometry, which is what GNU reports.
+        if let Some(display) = gui_x_display_for_frame(eval, args.first())
+            && let Ok((width, _)) = x11_compat::screen_size(&display)
+        {
+            return Ok(Value::fixnum(width));
+        }
         return Ok(Value::fixnum(graphical_desktop_extent()?.width));
     }
     x_optional_display_query_error_eval(eval, "x-display-pixel-width", args)
@@ -4404,9 +4828,17 @@ pub fn builtin_x_display_pixel_width(
 #[doc(hidden)]
 pub fn builtin_x_display_pixel_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-pixel-height", &args)? {
+        // Match x-display-pixel-width: ask the X server for the root geometry
+        // rather than reporting a monitor-derived extent, which can differ
+        // from the screen size EXWM lays workspaces out against.
+        if let Some(display) = gui_x_display_for_frame(eval, args.first())
+            && let Ok((_, height)) = x11_compat::screen_size(&display)
+        {
+            return Ok(Value::fixnum(height));
+        }
         return Ok(Value::fixnum(graphical_desktop_extent()?.height));
     }
     x_optional_display_query_error_eval(eval, "x-display-pixel-height", args)
@@ -4422,7 +4854,7 @@ pub fn builtin_x_display_pixel_height(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_monitor_attributes_list(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-monitor-attributes-list", &args)?;
 
@@ -4442,7 +4874,7 @@ pub(crate) fn builtin_display_monitor_attributes_list(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_frame_monitor_attributes(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "frame-monitor-attributes", &args)?;
 

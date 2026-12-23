@@ -3,11 +3,9 @@
 //! with remote paths.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx285_file_name_handler_alist_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -21,7 +19,6 @@ fn div_cx285_file_name_handler_alist_query() {
 
 #[test]
 fn div_cx285_file_remote_p_local_paths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -36,7 +33,6 @@ fn div_cx285_file_remote_p_local_paths() {
 
 #[test]
 fn div_cx285_file_remote_p_remote_methods() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"ssh\" \"host\" \"user\" \"/remote/file\" \"sudo\" \"localhost\")""#
     ]];
@@ -55,7 +51,6 @@ fn div_cx285_file_remote_p_remote_methods() {
 
 #[test]
 fn div_cx285_expand_file_name_remote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"/ssh:host:/home/user/file.txt\" \"[ORACLE-HOME]/file.txt\" \"/home/user/file.txt\")""#
     ]];
@@ -71,7 +66,6 @@ fn div_cx285_expand_file_name_remote() {
 
 #[test]
 fn div_cx285_file_local_name_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"/local/path/file.txt\" \"/remote/path/file.txt\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -85,7 +79,6 @@ fn div_cx285_file_local_name_query() {
 
 #[test]
 fn div_cx285_directory_file_name_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"/home/user\" \"/home/user/\" \"/tmp\" \"/tmp/\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -101,7 +94,6 @@ fn div_cx285_directory_file_name_round_trip() {
 
 #[test]
 fn div_cx285_file_name_decomposition_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"/home/user/file.txt\" \"/home/user/\" \"file.txt\" \"file\" \"txt\" \"file\") (\"/path/to/archive.tar.gz\" \"/path/to/\" \"archive.tar.gz\" \"archive.tar\" \"gz\" \"archive.tar\") (\"simple\" nil \"simple\" \"simple\" nil \"simple\") (\"/dir/noext\" \"/dir/\" \"noext\" \"noext\" nil \"noext\") (\"/trailing/\" \"/trailing/\" \"\" \"\" nil \"\"))""#
     ]];
@@ -126,7 +118,6 @@ fn div_cx285_file_name_decomposition_matrix() {
 
 #[test]
 fn div_cx285_file_relative_name_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"foo/bar\" \"../user/foo\" \"c\" \"..\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -141,7 +132,6 @@ fn div_cx285_file_relative_name_variants() {
 
 #[test]
 fn div_cx285_split_join_paths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"\" \"home\" \"user\" \"path\" \"file.txt\") \"home/user/file.txt\" (\"\" \"home\" \"user\" \"file.txt\"))""#
     ]];
@@ -157,7 +147,6 @@ fn div_cx285_split_join_paths() {
 
 #[test]
 fn div_cx285_file_name_ops_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

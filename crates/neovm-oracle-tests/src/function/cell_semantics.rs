@@ -5,12 +5,9 @@
 //! return values, nil/t protection, and cyclic function indirection checks.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_function_cell_fset_and_fmakunbound_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((fn (lambda (x) (list 'called x))))
   (unwind-protect
@@ -39,8 +36,6 @@ fn oracle_function_cell_fset_and_fmakunbound_lifecycle() {
 
 #[test]
 fn oracle_fmakunbound_protects_nil_and_t() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -65,8 +60,6 @@ fn oracle_fmakunbound_protects_nil_and_t() {
 
 #[test]
 fn oracle_fset_rejects_cyclic_function_indirection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (unwind-protect
     (progn
@@ -93,8 +86,6 @@ fn oracle_fset_rejects_cyclic_function_indirection() {
 
 #[test]
 fn oracle_indirect_function_follows_symbol_chain_and_stops_at_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((fn (lambda () 'final)))
   (unwind-protect

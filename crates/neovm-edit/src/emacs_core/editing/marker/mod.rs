@@ -362,20 +362,20 @@ fn lisp_pos_to_byte(buf: &crate::buffer::Buffer, lisp_pos: LispCharPos1) -> Emac
 
 /// (markerp OBJECT) -> t if OBJECT is a marker, nil otherwise
 #[doc(hidden)]
-pub fn builtin_markerp(args: Vec<Value>) -> EvalResult {
-    expect_args("markerp", &args, 1)?;
-    Ok(Value::bool_val(is_marker(&args[0])))
+#[inline]
+pub fn builtin_markerp(object: Value) -> EvalResult {
+    Ok(Value::bool_val(is_marker(&object)))
 }
 
 /// `marker-position` as registered: fixed arity 1, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a1` case (absent optionals arrive as nil).
-/// The `Vec` entry point above serves the unit tests.
 #[doc(hidden)]
-pub fn builtin_marker_position_1(buffers: &BufferManager, marker: Value) -> EvalResult {
-    let args: [Value; 1] = [marker];
-    builtin_marker_position_in_buffers(buffers, &args)
+pub fn builtin_marker_position_1(_buffers: &BufferManager, marker: Value) -> EvalResult {
+    expect_marker("marker-position", &marker)?;
+    Ok(marker_position_value(&marker))
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_marker_position_in_buffers(
     _buffers: &BufferManager,
@@ -402,20 +402,19 @@ pub fn builtin_marker_buffer_in_buffers(buffers: &BufferManager, args: &[Value])
 
 /// (marker-insertion-type MARKER) -> t or nil
 #[doc(hidden)]
-pub fn builtin_marker_insertion_type(args: Vec<Value>) -> EvalResult {
-    expect_args("marker-insertion-type", &args, 1)?;
-    expect_marker("marker-insertion-type", &args[0])?;
-    Ok(marker_insertion_type_value(&args[0]))
+pub fn builtin_marker_insertion_type(marker: Value) -> EvalResult {
+    expect_marker("marker-insertion-type", &marker)?;
+    Ok(marker_insertion_type_value(&marker))
 }
 
 #[doc(hidden)]
 pub fn builtin_set_marker_insertion_type_in_buffers(
     _buffers: &mut BufferManager,
-    args: Vec<Value>,
+    marker: Value,
+    insertion_type: Value,
 ) -> EvalResult {
-    expect_args("set-marker-insertion-type", &args, 2)?;
-    expect_marker("set-marker-insertion-type", &args[0])?;
-    let new_type = args[1].is_truthy();
+    expect_marker("set-marker-insertion-type", &marker)?;
+    let new_type = insertion_type.is_truthy();
     // GNU `Fset_marker_insertion_type' (src/marker.c:784) is one assignment:
     // `XMARKER (marker)->insertion_type = ! NILP (type);'. `insertion_type'
     // is a bitfield on `struct Lisp_Marker', and that struct IS the chain
@@ -427,11 +426,11 @@ pub fn builtin_set_marker_insertion_type_in_buffers(
     // buffer's chain, twice, to write the same field on the same object --
     // cost O(markers) per call: 79.8ms for 5,000 calls over an 8,000-marker
     // chain, against GNU's flat 0.7ms.
-    let _ = args[0].with_marker_data_mut(|data| {
+    let _ = marker.with_marker_data_mut(|data| {
         data.set_insertion_type(new_type);
     });
 
-    Ok(args[1])
+    Ok(insertion_type)
 }
 
 /// (make-marker) -> new empty marker (no buffer, no position)
@@ -668,11 +667,7 @@ fn register_marker_in_buffers(
 
 /// (point-marker) -> marker at current point
 #[doc(hidden)]
-pub fn builtin_point_marker_in_buffers(
-    buffers: &mut BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_args("point-marker", &args, 0)?;
+pub fn builtin_point_marker_in_buffers(buffers: &mut BufferManager) -> EvalResult {
     let buf = buffers
         .current_buffer()
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
@@ -683,11 +678,7 @@ pub fn builtin_point_marker_in_buffers(
 
 /// (point-min-marker) -> marker at point-min
 #[doc(hidden)]
-pub fn builtin_point_min_marker_in_buffers(
-    buffers: &mut BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_args("point-min-marker", &args, 0)?;
+pub fn builtin_point_min_marker_in_buffers(buffers: &mut BufferManager) -> EvalResult {
     let buf = buffers
         .current_buffer()
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
@@ -700,11 +691,7 @@ pub fn builtin_point_min_marker_in_buffers(
 
 /// (point-max-marker) -> marker at point-max
 #[doc(hidden)]
-pub fn builtin_point_max_marker_in_buffers(
-    buffers: &mut BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_args("point-max-marker", &args, 0)?;
+pub fn builtin_point_max_marker_in_buffers(buffers: &mut BufferManager) -> EvalResult {
     let buf = buffers
         .current_buffer()
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
@@ -725,8 +712,7 @@ pub fn builtin_point_max_marker_in_buffers(
 /// buffer's chain. `Buffer::mark_marker` roots it, so it survives GC with no
 /// other reference.
 #[doc(hidden)]
-pub fn builtin_mark_marker(buffers: &mut BufferManager, args: Vec<Value>) -> EvalResult {
-    expect_args("mark-marker", &args, 0)?;
+pub fn builtin_mark_marker(buffers: &mut BufferManager) -> EvalResult {
     let buffer_id = buffers
         .current_buffer()
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?

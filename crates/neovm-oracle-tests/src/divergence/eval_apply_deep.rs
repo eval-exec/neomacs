@@ -1,12 +1,9 @@
 //! Divergence tests: eval, apply, funcall edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_eval_nested_environment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable x)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((x 'outer))
@@ -20,8 +17,6 @@ fn divergence_eval_nested_environment() {
 
 #[test]
 fn divergence_funcall_interactively() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -33,8 +28,6 @@ fn divergence_funcall_interactively() {
 
 #[test]
 fn divergence_function_quoting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (42 42 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((fn1 (function (lambda (x) (1+ x))))
@@ -49,8 +42,6 @@ fn divergence_function_quoting() {
 
 #[test]
 fn divergence_defalias_and_fset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 car my-alias-fn nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -65,8 +56,6 @@ fn divergence_defalias_and_fset() {
 
 #[test]
 fn divergence_special_form_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -81,8 +70,6 @@ fn divergence_special_form_p() {
 
 #[test]
 fn divergence_setq_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (50 100 50)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -105,8 +92,6 @@ fn divergence_setq_default() {
 
 #[test]
 fn divergence_dynamic_binding_with_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -122,8 +107,6 @@ fn divergence_dynamic_binding_with_let() {
 
 #[test]
 fn divergence_backtrace_frames() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((frames nil))
@@ -143,8 +126,6 @@ fn divergence_backtrace_frames() {
 
 #[test]
 fn divergence_obarray_intern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function make-obarray)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ob (make-obarray 13)))
@@ -162,8 +143,6 @@ fn divergence_obarray_intern() {
 
 #[test]
 fn divergence_unintern_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments unintern 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((sym (intern "test-unintern-me")))

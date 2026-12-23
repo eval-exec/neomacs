@@ -1,7 +1,5 @@
 //! Advanced combination oracle tests: complex multi-feature interactions.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
@@ -12,8 +10,6 @@ use crate::common::{ORACLE_PROP_CASES, assert_ok_eq, assert_oracle_parity, eval_
 
 #[test]
 fn oracle_prop_adv_lisp_interpreter_in_lisp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // This depends on GNU's dumped subr runtime (`cadr`, `caddr`, ...),
     // so it must be checked against the bootstrapped runtime surface.
     let form = "(progn
@@ -67,8 +63,6 @@ fn oracle_prop_adv_lisp_interpreter_in_lisp() {
 
 #[test]
 fn oracle_prop_adv_closure_iterator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create a closure-based iterator over a range
     let form = "(let ((make-range-iter
                        (lambda (start end)
@@ -95,8 +89,6 @@ fn oracle_prop_adv_closure_iterator() {
 
 #[test]
 fn oracle_prop_adv_observer_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Observer pattern: register callbacks, fire events
     let form = "(let ((listeners nil)
                       (event-log nil))
@@ -128,8 +120,6 @@ fn oracle_prop_adv_observer_pattern() {
 
 #[test]
 fn oracle_prop_adv_env_chain_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Scoped environment lookup (inner shadows outer)
     let form = "(let ((lookup (lambda (key env)
                                 (let ((binding (assq key env)))
@@ -152,8 +142,6 @@ fn oracle_prop_adv_env_chain_lookup() {
 
 #[test]
 fn oracle_prop_adv_matrix_transpose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
   (fset 'neovm--test-transpose
     (lambda (matrix)
@@ -172,8 +160,6 @@ fn oracle_prop_adv_matrix_transpose() {
 
 #[test]
 fn oracle_prop_adv_matrix_multiply_row_col() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Dot product of two vectors
     let form = "(let ((dot (lambda (a b)
                               (let ((sum 0))
@@ -194,8 +180,6 @@ fn oracle_prop_adv_matrix_multiply_row_col() {
 
 #[test]
 fn oracle_prop_adv_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple word tokenizer via buffer operations
     let form = r#"(with-temp-buffer
                     (insert "hello world foo bar")
@@ -214,8 +198,6 @@ fn oracle_prop_adv_tokenizer() {
 
 #[test]
 fn oracle_prop_adv_trampoline_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Trampoline: return thunks to avoid deep recursion
     let form = "(let ((trampoline
                        (lambda (fn)
@@ -246,8 +228,6 @@ fn oracle_prop_adv_trampoline_pattern() {
 
 #[test]
 fn oracle_prop_adv_cps_factorial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
   (fset 'neovm--test-cps-fact
     (lambda (n k)
@@ -273,8 +253,6 @@ fn oracle_prop_adv_cps_factorial() {
 
 #[test]
 fn oracle_prop_adv_church_numerals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Church encoding of natural numbers
     let form = "(let ((zero (lambda (f) (lambda (x) x)))
                       (succ (lambda (n)
@@ -308,8 +286,6 @@ proptest! {
         a in -50i64..50i64,
         b in -50i64..50i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(let ((pipeline
                     (lambda (fns val)

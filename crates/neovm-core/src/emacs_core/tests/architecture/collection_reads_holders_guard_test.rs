@@ -706,7 +706,12 @@ const ALLOWED_TRANSITIVE_COLLECTION_READS_HOLDERS: &[(&str, &str, &str)] = &[
     // --- Display runtime root container (`RedisplayRuntime::release_observation_certificates`) ---
     (
         "crates/neomacs-display-runtime/src/redisplay.rs",
-        "EngineLease",
+        "EngineLease::Nested",
+        "engine",
+    ),
+    (
+        "crates/neomacs-display-runtime/src/redisplay.rs",
+        "EngineLease::Primary",
         "engine",
     ),
     (
@@ -716,13 +721,28 @@ const ALLOWED_TRANSITIVE_COLLECTION_READS_HOLDERS: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/neomacs-display-runtime/src/redisplay.rs",
+        "PooledQueryEngine",
+        "engine",
+    ),
+    (
+        "crates/neomacs-display-runtime/src/redisplay.rs",
+        "QueryEngineLease",
+        "pooled",
+    ),
+    (
+        "crates/neomacs-display-runtime/src/redisplay.rs",
         "RedisplayRuntime",
         "engine",
     ),
     (
         "crates/neomacs-display-runtime/src/redisplay.rs",
         "RedisplayRuntime",
-        "reentrant_query_engine",
+        "nested_engines",
+    ),
+    (
+        "crates/neomacs-display-runtime/src/redisplay.rs",
+        "RedisplayRuntime",
+        "reentrant_query_engines",
     ),
     // --- Layout-pass stack-local / InPass values (rejected as EngineBusy during pass) ---
     (
@@ -793,12 +813,17 @@ const ALLOWED_TRANSITIVE_COLLECTION_READS_HOLDERS: &[(&str, &str, &str)] = &[
     (
         "crates/neomacs-layout-engine/src/cursor_source_dependencies.rs",
         "DependencyAuthority::Canonical",
-        "owner",
+        "reads",
     ),
     (
         "crates/neomacs-layout-engine/src/cursor_source_dependencies.rs",
-        "DependencyAuthority::Canonical",
-        "reads",
+        "DependencyAuthority::CanonicalWithFaceDeltas",
+        "base",
+    ),
+    (
+        "crates/neomacs-layout-engine/src/cursor_source_dependencies.rs",
+        "DependencyAuthority::CanonicalWithFaceDeltas",
+        "face_deltas",
     ),
     (
         "crates/neomacs-layout-engine/src/cursor_source_dependencies.rs",
@@ -819,11 +844,6 @@ const ALLOWED_TRANSITIVE_COLLECTION_READS_HOLDERS: &[(&str, &str, &str)] = &[
         "crates/neomacs-layout-engine/src/cursor_source_dependencies.rs",
         "DependencyAuthority::PreparedUnion",
         "0",
-    ),
-    (
-        "crates/neomacs-layout-engine/src/cursor_source_dependencies.rs",
-        "Observation",
-        "owner",
     ),
     (
         "crates/neomacs-layout-engine/src/cursor_source_dependencies.rs",
@@ -879,6 +899,13 @@ const ALLOWED_TRANSITIVE_COLLECTION_READS_HOLDERS: &[(&str, &str, &str)] = &[
         "crates/neomacs-layout-engine/src/display_source_resolver.rs",
         "ObservedFaceLookup",
         "reads",
+    ),
+    // Per-attempt presentation state of a live frame pass (stack-local; a
+    // release during the pass is refused as EngineBusy).
+    (
+        "crates/neomacs-layout-engine/src/engine.rs",
+        "FramePresentationState::Live",
+        "previous_visual_history",
     ),
     // --- LayoutEngine & WindowLayoutQueryEngine retained caches (AST-verified in release_observation_certificates) ---
     (
@@ -1096,12 +1123,6 @@ const ALLOWED_TRANSITIVE_COLLECTION_READS_HOLDERS: &[(&str, &str, &str)] = &[
         "crates/neovm-edit/src/emacs_core/editing/word_wrap.rs",
         "CachedWordWrapPolicy",
         "dependencies",
-    ),
-    // --- Explicit GC stack-local guard holding dead buffers (already cleared at kill time) ---
-    (
-        "crates/neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
-        "ExplicitEphemeronGcGuard",
-        "taken_buffers",
     ),
 ];
 
@@ -1332,6 +1353,8 @@ fn mutably_delegated_self_fields_in_block(
             syn::Expr::Paren(p) => root_ident_of_expr(&p.expr),
             syn::Expr::Group(g) => root_ident_of_expr(&g.expr),
             syn::Expr::MethodCall(mc) => root_ident_of_expr(&mc.receiver),
+            // `pooled.engine` delegates through the binding it projects from.
+            syn::Expr::Field(f) => root_ident_of_expr(&f.base),
             _ => None,
         }
     }
@@ -1388,6 +1411,21 @@ fn mutably_delegated_self_fields_in_block(
                 }
             }
             syn::visit::visit_expr_let(self, node);
+        }
+
+        /// `for item in guard.iter_mut() { item.release() }` delegates to the
+        /// field `guard` borrows, exactly like a `let` binding of one element.
+        fn visit_expr_for_loop(&mut self, node: &'ast syn::ExprForLoop) {
+            if let Some(v) = root_ident_of_expr(&node.expr)
+                && let Some(field) = self.var_to_field.get(&v).cloned()
+            {
+                let mut idents = Vec::new();
+                collect_pat_idents(&node.pat, &mut idents);
+                for id in idents {
+                    self.var_to_field.insert(id, field.clone());
+                }
+            }
+            syn::visit::visit_expr_for_loop(self, node);
         }
 
         fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {

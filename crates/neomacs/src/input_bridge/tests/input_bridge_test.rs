@@ -468,6 +468,19 @@ fn application_quit_preserves_native_nonkey_provenance_and_source_frame() {
 }
 
 #[test]
+fn application_open_file_preserves_path_and_native_nonkey_provenance() {
+    let path = "/tmp/文 #%.txt".to_owned();
+    let event = convert_display_event(&DisplayEvent::ApplicationOpenFile { path: path.clone() });
+    assert!(matches!(
+        event,
+        Some(KbInputEvent::NativeNonKey {
+            kind: keyboard::NativeNonKeyKind::OpenFile(received),
+            emacs_frame_id: 0,
+        }) if received == path
+    ));
+}
+
+#[test]
 fn physical_super_q_remains_distinct_from_application_quit() {
     let event = convert_display_event(&DisplayEvent::Key {
         key: keyboard::FrontendKey::Character('q'),
@@ -604,6 +617,63 @@ fn positioned_pixel_scroll_maps_typed_pixels_to_core_smooth_scroll() {
             modifiers,
             target_frame_id: 44,
         }] if modifiers.shift
+    ));
+}
+
+#[test]
+fn positioned_pinch_maps_to_core_pinch_event() {
+    let events: Vec<_> = super::convert_display_event(&unpresented_pointer(
+        32.0,
+        64.0,
+        44,
+        PointerAction::Pinch {
+            dx: 0.01,
+            dy: 0.0,
+            scale: 1.25,
+            angle: 0.0,
+            modifiers: keyboard::RENDER_CTRL_MASK,
+        },
+    ))
+    .into_iter()
+    .collect();
+
+    assert!(matches!(
+        events.as_slice(),
+        [KbInputEvent::Pinch {
+            dx,
+            dy,
+            scale,
+            angle,
+            x: 32.0,
+            y: 64.0,
+            modifiers,
+            target_frame_id: 44,
+        }] if (*dx - 0.01).abs() < 1e-12
+            && *dy == 0.0
+            && (*scale - 1.25).abs() < 1e-12
+            && *angle == 0.0
+            && modifiers.ctrl
+    ));
+}
+
+#[test]
+fn positioned_touch_end_maps_to_core_touch_end_event() {
+    let events: Vec<_> = super::convert_display_event(&unpresented_pointer(
+        16.0,
+        48.0,
+        55,
+        PointerAction::TouchEnd,
+    ))
+    .into_iter()
+    .collect();
+
+    assert!(matches!(
+        events.as_slice(),
+        [KbInputEvent::TouchEnd {
+            x: 16.0,
+            y: 48.0,
+            target_frame_id: 55,
+        }]
     ));
 }
 

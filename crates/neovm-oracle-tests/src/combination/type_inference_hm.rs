@@ -4,8 +4,6 @@
 //! inference for lambda/application/let with let-polymorphism,
 //! and polymorphic type instantiation and generalization.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_hm_type_representation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Type representation:
@@ -123,8 +119,6 @@ fn oracle_prop_hm_type_representation() {
 
 #[test]
 fn oracle_prop_hm_substitution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Substitution is an alist: ((var-id . type) ...)
@@ -205,8 +199,6 @@ fn oracle_prop_hm_substitution() {
 
 #[test]
 fn oracle_prop_hm_unification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--hm-u-apply
@@ -336,8 +328,6 @@ fn oracle_prop_hm_unification() {
 
 #[test]
 fn oracle_prop_hm_generalization_instantiation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neovm--hm-gi-counter 0)
@@ -479,8 +469,6 @@ fn oracle_prop_hm_generalization_instantiation() {
 
 #[test]
 fn oracle_prop_hm_infer_expressions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Full W-algorithm (Algorithm W for Hindley-Milner)
@@ -717,8 +705,6 @@ fn oracle_prop_hm_infer_expressions() {
 
 #[test]
 fn oracle_prop_hm_let_polymorphism() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Reuse W-algorithm infrastructure (minimal self-contained version)
@@ -818,8 +804,6 @@ fn oracle_prop_hm_let_polymorphism() {
 
 #[test]
 fn oracle_prop_hm_occurs_check_detailed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--hm-oc-apply

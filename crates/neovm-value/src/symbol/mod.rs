@@ -28,6 +28,7 @@
 #[cfg(test)]
 #[path = "tests/blv_shared_refresh.rs"]
 mod blv_shared_refresh;
+mod bufferless_access;
 mod canonical_access;
 mod cell;
 mod fn_stamps;
@@ -42,6 +43,7 @@ pub mod plist_core;
 mod projection;
 mod property_revision;
 mod roots;
+pub use bufferless_access::BufferlessAccess;
 pub use canonical_access::CanonicalAccess;
 #[doc(hidden)]
 pub use property_revision::{
@@ -2654,7 +2656,9 @@ impl Obarray {
     }
 
     /// [`Self::value_in_buffer_with`] once ID is known not to be one of
-    /// BUF's slots: BUF's local binding, else the global read.
+    /// BUF's slots: follow any variable-alias chain, then read BUF's slot or
+    /// local binding (preserving void local bindings), else the default/owner
+    /// value.
     #[inline(always)]
     #[doc(hidden)]
     pub fn unslotted_value_with<B: BufferLocalView>(
@@ -2667,12 +2671,127 @@ impl Obarray {
             &'static crate::forward::ThreadProjectionDescriptor,
         ) -> Option<Value>,
     ) -> Option<Value> {
-        if let Some(buf) = buf
-            && let Some(value) = buf.local_binding(id, self.is_localized(id))
-        {
+        let Some(sym) = self.symbols.get(Self::slot_index(id)) else {
+            return buf
+                .and_then(|buf| buf.local_binding(id, false))
+                .and_then(crate::value::RuntimeBindingValue::as_value);
+        };
+        match sym.value_cell() {
+            ValueCell::Alias(target) => self.alias_value_in_buffer_with(buf, target, projected),
+            ValueCell::Localized(_) => {
+                if let Some(buf) = buf
+                    && let Some(binding) = buf.local_binding(id, true)
+                {
+                    return binding.as_value();
+                }
+                let value = self.blv(id)?.defcell.get().cons_cdr();
+                (!value.is_unbound()).then_some(value)
+            }
+            ValueCell::Plain(value) => {
+                if let Some(buf) = buf
+                    && let Some(binding) = buf.local_binding(id, false)
+                {
+                    return binding.as_value();
+                }
+                (!value.is_unbound()).then_some(value)
+            }
+            ValueCell::Forwarded(fwd) => {
+                if let Some(buf) = buf
+                    && let Some(binding) = buf.local_binding(id, false)
+                {
+                    return binding.as_value();
+                }
+                match fwd.load() {
+                    Some(value) => Some(value),
+                    None => fwd
+                        .thread_projection()
+                        .and_then(|projection| projected(self, id, projection)),
+                }
+            }
+        }
+    }
+
+    /// Resolve an alias chain starting at `target` to its non-alias terminal
+    /// symbol using Floyd's tortoise-and-hare cycle detection, returning `None`
+    /// only on a cycle.
+    fn resolve_alias_chain_target(&self, target: SymId) -> Option<SymId> {
+        let mut slow = target;
+        let mut fast = target;
+        loop {
+            let Some(next1) = self.slot(fast).and_then(LispSymbol::alias_target) else {
+                return Some(fast);
+            };
+            let Some(next2) = self.slot(next1).and_then(LispSymbol::alias_target) else {
+                return Some(next1);
+            };
+            fast = next2;
+            slow = self
+                .slot(slow)
+                .and_then(LispSymbol::alias_target)
+                .expect("tortoise stays behind hare on alias chain");
+            if slow == fast {
+                return None;
+            }
+        }
+    }
+
+    /// [`Self::unslotted_value_with`]'s alias arm: follow the alias chain to
+    /// its target symbol and consult BUF's slot/local binding before falling
+    /// back to the target's default or projected value.
+    #[cold]
+    #[inline(never)]
+    fn alias_value_in_buffer_with<B: BufferLocalView>(
+        &self,
+        buf: Option<&B>,
+        target: SymId,
+        projected: impl FnOnce(
+            &Self,
+            SymId,
+            &'static crate::forward::ThreadProjectionDescriptor,
+        ) -> Option<Value>,
+    ) -> Option<Value> {
+        let current = self.resolve_alias_chain_target(target)?;
+        let Some(sym) = self.symbols.get(Self::slot_index(current)) else {
+            return buf
+                .and_then(|buf| buf.local_binding(current, false))
+                .and_then(crate::value::RuntimeBindingValue::as_value);
+        };
+        if let Some(value) = buf.and_then(|buf| Self::buffer_slot_value(buf, current)) {
             return Some(value);
         }
-        self.value_with(id, projected)
+        match sym.value_cell() {
+            ValueCell::Alias(_) => unreachable!("loop stops at non-alias terminal"),
+            ValueCell::Localized(_) => {
+                if let Some(buf) = buf
+                    && let Some(binding) = buf.local_binding(current, true)
+                {
+                    return binding.as_value();
+                }
+                let value = self.blv(current)?.defcell.get().cons_cdr();
+                (!value.is_unbound()).then_some(value)
+            }
+            ValueCell::Plain(value) => {
+                if let Some(buf) = buf
+                    && let Some(binding) = buf.local_binding(current, false)
+                {
+                    return binding.as_value();
+                }
+                (!value.is_unbound()).then_some(value)
+            }
+            ValueCell::Forwarded(fwd) => {
+                if let Some(buf) = buf
+                    && let Some(binding) = buf.local_binding(current, false)
+                {
+                    return binding.as_value();
+                }
+                match fwd.load() {
+                    Some(value) => Some(value),
+                    None => fwd
+                        .thread_projection()
+                        .and_then(|projection| projected(self, current, projection)),
+                }
+            }
+        }
     }
 
     /// BUF's `struct buffer` slot of ID, when ID names one.
@@ -2754,7 +2873,7 @@ impl Obarray {
                     Some(value)
                 }
             }
-            ValueCell::Alias(current) => self.symbol_value_id_copied_slow(current, 49),
+            ValueCell::Alias(current) => self.symbol_value_id_copied_slow(current),
             ValueCell::Localized(_) => {
                 let value = self.blv(id)?.defcell.get().cons_cdr();
                 if value.is_unbound() {
@@ -2825,35 +2944,29 @@ impl Obarray {
     #[inline(never)]
     fn alias_value_with(
         &self,
-        mut current: SymId,
+        target: SymId,
         projected: impl FnOnce(
             &Self,
             SymId,
             &'static crate::forward::ThreadProjectionDescriptor,
         ) -> Option<Value>,
     ) -> Option<Value> {
-        let mut remaining = 49usize;
-        while remaining > 0 {
-            remaining -= 1;
-            let sym = self.symbols.get(Self::slot_index(current))?;
-            match sym.value_cell() {
-                ValueCell::Plain(v) => return (!v.is_unbound()).then_some(v),
-                ValueCell::Alias(target) => current = target,
-                ValueCell::Localized(_) => {
-                    let value = self.blv(current)?.defcell.get().cons_cdr();
-                    return (!value.is_unbound()).then_some(value);
-                }
-                ValueCell::Forwarded(fwd) => {
-                    return match fwd.load() {
-                        Some(value) => Some(value),
-                        None => fwd
-                            .thread_projection()
-                            .and_then(|projection| projected(self, current, projection)),
-                    };
-                }
+        let current = self.resolve_alias_chain_target(target)?;
+        let sym = self.symbols.get(Self::slot_index(current))?;
+        match sym.value_cell() {
+            ValueCell::Plain(v) => (!v.is_unbound()).then_some(v),
+            ValueCell::Alias(_) => unreachable!("resolve_alias_chain_target returns non-alias"),
+            ValueCell::Localized(_) => {
+                let value = self.blv(current)?.defcell.get().cons_cdr();
+                (!value.is_unbound()).then_some(value)
             }
+            ValueCell::Forwarded(fwd) => match fwd.load() {
+                Some(value) => Some(value),
+                None => fwd
+                    .thread_projection()
+                    .and_then(|projection| projected(self, current, projection)),
+            },
         }
-        None
     }
 
     /// Single-lookup resolution of a symbol's thread projection, following
@@ -2883,44 +2996,26 @@ impl Obarray {
     }
 
     #[cold]
-    fn symbol_value_id_copied_slow(&self, current: SymId, remaining: usize) -> Option<Value> {
-        self.alias_chain_value(current, remaining)
+    fn symbol_value_id_copied_slow(&self, current: SymId) -> Option<Value> {
+        self.alias_chain_value(current)
     }
 
-    /// The value at the end of the alias chain from CURRENT, following at
-    /// most REMAINING more links.
+    /// The canonical value at the end of the alias chain from `target`,
+    /// returning `None` on a cycle or void target.
     #[inline(always)]
-    fn alias_chain_value(&self, mut current: SymId, mut remaining: usize) -> Option<Value> {
-        while remaining > 0 {
-            remaining -= 1;
-            let sym = match self.symbols.get(Self::slot_index(current)) {
-                Some(sym) => sym,
-                _ => return None,
-            };
-            match sym.value_cell() {
-                // UNBOUND sentinel = unbound.
-                ValueCell::Plain(v) => {
-                    if v.is_unbound() {
-                        return None;
-                    }
-                    return Some(v);
-                }
-                ValueCell::Alias(target) => {
-                    current = target;
-                }
-                ValueCell::Localized(_) => {
-                    let value = self.blv(current)?.defcell.get().cons_cdr();
-                    if value.is_unbound() {
-                        return None;
-                    }
-                    return Some(value);
-                }
-                ValueCell::Forwarded(fwd) => {
-                    return fwd.load();
-                }
+    fn alias_chain_value(&self, target: SymId) -> Option<Value> {
+        let current = self.resolve_alias_chain_target(target)?;
+        let sym = self.symbols.get(Self::slot_index(current))?;
+        match sym.value_cell() {
+            // UNBOUND sentinel = unbound.
+            ValueCell::Plain(v) => (!v.is_unbound()).then_some(v),
+            ValueCell::Alias(_) => unreachable!("resolve_alias_chain_target returns non-alias"),
+            ValueCell::Localized(_) => {
+                let value = self.blv(current)?.defcell.get().cons_cdr();
+                (!value.is_unbound()).then_some(value)
             }
+            ValueCell::Forwarded(fwd) => fwd.load(),
         }
-        None // alias cycle
     }
 
     /// Get a symbol's value by identity, returning nil when unbound.
@@ -4040,11 +4135,12 @@ impl Obarray {
         id: SymId,
         fwd: &'static crate::forward::LispKboardObjFwd,
     ) {
-        if id == intern("window-system") {
-            fwd.use_selected_keyboard();
-        } else if id == intern("input-decode-map") || id == intern("local-function-key-map") {
-            fwd.use_selected_keyboard();
-            fwd.claim_initial_keyboard(0);
+        // The installed value is the initial keyboard's (GNU's
+        // `initial_kboard`), except for slots derived from the terminal.
+        if crate::forward::KeyboardVariable::of_symbol(id)
+            .is_none_or(|variable| variable.init().claims_installed_value())
+        {
+            fwd.claim_initial_keyboard(crate::forward::INITIAL_KEYBOARD_TERMINAL);
         }
         if !self.forward_cell(id, fwd.header()) {
             return;

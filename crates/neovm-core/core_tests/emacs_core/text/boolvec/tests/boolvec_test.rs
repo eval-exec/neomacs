@@ -134,7 +134,7 @@ fn bytes_follow_gnu_order() {
 #[test]
 fn set_operations_match_the_model() {
     crate::test_utils::init_test_tracing();
-    type Op = fn(Vec<Value>) -> EvalResult;
+    type Op = fn(Value, Value, Value) -> EvalResult;
     let ops: [(&str, Op, fn(bool, bool) -> bool); 4] = [
         ("xor", builtin_bool_vector_exclusive_or, |a, b| a ^ b),
         ("union", builtin_bool_vector_union, |a, b| a | b),
@@ -162,17 +162,17 @@ fn set_operations_match_the_model() {
                     let a = make(&a_bits);
                     let b = make(&b_bits);
                     // Fresh result.
-                    let fresh = op(vec![a, b]).unwrap();
+                    let fresh = op(a, b, Value::NIL).unwrap();
                     assert_eq!(bits_of(&fresh), expected, "{name} {n}");
                     assert_trailing_zero(&fresh);
                     // An explicit nil destination allocates too.
-                    let fresh = op(vec![a, b, Value::NIL]).unwrap();
+                    let fresh = op(a, b, Value::NIL).unwrap();
                     assert_eq!(bits_of(&fresh), expected);
                     {
                         // Into a destination: returned when it changed...
                         let dest = make(&vec![false; n]);
                         let changed = expected.iter().any(|&bit| bit);
-                        let result = op(vec![a, b, dest]).unwrap();
+                        let result = op(a, b, dest).unwrap();
                         if changed {
                             assert!(
                                 result.bits() == dest.bits(),
@@ -184,11 +184,11 @@ fn set_operations_match_the_model() {
                         assert_eq!(bits_of(&dest), expected);
                         assert_trailing_zero(&dest);
                         // ...and nil when it already held the result.
-                        assert!(op(vec![a, b, dest]).unwrap().is_nil());
+                        assert!(op(a, b, dest).unwrap().is_nil());
                     }
                     // The destination may be an operand.
                     let a_copy = make(&a_bits);
-                    let result = op(vec![a_copy, b, a_copy]).unwrap();
+                    let result = op(a_copy, b, a_copy).unwrap();
                     assert_eq!(bits_of(&a_copy), expected);
                     assert!(result.is_nil() || result.bits() == a_copy.bits());
                 }
@@ -208,25 +208,22 @@ fn not_subsetp_and_counts_match_the_model() {
             let a = make(&a_bits);
             let b = make(&b_bits);
             let not: Vec<bool> = a_bits.iter().map(|&x| !x).collect();
-            let fresh = builtin_bool_vector_not(vec![a]).unwrap();
+            let fresh = builtin_bool_vector_not(a, Value::NIL).unwrap();
             assert_eq!(bits_of(&fresh), not);
             assert_trailing_zero(&fresh);
             // `bool-vector-not` returns its destination unconditionally.
             let dest = make(&not);
-            assert!(builtin_bool_vector_not(vec![a, dest]).unwrap().bits() == dest.bits());
+            assert!(builtin_bool_vector_not(a, dest).unwrap().bits() == dest.bits());
             assert_eq!(bits_of(&dest), not);
             assert_trailing_zero(&dest);
 
-            assert!(builtin_bool_vector_subsetp(vec![a, b]).unwrap().is_t());
+            assert!(builtin_bool_vector_subsetp(a, b).unwrap().is_t());
             let strict = a_bits != b_bits;
-            assert_eq!(
-                builtin_bool_vector_subsetp(vec![b, a]).unwrap().is_t(),
-                !strict
-            );
+            assert_eq!(builtin_bool_vector_subsetp(b, a).unwrap().is_t(), !strict);
 
             let pop = a_bits.iter().filter(|&&x| x).count() as i64;
             assert_eq!(
-                builtin_bool_vector_count_population(vec![a]).unwrap(),
+                builtin_bool_vector_count_population(a).unwrap(),
                 Value::fixnum(pop)
             );
             for start in [0, 1, n / 2, n.saturating_sub(1), n] {
@@ -238,11 +235,11 @@ fn not_subsetp_and_counts_match_the_model() {
                         .iter()
                         .take_while(|&&bit| bit == target)
                         .count() as i64;
-                    let got = builtin_bool_vector_count_consecutive(vec![
+                    let got = builtin_bool_vector_count_consecutive(
                         a,
                         Value::bool_val(target),
                         Value::fixnum(start as i64),
-                    ])
+                    )
                     .unwrap();
                     assert_eq!(got, Value::fixnum(expected), "n={n} start={start}");
                 }
@@ -260,13 +257,12 @@ fn count_consecutive_runs_across_words() {
         let bv = make(&bits);
         for (start, expected) in [(0, 150), (3, 147), (64, 86), (150, 0), (151, 49), (200, 0)] {
             let got =
-                builtin_bool_vector_count_consecutive(vec![bv, Value::T, Value::fixnum(start)])
-                    .unwrap();
+                builtin_bool_vector_count_consecutive(bv, Value::T, Value::fixnum(start)).unwrap();
             assert_eq!(got, Value::fixnum(expected), "start {start}");
         }
         let zeros = make(&[false; 70]);
-        let got = builtin_bool_vector_count_consecutive(vec![zeros, Value::NIL, Value::fixnum(3)])
-            .unwrap();
+        let got =
+            builtin_bool_vector_count_consecutive(zeros, Value::NIL, Value::fixnum(3)).unwrap();
         assert_eq!(got, Value::fixnum(67), "the pad bits never count");
     }
 }
@@ -280,54 +276,51 @@ fn errors_carry_gnu_data() {
         let c = make(&[true; 5]);
         // A length mismatch between the operands: two sizes with no
         // destination, three with one.
-        let (sym, data) = signal_parts(builtin_bool_vector_union(vec![a, b]));
+        let (sym, data) = signal_parts(builtin_bool_vector_union(a, b, Value::NIL));
         assert_eq!(sym, "wrong-length-argument");
         assert_eq!(data, vec![Value::fixnum(3), Value::fixnum(4)]);
-        let (_, data) = signal_parts(builtin_bool_vector_union(vec![a, b, c]));
+        let (_, data) = signal_parts(builtin_bool_vector_union(a, b, c));
         assert_eq!(
             data,
             vec![Value::fixnum(3), Value::fixnum(4), Value::fixnum(5)]
         );
         // A destination of the wrong length.
         let a2 = make(&[false; 3]);
-        let (_, data) = signal_parts(builtin_bool_vector_intersection(vec![a, a2, c]));
+        let (_, data) = signal_parts(builtin_bool_vector_intersection(a, a2, c));
         assert_eq!(
             data,
             vec![Value::fixnum(3), Value::fixnum(3), Value::fixnum(5)]
         );
         // `subsetp` runs the driver with B as its destination.
-        let (_, data) = signal_parts(builtin_bool_vector_subsetp(vec![a, b]));
+        let (_, data) = signal_parts(builtin_bool_vector_subsetp(a, b));
         assert_eq!(
             data,
             vec![Value::fixnum(3), Value::fixnum(4), Value::fixnum(4)]
         );
         // `not` compares only A and its destination.
-        let (_, data) = signal_parts(builtin_bool_vector_not(vec![a, b]));
+        let (_, data) = signal_parts(builtin_bool_vector_not(a, b));
         assert_eq!(data, vec![Value::fixnum(3), Value::fixnum(4)]);
         // Type errors.
-        let (sym, data) = signal_parts(builtin_bool_vector_union(vec![a, Value::fixnum(1)]));
+        let (sym, data) = signal_parts(builtin_bool_vector_union(a, Value::fixnum(1), Value::NIL));
         assert_eq!(sym, "wrong-type-argument");
         assert_eq!(data, vec![Value::symbol("bool-vector-p"), Value::fixnum(1)]);
         let plain = Value::vector(vec![Value::NIL; 3]);
-        let (_, data) = signal_parts(builtin_bool_vector_union(vec![a, a2, plain]));
+        let (_, data) = signal_parts(builtin_bool_vector_union(a, a2, plain));
         assert_eq!(data, vec![Value::symbol("bool-vector-p"), plain]);
-        let (sym, data) = signal_parts(builtin_bool_vector_count_consecutive(vec![
+        let (sym, data) = signal_parts(builtin_bool_vector_count_consecutive(
             a,
             Value::T,
             Value::fixnum(4),
-        ]));
+        ));
         assert_eq!(sym, "args-out-of-range");
         assert_eq!(data, vec![a, Value::fixnum(4)]);
-        let (_, data) = signal_parts(builtin_bool_vector_count_consecutive(vec![
+        let (_, data) = signal_parts(builtin_bool_vector_count_consecutive(
             a,
             Value::T,
             Value::fixnum(-1),
-        ]));
+        ));
         assert_eq!(data, vec![Value::symbol("wholenump"), Value::fixnum(-1)]);
-        let (_, data) = signal_parts(builtin_make_bool_vector(vec![
-            Value::fixnum(-1),
-            Value::NIL,
-        ]));
+        let (_, data) = signal_parts(builtin_make_bool_vector(Value::fixnum(-1), Value::NIL));
         assert_eq!(data, vec![Value::symbol("wholenump"), Value::fixnum(-1)]);
     }
 }
@@ -336,19 +329,19 @@ fn errors_carry_gnu_data() {
 fn make_bool_vector_and_bool_vector_build_packed_bool_vectors() {
     crate::test_utils::init_test_tracing();
     {
-        let made = builtin_make_bool_vector(vec![Value::fixnum(70), Value::T]).unwrap();
-        let listed = builtin_bool_vector(vec![Value::T, Value::NIL, Value::symbol("x")]).unwrap();
+        let made = builtin_make_bool_vector(Value::fixnum(70), Value::T).unwrap();
+        let listed = builtin_bool_vector(&[Value::T, Value::NIL, Value::symbol("x")]).unwrap();
         assert!(made.is_bool_vector_obj());
         assert_eq!(bits_of(&made), vec![true; 70]);
         assert_trailing_zero(&made);
         assert_eq!(bits_of(&listed), [true, false, true]);
-        assert!(builtin_bool_vector_p(vec![made]).unwrap().is_t());
+        assert!(builtin_bool_vector_p(made).unwrap().is_t());
         let copy = copy_bool_vector(&made).unwrap();
         assert!(copy.bits() != made.bits());
         assert_eq!(bits_of(&copy), bits_of(&made));
     }
     assert!(
-        builtin_bool_vector_p(vec![Value::vector(vec![])])
+        builtin_bool_vector_p(Value::vector(vec![]))
             .unwrap()
             .is_nil()
     );

@@ -2,8 +2,6 @@
 //! operations, string-as-sequence access, comparison transitivity, word
 //! wrapping, edit distance, and expression tokenization.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_interning_eq_vs_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `equal` compares contents, `eq` compares identity.
     // Two literal strings that are `equal` may or may not be `eq`
     // (implementation-defined), but `equal` must always agree on content.
@@ -41,8 +37,6 @@ fn oracle_prop_string_interning_eq_vs_equal() {
 
 #[test]
 fn oracle_prop_string_multibyte_length_vs_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((strings (list "ASCII only"
                                         "café"
                                         "naïve"
@@ -69,8 +63,6 @@ fn oracle_prop_string_multibyte_length_vs_bytes() {
 
 #[test]
 fn oracle_prop_string_as_sequence_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s "Hello, World!"))
                     (let ((chars-via-aref nil)
                           (chars-via-elt nil)
@@ -109,8 +101,6 @@ fn oracle_prop_string_as_sequence_access() {
 
 #[test]
 fn oracle_prop_string_comparison_transitivity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that string< is transitive: if a < b and b < c, then a < c
     let form = r#"(let ((words '("alpha" "beta" "gamma" "delta" "epsilon"
                                   "zeta" "eta" "theta")))
@@ -144,8 +134,6 @@ fn oracle_prop_string_comparison_transitivity() {
 
 #[test]
 fn oracle_prop_string_word_wrap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((wrap-text
                          (lambda (text width)
                            (let ((words (split-string text " "))
@@ -196,8 +184,6 @@ fn oracle_prop_string_word_wrap() {
 
 #[test]
 fn oracle_prop_string_levenshtein_dp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full DP implementation of Levenshtein distance, then compare
     // with the builtin string-distance.
     let form = r#"(let ((levenshtein
@@ -255,8 +241,6 @@ fn oracle_prop_string_levenshtein_dp() {
 
 #[test]
 fn oracle_prop_string_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tokenize a simple arithmetic expression into numbers and operators
     let form = r#"(let ((tokenize
                          (lambda (expr)
@@ -307,8 +291,6 @@ fn oracle_prop_string_tokenizer() {
 
 #[test]
 fn oracle_prop_string_char_histogram() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((char-freq
                          (lambda (s)
                            (let ((freq (make-hash-table :test 'equal)))
@@ -349,8 +331,6 @@ fn oracle_prop_string_char_histogram() {
 
 #[test]
 fn oracle_prop_string_base_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert integers to arbitrary base (2-16) string representation
     let form = r#"(let ((int-to-base
                          (lambda (n base)

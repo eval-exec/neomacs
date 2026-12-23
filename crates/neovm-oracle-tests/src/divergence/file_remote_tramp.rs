@@ -1,12 +1,9 @@
 //! Divergence tests: dired, tramp, remote files, and archive stubs.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_dired_mode_vars_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -22,8 +19,6 @@ fn divergence_dired_mode_vars_deep() {
 
 #[test]
 fn divergence_tramp_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -37,8 +32,6 @@ fn divergence_tramp_functions() {
 
 #[test]
 fn divergence_remote_file_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -51,8 +44,6 @@ fn divergence_remote_file_functions() {
 
 #[test]
 fn divergence_archive_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -65,8 +56,6 @@ fn divergence_archive_functions() {
 
 #[test]
 fn divergence_tilde_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `~root' expands to the passwd home of uid 0, which is "/root" on
     // GNU/Linux and "/var/root" on macOS.  Print the relation between the two
     // expansions instead of the host path, the way [ORACLE-HOME] pins the
@@ -86,8 +75,6 @@ fn divergence_tilde_expansion() {
 
 #[test]
 fn divergence_file_symlink() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((target (make-temp-file "neovm-sym-target-"))
@@ -108,8 +95,6 @@ fn divergence_file_symlink() {
 
 #[test]
 fn divergence_file_truename() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((f (make-temp-file "neovm-truename-")))
@@ -124,8 +109,6 @@ fn divergence_file_truename() {
 
 #[test]
 fn divergence_directory_files_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((dir (make-temp-file "neovm-dirattr-" t)))
@@ -142,8 +125,6 @@ fn divergence_directory_files_attributes() {
 
 #[test]
 fn divergence_write_region_append() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"line1line2\" 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((tmp (make-temp-file "neovm-append-")))
@@ -162,8 +143,6 @@ fn divergence_write_region_append() {
 
 #[test]
 fn divergence_file_locked() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

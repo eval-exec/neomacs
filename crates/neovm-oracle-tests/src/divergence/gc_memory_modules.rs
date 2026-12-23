@@ -1,12 +1,9 @@
 //! Divergence tests: gc, memory info, dump-emacs, dynamic-modules.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_gc_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -21,8 +18,6 @@ fn divergence_gc_functions() {
 
 #[test]
 fn divergence_gc_cons_threshold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -36,8 +31,6 @@ fn divergence_gc_cons_threshold() {
 
 #[test]
 fn divergence_gc_elapsed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -51,8 +44,6 @@ fn divergence_gc_elapsed() {
 
 #[test]
 fn divergence_dynamic_modules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -65,8 +56,6 @@ fn divergence_dynamic_modules() {
 
 #[test]
 fn module_copy_string_contents_and_siblings_parity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     use std::path::PathBuf;
     use std::process::Command;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -191,8 +180,6 @@ fn module_copy_string_contents_and_siblings_parity() {
 
 #[test]
 fn divergence_dump_emacs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -205,8 +192,6 @@ fn divergence_dump_emacs() {
 
 #[test]
 fn divergence_pure_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -220,8 +205,6 @@ fn divergence_pure_functions() {
 
 #[test]
 fn divergence_memory_limits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -236,8 +219,6 @@ fn divergence_memory_limits() {
 
 #[test]
 fn divergence_bool_vector_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function bool-vector-count-matches)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((a (make-bool-vector 8 t))
@@ -255,8 +236,6 @@ fn divergence_bool_vector_ops() {
 
 #[test]
 fn divergence_record_type_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 4 cl-struct-tag 1 2 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((r (record 'cl-struct-tag 1 2 3)))
@@ -272,8 +251,6 @@ fn divergence_record_type_p() {
 
 #[test]
 fn divergence_compiled_function_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

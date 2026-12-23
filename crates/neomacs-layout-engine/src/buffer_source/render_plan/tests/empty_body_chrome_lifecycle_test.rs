@@ -1,4 +1,5 @@
 use super::*;
+use crate::font::frame_fonts::FrameFonts;
 use crate::output::builder::DisplayOutputBuilder;
 use crate::window_layout::WindowDividerLayout;
 use crate::window_output::DisplayTextRowBegin;
@@ -45,7 +46,7 @@ fn measure_then_capture_next_leaf(source: ChromeSource) {
     mode_line_face.box_type = 0;
     let mut font_metrics = None;
     let chrome_height = crate::display_status_line::window_chrome_row_height_for_face(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         &mode_line_face,
         metrics,
     );
@@ -127,7 +128,11 @@ fn measure_then_capture_next_leaf(source: ChromeSource) {
         evaluator
             .window_layout_attempt_freshness(frame_id, window_id, buffer_id)
             .unwrap(),
-        crate::incremental_layout::RetainedWindowKey::from_params(&params, layout_box, &evaluator),
+        crate::buffer_source::render_attempt::WindowRetentionKey::Retained(
+            crate::incremental_layout::RetainedWindowKey::from_params(
+                &params, layout_box, &evaluator,
+            ),
+        ),
         crate::buffer_source::render_attempt::ProducedSnapshotIdentity::Live(
             evaluator
                 .window_display_snapshot_freshness(frame_id, window_id, buffer_id)
@@ -146,7 +151,7 @@ fn measure_then_capture_next_leaf(source: ChromeSource) {
         BufferSourceRenderAttemptContext::new(
             TextWindowOutputTarget::from_builder(&mut builder),
             &mut evaluator,
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             &resolver,
             face_attempt,
             &mut snapshot,

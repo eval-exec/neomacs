@@ -255,23 +255,27 @@ fn decoded_bytes_to_lisp_string(
 
 /// (base64-encode-string STRING &optional NO-LINE-BREAK)
 #[doc(hidden)]
-pub fn builtin_base64_encode_string(args: Vec<Value>) -> EvalResult {
-    expect_args_range("base64-encode-string", &args, 1, 2)?;
-    let ls = args[0].as_lisp_string().ok_or_else(|| {
+pub fn builtin_base64_encode_string_2(string: Value, no_line_break: Value) -> EvalResult {
+    let ls = string.as_lisp_string().ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("stringp"), args[0]],
+            vec![Value::symbol("stringp"), string],
         )
     })?;
-    let no_line_break = args.get(1).is_some_and(|v| v.is_truthy());
     let source = base64_encode_string_bytes(ls)?;
-    let encoded = base64_encode(&source, B64_STD, true, !no_line_break);
+    let encoded = base64_encode(&source, B64_STD, true, !no_line_break.is_truthy());
     Ok(Value::string(encoded))
+}
+
+#[doc(hidden)]
+pub fn builtin_base64_encode_string(args: &[Value]) -> EvalResult {
+    expect_args_range("base64-encode-string", &args, 1, 2)?;
+    builtin_base64_encode_string_2(args[0], args.get(1).copied().unwrap_or(Value::NIL))
 }
 
 /// (base64-decode-string STRING &optional BASE64URL IGNORE-INVALID)
 #[doc(hidden)]
-pub fn builtin_base64_decode_string(args: Vec<Value>) -> EvalResult {
+pub fn builtin_base64_decode_string(args: &[Value]) -> EvalResult {
     expect_args_range("base64-decode-string", &args, 1, 3)?;
     let ls = args[0].as_lisp_string().ok_or_else(|| {
         signal(
@@ -300,7 +304,7 @@ pub fn builtin_base64_decode_string(args: Vec<Value>) -> EvalResult {
 
 /// (base64url-encode-string STRING &optional NO-PAD)
 #[doc(hidden)]
-pub fn builtin_base64url_encode_string(args: Vec<Value>) -> EvalResult {
+pub fn builtin_base64url_encode_string(args: &[Value]) -> EvalResult {
     expect_args_range("base64url-encode-string", &args, 1, 2)?;
     let ls = args[0].as_lisp_string().ok_or_else(|| {
         signal(
@@ -316,7 +320,7 @@ pub fn builtin_base64url_encode_string(args: Vec<Value>) -> EvalResult {
 
 /// (base64url-decode-string STRING &optional IGNORE-INVALID)
 #[cfg(test)]
-pub(crate) fn builtin_base64url_decode_string(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_base64url_decode_string(args: &[Value]) -> EvalResult {
     expect_args_range("base64url-decode-string", &args, 1, 2)?;
     let ls = args[0].as_lisp_string().ok_or_else(|| {
         signal(
@@ -445,10 +449,7 @@ pub(crate) fn replace_buffer_region_lisp_string_in_manager(
 
 /// (base64-encode-region START END &optional NO-LINE-BREAK)
 #[doc(hidden)]
-pub fn builtin_base64_encode_region(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_base64_encode_region(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("base64-encode-region", &args, 2, 3)?;
     let (buffer_id, byte_range) =
         normalize_current_buffer_region_bounds_in_manager(&eval.edit.buffers, &args[0], &args[1])?;
@@ -475,7 +476,7 @@ pub fn builtin_base64_encode_region(
 #[doc(hidden)]
 pub fn builtin_base64url_encode_region(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("base64url-encode-region", &args, 2, 3)?;
     let (buffer_id, byte_range) =
@@ -501,10 +502,7 @@ pub fn builtin_base64url_encode_region(
 
 /// (base64-decode-region START END &optional BASE64URL NOERROR)
 #[doc(hidden)]
-pub fn builtin_base64_decode_region(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_base64_decode_region(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("base64-decode-region", &args, 2, 4)?;
     let (buffer_id, byte_range) =
         normalize_current_buffer_region_bounds_in_manager(&eval.edit.buffers, &args[0], &args[1])?;
@@ -552,7 +550,7 @@ pub fn builtin_base64_decode_region(
 ///
 /// Context-aware implementation that also supports buffer objects.
 #[doc(hidden)]
-pub fn builtin_md5(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_md5(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("md5", &args, 1, 5)?;
     let object = &args[0];
     // GNU only reads CODING-SYSTEM for strings and buffers, so `iv-auto'
@@ -582,12 +580,9 @@ pub fn builtin_md5(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalRes
             )?;
             Ok(Value::string(md5_hash(&input)))
         }
-        _ => Err(signal(
-            "error",
-            vec![
-                Value::string("Invalid object argument"),
-                invalid_object_payload(object),
-            ],
+        _ => Err(neovm_value::error::signal_error_with_arg(
+            "Invalid object argument",
+            invalid_object_payload(object),
         )),
     }
 }
@@ -880,7 +875,7 @@ fn secure_hash_digest_bytes(algo_name: &str, input: &[u8]) -> Result<Vec<u8>, Fl
 ///
 /// Context-aware implementation that also supports buffer objects.
 #[doc(hidden)]
-pub fn builtin_secure_hash(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_secure_hash(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("secure-hash", &args, 2, 5)?;
     let algo_name = secure_hash_algorithm_name(&args[0], eval.symbol_mode())?;
 
@@ -896,12 +891,9 @@ pub fn builtin_secure_hash(eval: &mut super::eval::Context, args: Vec<Value>) ->
         )?,
         _ if is_iv_auto(eval, object) => iv_auto_random_bytes(eval, args.get(2))?,
         _ => {
-            return Err(signal(
-                "error",
-                vec![
-                    Value::string("Invalid object argument"),
-                    invalid_object_payload(object),
-                ],
+            return Err(neovm_value::error::signal_error_with_arg(
+                "Invalid object argument",
+                invalid_object_payload(object),
             ));
         }
     };
@@ -918,7 +910,7 @@ pub fn builtin_secure_hash(eval: &mut super::eval::Context, args: Vec<Value>) ->
 /// (buffer-hash &optional BUFFER-OR-NAME)
 /// Context-aware implementation used at runtime.
 #[doc(hidden)]
-pub fn builtin_buffer_hash(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_buffer_hash(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("buffer-hash", &args, 0, 1)?;
 
     let buffer_id = if args.is_empty() || args[0].is_nil() {
@@ -973,7 +965,7 @@ pub fn builtin_buffer_hash(eval: &mut super::eval::Context, args: Vec<Value>) ->
 /// (equal-including-properties O1 O2)
 /// Like `equal`, but also compares text properties of strings.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_equal_including_properties(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_equal_including_properties(args: &[Value]) -> EvalResult {
     expect_args("equal-including-properties", &args, 2)?;
     Ok(Value::bool_val(try_equal_value_including_properties(
         &args[0], &args[1], 0,
@@ -1002,7 +994,7 @@ pub fn builtin_equal_including_properties_2(
 /// WIDGET is a list (plist-like).  Extract PROPERTY from the widget's plist
 /// tail (skip car which is the widget type).
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_widget_get(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_widget_get(args: &[Value]) -> EvalResult {
     expect_args("widget-get", &args, 2)?;
     let widget = &args[0];
     let property = &args[1];
@@ -1026,7 +1018,7 @@ pub(crate) fn builtin_widget_get(args: Vec<Value>) -> EvalResult {
 /// Set PROPERTY to VALUE in the widget plist. Returns VALUE.
 /// Since widgets are mutable lists, we modify in-place by walking cons cells.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_widget_put(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_widget_put(args: &[Value]) -> EvalResult {
     expect_args("widget-put", &args, 3)?;
     let widget = &args[0];
     let property = &args[1];
@@ -1080,15 +1072,12 @@ pub(crate) fn builtin_widget_put(args: Vec<Value>) -> EvalResult {
 /// (widget-apply WIDGET PROPERTY &rest ARGS)
 /// Apply WIDGET's PROPERTY function to WIDGET and ARGS.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_widget_apply(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_widget_apply(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("widget-apply", &args, 2)?;
     let widget = args[0];
     let property = args[1];
 
-    let function = builtin_widget_get(vec![widget, property])?;
+    let function = builtin_widget_get(&[widget, property])?;
     if function.is_nil() {
         return Err(signal(LispCondition::VoidFunction, vec![Value::NIL]));
     }
@@ -1122,7 +1111,7 @@ pub(crate) fn builtin_widget_apply(
 
 /// (string-make-multibyte STRING) -- convert unibyte storage bytes to multibyte chars.
 #[doc(hidden)]
-pub fn builtin_string_make_multibyte(args: Vec<Value>) -> EvalResult {
+pub fn builtin_string_make_multibyte(args: &[Value]) -> EvalResult {
     use neovm_value::emacs_char;
     expect_args("string-make-multibyte", &args, 1)?;
     let ls = args[0].as_lisp_string().ok_or_else(|| {
@@ -1146,7 +1135,7 @@ pub fn builtin_string_make_multibyte(args: Vec<Value>) -> EvalResult {
 
 /// (string-make-unibyte STRING) -- convert each character code to a single byte.
 #[doc(hidden)]
-pub fn builtin_string_make_unibyte(args: Vec<Value>) -> EvalResult {
+pub fn builtin_string_make_unibyte(args: &[Value]) -> EvalResult {
     expect_args("string-make-unibyte", &args, 1)?;
     match args[0].kind() {
         ValueKind::String => {
@@ -1204,7 +1193,7 @@ fn read_compare_strings_pos_cache_knob() -> bool {
 /// Compare substrings of STR1 and STR2.
 /// Returns t if they are equal, or the 1-based index of the first differing
 /// character (negative if STR1 is less, positive if STR1 is greater).
-pub(crate) fn builtin_compare_strings(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_compare_strings(args: &[Value]) -> EvalResult {
     expect_args_range("compare-strings", &args, 6, 7)?;
 
     let s1 = borrow_lisp_string(&args[0])?;
@@ -1295,9 +1284,8 @@ fn read_compare_strings_parity_knob() -> bool {
 
 /// Buffer-aware entry point. A case-sensitive call never reads the parity knob
 /// and continues through the unchanged comparison and START-cache path.
-#[inline]
 #[doc(hidden)]
-pub fn builtin_compare_strings_in_state(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_compare_strings_in_state(ctx: &mut Context, args: &[Value]) -> EvalResult {
     if args.get(6).is_some_and(|value| value.is_truthy()) && compare_strings_parity_enabled() {
         compare_strings_with_current_case_table(ctx, args)
     } else {
@@ -1312,9 +1300,9 @@ fn compare_strings_in_state_with_parity(
     parity: bool,
 ) -> EvalResult {
     if parity && args.get(6).is_some_and(|value| value.is_truthy()) {
-        compare_strings_with_current_case_table(ctx, args)
+        compare_strings_with_current_case_table(ctx, &args)
     } else {
-        builtin_compare_strings(args)
+        builtin_compare_strings(&args)
     }
 }
 
@@ -1414,7 +1402,7 @@ impl CompareStringsCase {
     }
 }
 
-fn compare_strings_with_current_case_table(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+fn compare_strings_with_current_case_table(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("compare-strings", &args, 6, 7)?;
     let s1 = borrow_lisp_string(&args[0])?;
     let s2 = borrow_lisp_string(&args[3])?;
@@ -1656,7 +1644,7 @@ fn require_lisp_string(value: &Value) -> Result<neovm_value::heap_types::LispStr
 
 /// (string-version-lessp S1 S2) -- version-aware string comparison.
 #[doc(hidden)]
-pub fn builtin_string_version_lessp(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_string_version_lessp(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("string-version-lessp", &args, 2)?;
     let s1 = StringDesignator::from_value(eval, args[0])?
         .text()
@@ -1936,7 +1924,7 @@ fn string_collate_compare(
 
 /// (string-collate-lessp S1 S2 &optional LOCALE IGNORE-CASE)
 #[doc(hidden)]
-pub fn builtin_string_collate_lessp(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_string_collate_lessp(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("string-collate-lessp", &args, 2, 4)?;
     if STRING_COLLATION == StringCollation::ByteComparison {
         // GNU's macOS build compiles `return Fstring_lessp (s1, s2)'
@@ -1958,7 +1946,7 @@ pub fn builtin_string_collate_lessp(eval: &mut Context, args: Vec<Value>) -> Eva
 
 /// (string-collate-equalp S1 S2 &optional LOCALE IGNORE-CASE)
 #[doc(hidden)]
-pub fn builtin_string_collate_equalp(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_string_collate_equalp(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("string-collate-equalp", &args, 2, 4)?;
     if STRING_COLLATION == StringCollation::ByteComparison {
         // GNU's macOS build compiles `return Fstring_equal (s1, s2)'

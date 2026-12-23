@@ -209,7 +209,7 @@ fn make_lock_file_name(
     // Call the canonical primitive directly: Fexpand_file_name is not a call
     // through the replaceable Lisp function cell.  Its returned object is the
     // actual argument to make-lock-file-name, including properties and aliases.
-    let expanded = super::fileio::builtin_expand_file_name(eval, vec![filename])?;
+    let expanded = super::fileio::builtin_expand_file_name(eval, &[filename])?;
     eval.push_specpdl_root(expanded);
     if !eval.obarray().fboundp("make-lock-file-name") {
         // Preserve the existing bootstrap fallback before files.el is loaded.
@@ -775,7 +775,7 @@ fn file_locked_p(
 #[doc(hidden)]
 pub fn builtin_lock_file(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("lock-file", &args, 1)?;
     let _ = eval.expect_lisp_string(args[0])?;
@@ -785,7 +785,7 @@ pub fn builtin_lock_file(
 #[doc(hidden)]
 pub fn builtin_unlock_file(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("unlock-file", &args, 1)?;
     let _ = eval.expect_lisp_string(args[0])?;
@@ -795,7 +795,7 @@ pub fn builtin_unlock_file(
 #[doc(hidden)]
 pub(crate) fn builtin_file_locked_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("file-locked-p", &args, 1)?;
     let _ = eval.expect_lisp_string(args[0])?;
@@ -805,7 +805,7 @@ pub(crate) fn builtin_file_locked_p(
 #[doc(hidden)]
 pub fn builtin_lock_buffer(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("lock-buffer", &args, 0, 1)?;
     // GNU filelock.c:Flock_buffer defaults both omission and NIL to the
@@ -841,7 +841,7 @@ pub fn builtin_lock_buffer(
 #[doc(hidden)]
 pub fn builtin_unlock_buffer(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("unlock-buffer", &args, 0)?;
     let Some(current) = eval.edit.buffers.current_buffer() else {

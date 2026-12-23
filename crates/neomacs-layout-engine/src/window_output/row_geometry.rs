@@ -1167,6 +1167,9 @@ impl WindowRowGeometry {
         // the slot is part of closing a row rather than a step a caller can
         // forget. The push must precede the `take()`s below, which clear the
         // row's first/last display positions.
+        // Record whether this row closed on a rendered buffer newline break
+        // BEFORE `publish_row_terminator_slot` consumes `current_row_terminator`.
+        let ended_at_buffer_newline = self.current_row_terminator.is_some();
         let emitted_display_string_end =
             self.publish_row_terminator_slot(&row_progress, row_height);
         if let Some(point_rows) = &mut self.point_rows {
@@ -1191,6 +1194,10 @@ impl WindowRowGeometry {
             }
             (first, _) => first,
         };
+        let mut end_source = std::mem::take(&mut self.current_row_end_source);
+        if ended_at_buffer_newline && end_source == DisplayRowEndSource::Buffer {
+            end_source = DisplayRowEndSource::BufferNewline;
+        }
         self.rows.push(DisplayRowSnapshot {
             row: row_progress.row,
             y: row_progress.y,
@@ -1202,7 +1209,7 @@ impl WindowRowGeometry {
             end_col: row_progress.col,
             start_buffer_pos,
             end_buffer_pos: last_display_pos,
-            end_source: std::mem::take(&mut self.current_row_end_source),
+            end_source,
             leading_skip,
             truncated_end_buffer_pos: self.truncated_end_buffer_pos.take(),
             // Fringe bitmaps are stamped onto the matrix row after the walk

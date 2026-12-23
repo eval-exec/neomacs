@@ -27,7 +27,9 @@
       (insert (format "%S\n"
                       (list (frame-parameter nil 'cursor-color)
                             (face-background 'cursor nil t))))))
-  (when (and (eq window-system 'x) (fboundp 'x-export-frames))
+  (when (and (not (featurep 'neomacs))
+             (eq window-system 'x)
+             (fboundp 'x-export-frames))
     (let ((coding-system-for-write 'no-conversion))
       (with-temp-file (getenv "NEOMACS_DEBUG_SURFACE_READBACK_PNG")
         (set-buffer-multibyte nil)

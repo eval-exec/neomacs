@@ -3,8 +3,6 @@
 //! Covers basic event symbols, single modifiers, combined modifiers,
 //! mouse event symbols, and a complex modifier decomposition table builder.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_iespm_basic_event_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Plain letter symbols — should return (symbol) with no modifiers
@@ -52,8 +48,6 @@ fn oracle_prop_iespm_basic_event_symbols() {
 
 #[test]
 fn oracle_prop_iespm_single_modifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Control
@@ -95,8 +89,6 @@ fn oracle_prop_iespm_single_modifiers() {
 
 #[test]
 fn oracle_prop_iespm_combined_modifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Two modifiers
@@ -132,8 +124,6 @@ fn oracle_prop_iespm_combined_modifiers() {
 
 #[test]
 fn oracle_prop_iespm_consistency_with_event_api() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that internal-event-symbol-parse-modifiers results are
     // consistent with event-modifiers when applied to converted events.
     let form = r#"
@@ -172,8 +162,6 @@ fn oracle_prop_iespm_consistency_with_event_api() {
 
 #[test]
 fn oracle_prop_iespm_decomposition_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a table that for each of a set of symbols, records:
     // - the original symbol name
     // - the base event

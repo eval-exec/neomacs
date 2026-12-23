@@ -6,11 +6,9 @@
 //! fragile.  Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_edt_fill_region_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"The quick brown fox\\njumps over the lazy\\ndog and keeps\\nrunning on.\"""#
     ]];
@@ -28,7 +26,6 @@ fn div_edt_fill_region_basic() {
 
 #[test]
 fn div_edt_fill_paragraph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"aaa bbb ccc ddd\\neee fff ggg hhh\\niii jjj\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -45,7 +42,6 @@ fn div_edt_fill_paragraph() {
 
 #[test]
 fn div_edt_comment_region_uncomment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"// alpha\\n// beta\\n\" \"alpha\\nbeta\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -65,7 +61,6 @@ fn div_edt_comment_region_uncomment() {
 
 #[test]
 fn div_edt_indent_region_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"    foo\\n    bar\\n    baz\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -82,7 +77,6 @@ fn div_edt_indent_region_custom() {
 
 #[test]
 fn div_edt_transpose_words_and_sexps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"beta alpha gamma\\n\" \"(aaa) (bbb)\\n\" \"20\\n10\\n30\\n\")""#
     ]];
@@ -112,7 +106,6 @@ fn div_edt_transpose_words_and_sexps() {
 
 #[test]
 fn div_edt_just_one_space_and_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"a b    c\" \"xy   z\" \"x y   z\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -139,7 +132,6 @@ fn div_edt_just_one_space_and_cycle() {
 
 #[test]
 fn div_edt_format_message_and_prompt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Type ‘C-g’ to quit.\" \"‘quoted’ and ’apostrophe’\" \"Continue (default y): \" \"Save file: \" \"Proceed: \")""#
     ]];
@@ -157,7 +149,6 @@ fn div_edt_format_message_and_prompt() {
 
 #[test]
 fn div_edt_forward_sentence_and_paragraph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (16 30)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -175,7 +166,6 @@ fn div_edt_forward_sentence_and_paragraph() {
 
 #[test]
 fn div_edt_sort_fields_and_columns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"1 bar\\n2 baz\\n3 foo\\n\" \"aaa 1\\nbbb 2\\nccc 3\\n\")""#
     ]];
@@ -197,7 +187,6 @@ fn div_edt_sort_fields_and_columns() {
 
 #[test]
 fn div_edt_align_regexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"a\t\t= 1\\nfoo\t\t= 2\\nlongername\t= 3\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -212,7 +201,6 @@ fn div_edt_align_regexp() {
 
 #[test]
 fn div_edt_current_column_and_move_to_column_with_tab() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (11 8 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

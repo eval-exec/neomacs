@@ -72,6 +72,67 @@ impl RowMotion {
     }
 }
 
+/// Observable forward-coverage fingerprint for a single layout measurement pass.
+///
+/// Paired with [`MeasurementProgressGuard`], this prevents any geometric
+/// budget-doubling loop (`height *= 2` / `count *= 2`) from looping infinitely
+/// into OOM when repeated queries stop extending source coverage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct MeasurementProgressStamp {
+    start: LispCharPos1,
+    row_count: usize,
+    last_end: Option<LispCharPos1>,
+}
+
+impl MeasurementProgressStamp {
+    pub(super) fn from_rows(start: LispCharPos1, rows: &SnapshotTextRows<'_>) -> Self {
+        Self {
+            start,
+            row_count: rows.len(),
+            last_end: rows
+                .last()
+                .and_then(DisplayRowSnapshot::effective_end_buffer_pos),
+        }
+    }
+
+    #[inline]
+    pub(super) fn last_end(self) -> Option<LispCharPos1> {
+        self.last_end
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MeasurementProgress {
+    Advanced,
+    Stalled,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct MeasurementProgressGuard {
+    previous: Option<MeasurementProgressStamp>,
+}
+
+impl MeasurementProgressGuard {
+    pub(super) fn new() -> Self {
+        Self { previous: None }
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.previous = None;
+    }
+
+    #[must_use]
+    pub(super) fn observe(&mut self, stamp: MeasurementProgressStamp) -> MeasurementProgress {
+        let progress = if self.previous == Some(stamp) {
+            MeasurementProgress::Stalled
+        } else {
+            MeasurementProgress::Advanced
+        };
+        self.previous = Some(stamp);
+        progress
+    }
+}
+
 fn motion_frame_window(eval: &Context, window: Option<WindowId>) -> Option<(FrameId, WindowId)> {
     let (frame_id, window_id) = if let Some(window_id) = window {
         let frame_id = eval.frame_manager().find_window_frame_id(window_id)?;
@@ -575,11 +636,9 @@ pub(crate) fn screen_line_height_at(
     buffer: BufferId,
     pos: LispCharPos1,
 ) -> Result<Option<i64>, Flow> {
-    // Lisp run by a layout query (a mode-line `:eval`, a fontification
-    // function) cannot start another one.  GNU measures there; falling back
-    // is closer to that than signaling, as nested chrome Position queries
-    // already do in `query_window_layout_scope`.
-    if eval.window_layout_query_running() {
+    // If the installed layout-query adapter cannot reenter (non-reentrant test
+    // adapter or recursion cap reached), fall back instead of signalling.
+    if eval.window_layout_query_cannot_reenter() {
         return Ok(None);
     }
     let Some(source) = eval.edit.buffers.get(buffer) else {
@@ -1016,7 +1075,8 @@ fn resolve_with_source_projection(
     };
     let outcome = eval.query_window_layout_scope(frame_id, window_id, scope)?;
     let snapshot = match outcome {
-        crate::window::WindowLayoutQueryOutcome::Ready(query) => match query.into_geometry() {
+        crate::window::WindowLayoutQueryOutcome::Ready(query) => match query.into_geometry_shared()
+        {
             Some(snapshot) => snapshot,
             None => return Ok(None),
         },
@@ -1077,7 +1137,9 @@ pub(crate) fn resolve_backward_screen_line_viewport_from_snapshot(
         let exclusive_end = self_tail[visible_rows].start_buffer_pos?;
         let last_visible = self_tail[visible_rows - 1].start_buffer_pos;
         let carried = (self_tail.len() >= carry_rows
-            || self_tail.last().and_then(|row| row.end_buffer_pos) == Some(accessible.end_lisp()))
+            || self_tail
+                .last()
+                .is_some_and(|row| row.reaches_accessible_end(accessible.end_lisp())))
         .then(|| {
             let mut y = 0i64;
             paging::build_spliced_carried_snapshot(
@@ -1092,7 +1154,10 @@ pub(crate) fn resolve_backward_screen_line_viewport_from_snapshot(
         });
         return Some((exclusive_end, last_visible, carried));
     }
-    if self_tail.last().and_then(|row| row.end_buffer_pos) == Some(accessible.end_lisp()) {
+    if self_tail
+        .last()
+        .is_some_and(|row| row.reaches_accessible_end(accessible.end_lisp()))
+    {
         let last_visible = self_tail.last().and_then(|row| row.start_buffer_pos);
         let mut y = 0i64;
         let carried = paging::build_spliced_carried_snapshot(
@@ -1172,11 +1237,14 @@ pub(crate) fn resolve_backward_screen_line_viewport_from_snapshot(
         let exclusive_end = spliced[visible_rows].1.start_buffer_pos?;
         let last_visible = spliced[visible_rows - 1].1.start_buffer_pos;
         let carried = (spliced.len() >= carry_rows
-            || spliced.last().and_then(|(_, row)| row.end_buffer_pos)
-                == Some(accessible.end_lisp()))
+            || spliced
+                .last()
+                .is_some_and(|(_, row)| row.reaches_accessible_end(accessible.end_lisp())))
         .then(|| make_carried(&spliced));
         Some((exclusive_end, last_visible, carried))
-    } else if spliced.last().and_then(|(_, row)| row.end_buffer_pos) == Some(accessible.end_lisp())
+    } else if spliced
+        .last()
+        .is_some_and(|(_, row)| row.reaches_accessible_end(accessible.end_lisp()))
     {
         let last_visible = spliced.last().and_then(|(_, row)| row.start_buffer_pos);
         Some((
@@ -1427,9 +1495,8 @@ fn vertical_motion_on_rows_opt_wrap(
     // anchor from the preceding buffer newline is a valid source cursor;
     // starting at BEGV already inside pushed text is not. Query the missing
     // predecessor rather than treating the retained viewport edge as BEGV.
-    let zero_at_source_boundary = request.rows == 0
-        && current_idx > 0
-        && rows[current_idx - 1].end_source == DisplayRowEndSource::Buffer;
+    let zero_at_source_boundary =
+        request.rows == 0 && current_idx > 0 && rows[current_idx - 1].end_source.is_buffer();
     if request.rows == 0
         && current_idx == 0
         && request.origin > accessible.start_lisp()
@@ -1471,7 +1538,7 @@ fn vertical_motion_on_rows_opt_wrap(
     if target_idx >= rows.len() as i64 {
         // A viewport edge is not evidence of an accessible-buffer boundary.
         let last_idx = rows.len() - 1;
-        if rows[last_idx].end_buffer_pos != Some(accessible.end_lisp()) {
+        if !rows[last_idx].reaches_accessible_end(accessible.end_lisp()) {
             return RowMotion::NeedsMoreRows;
         }
         if let Some(motion) = integer_eob_overlay_motion(

@@ -166,16 +166,16 @@ fn hook_callback_kill_emacs_does_not_run_the_remaining_callbacks() {
 /// `frame-live-p`, and `t` for a terminal object while a frame is live
 /// (TTY `terminal-live-p`).
 fn install_display_liveness_standins(ctx: &mut Context) {
-    use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use crate::emacs_core::subr::{FixedMin1, SubrSpec};
     use neovm_value::value::{ValueKind, VecLikeType};
 
-    fn selected_frame(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn selected_frame(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         Ok(match ctx.frame_manager().selected_frame() {
             Some(frame) => Value::make_frame(frame.id.0),
             None => Value::NIL,
         })
     }
-    fn frame_live_p(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn frame_live_p(ctx: &mut Context, args: &[Value]) -> EvalResult {
         let live = args
             .first()
             .and_then(|value| value.as_frame_id())
@@ -186,13 +186,13 @@ fn install_display_liveness_standins(ctx: &mut Context) {
             .is_some();
         Ok(Value::bool_val(live))
     }
-    fn frame_terminal(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn frame_terminal(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         Ok(match ctx.frame_manager().selected_frame() {
-            Some(frame) => Value::make_terminal(frame.terminal_id),
+            Some(frame) => Value::make_terminal(frame.terminal_id()),
             None => Value::NIL,
         })
     }
-    fn terminal_live_p(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn terminal_live_p(ctx: &mut Context, args: &[Value]) -> EvalResult {
         let terminal = matches!(
             args.first().copied().map(Value::kind),
             Some(ValueKind::Veclike(VecLikeType::Terminal))
@@ -204,25 +204,23 @@ fn install_display_liveness_standins(ctx: &mut Context) {
             .any(|id| ctx.frame_manager().get(id).is_some());
         Ok(Value::bool_val(terminal && frame_live))
     }
-    ctx.register_subr(SubrSpec::new(
-        "selected-frame",
-        NativeFn::ContextVec(selected_frame),
-        SubrArity::new(0, Some(0)),
-    ));
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed0("selected-frame", |ctx| {
+        selected_frame(ctx, &[])
+    }));
+    ctx.register_subr(SubrSpec::fixed1(
         "frame-live-p",
-        NativeFn::ContextVec(frame_live_p),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| frame_live_p(ctx, &[a0]),
+        FixedMin1::One,
     ));
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed1(
         "frame-terminal",
-        NativeFn::ContextVec(frame_terminal),
-        SubrArity::new(0, Some(1)),
+        |ctx, a0| frame_terminal(ctx, &[a0]),
+        FixedMin1::Zero,
     ));
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed1(
         "terminal-live-p",
-        NativeFn::ContextVec(terminal_live_p),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| terminal_live_p(ctx, &[a0]),
+        FixedMin1::One,
     ));
 }
 

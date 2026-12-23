@@ -5,8 +5,6 @@
 //! lognot with large/negative values, truncate/floor/ceiling/round with all arg
 //! combinations, and expt with negative/zero/float bases and exponents.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_number_arith_comp_addition_all_arities() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Zero args
   (+)
@@ -62,8 +58,6 @@ fn oracle_prop_number_arith_comp_addition_all_arities() {
 
 #[test]
 fn oracle_prop_number_arith_comp_subtraction_all_arities() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; One arg: negation
   (- 42)
@@ -101,8 +95,6 @@ fn oracle_prop_number_arith_comp_subtraction_all_arities() {
 
 #[test]
 fn oracle_prop_number_arith_comp_multiplication_all_arities() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Zero args
   (*)
@@ -154,8 +146,6 @@ fn oracle_prop_number_arith_comp_multiplication_all_arities() {
 
 #[test]
 fn oracle_prop_number_arith_comp_division_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; One arg: reciprocal (integer: 1/n truncated)
   (/ 1)
@@ -214,8 +204,6 @@ fn oracle_prop_number_arith_comp_division_comprehensive() {
 
 #[test]
 fn oracle_prop_number_arith_comp_division_by_zero_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (condition-case err (/ 1 0) (arith-error 'div-by-zero))
   (condition-case err (/ 0 0) (arith-error 'div-zero-zero))
@@ -237,8 +225,6 @@ fn oracle_prop_number_arith_comp_division_by_zero_errors() {
 
 #[test]
 fn oracle_prop_number_arith_comp_one_plus_one_minus() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; 1+ (add1)
   (1+ 0)
@@ -282,8 +268,6 @@ fn oracle_prop_number_arith_comp_one_plus_one_minus() {
 
 #[test]
 fn oracle_prop_number_arith_comp_percent_mod_exhaustive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((test-pairs '((10 3) (-10 3) (10 -3) (-10 -3)
                                 (7 2) (-7 2) (7 -2) (-7 -2)
                                 (1 1) (-1 1) (1 -1) (-1 -1)
@@ -326,8 +310,6 @@ fn oracle_prop_number_arith_comp_percent_mod_exhaustive() {
 
 #[test]
 fn oracle_prop_number_arith_comp_ash_exhaustive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Left shift positive
   (ash 1 0) (ash 1 1) (ash 1 2) (ash 1 8) (ash 1 16) (ash 1 30)
@@ -373,8 +355,6 @@ fn oracle_prop_number_arith_comp_ash_exhaustive() {
 
 #[test]
 fn oracle_prop_number_arith_comp_bitwise_large_negative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; logand: multi-arg, negative, large
   (logand)
@@ -436,8 +416,6 @@ fn oracle_prop_number_arith_comp_bitwise_large_negative() {
 
 #[test]
 fn oracle_prop_number_arith_comp_rounding_one_arg_all_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((vals '(0.0 0.1 0.5 0.9 1.0 1.1 1.5 1.9
                          2.0 2.3 2.5 2.7 3.0 3.5 4.5 5.5
                          -0.1 -0.5 -0.9 -1.0 -1.5 -2.0
@@ -458,8 +436,6 @@ fn oracle_prop_number_arith_comp_rounding_one_arg_all_modes() {
 
 #[test]
 fn oracle_prop_number_arith_comp_rounding_two_arg_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((pairs '((10 3) (-10 3) (10 -3) (-10 -3)
                           (7 2) (-7 2) (7 -2) (-7 -2)
                           (1 2) (-1 2) (1 -2) (-1 -2)
@@ -485,8 +461,6 @@ fn oracle_prop_number_arith_comp_rounding_two_arg_comprehensive() {
 
 #[test]
 fn oracle_prop_number_arith_comp_rounding_float_divisor_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Float / float
   (truncate 7.5 2.0) (floor 7.5 2.0) (ceiling 7.5 2.0) (round 7.5 2.0)
@@ -517,8 +491,6 @@ fn oracle_prop_number_arith_comp_rounding_float_divisor_mixed() {
 
 #[test]
 fn oracle_prop_number_arith_comp_expt_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Integer base, integer exponent
   (expt 2 0) (expt 2 1) (expt 2 10) (expt 2 20)
@@ -557,8 +529,6 @@ fn oracle_prop_number_arith_comp_expt_comprehensive() {
 
 #[test]
 fn oracle_prop_number_arith_comp_fixnum_boundary_chains() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((mpf most-positive-fixnum)
                         (mnf most-negative-fixnum))
   (list
@@ -607,8 +577,6 @@ fn oracle_prop_number_arith_comp_fixnum_boundary_chains() {
 
 #[test]
 fn oracle_prop_number_arith_comp_type_promotion_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Int op int -> int
   (integerp (+ 3 4))
@@ -652,8 +620,6 @@ fn oracle_prop_number_arith_comp_type_promotion_tracking() {
 
 #[test]
 fn oracle_prop_number_arith_comp_combined_number_theory() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Primality test using mod and sqrt approximation
   (fset 'neovm--nac-prime-p
@@ -744,8 +710,6 @@ fn oracle_prop_number_arith_comp_combined_number_theory() {
 
 #[test]
 fn oracle_prop_number_arith_comp_float_rounding_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((vals '(0.0 0.5 1.0 1.5 2.0 2.5 3.0 3.5
                          -0.5 -1.0 -1.5 -2.0 -2.5 -3.0 -3.5
                          0.1 0.9 -0.1 -0.9 100.5 -100.5)))
@@ -786,8 +750,6 @@ fn oracle_prop_number_arith_comp_float_rounding_functions() {
 
 #[test]
 fn oracle_prop_number_arith_comp_abs_min_max_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; abs
   (abs 0) (abs 1) (abs -1) (abs 42) (abs -42)

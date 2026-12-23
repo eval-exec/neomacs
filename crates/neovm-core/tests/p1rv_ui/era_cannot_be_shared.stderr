@@ -135,6 +135,10 @@ error[E0599]: the associated function or constant `check` exists for struct `Thr
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
           `*const (): Send`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
+          `Rc<(dyn for<'a> Fn(&'a mut neovm_core::Context) -> RedisplayOutcome + 'static)>: Send`
+          which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
+          `Rc<(dyn for<'a> Fn(&'a mut neovm_core::Context, FrameId, WindowId, WindowLayoutQueryScope) -> WindowLayoutQueryOutcome + 'static)>: Send`
+          which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
           `Rc<owned_roots::RootLeases>: Send`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
           `NonNull<FloatObj>: Send`
@@ -144,6 +148,8 @@ error[E0599]: the associated function or constant `check` exists for struct `Thr
           `*mut GcHeader: std::marker::Sync`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
           `Cell<u8>: std::marker::Sync`
+          which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
+          `Cell<u64>: std::marker::Sync`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
           `*mut HashTableObj: Send`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
@@ -167,13 +173,9 @@ error[E0599]: the associated function or constant `check` exists for struct `Thr
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
           `Cell<CanonicalArm>: std::marker::Sync`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
-          `(dyn for<'a> FnMut(&'a mut neovm_core::Context) -> RedisplayOutcome + 'static): Send`
-          which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
           `(dyn for<'a> FnMut(&'a mut neovm_core::Context, RedisplayMiniGeometryRequest) -> Result<TaggedValue, Flow> + 'static): Send`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
           `(dyn FontDriver + 'static): Send`
-          which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
-          `(dyn for<'a> FnMut(&'a mut neovm_core::Context, FrameId, WindowId, WindowLayoutQueryScope) -> WindowLayoutQueryOutcome + 'static): Send`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
           `Cell<usize>: std::marker::Sync`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
@@ -252,8 +254,6 @@ error[E0599]: the associated function or constant `check` exists for struct `Thr
           `*mut StringObj: std::marker::Sync`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
           `OnceCell<collection_reads::store_state::ObservationWorld>: std::marker::Sync`
-          which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
-          `Cell<u64>: std::marker::Sync`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
           `Cell<NonNull<[Cell<usize>; 8192]>>: std::marker::Sync`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`

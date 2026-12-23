@@ -17,7 +17,7 @@ const BUILDERS: &[&str] = &[
     "leaf(mut self, leaf: &'static leaf::LeafSpec) -> Self",
 ];
 const CONSTRUCTORS: &[&str] = &[
-    "new(name: &'static str, function: NativeFn, arity: SubrArity) -> Self",
+    "variadic(name: &'static str, function: SubrFnManySlice, min_args: u16) -> Self",
     "fixed0(name: &'static str, function: SubrFn0) -> Self",
     "fixed1(name: &'static str, function: SubrFn1, minimum: FixedMin1) -> Self",
     "fixed2(name: &'static str, function: SubrFn2, minimum: FixedMin2) -> Self",
@@ -27,7 +27,6 @@ const CONSTRUCTORS: &[&str] = &[
     "fixed6(name: &'static str, function: SubrFn6, minimum: FixedMin6) -> Self",
     "fixed7(name: &'static str, function: SubrFn7, minimum: FixedMin7) -> Self",
     "fixed8(name: &'static str, function: SubrFn8, minimum: FixedMin8) -> Self",
-    "native(name: &'static str, function: SubrFn, arity: SubrArity) -> Self",
     "evaluator(name: &'static str, arity: SubrArity, dispatch_kind: SubrDispatchKind) -> Self",
 ];
 const OBSERVERS: &[&str] = &[
@@ -269,7 +268,7 @@ mod tests {
         validate_source(REAL).unwrap();
         assert_eq!(
             (BUILDERS.len(), CONSTRUCTORS.len(), OBSERVERS.len()),
-            (5, 12, 8)
+            (5, 11, 8)
         );
     }
 

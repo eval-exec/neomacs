@@ -2,12 +2,9 @@
 //! Tests composition text properties with EIEIO objects, font-lock-like property stacking.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_composition_property_scan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -64,8 +61,6 @@ fn combo_eieio_composition_property_scan() {
 
 #[test]
 fn combo_eieio_decompose_region_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -127,8 +122,6 @@ fn combo_eieio_decompose_region_overlay() {
 
 #[test]
 fn combo_eieio_composition_narrow_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -189,8 +182,6 @@ fn combo_eieio_composition_narrow_edit() {
 
 #[test]
 fn combo_eieio_composition_multi_prop_stacking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -257,8 +248,6 @@ fn combo_eieio_composition_multi_prop_stacking() {
 
 #[test]
 fn combo_eieio_composition_undo_decompose_recompose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

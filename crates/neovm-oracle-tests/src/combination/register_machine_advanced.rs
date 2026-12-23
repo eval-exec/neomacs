@@ -5,8 +5,6 @@
 //! return addresses, factorial/fibonacci/GCD as machine programs,
 //! step counting, register dump at each step, and overflow detection.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -166,8 +164,6 @@ fn rm_cleanup() -> &'static str {
 
 #[test]
 fn oracle_prop_register_machine_adv_div_mod_instructions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -223,8 +219,6 @@ fn oracle_prop_register_machine_adv_div_mod_instructions() {
 
 #[test]
 fn oracle_prop_register_machine_adv_jgt_jlt_instructions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -265,8 +259,6 @@ fn oracle_prop_register_machine_adv_jgt_jlt_instructions() {
 
 #[test]
 fn oracle_prop_register_machine_adv_stack_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -328,8 +320,6 @@ fn oracle_prop_register_machine_adv_stack_operations() {
 
 #[test]
 fn oracle_prop_register_machine_adv_subroutine_call_ret() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -381,8 +371,6 @@ fn oracle_prop_register_machine_adv_subroutine_call_ret() {
 
 #[test]
 fn oracle_prop_register_machine_adv_nested_subroutines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -424,8 +412,6 @@ fn oracle_prop_register_machine_adv_nested_subroutines() {
 
 #[test]
 fn oracle_prop_register_machine_adv_factorial_with_subroutine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -513,8 +499,6 @@ fn oracle_prop_register_machine_adv_factorial_with_subroutine() {
 
 #[test]
 fn oracle_prop_register_machine_adv_fibonacci_with_trace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -580,8 +564,6 @@ fn oracle_prop_register_machine_adv_fibonacci_with_trace() {
 
 #[test]
 fn oracle_prop_register_machine_adv_gcd_with_div_mod() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -627,8 +609,6 @@ fn oracle_prop_register_machine_adv_gcd_with_div_mod() {
 
 #[test]
 fn oracle_prop_register_machine_adv_overflow_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -668,8 +648,6 @@ fn oracle_prop_register_machine_adv_overflow_detection() {
 
 #[test]
 fn oracle_prop_register_machine_adv_bubble_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -750,8 +728,6 @@ fn oracle_prop_register_machine_adv_bubble_sort() {
 
 #[test]
 fn oracle_prop_register_machine_adv_power_subroutine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -814,8 +790,6 @@ fn oracle_prop_register_machine_adv_power_subroutine() {
 
 #[test]
 fn oracle_prop_register_machine_adv_sum_1_to_n() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -857,8 +831,6 @@ fn oracle_prop_register_machine_adv_sum_1_to_n() {
 
 #[test]
 fn oracle_prop_register_machine_adv_collatz_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -976,8 +948,6 @@ fn oracle_prop_register_machine_adv_collatz_sequence() {
 
 #[test]
 fn oracle_prop_register_machine_adv_multi_subroutine_expression() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -1019,8 +989,6 @@ fn oracle_prop_register_machine_adv_multi_subroutine_expression() {
 
 #[test]
 fn oracle_prop_register_machine_adv_popcount() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}

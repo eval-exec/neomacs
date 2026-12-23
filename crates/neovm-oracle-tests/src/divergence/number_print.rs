@@ -6,13 +6,11 @@
 //! two Lisp implementations commonly diverge in textual representation.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- float formatting -------------------------------------------------------
 
 #[test]
 fn div_np_float_decimal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"0.1\" \"3.14\" \"100.0\" \"0.5\" \"-2.5\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_np_float_decimal() {
 
 #[test]
 fn div_np_float_division_results() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"0.3333333333333333\" \"3.142857142857143\" \"0.14285714285714285\")""#
     ]];
@@ -44,7 +41,6 @@ fn div_np_float_division_results() {
 
 #[test]
 fn div_np_float_scientific_extremes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"10000000000.0\" \"1e-10\" \"1e+100\" \"1.5e+300\" \"1.5e-300\")""#
     ]];
@@ -62,7 +58,6 @@ fn div_np_float_scientific_extremes() {
 
 #[test]
 fn div_np_float_special_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"1.0e+INF\" \"-1.0e+INF\" \"-0.0e+NaN\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -77,7 +72,6 @@ fn div_np_float_special_values() {
 
 #[test]
 fn div_np_float_format_directives() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"3.140000\" \"3.14\" \"1.234568e+04\" \"0.0001\" \"0.3333333333\")""#
     ]];
@@ -97,7 +91,6 @@ fn div_np_float_format_directives() {
 
 #[test]
 fn div_np_bignum_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (600000000000000000000 18446744073709551616 340282366920938463463374607431768211456 2305843009213693952 -2305843009213693953)""#
     ]];
@@ -115,7 +108,6 @@ fn div_np_bignum_arithmetic() {
 
 #[test]
 fn div_np_fixnum_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (0 0 2305843009213693952 -2305843009213693953 nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -132,7 +124,6 @@ fn div_np_fixnum_boundaries() {
 
 #[test]
 fn div_np_integer_division_and_mod() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 -3 -3 2 -2 3 -3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -152,7 +143,6 @@ fn div_np_integer_division_and_mod() {
 
 #[test]
 fn div_np_number_bases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments number-to-string 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -169,7 +159,6 @@ fn div_np_number_bases() {
 
 #[test]
 fn div_np_string_to_number_bases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (255 511 10 1500.0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -187,7 +176,6 @@ fn div_np_string_to_number_bases() {
 
 #[test]
 fn div_np_prin1_char_escapes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\\"a\tb\\nc\\\"\" \"\\\"a\\\\\\\"b\\\"\" \"\\\"\\\\\\\\back\\\"\" \"\\\"\\0\u{1}\u{1b}\u{7f}\\\"\")""#
     ]];
@@ -204,7 +192,6 @@ fn div_np_prin1_char_escapes() {
 
 #[test]
 fn div_np_prin1_multibyte_escapes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\\"café\\\"\" \"\\\"caf\\\\x00e9\\\\x4e16\\\\x754c\\\"\")""#
     ]];
@@ -221,7 +208,6 @@ fn div_np_prin1_multibyte_escapes() {
 
 #[test]
 fn div_np_symbol_special_names() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable spaces|)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -238,7 +224,6 @@ fn div_np_symbol_special_names() {
 
 #[test]
 fn div_np_nested_structure_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"([1 2 (a . b)] \\\"str\\\" sym 3.14 t nil)\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -250,7 +235,6 @@ fn div_np_nested_structure_print() {
 
 #[test]
 fn div_np_plist_alist_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"((\\\"a\\\" . 1) (\\\"b\\\" . 2))\" \"(:x 1 :y 2 :z 3)\" \"#s(hash-table test equal)\")""##
     ]];
@@ -268,7 +252,6 @@ fn div_np_plist_alist_print() {
 
 #[test]
 fn div_np_float_equality_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -285,7 +268,6 @@ fn div_np_float_equality_edge() {
 
 #[test]
 fn div_np_round_truncate_floor_ceil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 -3 2 -2 2 -2 2.0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

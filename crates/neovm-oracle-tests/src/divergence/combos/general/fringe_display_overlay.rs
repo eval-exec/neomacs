@@ -1,12 +1,9 @@
 //! Divergence tests: fringe + display property + overlay + text-property + buffer combo.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_fringe_display_prop_with_margin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t margin-marked t (margin left-margin) t (margin right-margin) t warning t highlight t 4 t 4 t \"AAAA-BBBB-CCCC-DDDD\" nil)""#
     ]];
@@ -53,8 +50,6 @@ fn divergence_fringe_display_prop_with_margin() {
 
 #[test]
 fn divergence_fringe_bitmap_face_per_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (8 8 0 0 t t t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -101,8 +96,6 @@ fn divergence_fringe_bitmap_face_per_buffer() {
 
 #[test]
 fn divergence_fringe_overlay_chain_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((left-fringe right-arrow) (right-fringe left-arrow) (left-fringe up-arrow success) (right-fringe down-arrow error)) nil nil nil nil t \"AAA-BBB-CCC-DDD-EEE-FFF-GGG-HHH\" t)""#
     ]];
@@ -144,8 +137,6 @@ fn divergence_fringe_overlay_chain_multiple() {
 
 #[test]
 fn divergence_fringe_with_narrow_and_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"BB-CC-DD-EE\" 0 1 (block b) 3 4 (block c)) 4 6 t #(\"AA-BB-CC-DD-EE-FF-GG\" 0 1 (block a) 3 4 (block b) 6 7 (block c)) t a t b t active t (left-fringe filled-square) t)""#
     ]];
@@ -185,8 +176,6 @@ fn divergence_fringe_with_narrow_and_undo() {
 
 #[test]
 fn divergence_display_space_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t t t (space :width 5) t (space :width 3) t spacer t \"BEFORE-AFTER\" t nil)""#
     ]];
@@ -222,8 +211,6 @@ fn divergence_display_space_spec() {
 
 #[test]
 fn divergence_fringe_with_text_property_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t 16 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -247,8 +234,6 @@ fn divergence_fringe_with_text_property_display() {
 
 #[test]
 fn divergence_window_margins_with_fringes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((10 . 5) t t t (0 0 nil nil) t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -273,8 +258,6 @@ fn divergence_window_margins_with_fringes() {
 
 #[test]
 fn divergence_truncate_lines_with_fringe_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t t truncate t (right-fringe right-arrow) t (right-fringe left-arrow) t t t)""#
     ]];
@@ -309,8 +292,6 @@ fn divergence_truncate_lines_with_fringe_overlay() {
 
 #[test]
 fn divergence_word_wrap_fringe_indicators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil t t t t t t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -339,8 +320,6 @@ fn divergence_word_wrap_fringe_indicators() {
 
 #[test]
 fn divergence_visual_line_fringe_config() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (nil t t nil nil t ((funcall #'#[0 \"��\" [(nil nil)] 1])))""#
     ]];

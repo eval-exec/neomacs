@@ -100,25 +100,20 @@ fn a_raised_quit_request_sends_the_safe_point_to_its_slow_path() {
 /// drained so the following poll does not fire again.
 #[test]
 fn quit_request_from_another_thread_interrupts_an_evaluator_loop() {
-    use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use crate::emacs_core::subr::SubrSpec;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static EXPIRED: AtomicBool = AtomicBool::new(false);
-    fn keep_going(
-        _ctx: &mut Context,
-        _args: Vec<Value>,
-    ) -> Result<Value, neovm_value::error::Flow> {
+    fn keep_going(_ctx: &mut Context, _args: &[Value]) -> Result<Value, neovm_value::error::Flow> {
         Ok(Value::bool_val(!EXPIRED.load(Ordering::Relaxed)))
     }
 
     crate::test_utils::init_test_tracing();
     EXPIRED.store(false, Ordering::Release);
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
-    ctx.register_subr(SubrSpec::new(
-        "qtest-quit-loop-keep-going",
-        NativeFn::ContextVec(keep_going),
-        SubrArity::new(0, Some(0)),
-    ));
+    ctx.register_subr(SubrSpec::fixed0("qtest-quit-loop-keep-going", |ctx| {
+        keep_going(ctx, &[])
+    }));
     let bridge = ctx.quit_requested.clone();
     let done = std::sync::Arc::new(AtomicBool::new(false));
     let done_bg = std::sync::Arc::clone(&done);
@@ -161,7 +156,7 @@ fn quit_request_from_another_thread_interrupts_an_evaluator_loop() {
 /// interruptible.
 #[test]
 fn three_quit_requests_clear_inhibit_quit_and_interrupt_loop() {
-    use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use crate::emacs_core::subr::SubrSpec;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static LOOP_ENTERED: AtomicBool = AtomicBool::new(false);
@@ -170,7 +165,7 @@ fn three_quit_requests_clear_inhibit_quit_and_interrupt_loop() {
     static LOOP_ITERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     fn mark_loop_entered(
         _ctx: &mut Context,
-        _args: Vec<Value>,
+        _args: &[Value],
     ) -> Result<Value, neovm_value::error::Flow> {
         LOOP_ENTERED.store(true, Ordering::Release);
         LOOP_ITERS.fetch_add(1, Ordering::Release);
@@ -183,11 +178,9 @@ fn three_quit_requests_clear_inhibit_quit_and_interrupt_loop() {
     TIMED_OUT.store(false, Ordering::Release);
     LOOP_ITERS.store(0, Ordering::Release);
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
-    ctx.register_subr(SubrSpec::new(
-        "qtest-mark-inhibit-loop-entered",
-        NativeFn::ContextVec(mark_loop_entered),
-        SubrArity::new(0, Some(0)),
-    ));
+    ctx.register_subr(SubrSpec::fixed0("qtest-mark-inhibit-loop-entered", |ctx| {
+        mark_loop_entered(ctx, &[])
+    }));
     let bridge = ctx.quit_requested.clone();
     let raiser = std::thread::spawn(move || -> Result<(), String> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -978,7 +971,7 @@ fn s1_suspended_context_resumed_on_different_carrier_preserves_epoch() {
 /// `inhibit-quit = t` do NOT trigger the 3-press force-quit rule.
 #[test]
 fn s2_new_cg_during_unwind_cleanup_counts_as_one_not_two() {
-    use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use crate::emacs_core::subr::SubrSpec;
     use std::sync::Mutex;
 
     static S2_BRIDGE: Mutex<Option<neovm_value::quit::QuitRequest>> = Mutex::new(None);
@@ -986,7 +979,7 @@ fn s2_new_cg_during_unwind_cleanup_counts_as_one_not_two() {
 
     fn s2_raise_cg(
         _ctx: &mut crate::emacs_core::eval::Context,
-        _args: Vec<Value>,
+        _args: &[Value],
     ) -> neovm_value::error::EvalResult {
         if let Some(req) = S2_BRIDGE.lock().unwrap().as_ref() {
             req.request();
@@ -996,7 +989,7 @@ fn s2_new_cg_during_unwind_cleanup_counts_as_one_not_two() {
 
     fn s2_record_fqc(
         ctx: &mut crate::emacs_core::eval::Context,
-        _args: Vec<Value>,
+        _args: &[Value],
     ) -> neovm_value::error::EvalResult {
         S2_FQC
             .lock()
@@ -1009,16 +1002,12 @@ fn s2_new_cg_during_unwind_cleanup_counts_as_one_not_two() {
     let bridge = ctx.quit_requested.clone();
     *S2_BRIDGE.lock().unwrap() = Some(bridge.clone());
     S2_FQC.lock().unwrap().clear();
-    ctx.register_subr(SubrSpec::new(
-        "neomacs--s2-raise-cg",
-        NativeFn::ContextVec(s2_raise_cg),
-        SubrArity::new(0, Some(0)),
-    ));
-    ctx.register_subr(SubrSpec::new(
-        "neomacs--s2-record-fqc",
-        NativeFn::ContextVec(s2_record_fqc),
-        SubrArity::new(0, Some(0)),
-    ));
+    ctx.register_subr(SubrSpec::fixed0("neomacs--s2-raise-cg", |ctx| {
+        s2_raise_cg(ctx, &[])
+    }));
+    ctx.register_subr(SubrSpec::fixed0("neomacs--s2-record-fqc", |ctx| {
+        s2_record_fqc(ctx, &[])
+    }));
 
     // Case 1: inhibit-quit = nil inside cleanup, 1 new C-g during cleanup ->
     // signals quit with force_quit_count == 1 (NOT 2!). If cleanup catches it
@@ -3501,7 +3490,7 @@ fn literal_search_and_mapconcat_identity_poll_quit() {
     ctx.quit_requested.request();
     let err = crate::emacs_core::builtins::search::builtin_search_backward(
         &mut ctx,
-        vec![Value::string("a"), Value::NIL, Value::T, Value::fixnum(100)],
+        &[Value::string("a"), Value::NIL, Value::T, Value::fixnum(100)],
     )
     .expect_err("search-backward native loop must honor pending C-g");
     assert!(
@@ -3517,7 +3506,7 @@ fn literal_search_and_mapconcat_identity_poll_quit() {
     ctx.quit_requested.request();
     let err = crate::emacs_core::builtins::higher_order::builtin_mapconcat(
         &mut ctx,
-        vec![Value::symbol("identity"), huge, Value::string("")],
+        &[Value::symbol("identity"), huge, Value::string("")],
     )
     .expect_err("mapconcat #'identity native loop must honor pending C-g");
     assert!(
@@ -3848,7 +3837,7 @@ fn eval_level_abort_for_pending_os_signal_signals_quit_via_double_maybe_quit() {
         drain_arms_quit_flag,
         || {
             ASYNC_ATTENTION.raise(AsyncSource::OsSignal);
-            let matched = crate::emacs_core::builtins::search::builtin_string_match_slice(
+            let matched = crate::emacs_core::builtins::search::builtin_string_match(
                 &mut ctx,
                 &[Value::string("z"), Value::string("abc")],
             )

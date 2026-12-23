@@ -39,8 +39,6 @@
 //! says the marker never reaches Lisp, the second says the text that reaches
 //! Lisp instead is GNU's own.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// No built-in variable's documentation is GNU's placeholder.
 ///
 /// Asked over every name whose generated row held one, and asked by prefix
@@ -49,8 +47,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 /// test is `strncmp (end, "\nSKIP", 5)`, a prefix test, for the same reason.
 #[test]
 fn oracle_no_builtin_variable_documentation_is_gnus_skip_placeholder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let (bad)
   (dolist (s '(font-use-system-font next-selection-coding-system
@@ -91,8 +87,6 @@ fn oracle_no_builtin_variable_documentation_is_gnus_skip_placeholder() {
 /// Neomacs does not (ledger 168, "found and NOT fixed").
 #[test]
 fn oracle_platform_duplicated_variables_carry_the_canonical_doc_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (mapcar (lambda (s)
           (let ((doc (documentation-property s 'variable-documentation)))
@@ -130,8 +124,6 @@ fn oracle_platform_duplicated_variables_carry_the_canonical_doc_text() {
 /// is what makes the seed look justified from the C side.
 #[test]
 fn oracle_defvars_inside_a_dead_preprocessor_branch_are_unbound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list (mapcar #'boundp '(x-mode-pointer-shape x-nontext-pointer-shape))
       ;; The live neighbours in the same `syms_of_xfns' block, so the pin

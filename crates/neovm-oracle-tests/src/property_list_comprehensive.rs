@@ -4,8 +4,6 @@
 //! cl-getf with default, cl-remf, large plists (100+ entries), nested plists,
 //! plist iteration via while loop, plist to alist conversion, plist merge patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_plist_get_all_key_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; Keyword keys (most common usage)
       (plist-get '(:a 1 :b 2 :c 3) :a)
@@ -59,8 +55,6 @@ fn oracle_prop_plist_get_all_key_types() {
 
 #[test]
 fn oracle_prop_plist_put_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* (;; Build from nil
                          (pl (plist-put nil :a 1))
                          (pl (plist-put pl :b 2))
@@ -111,8 +105,6 @@ fn oracle_prop_plist_put_comprehensive() {
 
 #[test]
 fn oracle_prop_plist_member_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((pl '(:a 1 :b 2 :c 3 :d 4)))
                     (list
                      ;; Returns tail from matched key
@@ -149,8 +141,6 @@ fn oracle_prop_plist_member_comprehensive() {
 
 #[test]
 fn oracle_prop_plist_custom_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; String keys with equal predicate
       (plist-get '("name" "Alice" "age" 30 "city" "NYC") "name" #'equal)
@@ -187,8 +177,6 @@ fn oracle_prop_plist_custom_predicate() {
 
 #[test]
 fn oracle_prop_symbol_plist_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (unwind-protect
           (let ((results nil))
@@ -247,8 +235,6 @@ fn oracle_prop_symbol_plist_operations() {
 
 #[test]
 fn oracle_prop_multiple_symbol_plists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (unwind-protect
           (progn
@@ -296,8 +282,6 @@ fn oracle_prop_multiple_symbol_plists() {
 
 #[test]
 fn oracle_prop_large_plist_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((pl nil))
       ;; Build a plist with 100 entries: :k0 => 0, :k1 => 1, ..., :k99 => 99
       (dotimes (i 100)
@@ -339,8 +323,6 @@ fn oracle_prop_large_plist_operations() {
 
 #[test]
 fn oracle_prop_nested_plist_deep_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((config '(:server (:host "localhost"
                                     :port 3000
                                     :ssl (:enabled t
@@ -385,8 +367,6 @@ fn oracle_prop_nested_plist_deep_access() {
 
 #[test]
 fn oracle_prop_plist_iteration_while_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((pl '(:name "Bob" :age 25 :city "NYC" :score 92 :rank 3 :active t)))
                     (list
                      ;; Collect keys
@@ -452,8 +432,6 @@ fn oracle_prop_plist_iteration_while_loop() {
 
 #[test]
 fn oracle_prop_plist_alist_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((plist-to-alist
                          (lambda (pl)
                            (let ((result nil) (rest pl))
@@ -496,8 +474,6 @@ fn oracle_prop_plist_alist_conversion() {
 
 #[test]
 fn oracle_prop_plist_merge_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((plist-merge
                          (lambda (base overlay)
                            "Merge overlay into base, overlay wins on conflict."
@@ -563,8 +539,6 @@ fn oracle_prop_plist_merge_patterns() {
 
 #[test]
 fn oracle_prop_plist_config_store() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((defaults '(:width 80 :height 24 :color t :font-size 12 :theme :light))
                         (user-prefs '(:width 120 :theme :dark :font-size 14))
                         (plist-get-or
@@ -606,8 +580,6 @@ fn oracle_prop_plist_config_store() {
 
 #[test]
 fn oracle_prop_cl_getf_with_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (require 'cl-lib)
       (list
@@ -636,8 +608,6 @@ fn oracle_prop_cl_getf_with_default() {
 
 #[test]
 fn oracle_prop_plist_equality_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((plist-equal-p
                          (lambda (a b)
                            "Order-independent plist equality."
@@ -679,8 +649,6 @@ fn oracle_prop_plist_equality_check() {
 
 #[test]
 fn oracle_prop_plist_event_registry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((registry nil)
                         (register
                          (lambda (event handler)
@@ -726,8 +694,6 @@ fn oracle_prop_plist_event_registry() {
 
 #[test]
 fn oracle_prop_plist_select_reject_transform() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((plist-select
                          (lambda (pl keys)
                            "Select only specified keys from plist."

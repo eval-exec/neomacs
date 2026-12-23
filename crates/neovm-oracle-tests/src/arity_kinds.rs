@@ -29,15 +29,12 @@
 use crate::common::{
     JitTierWitness, assert_oracle_parity_expect,
     assert_oracle_parity_under_envs_expect_with_witness,
-    return_if_neovm_enable_oracle_proptest_not_set,
 };
 
 /// `car` is a one-argument subr: zero arguments and two arguments both take
 /// the subr arity path (`eval.c:3305-3311`).
 #[test]
 fn arity_subr_too_few_and_too_many() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((wrong-number-of-arguments car 0) (wrong-number-of-arguments car 2))""#
     ]];
@@ -53,8 +50,6 @@ fn arity_subr_too_few_and_too_many() {
 /// (`bytecode.c:537-541`), not the function object.
 #[test]
 fn arity_byte_code_too_few_and_too_many() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((wrong-number-of-arguments (2 . 2) 0) (wrong-number-of-arguments (2 . 2) 3))""#
     ]];
@@ -72,8 +67,6 @@ fn arity_byte_code_too_few_and_too_many() {
 /// the source list (`eval.c:3424` and the symbol-designator path at :3438).
 #[test]
 fn arity_interpreted_closure_too_few_and_too_many() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((wrong-number-of-arguments (closure (t) (a b) (+ a b)) 0) (wrong-number-of-arguments (closure (t) (a b) (+ a b)) 3) (wrong-number-of-arguments (lambda (a b) (+ a b)) 1))""#
     ]];
@@ -144,8 +137,6 @@ fn arity_tier_witness(env: &[(&str, &str)], jit: &JitTierWitness) {
 /// activity it claims (AK-1, `arity_tier_witness`).
 #[test]
 fn arity_byte_code_across_jit_tiers_too_few_and_too_many() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((wrong-number-of-arguments (2 . 2) 0) (wrong-number-of-arguments (2 . 2) 3))""#
     ]];

@@ -1015,10 +1015,12 @@ impl Context {
             }
             iters += 1;
             if iters == 1_000_000 {
-                let cond_str = super::super::print::print_value(&test_form);
                 tracing::warn!(
                     "while loop exceeded 1M iterations, cond: {}",
-                    &cond_str[..cond_str.len().min(300)]
+                    super::super::print::diagnostic_value_with_budget(
+                        &test_form,
+                        super::super::print::DiagnosticBudget::PREVIEW,
+                    )
                 );
             }
             self.maybe_quit()?;
@@ -1130,7 +1132,7 @@ impl Context {
         }
         super::super::builtins::symbols::builtin_internal_define_uninitialized_variable(
             self,
-            define_args,
+            &define_args,
         )?;
 
         let was_bound = default_toplevel_value_in_state(
@@ -1143,7 +1145,7 @@ impl Context {
             || self.obarray.is_constant_id(sym_id);
         if !was_bound {
             let value = self.eval_sub(init_form)?;
-            set_default_toplevel_value(self, vec![symbol, value])?;
+            set_default_toplevel_value(self, &[symbol, value])?;
         }
 
         Ok(Value::from_sym_id(sym_id))
@@ -1205,7 +1207,7 @@ impl Context {
         }
         super::super::builtins::symbols::builtin_internal_define_uninitialized_variable(
             self,
-            define_args,
+            &define_args,
         )?;
 
         let value = self.eval_sub(init_form)?;

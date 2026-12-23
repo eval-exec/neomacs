@@ -5,12 +5,9 @@
 //! on top of plist handling, including `overriding-plist-environment`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_symbol_plist_returns_live_property_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((sym (make-symbol "neomacs-oracle-live-plist")))
   (setplist sym (list 'a 1 'b 2))
@@ -31,8 +28,6 @@ fn oracle_symbol_plist_returns_live_property_list() {
 
 #[test]
 fn oracle_setplist_accepts_malformed_plist_and_put_validates_when_needed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((sym (make-symbol "neomacs-oracle-malformed-plist")))
   (setplist sym '(a 1 b . bad-tail))
@@ -54,8 +49,6 @@ fn oracle_setplist_accepts_malformed_plist_and_put_validates_when_needed() {
 
 #[test]
 fn oracle_get_uses_overriding_plist_environment_only_for_non_nil_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((sym (make-symbol "neomacs-oracle-override")))
   (put sym 'a 1)
@@ -76,8 +69,6 @@ fn oracle_get_uses_overriding_plist_environment_only_for_non_nil_values() {
 
 #[test]
 fn oracle_symbol_property_type_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -102,8 +93,6 @@ fn oracle_symbol_property_type_errors() {
 
 #[test]
 fn oracle_define_symbol_prop_updates_load_list_and_symbol_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((current-load-list nil))
   (unwind-protect
@@ -133,8 +122,6 @@ fn oracle_define_symbol_prop_updates_load_list_and_symbol_plist() {
 
 #[test]
 fn oracle_define_symbol_prop_preserves_existing_load_list_entries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((current-load-list
        '((define-symbol-props

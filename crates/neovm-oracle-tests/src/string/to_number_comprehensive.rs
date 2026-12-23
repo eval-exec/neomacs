@@ -6,8 +6,6 @@
 //! infinity/NaN representations, and unusual edge cases not covered by
 //! the basic or advanced test files.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_to_number_comprehensive_all_bases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Base 2: binary edge cases
   (string-to-number "0" 2)
@@ -81,8 +77,6 @@ fn oracle_prop_string_to_number_comprehensive_all_bases() {
 
 #[test]
 fn oracle_prop_string_to_number_comprehensive_whitespace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Various whitespace characters before number
   (string-to-number "  42")
@@ -122,8 +116,6 @@ fn oracle_prop_string_to_number_comprehensive_whitespace() {
 
 #[test]
 fn oracle_prop_string_to_number_comprehensive_signs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Plus sign
   (string-to-number "+0")
@@ -167,8 +159,6 @@ fn oracle_prop_string_to_number_comprehensive_signs() {
 
 #[test]
 fn oracle_prop_string_to_number_comprehensive_floats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic floats
   (string-to-number "3.14")
@@ -225,8 +215,6 @@ fn oracle_prop_string_to_number_comprehensive_floats() {
 
 #[test]
 fn oracle_prop_string_to_number_comprehensive_infinity_nan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Infinity representations
   (string-to-number "1.0e+INF")
@@ -261,8 +249,6 @@ fn oracle_prop_string_to_number_comprehensive_infinity_nan() {
 
 #[test]
 fn oracle_prop_string_to_number_comprehensive_prefixes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; "0x" prefix in default (base 10) context
   (string-to-number "0x10")
@@ -303,8 +289,6 @@ fn oracle_prop_string_to_number_comprehensive_prefixes() {
 
 #[test]
 fn oracle_prop_string_to_number_comprehensive_extreme_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Large integers in base 10
   (string-to-number "999999999999999999")
@@ -343,8 +327,6 @@ fn oracle_prop_string_to_number_comprehensive_extreme_values() {
 
 #[test]
 fn oracle_prop_string_to_number_comprehensive_degenerate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"(list
   ;; Completely non-numeric strings
   (string-to-number "abc")
@@ -394,8 +376,6 @@ fn oracle_prop_string_to_number_comprehensive_degenerate() {
 
 #[test]
 fn oracle_prop_string_to_number_comprehensive_roundtrip_cross_base() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Cross-base equivalence: same number parsed from different representations
   (= (string-to-number "255" 10) (string-to-number "ff" 16))

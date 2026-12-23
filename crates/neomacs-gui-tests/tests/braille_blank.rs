@@ -12,7 +12,7 @@ use neomacs_gui_tests::{
 use serde_json::{Value, json};
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Stdio},
     thread,
     time::Duration,
@@ -78,9 +78,7 @@ fn blank_braille_keeps_advance_without_ink_or_rasterize_retries_like_gnu() {
         .output()
         .unwrap();
     assert!(xrdb.status.success(), "{xrdb:?}");
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     let mut observations = Vec::new();
     for (editor, binary) in [("gnu", &gnu), ("neo", &neo)] {
         observations.push(run_editor(

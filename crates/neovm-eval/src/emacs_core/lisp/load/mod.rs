@@ -434,29 +434,18 @@ fn log_streaming_load_form_error(
         // Bounds that keep the logged backtrace readable.
         const MAX_BACKTRACE_FRAMES: usize = 20; // frames before the rest is summarized
         const MAX_ARGS_PER_FRAME: usize = 4; // args shown per frame
-        const MAX_ARG_CHARS: usize = 40; // chars per arg before truncation
-        const ELLIPSIS: &str = "...";
         tracing::error!("  Lisp backtrace:");
         for (j, (function, frame_args)) in bt_frames.iter().enumerate() {
-            let func_name = super::print::print_value(function);
+            let func_name = super::print::diagnostic_value(function);
             let args = eval.backtrace_args_values(frame_args);
             let args_str = args
                 .iter()
                 .take(MAX_ARGS_PER_FRAME)
                 .map(|a| {
-                    // A longer arg is shown as its first (MAX_ARG_CHARS - ELLIPSIS) chars
-                    // plus ELLIPSIS, so the displayed width never exceeds MAX_ARG_CHARS.
-                    // Count and truncate by CHARACTERS, never bytes: a printed arg can
-                    // contain multi-byte UTF-8 (e.g. a bytecode/raw-byte string prints
-                    // with `�`), so a byte slice would panic ("not a char boundary")
-                    // when the cut lands inside a multi-byte char.
-                    let s = super::print::print_value(a);
-                    if s.chars().count() > MAX_ARG_CHARS {
-                        let kept: String = s.chars().take(MAX_ARG_CHARS - ELLIPSIS.len()).collect();
-                        format!("{kept}{ELLIPSIS}")
-                    } else {
-                        s
-                    }
+                    super::print::format_value_for_diagnostic_with_budget(
+                        a,
+                        super::print::DiagnosticBudget::BACKTRACE_ARG,
+                    )
                 })
                 .collect::<Vec<_>>()
                 .join(" ");
@@ -533,6 +522,73 @@ pub(crate) const TRANSIENT_RUNTIME_FEATURES: &[&str] = &[
     "cl-lib", "cl-macs", "cl-seq", "cl-extra", "gv", "icons", "pcase", "rx",
 ];
 
+fn load_history_entry_provides_stripped_feature(
+    entry: Value,
+    stripped_features: &std::collections::BTreeSet<String>,
+) -> bool {
+    if !entry.is_cons() {
+        return false;
+    }
+    let mut items = entry.cons_cdr();
+    while items.is_cons() {
+        let item = items.cons_car();
+        if item.is_cons()
+            && item.cons_car().is_bare_symbol_named("provide")
+            && item
+                .cons_cdr()
+                .as_bare_symbol_name()
+                .is_some_and(|feature| stripped_features.contains(feature))
+        {
+            return true;
+        }
+        items = items.cons_cdr();
+    }
+    false
+}
+
+/// Remove `load-history` entries belonging to transient bootstrap features
+/// (`rx`, `pcase`, `icons`, `cl-*`, `gv`, etc.) before scanning obarray
+/// references, so stripped transient files cannot pin their private internal
+/// symbols in the dumped image.
+fn prune_stripped_features_from_load_history(
+    eval: &mut super::eval::Context,
+    stripped_features: &std::collections::BTreeSet<String>,
+) {
+    if stripped_features.is_empty() {
+        return;
+    }
+    let history = eval
+        .builtin_var_value_by_name("load-history")
+        .unwrap_or(Value::NIL);
+    if !history.is_cons() {
+        return;
+    }
+    let roots = eval.save_specpdl_roots();
+    eval.push_specpdl_root(history);
+    let mut tail = history;
+    let mut filtered_reversed = Value::NIL;
+    let mut removed_any = false;
+    while tail.is_cons() {
+        let existing = tail.cons_car();
+        if load_history_entry_provides_stripped_feature(existing, stripped_features) {
+            removed_any = true;
+        } else {
+            let iter_roots = eval.save_specpdl_roots();
+            eval.push_specpdl_root(filtered_reversed);
+            filtered_reversed = Value::cons(existing, filtered_reversed);
+            eval.restore_specpdl_roots(iter_roots);
+        }
+        tail = tail.cons_cdr();
+    }
+    if removed_any {
+        eval.push_specpdl_root(filtered_reversed);
+        let filtered = reverse_copy_rooted_list(eval, filtered_reversed);
+        eval.push_specpdl_root(filtered);
+        eval.set_variable("load-history", filtered);
+    }
+    eval.restore_specpdl_roots(roots);
+}
+
 fn clear_transient_runtime_features(eval: &mut super::eval::Context) {
     for feature in TRANSIENT_RUNTIME_FEATURES {
         eval.remove_feature(feature);
@@ -577,7 +633,7 @@ fn generated_defalias(eval: &mut super::eval::Context, args: &[Value]) -> Result
     if let Some(doc) = values.get(2).copied().filter(|value| !value.is_nil()) {
         super::builtins::builtin_put(
             eval,
-            vec![values[0], Value::symbol("function-documentation"), doc],
+            &[values[0], Value::symbol("function-documentation"), doc],
         )
         .map_err(map_flow)?;
     }
@@ -611,20 +667,20 @@ fn try_eval_generated_loaddefs_form(
         "autoload" => {
             let values = eval_generated_form_args(eval, tail)?;
             Ok(Some(
-                super::autoload::builtin_autoload(eval, values).map_err(map_flow)?,
+                super::autoload::builtin_autoload(eval, &values).map_err(map_flow)?,
             ))
         }
         "put" | "function-put" => {
             let values = eval_generated_form_args(eval, tail)?;
             Ok(Some(
-                super::builtins::builtin_put(eval, values).map_err(map_flow)?,
+                super::builtins::builtin_put(eval, &values).map_err(map_flow)?,
             ))
         }
         "defalias" => Ok(Some(generated_defalias(eval, tail)?)),
         "defvaralias" => {
             let values = eval_generated_form_args(eval, tail)?;
             Ok(Some(
-                super::builtins::builtin_defvaralias(eval, values).map_err(map_flow)?,
+                super::builtins::builtin_defvaralias(eval, &values).map_err(map_flow)?,
             ))
         }
         _ => Ok(None),
@@ -711,14 +767,18 @@ pub(crate) struct LoadSuffixPlan {
 
 impl LoadSuffixPlan {
     #[doc(hidden)]
-    pub fn from_obarray(vars: VariableView<'_>) -> Result<Self, Flow> {
+    pub fn from_buffer(
+        vars: VariableView<'_>,
+        buf: Option<&neovm_edit::buffer::Buffer>,
+    ) -> Result<Self, Flow> {
         let suffixes = strict_load_suffix_list(
-            vars.value_by_name("load-suffixes").as_ref(),
+            vars.value_in_buffer(buf, intern("load-suffixes")).as_ref(),
             "load-suffixes",
             Some(default_load_suffixes()),
         )?;
         let representations = strict_load_suffix_list(
-            vars.value_by_name("load-file-rep-suffixes").as_ref(),
+            vars.value_in_buffer(buf, intern("load-file-rep-suffixes"))
+                .as_ref(),
             "load-file-rep-suffixes",
             Some(vec![Vec::new()]),
         )?;
@@ -727,7 +787,7 @@ impl LoadSuffixPlan {
         // value so irrelevant members (and even an otherwise-invalid value)
         // do not affect ordinary Elisp suffixes.
         let compressed_representations = vars
-            .value_by_name("jka-compr-load-suffixes")
+            .value_in_buffer(buf, intern("jka-compr-load-suffixes"))
             .unwrap_or(Value::NIL);
 
         // GNU tests BOTH module suffixes here (MODULES_SUFFIX and, on darwin,
@@ -740,7 +800,7 @@ impl LoadSuffixPlan {
                 // modules when the representation comes from jka-compr.
                 if !representation.is_empty()
                     && module_suffixes.matches(suffix)
-                    && super::builtins::builtin_member(vec![
+                    && super::builtins::builtin_member(&[
                         Value::heap_string(LispString::from_unibyte(representation.clone())),
                         compressed_representations,
                     ])?
@@ -930,7 +990,12 @@ impl LoadSuffixRequirement {
     }
 
     #[doc(hidden)]
-    fn candidates(self, vars: VariableView<'_>, file: &LispString) -> Result<LoadCandidates, Flow> {
+    fn candidates(
+        self,
+        vars: VariableView<'_>,
+        buf: Option<&neovm_edit::buffer::Buffer>,
+        file: &LispString,
+    ) -> Result<LoadCandidates, Flow> {
         if self == Self::ExactNameOnly {
             // GNU Fload does not even inspect the suffix variables when
             // NOSUFFIX is non-nil.  Besides avoiding needless work, keeping
@@ -940,7 +1005,7 @@ impl LoadSuffixRequirement {
         }
 
         let suffix_required = self == Self::SuffixRequired && effective_must_suffix(file, true);
-        let suffixes = LoadSuffixPlan::from_obarray(vars)?.search_suffixes(!suffix_required);
+        let suffixes = LoadSuffixPlan::from_buffer(vars, buf)?.search_suffixes(!suffix_required);
         Ok(LoadCandidates::AppendSuffixes(suffixes))
     }
 }
@@ -1030,19 +1095,19 @@ pub(crate) fn resolve_load_path_file_in_state(
     file: &LispString,
     requirement: LoadSuffixRequirement,
 ) -> Result<Option<LispString>, Flow> {
-    let candidates = requirement.candidates(vars, file)?;
+    let candidates = requirement.candidates(vars, buf, file)?;
     let (exact_name_only, suffixes) = match candidates {
         LoadCandidates::ExactName => (true, Vec::new()),
         LoadCandidates::AppendSuffixes(suffixes) => (false, suffixes),
     };
     let prefer_newer = vars
-        .value_by_name("load-prefer-newer")
+        .value_in_buffer(buf, intern("load-prefer-newer"))
         .is_some_and(|value| value.is_truthy());
     let load_path = get_load_path(vars, buf);
     let default_dir = default_directory_for_load(vars, buf);
     let home_dir =
         crate::emacs_core::eval::data::file_name_expand::home_directory_from_process_environment(
-            vars,
+            vars, buf,
         );
 
     Ok(find_lisp_file_in_load_path_with_flags(
@@ -1169,7 +1234,9 @@ pub fn get_load_path(
 ) -> Vec<LispString> {
     let default_directory = default_directory_for_load(vars, buf);
 
-    let val = vars.value_by_name("load-path").unwrap_or(Value::NIL);
+    let val = vars
+        .value_in_buffer(buf, intern("load-path"))
+        .unwrap_or(Value::NIL);
     neovm_value::value::list_to_vec(&val)
         .unwrap_or_default()
         .into_iter()
@@ -1926,9 +1993,13 @@ pub(crate) fn eager_expand_toplevel_forms(
         }
         Err(e) => {
             // Building an image: use the one-level-expanded form.
-            let form_str = super::print::print_value(&val);
-            let form_preview: String = form_str.chars().take(200).collect();
-            tracing::debug!("eager_expand step3 failed: {e:?} form={form_preview}");
+            tracing::debug!(
+                "eager_expand step3 failed: {e:?} form={}",
+                super::print::diagnostic_value_with_budget(
+                    &val,
+                    super::print::DiagnosticBudget::PREVIEW,
+                )
+            );
             val
         }
     };
@@ -1942,10 +2013,12 @@ pub(crate) fn eager_expand_toplevel_forms(
         } else {
             "<atom>"
         };
-        let form_str = super::print::print_value(&val);
-        let form_preview: String = form_str.chars().take(200).collect();
         tracing::warn!(
-            "eager_expand step3 (full-expand) took {d3:.2?} head={head} form={form_preview}"
+            "eager_expand step3 (full-expand) took {d3:.2?} head={head} form={}",
+            super::print::diagnostic_value_with_budget(
+                &val,
+                super::print::DiagnosticBudget::PREVIEW,
+            )
         );
     }
     let requires_eager_replay = eval.macro_expansion_mutation_epoch() != mutation_epoch_before
@@ -2083,101 +2156,169 @@ fn streaming_readevalloop(
         .unwrap_or_default()
         .to_string_lossy()
         .to_string();
+    let setup_specpdl_base = eval.specpdl.len();
+    let eof_source = source.error_datum();
+    if let Some(eof_source) = eof_source {
+        eval.push_specpdl_root(eof_source);
+    }
+    if let Some(mexp) = macroexpand_fn {
+        eval.push_specpdl_root(mexp);
+    }
+    eval.try_specbind_or_unwind_to(
+        setup_specpdl_base,
+        intern("standard-input"),
+        eval.load_read_stream_token.as_lisp_value(),
+    )
+    .map_err(map_flow)?;
+    let doc_origin = crate::emacs_core::doc::DocBytePosition::from_file_offset(content_start);
+    let encoded_bytes: std::rc::Rc<[u8]> = std::rc::Rc::from(content);
+    eval.load_read_cursors.push(super::eval::LoadReadCursor {
+        source: super::eval::LoadReadCursorSource::EncodedFileBytes {
+            bytes: std::rc::Rc::clone(&encoded_bytes),
+            content_start: doc_origin,
+            saved_doc_blocks: crate::emacs_core::value_reader::SavedDocBlocks::new(),
+        },
+        eof_source,
+        pos: 0,
+        shorthands: super::eval::LoadReadShorthands::Snapshot(shorthands.cloned()),
+    });
+
     let load_specpdl_base = eval.specpdl.len();
 
-    let mut pos = 0;
-    let mut form_idx = 0;
-    // GNU's `saved_strings`: the last two `#@` blocks skipped while
-    // `load-force-doc-strings` was non-nil. It outlives each `Reader` because
-    // the streaming loop reads one top-level form per reader instance, and a
-    // block may be skipped in one form and referenced from the next.
-    let mut saved_doc_blocks = crate::emacs_core::value_reader::SavedDocBlocks::new();
-
-    loop {
-        debug_assert_eq!(
-            eval.specpdl.len(),
-            load_specpdl_base,
-            "streaming_readevalloop leaked specpdl entries before {file_name} form {form_idx}",
-        );
-        let read_result = super::value_reader::read_one_from_encoded_file_bytes(
-            content,
-            pos,
-            crate::emacs_core::doc::DocBytePosition::from_file_offset(content_start),
-            &mut saved_doc_blocks,
-            eval.variables(),
-            shorthands,
-        )
-        .map_err(|e| {
-            super::reader::reset_obarray_after_reader_error(eval, &e);
-            read_error_for_load(path, source, e)
-        })?;
-
-        let Some((form, next_pos)) = read_result else {
-            break; // EOF
-        };
-        super::reader::publish_read_symbols(eval, form);
-
-        // Log a preview of the form source text.
-        let form_start = pos;
-        pos = next_pos;
-
-        if tracing::enabled!(tracing::Level::DEBUG) {
-            let preview = load_form_log_preview(path, || {
-                String::from_utf8_lossy(&content[form_start..next_pos])
-                    .chars()
-                    .take(160)
-                    .collect()
-            });
-            tracing::debug!(
-                "{} FORM[{}/streaming]: {}",
-                file_name,
-                form_idx,
-                preview.replace('\n', " ")
+    let loop_result: Result<(), EvalError> = (|| {
+        let mut form_idx = 0;
+        loop {
+            debug_assert_eq!(
+                eval.specpdl.len(),
+                load_specpdl_base,
+                "streaming_readevalloop leaked specpdl entries before {file_name} form {form_idx}",
             );
+            let cursor_idx = eval
+                .load_read_cursors
+                .len()
+                .checked_sub(1)
+                .expect("load-read cursor present during streaming_readevalloop");
+            let pos = eval.load_read_cursors[cursor_idx].pos;
+            let mut saved_doc_blocks = match &mut eval.load_read_cursors[cursor_idx].source {
+                super::eval::LoadReadCursorSource::EncodedFileBytes {
+                    saved_doc_blocks, ..
+                } => std::mem::replace(
+                    saved_doc_blocks,
+                    crate::emacs_core::value_reader::SavedDocBlocks::new(),
+                ),
+                super::eval::LoadReadCursorSource::LispString(_) => {
+                    unreachable!("streaming_readevalloop pushed EncodedFileBytes cursor")
+                }
+            };
+            let read_result = super::value_reader::read_one_from_encoded_file_bytes_live(
+                eval,
+                &encoded_bytes,
+                pos,
+                doc_origin,
+                &mut saved_doc_blocks,
+                super::value_reader::LiveShorthands::FileSnapshot(shorthands),
+                super::value_reader::SymbolPositionMode::Bare,
+                super::value_reader::LiveStreamSync::ActiveLoadCursor,
+            );
+            if let Some(cursor) = eval.load_read_cursors.get_mut(cursor_idx)
+                && let super::eval::LoadReadCursorSource::EncodedFileBytes {
+                    saved_doc_blocks: cursor_blocks,
+                    ..
+                } = &mut cursor.source
+            {
+                *cursor_blocks = saved_doc_blocks;
+            }
+            let read_result = read_result.map_err(|error| match error {
+                super::value_reader::LiveReadError::Read(e) => {
+                    super::reader::reset_obarray_after_reader_error(eval, &e);
+                    read_error_for_load(path, source, e)
+                }
+                super::value_reader::LiveReadError::CallbackFlow { flow, .. } => map_flow(flow),
+            })?;
+
+            let Some((form, next_pos)) = read_result else {
+                break; // EOF
+            };
+            if let Some(cursor) = eval.load_read_cursors.get_mut(cursor_idx) {
+                cursor.pos = next_pos;
+            }
+            super::reader::publish_read_symbols(eval, form);
+
+            // Log a preview of the form source text.
+            let form_start = pos;
+
+            if tracing::enabled!(tracing::Level::DEBUG) {
+                let preview = load_form_log_preview(path, || {
+                    let preview_start = form_start.min(next_pos);
+                    String::from_utf8_lossy(&encoded_bytes[preview_start..next_pos])
+                        .chars()
+                        .take(160)
+                        .collect()
+                });
+                tracing::debug!(
+                    "{} FORM[{}/streaming]: {}",
+                    file_name,
+                    form_idx,
+                    preview.replace('\n', " ")
+                );
+            }
+
+            // Root the form value so it survives any GC triggered during
+            // macro-expansion or evaluation.
+            let eval_roots = eval.save_specpdl_roots();
+            eval.push_specpdl_root(form);
+            let eval_result = if let Some(mexp) = macroexpand_fn {
+                // GNU-style eager expand: one level, recurse for progn,
+                // full expand + eval.
+                streaming_readevalloop_eager_expand_eval(eval, form, mexp)
+            } else {
+                eval.eval_sub(form).map_err(map_flow)
+            };
+            eval.restore_specpdl_roots(eval_roots);
+
+            // Report real load errors with human-readable detail. GNU loadup
+            // deliberately exits through `kill-emacs` after dumping, so keep that
+            // nonreturn path out of failure diagnostics.
+            if let Err(ref e) = eval_result
+                && should_log_load_form_error(eval, e)
+            {
+                let preview = load_form_log_preview(path, || {
+                    let preview_start = form_start.min(next_pos);
+                    String::from_utf8_lossy(&encoded_bytes[preview_start..next_pos])
+                        .chars()
+                        .take(120)
+                        .collect()
+                });
+                log_streaming_load_form_error(eval, &file_name, form_idx, preview, e);
+            }
+            eval_result?;
+
+            debug_assert_eq!(
+                eval.specpdl.len(),
+                load_specpdl_base,
+                "streaming_readevalloop leaked specpdl entries after {file_name} form {form_idx}",
+            );
+            form_idx += 1;
         }
+        Ok(())
+    })();
 
-        // Root the form value so it survives any GC triggered during
-        // macro-expansion or evaluation.
-        let eval_roots = eval.save_specpdl_roots();
-        eval.push_specpdl_root(form);
-        let eval_result = if let Some(mexp) = macroexpand_fn {
-            eval.push_specpdl_root(mexp);
-            // GNU-style eager expand: one level, recurse for progn,
-            // full expand + eval.
-            streaming_readevalloop_eager_expand_eval(eval, form, mexp)
-        } else {
-            eval.eval_sub(form).map_err(map_flow)
-        };
-        eval.restore_specpdl_roots(eval_roots);
-
-        // Report real load errors with human-readable detail. GNU loadup
-        // deliberately exits through `kill-emacs` after dumping, so keep that
-        // nonreturn path out of failure diagnostics.
-        if let Err(ref e) = eval_result
-            && should_log_load_form_error(eval, e)
-        {
-            let preview = load_form_log_preview(path, || {
-                String::from_utf8_lossy(&content[form_start..next_pos])
-                    .chars()
-                    .take(120)
-                    .collect()
-            });
-            log_streaming_load_form_error(eval, &file_name, form_idx, preview, e);
-        }
-        eval_result?;
-
-        debug_assert_eq!(
-            eval.specpdl.len(),
-            load_specpdl_base,
-            "streaming_readevalloop leaked specpdl entries after {file_name} form {form_idx}",
-        );
-        form_idx += 1;
-    }
+    // Unwind the compiled load-read cursor and the `standard-input` binding
+    // regardless of how the loop exited, restoring any enclosing `.el` stream.
+    eval.load_read_cursors.pop();
+    let loop_result = eval
+        .unbind_to_with_result(
+            setup_specpdl_base,
+            loop_result
+                .map(|()| Value::T)
+                .map_err(neovm_value::error::flow_from_eval_error),
+        )
+        .map_err(map_flow)?;
 
     // GNU `readevalloop` builds load-history before unwinding the load
     // context so `current-load-list` still names the file being loaded.
     build_load_history(eval, hist_file_name, true);
-    Ok(Value::T)
+    Ok(loop_result)
 }
 
 fn streaming_readevalloop_lisp_source(
@@ -2204,13 +2345,15 @@ fn streaming_readevalloop_lisp_source(
     // bytes are identical, so the loop's reads of `content` and `(read)`'s
     // reads of the copy advance one shared byte offset (`cursor.pos`).
     let setup_specpdl_base = eval.specpdl.len();
-    let content_value = Value::heap_string(content.clone());
-    eval.push_specpdl_root(content_value);
+    let shared_content = std::rc::Rc::new(content.clone());
     // `(read)` inside a loaded form reads the SAME stream, so GNU raises its
     // end-of-file through the same `end_of_file_error (source)`.
     let eof_source = source.error_datum();
     if let Some(eof_source) = eof_source {
         eval.push_specpdl_root(eof_source);
+    }
+    if let Some(mexp) = macroexpand_fn {
+        eval.push_specpdl_root(mexp);
     }
     eval.try_specbind_or_unwind_to(
         setup_specpdl_base,
@@ -2219,7 +2362,7 @@ fn streaming_readevalloop_lisp_source(
     )
     .map_err(map_flow)?;
     eval.load_read_cursors.push(super::eval::LoadReadCursor {
-        source: content_value,
+        source: super::eval::LoadReadCursorSource::LispString(shared_content),
         eof_source,
         pos: 0,
         shorthands: super::eval::LoadReadShorthands::Snapshot(shorthands.cloned()),
@@ -2258,35 +2401,18 @@ fn streaming_readevalloop_lisp_source(
             // builtin on this stream yields this form) and leaves the bootstrap
             // path off the Lisp call route.
             // GNU `readevalloop` skips whitespace and comments and breaks on EOF
-            // BEFORE invoking the reader, so the read function is called exactly
-            // once per form (lread.c). Probing here keeps that call count: the
-            // probe never consumes -- the cursor advances only from the reader
-            // chosen below.
-            let probe = read_source
-                .read_one_with_shorthands(pos, eval.variables(), shorthands)
-                .map_err(|e| {
-                    super::reader::reset_obarray_after_reader_error(eval, &e);
-                    read_error_for_load(path, source, e)
-                })?;
-            let Some((probed_form, probed_next)) = probe else {
-                break;
-            };
-            // Then read the form through `load-read-function` when it is non-nil:
-            //     else if (! NILP (Vload_read_function))
-            //       val = calln (Vload_read_function, readcharfun);   (lread.c:2317)
-            // Edebug installs itself exactly there (`add-function :around
-            // load-read-function #'edebug--read`) to instrument definitions AS they
-            // are read, so a loader that never calls the hook leaves
-            // `edebug-all-defs` silently doing nothing. The hook reads from the
-            // shared cursor, so ITS advance is the next position -- the probe's is
-            // discarded. Staying on the internal reader while the hook is still the
-            // default `read` symbol is observably identical and keeps the bootstrap
-            // path off the Lisp call route.
+            // BEFORE invoking `load-read-function` (lread.c:2317). Check EOF
+            // without parsing when a custom hook is active so we never double-
+            // parse or run user hash-table callbacks on a discarded probe.
             let read_hook = eval
                 .builtin_var_value_by_name("load-read-function")
                 .filter(|hook| !hook.is_nil() && !hook.is_symbol_named("read", symbol_mode));
+            let form_start = pos;
             let (form, next_pos) = match read_hook {
                 Some(hook) => {
+                    if !read_source.has_next_form(pos, eval.variables()) {
+                        break;
+                    }
                     let hooked = eval
                         .funcall_general(hook, vec![eval.load_read_stream_token.as_lisp_value()])
                         .map_err(map_flow)?;
@@ -2294,22 +2420,41 @@ fn streaming_readevalloop_lisp_source(
                         .load_read_cursors
                         .last()
                         .map(|cursor| cursor.pos)
-                        .unwrap_or(probed_next);
+                        .unwrap_or(pos);
                     (hooked, advanced)
                 }
-                None => (probed_form, probed_next),
+                None => {
+                    let parsed = read_source
+                        .read_one_with_shorthands_live(
+                            eval,
+                            pos,
+                            super::value_reader::LiveShorthands::FileSnapshot(shorthands),
+                            super::value_reader::LiveStreamSync::ActiveLoadCursor,
+                        )
+                        .map_err(|error| match error {
+                            super::value_reader::LiveReadError::Read(e) => {
+                                super::reader::reset_obarray_after_reader_error(eval, &e);
+                                read_error_for_load(path, source, e)
+                            }
+                            super::value_reader::LiveReadError::CallbackFlow { flow, .. } => {
+                                map_flow(flow)
+                            }
+                        })?;
+                    let Some((parsed_form, parsed_next)) = parsed else {
+                        break;
+                    };
+                    if let Some(cursor) = eval.load_read_cursors.last_mut() {
+                        cursor.pos = parsed_next;
+                    }
+                    (parsed_form, parsed_next)
+                }
             };
             super::reader::publish_read_symbols(eval, form);
-
-            let form_start = pos;
-            if let Some(cursor) = eval.load_read_cursors.last_mut() {
-                cursor.pos = next_pos;
-            }
 
             if tracing::enabled!(tracing::Level::DEBUG) {
                 let preview = load_form_log_preview(path, || {
                     read_source
-                        .storage_slice_range(form_start, next_pos)
+                        .storage_slice_range(form_start.min(next_pos), next_pos)
                         .chars()
                         .take(160)
                         .collect()
@@ -2325,7 +2470,6 @@ fn streaming_readevalloop_lisp_source(
             let eval_roots = eval.save_specpdl_roots();
             eval.push_specpdl_root(form);
             let eval_result = if let Some(mexp) = macroexpand_fn {
-                eval.push_specpdl_root(mexp);
                 streaming_readevalloop_eager_expand_eval(eval, form, mexp)
             } else {
                 eval.eval_sub(form).map_err(map_flow)
@@ -2582,6 +2726,7 @@ pub(crate) fn load_file_with_options(
         let home_dir =
             crate::emacs_core::eval::data::file_name_expand::home_directory_from_process_environment(
                 eval.variables(),
+                eval.edit.buffers.current_buffer(),
             );
         crate::emacs_core::eval::data::file_name_expand::expand_file_name_lisp_with_home(
             &raw,
@@ -5336,7 +5481,7 @@ pub(crate) fn restore_gnu_stale_preloaded_face_doc_refs(eval: &mut super::eval::
     // loadup path return nil.
     let face = Value::symbol("blink-matching-paren-offscreen");
     let prop = Value::symbol("face-documentation");
-    let Ok(current) = super::builtins::builtin_get(eval, vec![face, prop]) else {
+    let Ok(current) = super::builtins::builtin_get(eval, &[face, prop]) else {
         return;
     };
     if !current.is_cons() {
@@ -5353,7 +5498,7 @@ pub(crate) fn restore_gnu_stale_preloaded_face_doc_refs(eval: &mut super::eval::
         return;
     };
     let normalized_ref = Value::cons(Value::string("simple.elc"), Value::fixnum(position));
-    let _ = super::builtins::builtin_put(eval, vec![face, prop, normalized_ref]);
+    let _ = super::builtins::builtin_put(eval, &[face, prop, normalized_ref]);
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -5492,6 +5637,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
     // Keep the transient helper list authoritative even if the parsed source
     // surface misses a provide edge.
     clear_transient_runtime_features(eval);
+    prune_stripped_features_from_load_history(eval, &stripped_features);
     // GNU's dumped runtime starts `gensym-counter` at 0.  Source bootstrap
     // expands many macros while loading core Lisp, so NeoVM must explicitly
     // drop that transient expansion count from the runtime surface.
@@ -5509,7 +5655,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
         }
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::from_sym_id(intern((prop).as_ref())),
                 Value::NIL,
@@ -5522,7 +5668,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
         eval.autoloads.remove(name);
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("autoload-macro"),
                 Value::NIL,
@@ -5537,7 +5683,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
         eval.autoloads.remove(name);
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("autoload-macro"),
                 Value::NIL,
@@ -5554,7 +5700,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
         // GNU's image has no trace of a file it never loaded.
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("variable-documentation"),
                 Value::NIL,
@@ -5598,7 +5744,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
             eval.autoloads.remove(name);
             let _ = super::builtins::builtin_put(
                 eval,
-                vec![
+                &[
                     Value::from_sym_id(intern((name).as_ref())),
                     Value::symbol("autoload-macro"),
                     Value::NIL,
@@ -5660,7 +5806,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
             .iter()
             .chain(runtime_loaddefs_state.autoload_args.iter())
         {
-            super::autoload::builtin_autoload(eval, args.clone()).map_err(map_flow)?;
+            super::autoload::builtin_autoload(eval, &args.clone()).map_err(map_flow)?;
         }
         if replay_ldefs_boot_keymaps {
             for form in runtime_loaded_state
@@ -5729,6 +5875,7 @@ pub fn normalize_final_dump_runtime_surface(
         eval.remove_feature(feature);
     }
     clear_transient_runtime_features(eval);
+    prune_stripped_features_from_load_history(eval, &stripped_features);
 
     for (name, prop) in runtime_loaddefs_state
         .property_keys
@@ -5740,7 +5887,7 @@ pub fn normalize_final_dump_runtime_surface(
         }
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::from_sym_id(intern((prop).as_ref())),
                 Value::NIL,
@@ -5753,7 +5900,7 @@ pub fn normalize_final_dump_runtime_surface(
         eval.autoloads.remove(name);
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("autoload-macro"),
                 Value::NIL,
@@ -5768,7 +5915,7 @@ pub fn normalize_final_dump_runtime_surface(
         eval.autoloads.remove(name);
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("autoload-macro"),
                 Value::NIL,
@@ -5785,7 +5932,7 @@ pub fn normalize_final_dump_runtime_surface(
         // GNU's image has no trace of a file it never loaded.
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("variable-documentation"),
                 Value::NIL,
@@ -5806,7 +5953,7 @@ pub fn normalize_final_dump_runtime_surface(
             eval.autoloads.remove(name);
             let _ = super::builtins::builtin_put(
                 eval,
-                vec![
+                &[
                     Value::from_sym_id(intern((name).as_ref())),
                     Value::symbol("autoload-macro"),
                     Value::NIL,
@@ -5860,7 +6007,7 @@ pub fn normalize_final_dump_runtime_surface(
 
     let result: Result<(), EvalError> = (|| {
         for args in &runtime_loaddefs_state.autoload_args {
-            super::autoload::builtin_autoload(eval, args.clone()).map_err(map_flow)?;
+            super::autoload::builtin_autoload(eval, &args.clone()).map_err(map_flow)?;
         }
         for form in &runtime_loaddefs_state.property_forms {
             eval_runtime_form(eval, *form)?;
@@ -6166,14 +6313,19 @@ fn finish_cached_bootstrap_eval_env(
     if let Ok(cwd) = std::env::current_dir() {
         let cwd_val = Value::unibyte_string(lisp_directory_name_from_host_path(&cwd));
         let original_buf = eval.buffer_manager().current_buffer_id();
-        for name in ["*scratch*", " *Minibuf-0*", "*Messages*"] {
-            if let Some(buf_id) = eval.buffer_manager().find_buffer_by_name(name) {
-                let _ = eval.select_current_buffer(
-                    buf_id,
-                    crate::emacs_core::eval::BufferRecording::Unrecorded,
-                );
-                eval.set_variable("default-directory", cwd_val);
-            }
+        // `temp = get_minibuffer (0)` (`src/buffer.c:4983`).
+        let minibuffer = eval.edit.buffers.inactive_minibuffer().buffer();
+        let startup_buffers = [
+            eval.buffer_manager().find_buffer_by_name("*scratch*"),
+            Some(minibuffer),
+            eval.buffer_manager().find_buffer_by_name("*Messages*"),
+        ];
+        for buf_id in startup_buffers.into_iter().flatten() {
+            let _ = eval.select_current_buffer(
+                buf_id,
+                crate::emacs_core::eval::BufferRecording::Unrecorded,
+            );
+            eval.set_variable("default-directory", cwd_val);
         }
         if let Some(orig) = original_buf {
             let _ = eval
@@ -6466,11 +6618,9 @@ pub(crate) fn sync_runtime_interpreted_closure_filter(eval: &mut super::eval::Co
 /// the `*scratch*` buffer.
 pub fn apply_runtime_startup_state(eval: &mut super::eval::Context) -> Result<(), EvalError> {
     let project_root = runtime_project_root();
-    let minibuf_id = eval
-        .edit
-        .buffers
-        .find_buffer_by_name(" *Minibuf-0*")
-        .unwrap_or_else(|| eval.edit.buffers.create_buffer(" *Minibuf-0*"));
+    // GNU `init_buffer`'s `get_minibuffer (0)` (`src/buffer.c:4983`): after a
+    // pdump load the pool is empty, so this adopts the dumped ` *Minibuf-0*`.
+    let minibuf_id = eval.edit.buffers.inactive_minibuffer().buffer();
     eval.ensure_startup_messages_buffer();
     if let Some(messages_id) = eval.edit.buffers.find_buffer_by_name("*Messages*") {
         eval.edit
@@ -6577,7 +6727,7 @@ pub fn apply_runtime_startup_state(eval: &mut super::eval::Context) -> Result<()
 fn install_bootstrap_x_window_system_vars(
     eval: &mut super::eval::Context,
 ) -> Result<(), EvalError> {
-    let keysym_table = builtin_make_hash_table(vec![
+    let keysym_table = builtin_make_hash_table(&[
         Value::keyword(":test"),
         Value::symbol("eql"),
         Value::keyword(":size"),
@@ -7593,6 +7743,9 @@ mod bootstrap_error_tests;
 #[cfg(test)]
 #[path = "tests/eager_failure_test.rs"]
 mod eager_failure_tests;
+#[cfg(test)]
+#[path = "tests/load_history_prune_test.rs"]
+mod load_history_prune_tests;
 
 /// Carrier park: fresh eager-expansion failure policy.
 pub(crate) fn reset_carrier_tls() {

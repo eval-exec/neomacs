@@ -1,13 +1,9 @@
 //! Oracle parity tests for hash-table operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_hash_table_put_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 42""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         "(let ((h (make-hash-table :test 'equal))) (puthash \"key\" 42 h) (gethash \"key\" h))",
@@ -42,8 +38,6 @@ fn oracle_prop_hash_table_put_get() {
 
 #[test]
 fn oracle_prop_hash_table_remhash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         "(let ((h (make-hash-table))) (puthash 'a 1 h) (remhash 'a h) (gethash 'a h))",
@@ -62,8 +56,6 @@ fn oracle_prop_hash_table_remhash() {
 
 #[test]
 fn oracle_prop_hash_table_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 3""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         "(let ((h (make-hash-table))) (puthash 'a 1 h) (puthash 'b 2 h) (puthash 'c 3 h) (hash-table-count h))",
@@ -80,8 +72,6 @@ fn oracle_prop_hash_table_count() {
 
 #[test]
 fn oracle_prop_hash_table_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect("(hash-table-p (make-hash-table))", expect);
@@ -99,8 +89,6 @@ fn oracle_prop_hash_table_p() {
 
 #[test]
 fn oracle_prop_hash_table_clrhash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 0""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         "(let ((h (make-hash-table))) (puthash 'x 1 h) (puthash 'y 2 h) (clrhash h) (hash-table-count h))",
@@ -111,8 +99,6 @@ fn oracle_prop_hash_table_clrhash() {
 
 #[test]
 fn oracle_prop_hash_table_equal_structural_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK hit""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         "(let ((h (make-hash-table :test 'equal))) (puthash (list 1 2 3) 'hit h) (gethash (list 1 2 3) h))",
@@ -137,8 +123,6 @@ fn oracle_prop_hash_table_equal_structural_keys() {
 
 #[test]
 fn oracle_prop_hash_table_eq_float_literal_lookup_is_not_identical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     // eq-test hash tables use object identity semantics for keys.
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
@@ -150,8 +134,6 @@ fn oracle_prop_hash_table_eq_float_literal_lookup_is_not_identical() {
 
 #[test]
 fn oracle_prop_hash_table_eq_float_variable_lookup_hits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK hit""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         "(let* ((h (make-hash-table :test 'eq)) (x 1.0)) (puthash x 'hit h) (gethash x h))",
@@ -162,8 +144,6 @@ fn oracle_prop_hash_table_eq_float_variable_lookup_hits() {
 
 #[test]
 fn oracle_prop_hash_table_eq_float_distinct_literals_count_separately() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 2""#]];
     // Two separately read float literals should be distinct eq keys.
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(

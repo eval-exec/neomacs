@@ -1,10 +1,198 @@
 //! Native resize completion, whether returned synchronously or delivered later.
 
 use super::RenderApp;
-use super::state::emacs_pixels_from_window_size;
+use super::state::{effective_window_scale_factor, emacs_pixels_from_window_size};
 use crate::thread_comm::{InputEvent, RenderComms};
 use neovm_core::window::GuiResizeRequestId;
 use winit::{dpi::PhysicalSize, window::WindowId};
+
+const SCALE_RECONCILIATION_EPSILON: f64 = 1e-6;
+#[cfg(any(target_os = "windows", test))]
+const WIN32_STANDARD_DPI: f64 = 96.0;
+
+/// Event-loop or native trigger that asks the render thread to verify each
+/// window's cached effective scale against the live platform DPI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScaleReconciliationTrigger {
+    MonitorsChanged,
+    WindowsDisplayChange,
+    WindowFocused,
+    WindowMoved,
+    WindowSurfaceResized,
+}
+
+/// Outcome of comparing a window's cached effective scale against a newly
+/// observed live raw platform scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ScaleReconciliation {
+    Unchanged,
+    ApplyScale {
+        previous_effective: f64,
+        raw_scale: f64,
+        effective_scale: f64,
+    },
+}
+
+/// Authoritative live raw scale factor observed for a native window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ObservedWindowScale {
+    pub(crate) raw_scale: f64,
+    /// True on Windows when the monitor's current effective DPI differs from
+    /// `GetDpiForWindow(hwnd)` (typical after an RDP-to-local session switch
+    /// where Windows omits `WM_DPICHANGED` for existing windows).
+    pub(super) window_dpi_lags_monitor: bool,
+}
+
+pub(super) fn reconcile_observed_scale(
+    current_effective: f64,
+    observed_raw: f64,
+) -> ScaleReconciliation {
+    if !observed_raw.is_finite() || observed_raw <= 0.0 {
+        return ScaleReconciliation::Unchanged;
+    }
+    let effective_scale = effective_window_scale_factor(observed_raw);
+    if (effective_scale - current_effective).abs() > SCALE_RECONCILIATION_EPSILON {
+        ScaleReconciliation::ApplyScale {
+            previous_effective: current_effective,
+            raw_scale: observed_raw,
+            effective_scale,
+        }
+    } else {
+        ScaleReconciliation::Unchanged
+    }
+}
+
+/// Select the most authoritative Win32 scale factor from live monitor DPI,
+/// window DPI, and winit's cached monitor/window scales.
+///
+/// After disconnecting an RDP session and returning to the local console
+/// desktop, Windows can omit `WM_DPICHANGED` for existing frames, leaving both
+/// `winit-win32`'s cached scale and `GetDpiForWindow` stuck at the RDP DPI
+/// while `GetDpiForMonitor(MonitorFromWindow(...))` already reflects the local
+/// monitor's true effective DPI.
+#[cfg(any(target_os = "windows", test))]
+fn select_windows_observed_scale(
+    monitor_dpi: Option<u32>,
+    window_dpi: Option<u32>,
+    winit_monitor_scale: Option<f64>,
+    winit_window_scale: f64,
+) -> ObservedWindowScale {
+    let monitor_dpi = monitor_dpi.filter(|&dpi| dpi > 0);
+    let window_dpi = window_dpi.filter(|&dpi| dpi > 0);
+    let winit_monitor_scale = winit_monitor_scale.filter(|&scale| scale.is_finite() && scale > 0.0);
+
+    if let Some(mon_dpi) = monitor_dpi {
+        ObservedWindowScale {
+            raw_scale: f64::from(mon_dpi) / WIN32_STANDARD_DPI,
+            window_dpi_lags_monitor: window_dpi.is_some_and(|win_dpi| win_dpi != mon_dpi),
+        }
+    } else if let Some(win_dpi) = window_dpi {
+        ObservedWindowScale {
+            raw_scale: f64::from(win_dpi) / WIN32_STANDARD_DPI,
+            window_dpi_lags_monitor: false,
+        }
+    } else if let Some(mon_scale) = winit_monitor_scale {
+        ObservedWindowScale {
+            raw_scale: mon_scale,
+            window_dpi_lags_monitor: false,
+        }
+    } else {
+        ObservedWindowScale {
+            raw_scale: winit_window_scale,
+            window_dpi_lags_monitor: false,
+        }
+    }
+}
+
+/// Observe the live raw DPI scale factor for a native window.
+///
+/// On Windows, queries `GetDpiForMonitor(MonitorFromWindow(hwnd,
+/// MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI)` and `GetDpiForWindow(hwnd)`
+/// directly so stale `winit-win32` cached scales after RDP/local transitions
+/// cannot pin existing frames at the previous session's DPI.
+pub(crate) fn observe_live_window_scale(window: &dyn winit::window::Window) -> ObservedWindowScale {
+    #[cfg(target_os = "windows")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows_sys::Win32::Foundation::{HWND, S_OK};
+        use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+        use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
+
+        let mut monitor_dpi = None;
+        let mut window_dpi = None;
+        if let Ok(handle) = window.window_handle()
+            && let RawWindowHandle::Win32(win32) = handle.as_raw()
+        {
+            let hwnd = win32.hwnd.get() as HWND;
+            // SAFETY: `hwnd` comes from `window.window_handle()` for this live
+            // Win32 window. `MonitorFromWindow`, `GetDpiForMonitor`, and
+            // `GetDpiForWindow` are read-only queries with valid stack out-ptrs.
+            unsafe {
+                let hmonitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                if !hmonitor.is_null() {
+                    let mut dpi_x: u32 = 0;
+                    let mut dpi_y: u32 = 0;
+                    if GetDpiForMonitor(hmonitor, MDT_EFFECTIVE_DPI, &raw mut dpi_x, &raw mut dpi_y)
+                        == S_OK
+                        && dpi_x > 0
+                    {
+                        monitor_dpi = Some(dpi_x);
+                    }
+                }
+                let raw_win_dpi = GetDpiForWindow(hwnd);
+                if raw_win_dpi > 0 {
+                    window_dpi = Some(raw_win_dpi);
+                }
+            }
+        }
+        let winit_monitor_scale = window.current_monitor().map(|m| m.scale_factor());
+        select_windows_observed_scale(
+            monitor_dpi,
+            window_dpi,
+            winit_monitor_scale,
+            window.scale_factor(),
+        )
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        ObservedWindowScale {
+            raw_scale: window.scale_factor(),
+            window_dpi_lags_monitor: false,
+        }
+    }
+}
+
+/// Ask Windows to recompute non-client frame metrics/titlebar DPI once when an
+/// existing window's cached DPI lags its monitor after an RDP/local switch.
+#[cfg(target_os = "windows")]
+fn refresh_windows_frame_dpi(window: &dyn winit::window::Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    };
+
+    if let Ok(handle) = window.window_handle()
+        && let RawWindowHandle::Win32(win32) = handle.as_raw()
+    {
+        let hwnd = win32.hwnd.get() as HWND;
+        // SAFETY: `hwnd` is a live top-level Win32 window owned by this thread.
+        // Passing `SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+        // SWP_FRAMECHANGED` only notifies Win32 to refresh non-client frame
+        // geometry without changing position, size, z-order, or activation.
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
+}
 
 /// A request is not a completion. In particular, winit's immediate result may
 /// be the old size if the platform rejected the request, and need not produce
@@ -25,13 +213,86 @@ pub(super) enum ResizeRequestOutcome {
 }
 
 impl RenderApp {
+    /// Reconcile a single window's cached effective scale against the live
+    /// platform scale. Queues `pending_scale_factor` when the live scale
+    /// drifted without a `WindowEvent::ScaleFactorChanged` (for example on
+    /// Windows when switching from an RDP session back to the local desktop).
+    pub(super) fn reconcile_window_scale(
+        &mut self,
+        window: WindowId,
+        trigger: ScaleReconciliationTrigger,
+    ) -> bool {
+        #[cfg(target_os = "windows")]
+        let mut frame_dpi_refresh_target: Option<
+            std::sync::Arc<dyn winit::window::Window>,
+        > = None;
+        let changed = {
+            let Some(ws) = self.frame_windows.get_by_winit_mut(window) else {
+                return false;
+            };
+            let Some(observed) = ws
+                .window()
+                .map(|win| observe_live_window_scale(win.as_ref()))
+            else {
+                return false;
+            };
+            let baseline_effective = ws
+                .pending_scale_factor
+                .map(effective_window_scale_factor)
+                .unwrap_or_else(|| ws.scale_factor());
+            match reconcile_observed_scale(baseline_effective, observed.raw_scale) {
+                ScaleReconciliation::Unchanged => false,
+                ScaleReconciliation::ApplyScale {
+                    previous_effective,
+                    raw_scale,
+                    effective_scale,
+                } => {
+                    tracing::info!(
+                        ?trigger,
+                        emacs_frame_id = format_args!("0x{:x}", ws.render.emacs_frame_id),
+                        previous_effective,
+                        raw_scale,
+                        effective_scale,
+                        window_dpi_lags_monitor = observed.window_dpi_lags_monitor,
+                        "Reconciling stale window scale factor against live platform DPI"
+                    );
+                    ws.pending_scale_factor = Some(raw_scale);
+                    #[cfg(target_os = "windows")]
+                    if observed.window_dpi_lags_monitor {
+                        frame_dpi_refresh_target = ws.window().cloned();
+                    }
+                    true
+                }
+            }
+        };
+        #[cfg(target_os = "windows")]
+        if let Some(native_window) = frame_dpi_refresh_target {
+            refresh_windows_frame_dpi(native_window.as_ref());
+        }
+        changed
+    }
+
+    pub(super) fn reconcile_all_window_scales(&mut self, trigger: ScaleReconciliationTrigger) {
+        let windows: Vec<_> = self
+            .frame_windows
+            .windows
+            .values()
+            .filter_map(|ws| ws.window().map(|window| window.id()))
+            .collect();
+        for window in windows {
+            self.reconcile_window_scale(window, trigger);
+        }
+    }
+
     /// Some backends deliver scale changes without a resize event. Once the
     /// callback has returned, sample the final native size before rendering or
     /// waiting. Never reinterpret our cached old size with the new scale.
     pub(super) fn complete_pending_scale_change(&mut self, window: WindowId) {
         let size = self.frame_windows.get_by_winit(window).and_then(|ws| {
             ws.pending_scale_factor?;
-            ws.window().map(|window| window.surface_size())
+            ws.window()
+                .map(|window| window.surface_size())
+                .filter(|size| size.width > 0 && size.height > 0)
         });
         if let Some(size) = size {
             self.apply_native_surface_resize(window, size);
@@ -99,23 +360,16 @@ impl RenderApp {
             .event_frame_for_winit(window)
             .unwrap_or(0);
         let is_primary = self.frame_windows.is_primary_winit(window);
-        if let Some(gpu) = self.gpu.as_ref()
-            && let Some(ws) = self.frame_windows.get_by_winit_mut(window)
-        {
-            ws.handle_resize(&gpu.device, &gpu.instance, size.width, size.height);
-            if is_primary {
-                if let Some(renderer) = &mut self.renderer {
-                    renderer.set_scale_factor(ws.scale_factor() as f32);
-                    renderer.resize(size.width, size.height);
-                }
-                if self.effects.resize_padding.enabled
-                    && let Some(renderer) = self.renderer.as_ref()
-                {
-                    renderer.trigger_transient_resize_padding(
-                        &mut ws.render.compositor.renderer_effects,
-                        neomacs_display_protocol::frame_time::observe_platform_now().into_instant(),
-                    );
-                }
+        if let Some(ws) = self.frame_windows.get_by_winit_mut(window) {
+            ws.handle_resize(size.width, size.height);
+            if is_primary
+                && self.effects.resize_padding.enabled
+                && let Some(renderer) = self.renderer.as_ref()
+            {
+                renderer.trigger_transient_resize_padding(
+                    &mut ws.render.compositor.renderer_effects,
+                    neomacs_display_protocol::frame_time::observe_platform_now().into_instant(),
+                );
             }
             let scale_factor = ws.scale_factor();
             let (content_width, content_height) = ws.content_size();
@@ -579,6 +833,92 @@ mod tests {
             NativeResizeDecision::Applied {
                 size: initial,
                 resize_request_id: Some(id2),
+            }
+        );
+    }
+
+    #[test]
+    fn reconcile_observed_scale_detects_rdp_to_local_drift_and_rejects_invalid_inputs() {
+        assert_eq!(
+            reconcile_observed_scale(2.0, 1.0),
+            ScaleReconciliation::ApplyScale {
+                previous_effective: 2.0,
+                raw_scale: 1.0,
+                effective_scale: 1.0,
+            }
+        );
+        assert_eq!(
+            reconcile_observed_scale(1.5, 1.0),
+            ScaleReconciliation::ApplyScale {
+                previous_effective: 1.5,
+                raw_scale: 1.0,
+                effective_scale: 1.0,
+            }
+        );
+        assert_eq!(
+            reconcile_observed_scale(1.0, 1.0 + 1e-9),
+            ScaleReconciliation::Unchanged
+        );
+        assert_eq!(
+            reconcile_observed_scale(2.0, 0.0),
+            ScaleReconciliation::Unchanged
+        );
+        assert_eq!(
+            reconcile_observed_scale(2.0, -1.0),
+            ScaleReconciliation::Unchanged
+        );
+        assert_eq!(
+            reconcile_observed_scale(2.0, f64::NAN),
+            ScaleReconciliation::Unchanged
+        );
+        assert_eq!(
+            reconcile_observed_scale(2.0, f64::INFINITY),
+            ScaleReconciliation::Unchanged
+        );
+    }
+
+    #[test]
+    fn select_windows_observed_scale_prefers_live_monitor_dpi_over_stale_window_dpi() {
+        // RDP -> local console transition: monitor is now 96 DPI (1.0x), while
+        // GetDpiForWindow and winit's cached scale remain stuck at 192 DPI (2.0x).
+        assert_eq!(
+            select_windows_observed_scale(Some(96), Some(192), Some(2.0), 2.0),
+            ObservedWindowScale {
+                raw_scale: 1.0,
+                window_dpi_lags_monitor: true,
+            }
+        );
+
+        // Steady state: monitor DPI and window DPI agree; no non-client refresh needed.
+        assert_eq!(
+            select_windows_observed_scale(Some(144), Some(144), Some(1.5), 1.5),
+            ObservedWindowScale {
+                raw_scale: 1.5,
+                window_dpi_lags_monitor: false,
+            }
+        );
+
+        // Fallback order when monitor DPI is unavailable or zero:
+        // GetDpiForWindow -> winit current_monitor -> winit window.scale_factor.
+        assert_eq!(
+            select_windows_observed_scale(Some(0), Some(120), Some(2.0), 2.0),
+            ObservedWindowScale {
+                raw_scale: 1.25,
+                window_dpi_lags_monitor: false,
+            }
+        );
+        assert_eq!(
+            select_windows_observed_scale(None, Some(0), Some(1.25), 2.0),
+            ObservedWindowScale {
+                raw_scale: 1.25,
+                window_dpi_lags_monitor: false,
+            }
+        );
+        assert_eq!(
+            select_windows_observed_scale(None, None, Some(f64::NAN), 1.5),
+            ObservedWindowScale {
+                raw_scale: 1.5,
+                window_dpi_lags_monitor: false,
             }
         );
     }

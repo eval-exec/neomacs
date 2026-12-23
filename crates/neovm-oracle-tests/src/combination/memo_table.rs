@@ -3,8 +3,6 @@
 //! LRU eviction with bounded cache, multi-arg memoization, recursive function
 //! memoization (fibonacci, Catalan numbers, partition function).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_memo_generic_wrapper_with_stats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Build a memoization wrapper that tracks hits and misses.
   ;; Returns a closure triple: (call stats reset)
@@ -95,8 +91,6 @@ fn oracle_prop_memo_generic_wrapper_with_stats() {
 
 #[test]
 fn oracle_prop_memo_multi_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Memoize a 2-arg function by using (arg1 . arg2) as cache key
   (fset 'neovm--test-make-memo2
@@ -155,8 +149,6 @@ fn oracle_prop_memo_multi_arg() {
 
 #[test]
 fn oracle_prop_memo_recursive_fibonacci() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Recursive Fibonacci with shared memoization table
   (defvar neovm--test-fib-cache (make-hash-table :test 'eql))
@@ -214,8 +206,6 @@ fn oracle_prop_memo_recursive_fibonacci() {
 
 #[test]
 fn oracle_prop_memo_catalan_numbers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Catalan(n) = sum_{i=0}^{n-1} Catalan(i) * Catalan(n-1-i)
   ;; C(0) = 1
@@ -266,8 +256,6 @@ fn oracle_prop_memo_catalan_numbers() {
 
 #[test]
 fn oracle_prop_memo_partition_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // p(n, k) = number of ways to partition n using parts <= k
     // p(n) = p(n, n)
     // p(0, k) = 1
@@ -326,8 +314,6 @@ fn oracle_prop_memo_partition_function() {
 
 #[test]
 fn oracle_prop_memo_bounded_lru_cache() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Bounded memoization with LRU eviction policy.
   ;; Cache is an alist ordered by recency (most recent first).
@@ -405,8 +391,6 @@ fn oracle_prop_memo_bounded_lru_cache() {
 
 #[test]
 fn oracle_prop_memo_cache_invalidation_dependencies() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A memoization system where invalidating one key also invalidates
     // all keys that depend on it (dependency tracking).
     let form = r#"(progn

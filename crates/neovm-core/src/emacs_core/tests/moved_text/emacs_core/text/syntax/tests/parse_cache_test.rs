@@ -41,6 +41,18 @@ fn cached_answers_equal_plain_scans_under_every_change() {
             GEOMETRY_OVERRIDE.with(|cell| cell.set(Some(geometry)));
             let mut eval = crate::test_utils::new_context();
             install_table(&mut eval, kind);
+            // `é` keeps modify-syntax-entry's shared "w" descriptor, the cons
+            // every plain word character uses, ASCII letters included (GNU
+            // `Fstring_to_syntax` returns the `Vsyntax_code_object` entry), so
+            // a `setcar` on it changes ASCII classes. `ü` gets a private copy
+            // no ASCII entry shares, so a `setcar` on it reaches only the
+            // descriptor log. The table-descriptor mutation covers both.
+            eval.eval_str(
+                "(let* ((table (syntax-table)) (descriptor (aref table ?ü)))
+                   (set-char-table-range table ?ü
+                     (cons (car descriptor) (cdr descriptor))))",
+            )
+            .expect("private ü descriptor");
             eval.eval_str("(make-local-variable 'comment-end-can-be-escaped)")
                 .expect("local");
             eval.eval_str(&format!(
@@ -119,6 +131,51 @@ fn cached_answers_equal_plain_scans_under_every_change() {
             "{what}: {changes:?}"
         );
     }
+}
+
+/// GNU `Fstring_to_syntax` returns one shared descriptor cons per plain class
+/// (the `Vsyntax_code_object` entry, src/syntax.c), so `é`'s "w" is the very
+/// cons ASCII letters use, and a `setcar` on it reclassifies them. A cached
+/// parse of ASCII-only text must answer like a fresh scan afterwards: the
+/// scan never reads `é`, so no logged descriptor names the cons, and the
+/// memo used to keep trusting its flat ASCII entries, which only a
+/// char-table write invalidated.
+#[test]
+fn a_setcar_on_a_shared_descriptor_reclassifies_ascii_text() {
+    let _guard = ParseCacheTestGuard::isolated(GEOMETRY_OVERRIDE.with(|cell| cell.get()));
+    // Record runs of 128 characters and more, so the scan below is memoized.
+    GEOMETRY_OVERRIDE.with(|cell| cell.set(Some((16, 128))));
+    let mut eval = crate::test_utils::new_context();
+    eval.eval_str("(set-syntax-table (copy-syntax-table))")
+        .expect("own table");
+    modify(&mut eval, 'é', "w");
+    assert_eq!(
+        eval.eval_str("(eq (aref (syntax-table) ?é) (aref (syntax-table) ?a))")
+            .expect("shared"),
+        Value::T,
+        "the premise: plain word descriptors are one shared cons"
+    );
+    eval.eval_str("(insert (apply #'concat (make-list 60 \"(abc) (def) \")))")
+        .expect("text");
+    let query = plain_query(point_min(&eval), point_max(&eval));
+    let before = answer(&mut eval, query, Value::NIL, ParseCacheMode::Off);
+    check(&mut eval, query, "record the scan");
+    reset_parse_cache_stats();
+    check(&mut eval, query, "answer from the memo");
+    assert_eq!(
+        parse_cache_stats().exact_for_test(),
+        1,
+        "the premise: the repeated query is answered by its exact memo"
+    );
+    // Class 7 is a string quote: every word character now delimits a string.
+    eval.eval_str("(setcar (aref (syntax-table) ?é) 7)")
+        .expect("setcar shared descriptor");
+    let after = answer(&mut eval, query, Value::NIL, ParseCacheMode::Off);
+    assert_ne!(
+        before, after,
+        "the setcar must change what a fresh scan sees"
+    );
+    check(&mut eval, query, "after the setcar");
 }
 
 /// Short misses must not prevent a longer run from serving short queries.
@@ -282,7 +339,12 @@ fn short_misses_preserve_pending_text_and_property_invalidation() {
         (
             "text edit",
             "(goto-char 1) (insert \"(\")",
-            Invalidation::From { byte: 0, char: 0 },
+            // No intervals yet: the property-less insert notes no character
+            // (GNU `graft_intervals_into_buffer', intervals.c:1578-1591).
+            Invalidation::From {
+                byte: 0,
+                char: usize::MAX,
+            },
         ),
         (
             "syntax property",
@@ -737,8 +799,10 @@ fn canonical_answers_equal_plain_scans_under_every_change() {
             let mut eval = crate::test_utils::new_context();
             install_table(&mut eval, kind);
             // modify-syntax-entry's class descriptor may be shared with ASCII
-            // entries. Keep this fuzz's non-ASCII setcar mutation independent
-            // of the inherited flat-ASCII descriptor mutation divergence.
+            // entries. Private copies keep this fuzz's non-ASCII setcar
+            // mutations on the descriptor-log path; the shared case is covered
+            // by `cached_answers_equal_plain_scans_under_every_change` and
+            // `a_setcar_on_a_shared_descriptor_reclassifies_ascii_text`.
             eval.eval_str(
                 "(let ((table (syntax-table)) (chars '(?é ?ü)))
                    (while chars
@@ -1544,11 +1608,8 @@ fn random_text(rng: &mut Rng, tokens: usize) -> String {
 }
 
 fn modify(eval: &mut crate::emacs_core::eval::Context, ch: char, descriptor: &str) {
-    builtin_modify_syntax_entry(
-        eval,
-        vec![Value::fixnum(ch as i64), Value::string(descriptor)],
-    )
-    .expect("modify-syntax-entry");
+    builtin_modify_syntax_entry(eval, &[Value::fixnum(ch as i64), Value::string(descriptor)])
+        .expect("modify-syntax-entry");
 }
 
 fn install_table(eval: &mut crate::emacs_core::eval::Context, kind: usize) {
@@ -1763,10 +1824,13 @@ fn mutate(eval: &mut crate::emacs_core::eval::Context, rng: &mut Rng) -> &'stati
             "setcar property descriptor"
         }
         8 => {
-            // A non-ASCII table descriptor changed in place.
+            // A non-ASCII table descriptor changed in place: `é`'s is shared
+            // with ASCII entries where the caller kept it shared, `ü`'s is
+            // private where the caller copied it.
             let class = [2, 3, 7][rng.below(3)];
+            let ch = ['é', 'ü'][rng.below(2)];
             eval.eval_str(&format!(
-                "(let ((d (aref (syntax-table) ?é))) (if (consp d) (setcar d {class})))"
+                "(let ((d (aref (syntax-table) ?{ch}))) (if (consp d) (setcar d {class})))"
             ))
             .expect("setcar table descriptor");
             "setcar table descriptor"

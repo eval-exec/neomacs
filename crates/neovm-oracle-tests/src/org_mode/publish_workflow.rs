@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_publish_sitemap_recursive_sorting_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK ((\"alpha.html\" \"index.html\" \"notes/beta.html\" \"notes/gamma.html\") \"#+TITLE: Site Map\\n\\n- [[file:alpha.org][Alpha]]\\n- notes\\n  - [[file:notes/beta.org][Beta]]\\n  - [[file:notes/gamma.org][Gamma]]\" ((\"alpha.html\" t t) (\"notes/beta.html\" t t) (\"notes/gamma.html\" t t) (\"draft.html\" nil nil) (\"index.html\" t t)))""##
     ]];
@@ -70,8 +67,6 @@ fn org_publish_sitemap_recursive_sorting_combo() {
 
 #[test]
 fn org_publish_attachment_include_and_project_lookup_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"assets/logo.txt\" \"manual.dat\") (\"assets\" \"assets\" nil) ((\"logo.txt\" nil nil) (\"manual.dat\" t \"manual\") (\"secret.txt\" nil nil)))""#
     ]];
@@ -128,8 +123,6 @@ fn org_publish_attachment_include_and_project_lookup_combo() {
 
 #[test]
 fn org_publish_needed_timestamp_cache_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"‘org-publish-cache-file-needs-publishing’ called, but no cache present\")""#
     ]];
@@ -180,8 +173,6 @@ fn org_publish_needed_timestamp_cache_combo() {
 
 #[test]
 fn org_publish_components_index_file_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"‘org-publish-cache-get’ called, but no cache present\")""#
     ]];
@@ -269,8 +260,6 @@ fn org_publish_components_index_file_combo() {
 
 #[test]
 fn org_publish_custom_hooks_cache_sitemap_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"‘org-publish-cache-get’ called, but no cache present\")""#
     ]];
@@ -388,8 +377,6 @@ fn org_publish_custom_hooks_cache_sitemap_combo() {
 
 #[test]
 fn org_publish_crossref_current_project_cache_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK ((\"about.org\" \"index.org\" \"sitemap.org\") \"pages\" (t nil (\"index.org\") nil nil) \"about-target\" (\"about.org\" \"index.org\" \"sitemap.org\") (\"about.html\" \"index.html\" \"sitemap.html\") \"#+TITLE: Crossrefs\\n\\n- [[file:about.org][About]]\\n- [[file:index.org][Index]]\" ((\"index.html\" t (t t nil)) (\"about.html\" t (t t t)) (\"sitemap.html\" t (t t nil))) \"About\" nil)""##
     ]];

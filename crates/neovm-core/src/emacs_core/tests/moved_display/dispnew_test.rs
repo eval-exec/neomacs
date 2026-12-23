@@ -1,6 +1,5 @@
 use crate::emacs_core::dispnew::pure::*;
 use crate::window::DisplayFrameManagerExt;
-use neovm_eval::emacs_core::eval::data::minibuffer_entry::MinibufferManagerExt;
 
 use neovm_value::error::{FlowKind, FlowResultExt as _};
 use neovm_value::value::Value;
@@ -13,7 +12,7 @@ mod idle_redraw;
 fn redraw_frame_nil_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::test_utils::new_context();
-    let result = builtin_redraw_frame(&mut ctx, vec![]).unwrap();
+    let result = builtin_redraw_frame(&mut ctx, &[]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -21,7 +20,7 @@ fn redraw_frame_nil_returns_nil() {
 fn redraw_frame_rejects_non_frame_designator() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::test_utils::new_context();
-    let result = builtin_redraw_frame(&mut ctx, vec![Value::string("not-a-frame")]);
+    let result = builtin_redraw_frame(&mut ctx, &[Value::string("not-a-frame")]);
     assert!(result.is_err());
 }
 
@@ -30,29 +29,28 @@ fn redraw_display_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::test_utils::new_context();
     let result =
-        crate::emacs_core::dispnew::pure::builtin_redraw_display_in_context(&mut ctx, vec![])
-            .unwrap();
+        crate::emacs_core::dispnew::pure::builtin_redraw_display_in_context(&mut ctx, &[]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn ding_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_ding(vec![]).unwrap();
+    let result = builtin_ding(&[]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn ding_with_arg_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_ding(vec![Value::T]).unwrap();
+    let result = builtin_ding(&[Value::T]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn open_termscript_signals_tty_error() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_open_termscript(vec![Value::NIL]);
+    let result = builtin_open_termscript(&[Value::NIL]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -69,7 +67,7 @@ fn open_termscript_signals_tty_error() {
 fn send_string_to_terminal_rejects_non_string() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_send_string_to_terminal(&mut eval, vec![Value::fixnum(42)]);
+    let result = builtin_send_string_to_terminal(&mut eval, &[Value::fixnum(42)]);
     assert!(result.is_err());
 }
 
@@ -77,7 +75,7 @@ fn send_string_to_terminal_rejects_non_string() {
 fn send_string_to_terminal_accepts_string() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_send_string_to_terminal(&mut eval, vec![Value::string("hello")]).unwrap();
+    let result = builtin_send_string_to_terminal(&mut eval, &[Value::string("hello")]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -146,7 +144,7 @@ fn send_string_to_terminal_delivers_bytes_to_the_termcap_host() {
         writes: std::rc::Rc::clone(&writes),
     }));
     let mut eval = crate::test_utils::new_context();
-    builtin_send_string_to_terminal(&mut eval, vec![Value::string("PROBE-BYTES")]).unwrap();
+    builtin_send_string_to_terminal(&mut eval, &[Value::string("PROBE-BYTES")]).unwrap();
     assert_eq!(
         writes.borrow().as_slice(),
         [b"PROBE-BYTES".to_vec()],
@@ -173,7 +171,7 @@ fn send_string_to_terminal_writes_to_stdout_for_the_initial_terminal() {
     assert!(saved >= 0);
     unsafe { libc::dup2(capture.as_raw_fd(), 1) };
     let result =
-        builtin_send_string_to_terminal(&mut eval, vec![Value::string("PROBE-INITIAL-STDOUT")]);
+        builtin_send_string_to_terminal(&mut eval, &[Value::string("PROBE-INITIAL-STDOUT")]);
     unsafe {
         libc::dup2(saved, 1);
         libc::close(saved);
@@ -201,7 +199,7 @@ fn send_string_to_terminal_rejects_a_window_system_terminal() {
         .unwrap(),
     ));
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_send_string_to_terminal(&mut eval, vec![Value::string("x")]);
+    let result = builtin_send_string_to_terminal(&mut eval, &[Value::string("x")]);
     assert_eq!(
         signal_message(result),
         "Device 0 is not a termcap terminal device",
@@ -217,8 +215,8 @@ fn send_string_to_terminal_rejects_a_suspended_terminal() {
         writes: std::rc::Rc::default(),
     }));
     let mut eval = crate::test_utils::new_context();
-    crate::emacs_core::terminal::pure::builtin_suspend_tty(&mut eval, vec![]).unwrap();
-    let result = builtin_send_string_to_terminal(&mut eval, vec![Value::string("x")]);
+    crate::emacs_core::terminal::pure::builtin_suspend_tty(&mut eval, &[]).unwrap();
+    let result = builtin_send_string_to_terminal(&mut eval, &[Value::string("x")]);
     assert_eq!(
         signal_message(result),
         "Terminal is currently suspended",
@@ -236,7 +234,7 @@ fn internal_show_cursor_tracks_visibility() {
         .get(fid)
         .expect("frame")
         .selected_window;
-    let default_visible = builtin_internal_show_cursor_p(&mut eval, vec![]).unwrap();
+    let default_visible = builtin_internal_show_cursor_p(&mut eval, &[]).unwrap();
     assert_eq!(default_visible, Value::T);
     assert!(
         eval.frame_manager()
@@ -246,8 +244,8 @@ fn internal_show_cursor_tracks_visibility() {
             .is_some_and(|display| !display.cursor_off_p)
     );
 
-    builtin_internal_show_cursor(&mut eval, vec![Value::NIL, Value::NIL]).unwrap();
-    let hidden = builtin_internal_show_cursor_p(&mut eval, vec![]).unwrap();
+    builtin_internal_show_cursor(&mut eval, &[Value::NIL, Value::NIL]).unwrap();
+    let hidden = builtin_internal_show_cursor_p(&mut eval, &[]).unwrap();
     assert!(hidden.is_nil());
     assert!(
         eval.frame_manager()
@@ -257,8 +255,8 @@ fn internal_show_cursor_tracks_visibility() {
             .is_some_and(|display| display.cursor_off_p && !display.last_cursor_off_p)
     );
 
-    builtin_internal_show_cursor(&mut eval, vec![Value::NIL, Value::T]).unwrap();
-    let visible = builtin_internal_show_cursor_p(&mut eval, vec![]).unwrap();
+    builtin_internal_show_cursor(&mut eval, &[Value::NIL, Value::T]).unwrap();
+    let visible = builtin_internal_show_cursor_p(&mut eval, &[]).unwrap();
     assert_eq!(visible, Value::T);
     assert!(
         eval.frame_manager()
@@ -273,7 +271,7 @@ fn internal_show_cursor_tracks_visibility() {
 fn internal_show_cursor_rejects_non_window() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_internal_show_cursor(&mut eval, vec![Value::fixnum(1), Value::NIL]);
+    let result = builtin_internal_show_cursor(&mut eval, &[Value::fixnum(1), Value::NIL]);
     assert!(result.is_err());
 }
 
@@ -282,7 +280,7 @@ fn force_window_update_no_arg_returns_t() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let result =
-        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, vec![]).unwrap();
+        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, &[]).unwrap();
     assert_eq!(result, Value::T);
 }
 
@@ -294,7 +292,7 @@ fn force_window_update_non_window_arg_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let result =
-        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, vec![Value::T])
+        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, &[Value::T])
             .unwrap();
     assert!(result.is_nil());
 }
@@ -304,7 +302,7 @@ fn force_window_update_nil_arg_returns_t() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let result =
-        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, vec![Value::NIL])
+        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, &[Value::NIL])
             .unwrap();
     assert_eq!(result, Value::T);
 }
@@ -318,7 +316,7 @@ fn force_window_update_live_window_returns_t() {
     let selected =
         crate::emacs_core::window_cmds::builtin_selected_window(&mut eval, &vec![]).unwrap();
     let result =
-        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, vec![selected])
+        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, &[selected])
             .unwrap();
     assert_eq!(result, Value::T);
 }
@@ -371,7 +369,7 @@ fn force_window_update_all_marks_every_window_body() {
     let before_a = eval.body_redisplay_revision(fx.window_a_id, fx.buffer_a);
     let before_b = eval.body_redisplay_revision(fx.window_b_id, fx.buffer_b);
     let result =
-        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, vec![Value::NIL])
+        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, &[Value::NIL])
             .unwrap();
     assert_eq!(result, Value::T);
     assert_ne!(
@@ -394,7 +392,7 @@ fn force_window_update_live_window_marks_only_that_window_and_buffer() {
     let before_a = eval.body_redisplay_revision(fx.window_a_id, fx.buffer_a);
     let before_unrelated = eval.body_redisplay_revision(fx.window_b_id, fx.buffer_b);
     let result =
-        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, vec![fx.window_a])
+        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, &[fx.window_a])
             .unwrap();
     assert_eq!(result, Value::T);
     assert_ne!(
@@ -420,16 +418,14 @@ fn force_window_update_displayed_buffer_marks_all_its_windows() {
             .unwrap();
     crate::emacs_core::window_cmds::builtin_set_window_buffer(
         &mut eval,
-        vec![fx.window_b, buffer_a_value],
+        &[fx.window_b, buffer_a_value],
     )
     .unwrap();
     let before_a = eval.body_redisplay_revision(fx.window_a_id, fx.buffer_a);
     let before_b = eval.body_redisplay_revision(fx.window_b_id, fx.buffer_a);
-    let result = crate::emacs_core::window_cmds::builtin_force_window_update(
-        &mut eval,
-        vec![buffer_a_value],
-    )
-    .unwrap();
+    let result =
+        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, &[buffer_a_value])
+            .unwrap();
     assert_eq!(result, Value::T);
     assert_ne!(
         eval.body_redisplay_revision(fx.window_a_id, fx.buffer_a),
@@ -449,16 +445,16 @@ fn force_window_update_buffer_name_reports_shown_and_unknown_names_stay_nil() {
     let mut eval = crate::test_utils::new_context();
     let shown = neovm_edit::emacs_core::buffer::builtin_get_buffer_create(
         &mut eval,
-        vec![Value::string("neo-fwu-shown")],
+        &[Value::string("neo-fwu-shown")],
     )
     .unwrap();
     let w1_value =
         crate::emacs_core::window_cmds::builtin_selected_window(&mut eval, &vec![]).unwrap();
-    crate::emacs_core::window_cmds::builtin_set_window_buffer(&mut eval, vec![w1_value, shown])
+    crate::emacs_core::window_cmds::builtin_set_window_buffer(&mut eval, &[w1_value, shown])
         .unwrap();
     let result = crate::emacs_core::window_cmds::builtin_force_window_update(
         &mut eval,
-        vec![Value::string("neo-fwu-shown")],
+        &[Value::string("neo-fwu-shown")],
     )
     .unwrap();
     assert_eq!(
@@ -468,7 +464,7 @@ fn force_window_update_buffer_name_reports_shown_and_unknown_names_stay_nil() {
     );
     let result = crate::emacs_core::window_cmds::builtin_force_window_update(
         &mut eval,
-        vec![Value::string("neo-fwu-absent")],
+        &[Value::string("neo-fwu-absent")],
     )
     .unwrap();
     assert!(
@@ -484,20 +480,19 @@ fn force_window_update_undisplayed_buffer_or_dead_window_marks_nothing() {
     let fx = force_window_update_fixture(&mut eval);
     let hidden = neovm_edit::emacs_core::buffer::builtin_get_buffer_create(
         &mut eval,
-        vec![Value::string("neo-fwu-hidden")],
+        &[Value::string("neo-fwu-hidden")],
     )
     .unwrap();
     let before = eval.body_redisplay_revision(fx.window_a_id, fx.buffer_a);
     let result =
-        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, vec![hidden])
-            .unwrap();
+        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, &[hidden]).unwrap();
     assert!(
         result.is_nil(),
         "an undisplayed buffer returns nil (GNU BUFFER_LIVE_P && buffer_window_count)"
     );
     let result = crate::emacs_core::window_cmds::builtin_force_window_update(
         &mut eval,
-        vec![Value::make_window(9_999_999)],
+        &[Value::make_window(9_999_999)],
     )
     .unwrap();
     assert!(result.is_nil(), "a dead window returns nil");
@@ -551,7 +546,7 @@ fn force_window_update_buffer_on_hidden_frame_marks_nothing() {
         let before = eval.body_redisplay_revision(fx.window_b_id, fx.buffer_b);
         let result = crate::emacs_core::window_cmds::builtin_force_window_update(
             &mut eval,
-            vec![Value::make_buffer(fx.buffer_b)],
+            &[Value::make_buffer(fx.buffer_b)],
         )
         .unwrap();
         assert!(
@@ -568,17 +563,26 @@ fn force_window_update_buffer_on_hidden_frame_marks_nothing() {
 #[test]
 fn force_window_update_buffer_shown_only_in_active_minibuffer_marks_nothing() {
     let mut eval = crate::test_utils::new_context();
-    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
-    let frame = eval.frame_manager().get(frame_id).unwrap();
-    let window = frame.minibuffer_window.expect("minibuffer window");
-    let buffer = frame.find_window(window).unwrap().buffer_id().unwrap();
-    eval.minibuffers_mut()
-        .read_from_minibuffer(buffer, "M-x ", None, None)
-        .expect("activate the minibuffer");
+    crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    // The depth-1 session's buffer, shown only in the active mini-window.
+    let buffer = eval
+        .edit
+        .buffers
+        .acquire_minibuffer(neovm_edit::buffer::MinibufferDepth::new(1))
+        .minibuffer()
+        .buffer();
+    let window = eval
+        .activate_minibuffer_window_for_buffer(
+            buffer,
+            crate::heap_types::LispString::from_utf8("M-x "),
+            None,
+        )
+        .expect("activate the minibuffer")
+        .expect("minibuffer window");
     let before = eval.body_redisplay_revision(window, buffer);
     let result = crate::emacs_core::window_cmds::builtin_force_window_update(
         &mut eval,
-        vec![Value::make_buffer(buffer)],
+        &[Value::make_buffer(buffer)],
     )
     .unwrap();
     assert!(
@@ -590,7 +594,7 @@ fn force_window_update_buffer_shown_only_in_active_minibuffer_marks_nothing() {
     // The explicit live-window branch has no minibuffer exclusion.
     let result = crate::emacs_core::window_cmds::builtin_force_window_update(
         &mut eval,
-        vec![Value::make_window(window.0)],
+        &[Value::make_window(window.0)],
     )
     .unwrap();
     assert!(result.is_truthy());
@@ -606,7 +610,7 @@ fn force_window_update_undisplayed_indirect_buffer_marks_nothing() {
         .unwrap();
     let before = eval.body_redisplay_revision(fx.window_a_id, fx.buffer_a);
     let result =
-        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, vec![indirect])
+        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, &[indirect])
             .unwrap();
     assert!(
         result.is_nil(),
@@ -637,8 +641,7 @@ fn force_window_update_requests_mode_lines_for_each_successful_scope() {
                     .unwrap()
             }
         };
-        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, vec![target])
-            .unwrap();
+        crate::emacs_core::window_cmds::builtin_force_window_update(&mut eval, &[target]).unwrap();
         assert_ne!(eval.menu_bar_rebuild_generation(), before);
         assert!(eval.chrome_dirty().is_dirty(fx.window_a_id));
     }
@@ -666,23 +669,23 @@ fn eval_internal_show_cursor_per_window_state() {
 
     // Both start visible
     assert_eq!(
-        builtin_internal_show_cursor_p(&mut eval, vec![selected]).unwrap(),
+        builtin_internal_show_cursor_p(&mut eval, &[selected]).unwrap(),
         Value::T
     );
     assert_eq!(
-        builtin_internal_show_cursor_p(&mut eval, vec![other]).unwrap(),
+        builtin_internal_show_cursor_p(&mut eval, &[other]).unwrap(),
         Value::T
     );
 
     // Hide selected window cursor
-    builtin_internal_show_cursor(&mut eval, vec![Value::NIL, Value::NIL]).unwrap();
+    builtin_internal_show_cursor(&mut eval, &[Value::NIL, Value::NIL]).unwrap();
     assert!(
-        builtin_internal_show_cursor_p(&mut eval, vec![selected])
+        builtin_internal_show_cursor_p(&mut eval, &[selected])
             .unwrap()
             .is_nil()
     );
     assert_eq!(
-        builtin_internal_show_cursor_p(&mut eval, vec![other]).unwrap(),
+        builtin_internal_show_cursor_p(&mut eval, &[other]).unwrap(),
         Value::T
     );
 }
@@ -690,13 +693,13 @@ fn eval_internal_show_cursor_per_window_state() {
 #[test]
 fn frame_z_order_lessp_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_frame_z_order_lessp(vec![Value::NIL, Value::NIL]).unwrap();
+    let result = builtin_frame_z_order_lessp(&[Value::NIL, Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn frame_z_order_lessp_requires_two_args() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_frame_z_order_lessp(vec![]).is_err());
-    assert!(builtin_frame_z_order_lessp(vec![Value::NIL]).is_err());
+    assert!(builtin_frame_z_order_lessp(&[]).is_err());
+    assert!(builtin_frame_z_order_lessp(&[Value::NIL]).is_err());
 }

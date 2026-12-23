@@ -11,11 +11,8 @@
 //! Lookups whose answer depends on GNU's bucket layout (an `eq` key mutated
 //! so that its hash moved) are deliberately not pinned.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_prop_equal_hash_long_and_huge_keys_are_found() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let* ((h (make-hash-table :test 'equal))
        (big (make-vector 100000 0))
@@ -38,7 +35,6 @@ fn oracle_prop_equal_hash_long_and_huge_keys_are_found() {
 
 #[test]
 fn oracle_prop_equal_hash_keys_sharing_the_hashed_prefix_stay_distinct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((h (make-hash-table :test 'equal))
       (v (make-hash-table :test 'equal))
@@ -66,7 +62,6 @@ fn oracle_prop_equal_hash_keys_sharing_the_hashed_prefix_stay_distinct() {
 
 #[test]
 fn oracle_prop_equal_hash_mutated_keys_compare_the_live_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((h (make-hash-table :test 'equal))
       (k (list 'a 'b))
@@ -97,7 +92,6 @@ fn oracle_prop_equal_hash_mutated_keys_compare_the_live_object() {
 
 #[test]
 fn oracle_prop_equal_hash_circular_and_deep_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((h (make-hash-table :test 'equal))
       (k (list 1 2 3))
@@ -125,7 +119,6 @@ fn oracle_prop_equal_hash_circular_and_deep_keys() {
 
 #[test]
 fn oracle_prop_equal_hash_iteration_and_printing_keep_insertion_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((h (make-hash-table :test 'equal)) keys)
   (dolist (k (list '(a) '(b c) [1 2] "s" 1.5 (number-sequence 1 10) 'sym 7))
@@ -140,5 +133,31 @@ fn oracle_prop_equal_hash_iteration_and_printing_keep_insertion_order() {
     let expect = expect_test::expect![[
         r##""OK ((((a) . 3) ((late) . 0) ([1 2] . 5) (\"s\" . 3) (1.5 . 3) ((1 2 3 4 5 6 7 8 9 10) . 22) (sym . 3) (7 . 1)) 8 \"#s(hash-table test equal data ((a) 3 (late) 0 [1 2] 5 \\\"s\\\" 3 1.5 3 (1 2 3 4 5 6 7 8 9 10) 22 sym 3 7 1))\")""##
     ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_equal_hash_table_with_closure_keys() {
+    let form = r#"(let ((h-bc (make-hash-table :test 'equal :size 64))
+      (h-lam (make-hash-table :test 'equal :size 64))
+      (bc-ok t)
+      (lam-ok t))
+  (dotimes (i 64)
+    (let ((x i))
+      (puthash (byte-compile (lambda () x)) i h-bc)
+      (puthash (eval `(lambda () ,x) t) i h-lam)))
+  (dotimes (i 64)
+    (let ((x i))
+      (unless (eql (gethash (byte-compile (lambda () x)) h-bc) i)
+        (setq bc-ok nil))
+      (unless (eql (gethash (eval `(lambda () ,x) t) h-lam) i)
+        (setq lam-ok nil))))
+  (list bc-ok
+        lam-ok
+        (hash-table-count h-bc)
+        (hash-table-count h-lam)
+        (gethash (byte-compile (lambda () 999)) h-bc 'missing)
+        (gethash (eval '(lambda () 999) t) h-lam 'missing)))"#;
+    let expect = expect_test::expect![[r#""OK (t t 64 64 missing missing)""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

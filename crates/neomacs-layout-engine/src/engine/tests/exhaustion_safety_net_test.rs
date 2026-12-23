@@ -670,8 +670,11 @@ fn controls_non_local_flow_strict_snapshot_and_ordinary_perf() {
         assert_eq!(engine.last_layout_stats().exhaustion_snapshot_passes, 0);
     }
 
-    // 4. SynchronousQuery (`window-end`) stays strict: never recollects prepass
-    //    or enters ExhaustionSnapshot on an exhausting mutating fontifier.
+    // 4. SynchronousQuery (`window-end`, `window-text-pixel-size`, etc.) enters
+    //    ONE callback-inhibited ExhaustionSnapshot pass on an exhausting
+    //    mutating fontifier instead of signalling "Window layout query did not
+    //    converge" into user Lisp (issue #1144, matching GNU Emacs 31.1),
+    //    without admitting the degraded measurement into `query_cache`.
     {
         let (mut eval, frame, _buffer, window) = incr_editing_frame("query body\n", 800, 240);
         realize_test_gui_frame(&mut eval, frame);
@@ -689,20 +692,69 @@ fn controls_non_local_flow_strict_snapshot_and_ordinary_perf() {
         .expect("install exhausting fontifier for query control");
         let mut engine = crate::font::metrics::test_catalog::layout_engine();
         crate::font::metrics::test_catalog::enable_metrics(&mut engine);
-        let result = engine.query_window_layout(
-            &mut eval,
-            frame,
-            window,
-            neovm_core::window::WindowLayoutQueryScope::Viewport,
-        );
+        let query = engine
+            .query_window_layout(
+                &mut eval,
+                frame,
+                window,
+                neovm_core::window::WindowLayoutQueryScope::Viewport,
+            )
+            .expect("SynchronousQuery must converge via ExhaustionSnapshot instead of signalling DidNotConverge");
         assert!(
-            matches!(
-                result,
-                Err(neovm_core::window::WindowLayoutQueryFailure::DidNotConverge)
-            ),
-            "SynchronousQuery must stay strict and return DidNotConverge: {result:?}"
+            query.geometry().is_some(),
+            "ExhaustionSnapshot query must return coherent row geometry"
         );
+        assert_eq!(engine.last_layout_stats().exhaustion_snapshot_passes, 1);
+
+        // Removing the mutating fontifier and re-querying must measure fresh
+        // live text cleanly (proving ExhaustionSnapshot did not poison query_cache).
+        eval.eval_str(
+            r#"(progn
+          (setq fontification-functions nil)
+          (save-excursion (goto-char (point-max)) (insert "\nclean tail\n")))"#,
+        )
+        .expect("clear mutating fontifier");
+        let clean = engine
+            .query_window_layout(
+                &mut eval,
+                frame,
+                window,
+                neovm_core::window::WindowLayoutQueryScope::Viewport,
+            )
+            .expect("subsequent clean query must converge without exhaustion");
         assert_eq!(engine.last_layout_stats().exhaustion_snapshot_passes, 0);
+        assert!(
+            clean.end() > query.end(),
+            "clean query must observe fresh buffer tail rather than stale exhausted cache"
+        );
+
+        // Non-local throws inside a SynchronousQuery callback (with a matching
+        // `catch`, per GNU `dsafe_call`) still abort and propagate immediately
+        // without entering ExhaustionSnapshot.
+        eval.eval_str(
+            r#"(progn
+          (setq noninteractive nil)
+          (put-text-property (point-min) (point-max) 'fontified nil)
+          (setq fontification-functions
+                (list (lambda (_pos) (throw 'q-escape 99)))))"#,
+        )
+        .expect("install throwing fontifier");
+        let exhaustion_passes = std::rc::Rc::new(std::cell::Cell::new(usize::MAX));
+        let exhaustion_passes_cb = exhaustion_passes.clone();
+        eval.install_window_layout_query(move |eval, f, w, scope| {
+            let outcome = match engine.query_window_layout(eval, f, w, scope) {
+                Ok(q) => neovm_core::window::WindowLayoutQueryOutcome::Ready(q),
+                Err(err) => neovm_core::window::WindowLayoutQueryOutcome::Failed(err),
+            };
+            exhaustion_passes_cb.set(engine.last_layout_stats().exhaustion_snapshot_passes);
+            outcome
+        })
+        .expect("install query adapter");
+        let caught = eval
+            .eval_str("(catch 'q-escape (window-end nil t) 'did-not-throw)")
+            .expect("catch must receive the thrown value");
+        assert_eq!(caught.as_fixnum(), Some(99));
+        assert_eq!(exhaustion_passes.get(), 0);
     }
 }
 
@@ -1342,4 +1394,112 @@ fn w3_single_chrome_height_excursion_converges_for_redisplay_and_snapshot() {
         snap_ml.contains("EX:3"),
         "snapshot mode-line must show converged EX:3: {snap_ml:?}"
     );
+}
+
+/// Issue #1317 regression: when chrome exhaustion (`WindowChromeInputsChanged`)
+/// enters `ExhaustionSnapshot` and the captured mode-line string measures
+/// taller than the reserved `regions.mode_line` band, the exhaustion snapshot
+/// must stay contained within its reserved semantic region instead of failing
+/// `PresentationComposer::compose` with `Spatial(StringPositionOutsideSemanticRegion)`.
+#[test]
+fn issue_1317_exhaustion_snapshot_tall_mode_line_publishes_without_spatial_rejection() {
+    let (mut eval, frame, buffer_a, window) = incr_editing_frame("seed-a\n", 800, 240);
+    realize_test_gui_frame(&mut eval, frame);
+    let buffer_b = eval.buffer_manager_mut().create_buffer("*1317-ml-alt*");
+    eval.buffer_manager_mut()
+        .get_mut(buffer_b)
+        .unwrap()
+        .insert("seed-b\n");
+    eval.set_variable("ml-win", Value::make_window(window.0));
+    eval.set_variable("ml-buf-a", Value::make_buffer(buffer_a));
+    eval.set_variable("ml-buf-b", Value::make_buffer(buffer_b));
+    let ml_format = eval
+        .eval_str(
+            r#"(progn
+          (setq ml-calls 0 header-line-format nil tab-line-format nil)
+          '((:eval (progn
+                     (setq ml-calls (1+ ml-calls))
+                     (set-window-buffer
+                       ml-win
+                       (if (eq (window-buffer ml-win) ml-buf-a) ml-buf-b ml-buf-a))
+                     (propertize (format "TALL:%d" ml-calls)
+                                 'face '(:height 2.5))))))"#,
+        )
+        .expect("build tall exhausting mode-line format");
+    for buf_id in [buffer_a, buffer_b] {
+        let buf = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+        buf.set_buffer_local("mode-line-format", ml_format);
+        buf.set_buffer_local("header-line-format", Value::NIL);
+        buf.set_buffer_local("tab-line-format", Value::NIL);
+    }
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    crate::font::metrics::test_catalog::enable_metrics(&mut engine);
+    let outcome = engine.redisplay_frame_attempt(&mut eval, frame);
+    let FrameLayoutAttempt::Prepared(state) = outcome else {
+        panic!(
+            "tall mode-line ExhaustionSnapshot must publish coherently without Spatial(StringPositionOutsideSemanticRegion)"
+        );
+    };
+    assert_eq!(engine.last_layout_stats().exhaustion_snapshot_passes, 1);
+    assert!(
+        state.validate_spatial_projections().is_ok(),
+        "published exhaustion snapshot must keep chrome glyphs inside their semantic regions"
+    );
+    let ml = window_role_text(&state, window, GlyphRowRole::ModeLine);
+    assert!(
+        ml.contains("TALL:2"),
+        "mode-line must show captured TALL:2: {ml:?}"
+    );
+}
+
+/// Issue #1317 regression: when both `tab-line-format` and `header-line-format`
+/// are active and measure taller than their reserved bands during
+/// `ExhaustionSnapshot`, `header-line` must stay anchored to its reserved
+/// semantic region so `PresentationComposer::compose` succeeds.
+#[test]
+fn issue_1317_exhaustion_snapshot_tall_tab_and_header_lines_publish_without_spatial_rejection() {
+    let (mut eval, frame, buffer_a, window) = incr_editing_frame("seed-a\n", 800, 320);
+    realize_test_gui_frame(&mut eval, frame);
+    let buffer_b = eval.buffer_manager_mut().create_buffer("*1317-th-alt*");
+    eval.buffer_manager_mut()
+        .get_mut(buffer_b)
+        .unwrap()
+        .insert("seed-b\n");
+    eval.set_variable("th-win", Value::make_window(window.0));
+    eval.set_variable("th-buf-a", Value::make_buffer(buffer_a));
+    eval.set_variable("th-buf-b", Value::make_buffer(buffer_b));
+    let tab_fmt = eval
+        .eval_str(r#"(propertize "TAB-TALL" 'face '(:height 2.0))"#)
+        .unwrap();
+    let hdr_fmt = eval
+        .eval_str(r#"(propertize "HDR-TALL" 'face '(:height 2.0))"#)
+        .unwrap();
+    let ml_format = eval
+        .eval_str(
+            r#"(progn
+          (setq th-calls 0)
+          '((:eval (progn
+                     (setq th-calls (1+ th-calls))
+                     (set-window-buffer
+                       th-win
+                       (if (eq (window-buffer th-win) th-buf-a) th-buf-b th-buf-a))
+                     (format "ML:%d" th-calls)))))"#,
+        )
+        .unwrap();
+    for buf_id in [buffer_a, buffer_b] {
+        let buf = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+        buf.set_buffer_local("tab-line-format", tab_fmt);
+        buf.set_buffer_local("header-line-format", hdr_fmt);
+        buf.set_buffer_local("mode-line-format", ml_format);
+    }
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    crate::font::metrics::test_catalog::enable_metrics(&mut engine);
+    let FrameLayoutAttempt::Prepared(state) = engine.redisplay_frame_attempt(&mut eval, frame)
+    else {
+        panic!("tall tab-line + header-line ExhaustionSnapshot must publish coherently");
+    };
+    assert_eq!(engine.last_layout_stats().exhaustion_snapshot_passes, 1);
+    assert!(state.validate_spatial_projections().is_ok());
 }

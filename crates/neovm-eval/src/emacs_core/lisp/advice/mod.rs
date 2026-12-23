@@ -181,10 +181,7 @@ use neovm_value::error::EvalResult;
 ///
 /// Arrange to call WATCH-FUNCTION when SYMBOL is set.
 #[doc(hidden)]
-pub fn builtin_add_variable_watcher(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub fn builtin_add_variable_watcher(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("add-variable-watcher", &args, 2)?;
 
     let symbol = super::builtins::symbols::expect_symbol_id(&args[0], eval.symbol_mode())?;
@@ -204,7 +201,7 @@ pub fn builtin_add_variable_watcher(
 #[doc(hidden)]
 pub fn builtin_remove_variable_watcher(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("remove-variable-watcher", &args, 2)?;
 
@@ -227,7 +224,7 @@ pub fn builtin_remove_variable_watcher(
 #[doc(hidden)]
 pub fn builtin_get_variable_watchers(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("get-variable-watchers", &args, 1)?;
 

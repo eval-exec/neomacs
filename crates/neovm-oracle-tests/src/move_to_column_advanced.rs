@@ -5,8 +5,6 @@
 //! line-number-at-pos with ABSOLUTE parameter, beginning-of-line/end-of-line
 //! with counts, column-based text alignment, and rectangular region extraction.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_move_to_column_force_tab_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // FORCE non-nil: when target column falls inside a tab, the tab is
     // replaced with spaces to reach the exact column
     let form = r#"(with-temp-buffer
@@ -38,8 +34,6 @@ fn oracle_prop_move_to_column_force_tab_expansion() {
 
 #[test]
 fn oracle_prop_move_to_column_force_past_eol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // FORCE non-nil and column past end of line: pads with spaces
     let form = r#"(with-temp-buffer
                     (insert "abc\ndef\n")
@@ -57,8 +51,6 @@ fn oracle_prop_move_to_column_force_past_eol() {
 
 #[test]
 fn oracle_prop_current_column_tab_stops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tabs expand to tab-width (default 8)
     let form = r#"(with-temp-buffer
                     (insert "\t\thello\n")
@@ -86,8 +78,6 @@ fn oracle_prop_current_column_tab_stops() {
 
 #[test]
 fn oracle_prop_current_column_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multibyte chars typically occupy 1 column each in Emacs
     let form = r#"(with-temp-buffer
                     (insert "AB\n")
@@ -112,8 +102,6 @@ fn oracle_prop_current_column_multibyte() {
 
 #[test]
 fn oracle_prop_count_lines_varied_content() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     ;; Mix of empty lines, long lines, single-char lines
                     (insert "first\n\n\nfourth\n\nsixth line is longer\n")
@@ -140,8 +128,6 @@ fn oracle_prop_count_lines_varied_content() {
 
 #[test]
 fn oracle_prop_line_number_at_pos_with_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // line-number-at-pos with no ABSOLUTE arg returns relative to narrowing
     // With ABSOLUTE non-nil, returns absolute line number
     let form = r#"(with-temp-buffer
@@ -171,8 +157,6 @@ fn oracle_prop_line_number_at_pos_with_narrowing() {
 
 #[test]
 fn oracle_prop_bol_eol_with_counts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // beginning-of-line N: N=1 is current, N=0 is previous, N=2 is next
     // end-of-line N: N=1 is current, N=0 is previous, N=2 is next
     let form = r#"(with-temp-buffer
@@ -200,8 +184,6 @@ fn oracle_prop_bol_eol_with_counts() {
 
 #[test]
 fn oracle_prop_column_based_text_formatting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a formatted table by padding each field to a target column
     // using move-to-column with FORCE
     let form = r#"(with-temp-buffer
@@ -246,8 +228,6 @@ fn oracle_prop_column_based_text_formatting() {
 
 #[test]
 fn oracle_prop_rectangular_region_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract a "rectangle" of text: columns 5-10 from lines 1-4
     let form = r#"(with-temp-buffer
                     (insert "abcdefghijklmno\n")

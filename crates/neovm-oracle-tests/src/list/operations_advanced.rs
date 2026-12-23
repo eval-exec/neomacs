@@ -7,8 +7,6 @@
 //! `mapcar` + `mapconcat` + `mapc` combined pipeline,
 //! list-based set operations, and alist-based database.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -17,8 +15,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_cons_car_cdr_dotted_vs_proper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Systematic exploration of dotted pairs, proper lists, and their
     // car/cdr decomposition, including nested dotted pairs
     let form = r#"(list
@@ -61,8 +57,6 @@ fn oracle_prop_cons_car_cdr_dotted_vs_proper() {
 
 #[test]
 fn oracle_prop_append_multi_args_with_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // append with various combinations of nil, lists, and non-list last arg
     let form = r#"(let* ((a '(1 2))
                          (b '(3 4))
@@ -103,8 +97,6 @@ fn oracle_prop_append_multi_args_with_nil() {
 
 #[test]
 fn oracle_prop_nconc_vs_append_behavior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Side-by-side comparison showing mutation differences
     let form = r#"(let* ((l1 (list 'a 'b))
                          (l2 (list 'c 'd))
@@ -142,8 +134,6 @@ fn oracle_prop_nconc_vs_append_behavior() {
 
 #[test]
 fn oracle_prop_member_memq_assoc_assq_differences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // member uses equal, memq uses eq
     // assoc uses equal on car, assq uses eq on car
     let form = r#"(let ((sym-list '(a b c d e))
@@ -189,8 +179,6 @@ fn oracle_prop_member_memq_assoc_assq_differences() {
 
 #[test]
 fn oracle_prop_sort_with_lambda_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sort with custom lambda predicates for various data types
     let form = r#"(list
   ;; Sort by absolute value
@@ -228,8 +216,6 @@ fn oracle_prop_sort_with_lambda_predicate() {
 
 #[test]
 fn oracle_prop_mapcar_mapconcat_mapc_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Chain mapcar, mapconcat, and mapc in a data processing pipeline
     let form = r#"(let* ((data '(1 2 3 4 5 6 7 8 9 10))
                          ;; mapcar: square each element
@@ -263,8 +249,6 @@ fn oracle_prop_mapcar_mapconcat_mapc_pipeline() {
 
 #[test]
 fn oracle_prop_list_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement union, intersection, and set-difference using list primitives
     let form = r#"(progn
   ;; Set union (no duplicates, preserving order of first set)
@@ -335,8 +319,6 @@ fn oracle_prop_list_set_operations() {
 
 #[test]
 fn oracle_prop_alist_database() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a mini database using alists with CRUD operations
     let form = r#"(progn
   ;; Database is an alist of (id . record) where record is an alist

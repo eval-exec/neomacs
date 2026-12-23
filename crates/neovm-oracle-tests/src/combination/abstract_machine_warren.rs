@@ -3,8 +3,6 @@
 //! register allocation for queries, knowledge base queries, and list
 //! processing predicates.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_wam_heap_representation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The WAM stores terms on a heap as tagged cells:
     //   (ref . addr)  -- reference/variable cell pointing to addr
     //   (str . addr)  -- structure cell pointing to functor at addr
@@ -114,8 +110,6 @@ fn oracle_prop_wam_heap_representation() {
 
 #[test]
 fn oracle_prop_wam_unification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement deref (follow reference chains) and unify on the WAM heap.
     let form = r#"(progn
   (fset 'neovm--wam-make
@@ -255,8 +249,6 @@ fn oracle_prop_wam_unification() {
 
 #[test]
 fn oracle_prop_wam_register_allocation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate WAM register file: allocate terms to registers,
     // then build structures referencing registers.
     let form = r#"(progn
@@ -374,8 +366,6 @@ fn oracle_prop_wam_register_allocation() {
 
 #[test]
 fn oracle_prop_wam_knowledge_base_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A simplified Prolog engine: facts as (functor . args) lists,
     // queries with variables (?x, ?y), unification-based matching,
     // and result extraction.
@@ -501,8 +491,6 @@ fn oracle_prop_wam_knowledge_base_query() {
 
 #[test]
 fn oracle_prop_wam_list_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement list-based predicates (append, member, length, reverse)
     // using a Prolog-style search with unification and backtracking.
     let form = r#"(progn
@@ -634,8 +622,6 @@ fn oracle_prop_wam_list_predicates() {
 
 #[test]
 fn oracle_prop_wam_rule_inference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define facts and rules, then use forward chaining to derive new facts.
     // Rules: grandparent(X,Z) :- parent(X,Y), parent(Y,Z).
     //        ancestor(X,Y) :- parent(X,Y).

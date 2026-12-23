@@ -7,8 +7,58 @@
 //! reference to `eval`.
 
 use super::*;
-use crate::emacs_core::eval::{CheckedNativeCallback, Context, native_callback_cache_enabled};
-use neovm_value::hashtab::{maphash_entry_at_slot, maphash_slot_len};
+use crate::emacs_core::eval::{
+    CheckedNativeCallback, Context, SpecpdlRootScopeState, SpecpdlRootSlot,
+    native_callback_cache_enabled,
+};
+use neovm_value::hashtab::maphash_next_entry;
+
+/// RAII root scope for one `maphash` activation.
+///
+/// Reserves four fixed `specpdl` root slots (`function`, `table`, and a reusable
+/// `(key, value)` pair) so `maphash` stays O(1) in `specpdl` depth regardless of
+/// table size and never pins already-visited `remhash`'d entries across GC.
+/// Restores `specpdl_roots` unconditionally on return, error, or unwind.
+struct MaphashRootScope<'a> {
+    eval: &'a mut Context,
+    saved: SpecpdlRootScopeState,
+    key_slot: SpecpdlRootSlot,
+    val_slot: SpecpdlRootSlot,
+}
+
+impl<'a> MaphashRootScope<'a> {
+    fn enter(eval: &'a mut Context, func: Value, table: Value) -> Self {
+        let saved = eval.save_specpdl_roots();
+        eval.push_specpdl_root(func);
+        eval.push_specpdl_root(table);
+        let key_slot = eval.push_specpdl_root_slot(Value::NIL);
+        let val_slot = eval.push_specpdl_root_slot(Value::NIL);
+        Self {
+            eval,
+            saved,
+            key_slot,
+            val_slot,
+        }
+    }
+
+    #[inline]
+    fn set_entry(&mut self, key: Value, value: Value) {
+        self.eval.set_specpdl_root_slot(&self.key_slot, key);
+        self.eval.set_specpdl_root_slot(&self.val_slot, value);
+    }
+
+    #[inline]
+    fn clear_entry(&mut self) {
+        self.eval.set_specpdl_root_slot(&self.key_slot, Value::NIL);
+        self.eval.set_specpdl_root_slot(&self.val_slot, Value::NIL);
+    }
+}
+
+impl Drop for MaphashRootScope<'_> {
+    fn drop(&mut self) {
+        self.eval.restore_specpdl_roots(self.saved);
+    }
+}
 
 /// A callback selected for one synchronous maphash activation. GNU resolves
 /// symbol callbacks anew for every slot; only a direct bytecode identity can
@@ -58,57 +108,52 @@ static MAPHASH_BYTECODE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(||
     !std::env::var("NEOVM_MAPHASH_BYTECODE").is_ok_and(|value| value == "off")
 });
 
-/// (maphash FUNCTION TABLE) — call FUNCTION with each (KEY VALUE) pair.
+/// (maphash FUNCTION TABLE) — zero-allocation 2-arg entry point.
 #[doc(hidden)]
-pub fn builtin_maphash(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    expect_args("maphash", &args, 2)?;
-    if !args[1].is_hash_table() {
+pub fn builtin_maphash_2(eval: &mut Context, func: Value, table: Value) -> EvalResult {
+    if !table.is_hash_table() {
         return Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("hash-table-p"), args[1]],
+            vec![Value::symbol("hash-table-p"), table],
         ));
     }
 
-    let roots = eval.save_specpdl_roots();
-    for arg in &args {
-        eval.push_specpdl_root(*arg);
-    }
-    let func = args[0];
-    let table = args[1];
+    let mut roots = MaphashRootScope::enter(eval, func, table);
     let callee = MaphashCallee::resolve(func);
     // Native proof stays within this mutator's activation and owns no roots.
     let native = if native_callback_cache_enabled() {
-        let epoch = eval.obarray().function_epoch();
-        eval.resolve_mapped_subr_callee(func).and_then(|(subr, _)| {
-            CheckedNativeCallback::resolve(subr, 2).map(|proof| (subr, epoch, proof))
-        })
+        let epoch = roots.eval.obarray().function_epoch();
+        roots
+            .eval
+            .resolve_mapped_subr_callee(func)
+            .and_then(|(subr, _)| {
+                CheckedNativeCallback::resolve(subr, 2).map(|proof| (subr, epoch, proof))
+            })
     } else {
         None
     };
-    let result = (|| -> EvalResult {
-        let mut slot = 0_usize;
-        loop {
-            let Some((key, val)) = maphash_entry_at_slot(table, slot) else {
-                if slot >= maphash_slot_len(table) {
-                    break;
-                }
-                slot += 1;
-                continue;
-            };
-            eval.push_specpdl_root(key);
-            eval.push_specpdl_root(val);
-            match native {
-                Some((subr, epoch, proof)) => {
-                    eval.apply2_checked_subr(func, subr, epoch, proof, key, val)?;
-                }
-                None => {
-                    callee.call(eval, key, val)?;
-                }
+
+    let mut slot = 0_usize;
+    while let Some(entry) = maphash_next_entry(table, slot) {
+        slot = entry.next_slot;
+        roots.set_entry(entry.key, entry.value);
+        let call_result = match native {
+            Some((subr, epoch, proof)) => {
+                roots
+                    .eval
+                    .apply2_checked_subr(func, subr, epoch, proof, entry.key, entry.value)
             }
-            slot += 1;
-        }
-        Ok(Value::NIL)
-    })();
-    eval.restore_specpdl_roots(roots);
-    result
+            None => callee.call(roots.eval, entry.key, entry.value),
+        };
+        roots.clear_entry();
+        call_result?;
+    }
+    Ok(Value::NIL)
+}
+
+/// (maphash FUNCTION TABLE) — call FUNCTION with each (KEY VALUE) pair.
+#[doc(hidden)]
+pub fn builtin_maphash(eval: &mut Context, args: &[Value]) -> EvalResult {
+    expect_args("maphash", &args, 2)?;
+    builtin_maphash_2(eval, args[0], args[1])
 }

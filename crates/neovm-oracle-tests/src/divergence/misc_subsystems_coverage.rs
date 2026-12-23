@@ -6,11 +6,9 @@
 //! abbrev, thing-at-point. Kept as regression/coverage.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cov_threads_mutex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cov_threads_mutex() {
 
 #[test]
 fn div_cov_weak_hash_tables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t key)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -40,7 +37,6 @@ fn div_cov_weak_hash_tables() {
 
 #[test]
 fn div_cov_subr_x_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"hi\" \"hi\" \"hi\" \"hi   \" \"   hi\" \"cba\" \"ab\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -59,7 +55,6 @@ fn div_cov_subr_x_strings() {
 
 #[test]
 fn div_cov_thread_first_last_macros() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t 7 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -74,7 +69,6 @@ fn div_cov_thread_first_last_macros() {
 
 #[test]
 fn div_cov_pcase() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (big other str)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -88,7 +82,6 @@ fn div_cov_pcase() {
 
 #[test]
 fn div_cov_seq_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 1 (1 2 3) ((nil 2 4) (t 1 3 5)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -104,7 +97,6 @@ fn div_cov_seq_map() {
 
 #[test]
 fn div_cov_object_print_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r##""OK (\"#s(hash-table data (a 1))\" 0 \"#<subr +>\")""##]];
     crate::common::assert_oracle_parity_expect(
@@ -119,7 +111,6 @@ fn div_cov_object_print_forms() {
 
 #[test]
 fn div_cov_print_circle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK \"#1=(1 . #1#)\"""##]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -133,7 +124,6 @@ fn div_cov_print_circle() {
 
 #[test]
 fn div_cov_format_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"1010\" \"0100\" \"0XFF\" \"4\" \"+3.14\" \"00042\" \"3.14    |\" \"0.0001\" \"0.3333333333\")""#
     ]];
@@ -155,7 +145,6 @@ fn div_cov_format_edge_cases() {
 
 #[test]
 fn div_cov_time_and_abbrev_and_thingatpt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"2024-01-15 12:59:30 015 02 1 Monday\" \"expanded \" \"https://x.example\")""#
     ]];

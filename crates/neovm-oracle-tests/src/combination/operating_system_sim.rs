@@ -5,8 +5,6 @@
 //! (FIFO, LRU, optimal), file system directory tree, simple shell
 //! command parser, and pipe/redirection simulation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_combination_os_sim_process_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Manage a process table: create processes with PID, name, priority,
     // state (running/ready/blocked); support kill, state transitions, and listing.
     let form = r#"(progn
@@ -117,8 +113,6 @@ fn oracle_prop_combination_os_sim_process_table() {
 
 #[test]
 fn oracle_prop_combination_os_sim_memory_allocation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate contiguous memory allocation with free list.
     // Free blocks: list of (start . size), sorted by address.
     let form = r#"(progn
@@ -262,8 +256,6 @@ fn oracle_prop_combination_os_sim_memory_allocation() {
 
 #[test]
 fn oracle_prop_combination_os_sim_page_replacement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // FIFO and LRU page replacement with a fixed-size frame buffer.
     let form = r#"(progn
   (fset 'neovm--os-fifo-replace
@@ -338,8 +330,6 @@ fn oracle_prop_combination_os_sim_page_replacement() {
 
 #[test]
 fn oracle_prop_combination_os_sim_filesystem() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a hierarchical file system with directories and files.
     // Operations: mkdir, touch, ls, find, rm.
     let form = r##"(progn
@@ -455,8 +445,6 @@ fn oracle_prop_combination_os_sim_filesystem() {
 
 #[test]
 fn oracle_prop_combination_os_sim_shell_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse shell-like commands: handle words, quoted strings, pipes, redirects.
     let form = r#"(progn
   (fset 'neovm--os-shell-tokenize
@@ -547,8 +535,6 @@ fn oracle_prop_combination_os_sim_shell_parser() {
 
 #[test]
 fn oracle_prop_combination_os_sim_pipe_redirection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate Unix pipe: each command is a function that takes input lines
     // and returns output lines. Chain them with pipe semantics.
     let form = r#"(progn
@@ -671,8 +657,6 @@ fn oracle_prop_combination_os_sim_pipe_redirection() {
 
 #[test]
 fn oracle_prop_combination_os_sim_optimal_page_replacement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Optimal (Belady's) algorithm: evict the page that will not be used
     // for the longest time in the future. Requires future knowledge.
     let form = r#"(progn

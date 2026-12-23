@@ -16,7 +16,9 @@
 //!   use-after-free.
 
 use super::compile::lowering::{RegallocChoice, RegallocPolicy, RegallocScope, forced_regalloc};
-use super::compile::{CompileError, CompileRequest, compile_bytecode_function_requested};
+use super::compile::{
+    CompileError, CompileRequest, compile_bytecode_function_requested, profit_defer_target_heat,
+};
 use crate::emacs_core::bytecode::ByteCodeFunctionExt;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::jit::compile::param_shape::JitParamShape;
@@ -474,6 +476,80 @@ pub(crate) fn leaf_slot_epoch_addr() -> usize {
 
 fn bump_leaf_slot_epoch() {
     LEAF_SLOT_EPOCH.fetch_add(1, Ordering::Relaxed);
+}
+
+thread_local! {
+    /// Last `BYTECODE_CONSTANTS_MUTATION_EPOCH` synchronized on this thread.
+    static LAST_CONSTANTS_MUTATION_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Synchronize this thread's JIT caches with any cross-thread or local
+/// mutation of a bytecode constants vector: clear all armed spec/direct-call
+/// slots, retire all compiled/inlined/OSR leaves (keeping retired leaves live
+/// and GC-traced for any active native frames), and bump `LEAF_SLOT_EPOCH`.
+#[cold]
+#[inline(never)]
+pub(crate) fn sync_constants_mutation_epoch_slow(epoch: u64) {
+    LAST_CONSTANTS_MUTATION_EPOCH.with(|cell| cell.set(epoch));
+    COMPILED.with(|c| {
+        let mut cache = c.borrow_mut();
+        for entry in cache.values() {
+            if let Some(leaf) = entry.live_leaf() {
+                visit_leaf_family(leaf, &mut |l| l.clear_all_spec_slots());
+            }
+            if let Some(job) = entry.pending_job() {
+                job.leaf().clear_all_spec_slots();
+            }
+        }
+        for leaf in &cache.retired {
+            visit_leaf_family(leaf, &mut |l| l.clear_all_spec_slots());
+        }
+        let ids: Vec<u64> = cache.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            cache.remove(id);
+        }
+    });
+    INLINE_DEPS.with(|deps| deps.borrow_mut().clear());
+    OSR_PENDING.with(|pending| pending.borrow_mut().clear());
+    let retired_osr: Vec<_> = OSR_CACHE.with(|cache| {
+        cache
+            .borrow_mut()
+            .drain()
+            .filter_map(|(_, entry)| entry.map(|entry| entry.leaf))
+            .collect()
+    });
+    if !retired_osr.is_empty() {
+        COMPILED.with(|c| {
+            let mut cache = c.borrow_mut();
+            for leaf in retired_osr {
+                leaf.clear_all_spec_slots();
+                cache.retire(leaf);
+            }
+        });
+    }
+    bump_leaf_slot_epoch();
+}
+
+#[inline(always)]
+pub(crate) fn sync_constants_mutation_epoch() {
+    let epoch = neovm_value::tagged::mutate::bytecode_constants_mutation_epoch();
+    if epoch != LAST_CONSTANTS_MUTATION_EPOCH.with(std::cell::Cell::get) {
+        sync_constants_mutation_epoch_slow(epoch);
+    }
+}
+
+#[cold]
+fn on_bytecode_constants_mutated() {
+    sync_constants_mutation_epoch();
+}
+
+pub(crate) fn ensure_bytecode_constants_mutation_hook_registered() {
+    static REGISTERED: std::sync::Once = std::sync::Once::new();
+    REGISTERED.call_once(|| {
+        neovm_value::tagged::mutate::register_bytecode_constants_mutation_hook(
+            on_bytecode_constants_mutated,
+        );
+    });
 }
 
 /// Green admission reuses the existing generated/Rust epoch probes. Each
@@ -1253,6 +1329,16 @@ unsafe fn osr_lookup(
     if super::bg::pending_count() != 0 && adopt_pending_entry(id, func, live) {
         return OsrLookup::Pending;
     }
+    // Respect an active `NotProfitable` entry deferral — or defer a large
+    // (`> 96` op) call-heavy body that crossed `hot_threshold` via
+    // `note_loop_work()` before entry profitability ever ran (e.g.
+    // `org-element-create`, 2014 CLIF ops for 7 entries) — before starting a
+    // NEW OSR compile. Already-pending OSR/entry jobs settled above still
+    // complete. Return `Entry(None)` without writing `OSR_CACHE` so OSR engages
+    // normally once heat reaches `profit_deferred_heat`.
+    if super::compile::should_defer_osr_body(func) {
+        return OsrLookup::Entry(None);
+    }
     // The running function's own frame is the innermost one.
     let name_hint = stats::naming_enabled()
         // SAFETY: `ctx` is the live owner `Context` guaranteed by this function's contract and any `args_ptr`/`leaf` arguments remain valid for the call.
@@ -1729,9 +1815,7 @@ fn compile_cache_entry(
             // Not a verdict, a deferral: come back once the body has the
             // calls to amortize its compile (see `profit_deferred_heat`).
             let rt = func.jit_runtime();
-            let at = super::hot_threshold()
-                .saturating_mul(super::profit_defer_factor())
-                .max(rt.heat().saturating_add(1));
+            let at = profit_defer_target_heat(func.executable_ops().len(), rt.heat());
             if !spine_upgrade {
                 rt.defer_tier_up(at);
             }
@@ -2783,6 +2867,11 @@ pub(crate) fn clear(receipt: JitGracePeriod) {
     COMPILED_OBARRAY.with(|g| g.set(None));
     // The pinned functions belong to the heap being replaced.
     REDEFINED_PINS.with(|pins| pins.borrow_mut().clear());
+    // Synchronize the carrier's observed constants-mutation epoch now that
+    // every cached leaf on this carrier has been cleared.
+    LAST_CONSTANTS_MUTATION_EPOCH.with(|cell| {
+        cell.set(neovm_value::tagged::mutate::bytecode_constants_mutation_epoch());
+    });
 }
 
 /// A tier-up probe of `id`'s pending compile (`jit::bg`): the installed leaf
@@ -3197,6 +3286,11 @@ pub(crate) unsafe fn try_run_compiled(
         ctx.is_null() || !unsafe { (*ctx).legacy_jit_withdrawn() },
         "contract breach: try_run_compiled called after legacy serial JIT withdrawal"
     );
+    ensure_bytecode_constants_mutation_hook_registered();
+    sync_constants_mutation_epoch();
+    if func_value.bytecode_constants_mutated() {
+        return Ok(None);
+    }
     let id = func.jit_runtime().compiled_id_or_assign();
     if id > max_compiled_id() {
         return Ok(None);
@@ -3214,7 +3308,7 @@ pub(crate) unsafe fn try_run_compiled(
             let consts: Vec<String> = func
                 .constants()
                 .iter()
-                .map(crate::emacs_core::print::print_value)
+                .map(crate::emacs_core::print::format_value_for_diagnostic)
                 .collect();
             eprintln!(
                 "[jit-debug] id={id} args={} ops={:?} constants={consts:?}",
@@ -3539,14 +3633,15 @@ pub(crate) fn armed_leaf_for_native_call(
 }
 
 /// Run a leaf returned by `armed_leaf_for_stack_call` on `args_ptr`
-/// (its premarshaled `Value` bits, NOT a pointer into the operand stack: a
-/// nested call's shim pushes onto it and may reallocate). Same result shape
+/// (its premarshaled `Value` bits; exact-arity passthrough from `bc_buf` is
+/// sound because the leaf prologue reads every argument word into its own
+/// frame before any call or allocation can mutate `bc_buf`). Same result shape
 /// as `try_run_compiled`: `Ok(None)` = interpret instead.
 ///
 /// # Safety
 /// `ctx` must point to the dormant owner-thread [`Context`], `leaf` must be a
 /// live leaf pointer armed under the current `leaf_slot_epoch`, and `args_ptr`
-/// must address `leaf.arity` readable tagged words for the call.
+/// must address `leaf.arity` readable tagged words through the leaf prologue.
 #[inline(never)]
 pub(crate) unsafe fn run_armed_leaf(
     ctx: *mut Context,
@@ -3560,6 +3655,11 @@ pub(crate) unsafe fn run_armed_leaf(
         ctx.is_null() || !unsafe { (*ctx).legacy_jit_withdrawn() },
         "contract breach: run_armed_leaf called after legacy serial JIT withdrawal"
     );
+    ensure_bytecode_constants_mutation_hook_registered();
+    sync_constants_mutation_epoch();
+    if func_value.bytecode_constants_mutated() {
+        return Ok(None);
+    }
     // Outermost armed call: the raw entry publishes no bases. The live tag
     // says native code is on the stack. A nested armed call during a framed
     // tail must not hide that frame's pointer. No snapshot and no extra `Rc`:
@@ -3594,6 +3694,8 @@ pub(crate) unsafe fn arm_leaf_slot(ctx: *mut Context, func: &ByteCodeFunction) {
         ctx.is_null() || !unsafe { (*ctx).legacy_jit_withdrawn() },
         "contract breach: arm_leaf_slot called after legacy serial JIT withdrawal"
     );
+    ensure_bytecode_constants_mutation_hook_registered();
+    sync_constants_mutation_epoch();
     let rt = func.jit_runtime();
     let epoch = leaf_slot_epoch();
     if rt.armed_leaf_word(epoch).is_some() {
@@ -3670,6 +3772,19 @@ pub(crate) unsafe fn resolve_spec_call_leaf(
         if super::compile::jit_tier_upgrade_enabled() {
             // SAFETY: `ctx` is the live owner `Context` guaranteed by this function's contract and any `args_ptr`/`leaf` arguments remain valid for the call.
             unsafe { probe_tier2_upgrade(&mut cache, id, func, ctx) };
+        }
+        // Do not eagerly FirstSight-compile large unheated callees on call #1
+        // from a spec site (e.g. a 150-op rebalancing helper taking ~1 ms to
+        // compile for ~1k calls). Already-compiled callees of any size are
+        // still returned and armed immediately; large uncompiled callees wait
+        // until they cross their own size-scaled heat threshold.
+        const FIRST_SIGHT_MAX_OPS: usize = 96;
+        let ops_len = func.executable_ops().len();
+        if cache.get(id).is_none()
+            && ops_len > FIRST_SIGHT_MAX_OPS
+            && !func.jit_runtime().is_hot_for_ops(ops_len)
+        {
+            return None;
         }
         match cache.get_or_insert_with(id, |cache| {
             // SAFETY: same dormant-Context contract as try_run_compiled.

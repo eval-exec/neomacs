@@ -4,11 +4,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_r8_unknown_format_specifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (error error error error error error)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"
@@ -25,7 +23,6 @@ fn div_r8_unknown_format_specifiers() {
 
 #[test]
 fn div_r8_empty_and_nil_regex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 caught nil caught)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"
@@ -40,7 +37,6 @@ fn div_r8_empty_and_nil_regex() {
 
 #[test]
 fn div_r8_deeply_nested_regex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<buffer *scratch*> 0 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"

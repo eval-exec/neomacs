@@ -6,12 +6,10 @@
 //! case-sensitive matching, preserve point via `save-excursion`, and signal
 //! explicit boundary errors before narrowing.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_replace_string_in_region_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((case-fold-search t)
       (cases nil))
@@ -53,8 +51,6 @@ fn oracle_prop_gnu_replace_string_in_region_contracts() {
 
 #[test]
 fn oracle_prop_gnu_replace_regexp_in_region_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((case-fold-search t)
       (cases nil))

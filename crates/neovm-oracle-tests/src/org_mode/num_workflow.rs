@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_num_skip_property_comment_tags_update_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"* Alpha\\n** Beta\\n*** Leaf\\n** COMMENT Hidden\\n*** Hidden child\\n** Tagged :skip:\\n*** Tagged child\\n** Property\\n:PROPERTIES:\\n:UNNUMBERED: t\\n:END:\\n*** Property child\\n* Omega\\n\" 1 nil \"[1] \" bold) (\"** Beta\\n*** Leaf\\n** COMMENT Hidden\\n*** Hidden child\\n** Tagged :skip:\\n*** Tagged child\\n** Property\\n:PROPERTIES:\\n:UNNUMBERED: t\\n:END:\\n*** Property child\\n* Omega\\n\" 2 nil \"[1.1] \" bold) (\"*** Leaf\\n** COMMENT Hidden\\n*** Hidden child\\n** Tagged :skip:\\n*** Tagged child\\n** Property\\n:PROPERTIES:\\n:UNNUMBERED: t\\n:END:\\n*** Property child\\n* Omega\\n\" 3 nil \"[1.1.1] \" bold) (\"** COMMENT Hidden\\n*** Hidden child\\n** Tagged :skip:\\n*** Tagged child\\n** Property\\n:PROPERTIES:\\n:UNNUMBERED: t\\n:END:\\n*** Property child\\n* Omega\\n\" 2 t \"\" nil) (\"*** Hidden child\\n** Tagged :skip:\\n*** Tagged child\\n** Property\\n:PROPERTIES:\\n:UNNUMBERED: t\\n:END:\\n*** Property child\\n* Omega\\n\" 3 nil \"\" nil) (\"** Tagged :skip:\\n*** Tagged child\\n** Property\\n:PROPERTIES:\\n:UNNUMBERED: t\\n:END:\\n*** Property child\\n* Omega\\n\" 2 t \"\" nil) (\"*** Tagged child\\n** Property\\n:PROPERTIES:\\n:UNNUMBERED: t\\n:END:\\n*** Property child\\n* Omega\\n\" 3 nil \"\" nil) (\"** Property\\n:PROPERTIES:\\n:UNNUMBERED: t\\n:END:\\n*** Property child\\n* Omega\\n\" 2 t \"\" nil) (\"*** Property child\\n* Omega\\n\" 3 nil \"\" nil) (\"* Omega\\n\" 1 nil \"[2] \" bold)) ((\"* Alpha\\n** Beta\\n*** Inserted\\n*** Leaf\\n** COMMENT Hidden\\n*** Hidden child\\n** Tagged\" 1 nil \"[1] \" bold) (\"** Beta\\n*** Inserted\\n*** Leaf\\n** COMMENT Hidden\\n*** Hidden child\\n** Tagged\" 2 nil \"[1.1] \" bold) (\"*** Inserted\\n*** Leaf\\n** COMMENT Hidden\\n*** Hidden child\\n** Tagged\" 3 nil \"[1.1.1] \" bold) (\"*** Leaf\\n** COMMENT Hidden\\n*** Hidden child\\n** Tagged\" 3 nil \"[1.1.2] \" bold) (\"** COMMENT Hidden\\n*** Hidden child\\n** Tagged\" 2 t \"\" nil) (\"*** Hidden child\\n** Tagged\" 3 nil \"\" nil) (\"** Tagged\" 2 nil \"[1.2] \" bold) (\"\\n\" 3 nil \"[1.2.1] \" bold) (\"\\n*** Tagged child\\n\" 2 t \"\" nil) (\"\\n*** Tagged child\\n** Property\\n:PROPERTIES:\\n:UNNUMBERED: t\\n:END:\\n\" 3 nil \"\" nil) (\"\\n*** Tagged child\\n** Property\\n:PROPERTIES:\\n:UNNUMBERED: t\\n:END:\\n*** Property child\\n\" 1 nil \"[2] \" bold)) nil \"* Alpha\\n** Beta\\n*** Inserted\\n*** Leaf\\n** COMMENT Hidden\\n*** Hidden child\\n** Tagged\\n*** Tagged child\\n** Property\\n:PROPERTIES:\\n:UNNUMBERED: t\\n:END:\\n*** Property child\\n* Omega\\n\")""#
     ]];
@@ -72,8 +69,6 @@ fn org_num_skip_property_comment_tags_update_combo() {
 
 #[test]
 fn org_num_odd_levels_and_footnotes_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"* Top\\n*** Odd child\\n***** Odd grandchild\\n* Footnotes\\n[fn:1] Footnote text.\\n* Tail\\n\" 1 nil \"1 \") (\"*** Odd child\\n***** Odd grandchild\\n* Footnotes\\n[fn:1] Footnote text.\\n* Tail\\n\" 2 nil \"1.1 \") (\"***** Odd grandchild\\n* Footnotes\\n[fn:1] Footnote text.\\n* Tail\\n\" 3 nil \"1.1.1 \") (\"* Footnotes\\n[fn:1] Footnote text.\\n* Tail\\n\" 1 t \"\") (\"* Tail\\n\" 1 nil \"2 \"))""#
     ]];
@@ -113,8 +108,6 @@ fn org_num_odd_levels_and_footnotes_combo() {
 
 #[test]
 fn org_num_mode_toggle_clear_reenable_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 3 \"1|\") (5 8 \"1-1|\") (10 12 \"2|\")) (nil nil) ((\"* A\\n** B\\n* C\\n** D\\n\" \"1|\") (\"** B\\n* C\\n** D\\n\" \"1-1|\") (\"* C\\n** D\\n\" \"2|\") (\"** D\\n\" \"2-1|\")) \"* A\\n** B\\n* C\\n** D\\n\")""#
     ]];
@@ -157,8 +150,6 @@ fn org_num_mode_toggle_clear_reenable_combo() {
 
 #[test]
 fn org_num_narrow_mutate_promote_refresh_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((initial nil nil ((\"* Root\" 1 nil \"<1> \" org-warning) (\"** A\" 2 nil \"<1-1> \" org-warning) (\"*** A1\" 3 nil \"<1-1-1> \" org-warning) (\"*** A2 :skip:\" 3 t \"\" nil) (\"**** A2 child\" 4 nil \"\" nil) (\"** B\" 2 t \"\" nil) (\"*** B child\" 3 nil \"\" nil) (\"* Tail\" 1 nil \"<2> \" org-warning))) (after-narrow-insert nil nil ((\"* Root\" 1 nil \"<1> \" org-warning) (\"** A\" 2 nil \"<1-1> \" org-warning) (\"*** A1\" 3 nil \"<1-1-1> \" org-warning) (\"*** A2 :skip:\" 3 t \"\" nil) (\"**** A2 child*** A3\" 4 nil \"\" nil) (\"**** A3 child\" 4 nil \"\" nil) (\"** B\" 2 t \"\" nil) (\"*** B child\" 3 nil \"\" nil) (\"* Tail\" 1 nil \"<2> \" org-warning))) (after-unskip nil nil ((\"* Root\" 1 nil \"<1> \" org-warning) (\"** A\" 2 nil \"<1-1> \" org-warning) (\"*** A1\" 3 nil \"<1-1-1> \" org-warning) (\"*** A2\" 3 nil \"<1-1-2> \" org-warning) (\"**** A2 child*** A3\" 4 nil \"<1-1-2-1> \" org-warning) (\"**** A3 child\" 4 nil \"<1-1-2-2> \" org-warning) (\"** B\" 2 t \"\" nil) (\"*** B child\" 3 nil \"\" nil) (\"* Tail\" 1 nil \"<2> \" org-warning))) (after-promote nil nil ((\"* Root\" 1 nil \"<1> \" org-warning) (\"** A\" 2 nil \"<1-1> \" org-warning) (\"*** A1\" 3 nil \"<1-1-1> \" org-warning) (\"*** A2\" 3 nil \"<1-1-2> \" org-warning) (\"**** A2 child*** A3\" 4 nil \"<1-1-2-1> \" org-warning) (\"*** A3 child\" 3 nil \"<1-1-3> \" org-warning) (\"** B\" 2 t \"\" nil) (\"*** B child\" 3 nil \"\" nil) (\"* Tail\" 1 nil \"<2> \" org-warning))) (after-delete nil nil ((\"* Root\" 1 nil \"<1> \" org-warning) (\"** A\" 2 nil \"<1-1> \" org-warning) (\"*** A2\" 3 nil \"<1-1-1> \" org-warning) (\"**** A2 child*** A3\" 4 nil \"<1-1-1-1> \" org-warning) (\"*** A3 child\" 3 nil \"<1-1-2> \" org-warning) (\"** B\" 2 t \"\" nil) (\"*** B child\" 3 nil \"\" nil) (\"* Tail\" 1 nil \"<2> \" org-warning))) (after-widen-update nil nil ((\"* Root\" 1 nil \"<1> \" org-warning) (\"** A\" 2 nil \"<1-1> \" org-warning) (\"*** A2\" 3 nil \"<1-1-1> \" org-warning) (\"**** A2 child*** A3\" 4 nil \"<1-1-1-1> \" org-warning) (\"*** A3 child\" 3 nil \"<1-1-2> \" org-warning) (\"** B\" 2 t \"\" nil) (\"*** B child\" 3 nil \"\" nil) (\"* Tail\" 1 nil \"<2> \" org-warning)))) \"* Root\\n** A\\n*** A2\\n**** A2 child*** A3\\n*** A3 child\\n\\n** B\\n:PROPERTIES:\\n:UNNUMBERED: t\\n:END:\\n*** B child\\n* Tail\\n\")""#
     ]];
@@ -248,8 +239,6 @@ fn org_num_narrow_mutate_promote_refresh_combo() {
 
 #[test]
 fn org_num_face_skip_cleanup_archive_footnotes_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable states)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -339,8 +328,6 @@ fn org_num_face_skip_cleanup_archive_footnotes_combo() {
 
 #[test]
 fn org_num_folded_subtree_cut_paste_renumber_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable states)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

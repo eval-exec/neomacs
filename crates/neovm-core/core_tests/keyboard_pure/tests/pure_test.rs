@@ -277,3 +277,138 @@ fn positioned_keyboard_events_and_lucid_modifiers_follow_symbol_policy() {
         vec![Value::fixnum(1)]
     );
 }
+
+#[test]
+fn describe_single_key_text_preserves_gnu_multibyte_rules() {
+    crate::test_utils::init_test_tracing();
+    use crate::keyboard_pure::describe_single_key_text;
+    use crate::tagged::value::SymbolMode;
+
+    let fixnum =
+        describe_single_key_text(&Value::fixnum('a' as i64), false, SymbolMode::Bare).unwrap();
+    assert_eq!(fixnum.bytes(), b"a");
+    assert!(
+        fixnum.is_multibyte(),
+        "integer character events are always multibyte"
+    );
+
+    let symbol = describe_single_key_text(&Value::symbol("tab"), false, SymbolMode::Bare).unwrap();
+    assert_eq!(symbol.bytes(), b"<tab>");
+    assert!(!symbol.is_multibyte(), "ASCII symbol events are unibyte");
+
+    let plain = describe_single_key_text(&Value::symbol("tab"), true, SymbolMode::Bare).unwrap();
+    assert_eq!(plain.bytes(), b"tab");
+
+    let unibyte = Value::heap_string(crate::heap_types::LispString::from_unibyte(vec![65, 200]));
+    let desc = describe_single_key_text(&unibyte, false, SymbolMode::Bare).unwrap();
+    assert_eq!(desc.bytes(), &[65, 200]);
+    assert!(
+        !desc.is_multibyte(),
+        "string events copy the input multibyte flag"
+    );
+
+    let multibyte = Value::heap_string(crate::heap_types::LispString::from_emacs_bytes(vec![
+        0x41, 0xE2, 0x80, 0x99,
+    ]));
+    let desc = describe_single_key_text(&multibyte, false, SymbolMode::Bare).unwrap();
+    assert!(desc.is_multibyte());
+}
+
+#[test]
+fn key_description_typed_composition_matches_fconcat() {
+    crate::test_utils::init_test_tracing();
+    use crate::keyboard_pure::KeyDescription;
+
+    let empty = KeyDescription::join_with_unibyte_separator(Vec::new(), b" ");
+    assert!(matches!(empty, KeyDescription::Unibyte(ref b) if b.is_empty()));
+
+    let unibyte = KeyDescription::Unibyte(vec![b'<', b't', b'a', b'b', b'>'])
+        .concat(KeyDescription::Unibyte(b" ".to_vec()))
+        .concat(KeyDescription::Unibyte(b"<f1>".to_vec()));
+    assert!(!unibyte.is_multibyte());
+    assert_eq!(unibyte.bytes(), b"<tab> <f1>");
+
+    let promoted = KeyDescription::Unibyte(vec![65, 200])
+        .concat(KeyDescription::Multibyte(vec![0xE4, 0xB8, 0x80]));
+    assert!(promoted.is_multibyte());
+    assert_eq!(
+        promoted.bytes(),
+        [
+            neovm_value::emacs_char::str_to_multibyte(&[65, 200]),
+            vec![0xE4, 0xB8, 0x80],
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn describe_key_sequence_folds_meta_prefix_and_joins_components() {
+    crate::test_utils::init_test_tracing();
+    use crate::keyboard_pure::{KeyDescription, describe_key_sequence};
+    use crate::tagged::value::SymbolMode;
+
+    let meta_a =
+        describe_key_sequence(&[Value::fixnum(27), Value::fixnum(97)], SymbolMode::Bare).unwrap();
+    assert!(meta_a.is_multibyte());
+    assert_eq!(meta_a.bytes(), b"M-a");
+
+    let lone_esc = describe_key_sequence(&[Value::fixnum(27)], SymbolMode::Bare).unwrap();
+    assert_eq!(lone_esc.bytes(), b"ESC");
+
+    let doubled_esc = describe_key_sequence(
+        &[Value::fixnum(27), Value::fixnum(27), Value::fixnum(97)],
+        SymbolMode::Bare,
+    )
+    .unwrap();
+    assert_eq!(doubled_esc.bytes(), b"ESC M-a");
+
+    let empty = describe_key_sequence(&[], SymbolMode::Bare).unwrap();
+    assert!(matches!(empty, KeyDescription::Unibyte(ref b) if b.is_empty()));
+
+    let symbols = describe_key_sequence(
+        &[Value::symbol("tab"), Value::symbol("f1")],
+        SymbolMode::Bare,
+    )
+    .unwrap();
+    assert!(!symbols.is_multibyte());
+    assert_eq!(symbols.bytes(), b"<tab> <f1>");
+
+    let mixed = describe_key_sequence(
+        &[Value::symbol("tab"), Value::fixnum('a' as i64)],
+        SymbolMode::Bare,
+    )
+    .unwrap();
+    assert!(mixed.is_multibyte());
+    assert_eq!(mixed.bytes(), b"<tab> a");
+}
+
+#[test]
+fn describe_text_char_returns_typed_gnu_representation() {
+    crate::test_utils::init_test_tracing();
+    use crate::keyboard_pure::KeyDescription;
+    use crate::keyboard_pure::describe_text_char;
+
+    let ascii = describe_text_char(Value::fixnum('a' as i64)).unwrap();
+    assert!(matches!(ascii, KeyDescription::Unibyte(_)));
+    assert_eq!(ascii.bytes(), b"a");
+
+    let control = describe_text_char(Value::fixnum(0)).unwrap();
+    assert!(matches!(control, KeyDescription::Unibyte(_)));
+    assert_eq!(control.bytes(), b"^@");
+
+    let unicode = describe_text_char(Value::fixnum(0x4E00)).unwrap();
+    assert!(matches!(unicode, KeyDescription::Multibyte(_)));
+    assert_eq!(unicode.bytes(), "\u{4e00}".as_bytes());
+
+    let raw = describe_text_char(Value::fixnum(0x3FFF80)).unwrap();
+    assert!(matches!(raw, KeyDescription::Multibyte(_)));
+    assert_eq!(
+        raw.bytes(),
+        neovm_value::emacs_char::EmacsChar::from_code(0x3FFF80)
+            .unwrap()
+            .to_emacs_bytes()
+    );
+
+    assert!(describe_text_char(Value::string("a")).is_err());
+    assert!(describe_text_char(Value::fixnum(-1)).is_err());
+}

@@ -5,7 +5,7 @@ use super::*;
 fn grid() -> PixelGrid {
     PixelGrid::new(1.0)
 }
-use crate::render_thread::render_quality::WindowAnimationSpecs;
+use crate::render_thread::render_quality::LayoutMotionSpec;
 use neomacs_display_protocol::motion_spec::MotionSpec;
 use neomacs_display_protocol::motion_spec::{MotionDuration, TweenSpec};
 use neomacs_display_protocol::presentation_origin::BufferModiff;
@@ -21,23 +21,13 @@ fn frame_at(origin: EventTime, millis: u64) -> FrameSample {
     FrameSample::new(origin.plus(Duration::from_millis(millis)), Duration::ZERO)
 }
 
-/// Every role on one 100ms linear curve.
-///
-/// The tests below are about the morph's mechanics, not about the four slots
-/// having different shapes, so giving each role the same curve keeps their
-/// arithmetic readable: a sample's progress is the elapsed fraction.
-fn tween_100ms() -> WindowAnimationSpecs {
-    let tween = MotionSpec::Tween(TweenSpec {
+/// A 100ms linear curve, so a sample's progress is the elapsed fraction.
+fn tween_100ms() -> LayoutMotionSpec {
+    LayoutMotionSpec::new(MotionSpec::Tween(TweenSpec {
         duration: MotionDuration::new(Duration::from_millis(100)).expect("a positive duration"),
         easing: TransitionEasing::Linear,
         bezier: None,
-    });
-    WindowAnimationSpecs {
-        resize: tween,
-        movement: tween,
-        open: tween,
-        close: tween,
-    }
+    }))
 }
 
 fn window(id: i64, bounds: Rect) -> WindowInfo {
@@ -153,30 +143,85 @@ fn a_commit_that_moves_nothing_does_not_restart_a_motion_in_flight() {
         );
     }
 
-    // Halfway through a 100ms tween the pane must be halfway, not back at the
-    // start. 800 -> 400 means it still covers 600 at the midpoint.
+    // Halfway through a 100ms tween the shared edge is halfway. 800 -> 400
+    // means the seam is still at 600. A restart would put it back near 800;
+    // cancelling the morph would snap it to 400.
+    //
+    // The old picture is fitted onto the shrinking pane's current rect, so
+    // the right edge of that cover is still the divider. The new window is
+    // a pop-in inside the ground past that divider, faded halfway. A restart
+    // would put the divider back near 800; cancelling the morph would snap
+    // it to 400.
     let (_, composition) = driver.on_frame(presentation(), frame_at(origin, 50), grid());
-
-    // Measured from the vacated strip, not from the pane's own quad. A blit
-    // carries the rect it *paints*, and a shrinking pane paints its
-    // destination size (400) from the first frame onward — the travel shows up
-    // as the strip beside it, which is exactly the area it has not yet given
-    // up. So the strip's width is what says how far along the motion is, and a
-    // restart would collapse it toward zero.
-    // A shrinking pane contributes two `Previous` placements: the reflow ghost,
-    // which starts at the pane's own origin, and the strip, which starts where
-    // the pane will end. Only the second one travels.
-    let strip = composition
+    let cover_right = composition
         .blits
         .iter()
         .filter(|blit| blit.source == neomacs_renderer_wgpu::PaneSource::Previous)
-        .find(|blit| blit.bounds.x > 0.0)
-        .expect("a shrinking pane leaves a strip while it travels");
-    let travelling_edge = strip.bounds.x + strip.bounds.width;
+        .map(|blit| blit.bounds.x + blit.bounds.width)
+        .fold(0.0_f32, f32::max);
+    let entering = composition
+        .blits
+        .iter()
+        .find(|blit| {
+            blit.source == neomacs_renderer_wgpu::PaneSource::Destination && blit.opacity < 1.0
+        })
+        .expect("the new window is the pop-in");
     assert!(
-        (travelling_edge - 600.0).abs() < 5.0,
-        "the motion was restarted by commits that moved nothing: the pane still \
-         reaches {travelling_edge} at the midpoint, expected 600"
+        (cover_right - 600.0).abs() < 1.0,
+        "the motion was restarted by commits that moved nothing: the old picture \
+         still reaches {cover_right} at the midpoint, expected 600"
+    );
+    assert!(
+        (entering.bounds.x - cover_right).abs() < 1.0
+            && (entering.bounds.width - 200.0).abs() < 1.0
+            && (entering.bounds.height - 300.0).abs() < 1.0
+            && (entering.opacity - 0.5).abs() < 1e-3,
+        "the new window overlaps the shrinking one: {:?} opacity {}, divider {cover_right}",
+        entering.bounds,
+        entering.opacity
+    );
+}
+
+#[test]
+fn a_commit_that_leaves_one_window_still_does_not_animate_it() {
+    // Windows 2 and 3 trade width. Window 1's origin and size stay. The
+    // commits that arrive while that motion runs — a blink, a mode line —
+    // must not start a pop-in on window 1, and must not restart the motion.
+    let origin = origin();
+    let before = vec![
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 400.0, 600.0)),
+        window(3, rect(800.0, 0.0, 400.0, 600.0)),
+    ];
+    let after = vec![
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 500.0, 600.0)),
+        window(3, rect(900.0, 0.0, 300.0, 600.0)),
+    ];
+    let mut driver = commit(LayoutDriver::Settled, &before, &after, origin);
+    for ms in [10, 20, 30, 40, 50] {
+        driver = commit(
+            driver,
+            &after,
+            &after,
+            origin.plus(Duration::from_millis(ms)),
+        );
+    }
+    assert!(driver.wants_frames(), "the neighbours are still travelling");
+    let (_, composition) = driver.on_frame(presentation(), frame_at(origin, 50), grid());
+    assert!(
+        composition
+            .blits
+            .iter()
+            .all(|blit| blit.mat.is_none() && (blit.opacity - 1.0).abs() < 1e-3),
+        "a window that kept its box has no fade, border, or shadow"
+    );
+    assert!(
+        composition.blits.iter().any(|blit| {
+            blit.source == neomacs_renderer_wgpu::PaneSource::Previous
+                && (blit.bounds.x - 850.0).abs() < 1.0
+        }),
+        "the motion was restarted: window 3 should still be crossing x=850"
     );
 }
 

@@ -6,11 +6,10 @@
 //! ob-sh integration, org-export with #+INCLUDE, and org-cycle
 //! with STARTUP visibility settings.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn combo60_babel_var_table_reference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((30 70) (:result-count 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -33,7 +32,6 @@ fn combo60_babel_var_table_reference() {
 
 #[test]
 fn combo60_agenda_custom_command_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:command-count 2 :keys (\"w\" \"h\") :names (\"Work\" \"Home\") :types (tags-todo tags) :matches (\"work\" \"home\"))""#
     ]];
@@ -58,7 +56,6 @@ fn combo60_agenda_custom_command_structure() {
 
 #[test]
 fn combo60_capture_template_multi_target() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:count 4) (:keys (\"t\" \"j\" \"p\" \"w\")) (:descs (\"Todo\" \"Journal\" \"Protocol\" \"Web\")))""#
     ]];
@@ -86,7 +83,6 @@ fn combo60_capture_template_multi_target() {
 
 #[test]
 fn combo60_babel_tangle_file_write() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"(with-temp-buffer
   (org-mode)
@@ -109,7 +105,6 @@ fn combo60_babel_tangle_file_write() {
 
 #[test]
 fn combo60_persist_basic_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:register-fbound t) (:read-fbound t) (:write-fbound t) (:gc-fbound t) (:registered nil :written nil))""#
     ]];
@@ -136,7 +131,6 @@ fn combo60_persist_basic_operations() {
 
 #[test]
 fn combo60_plot_table_extract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:plot-fbound t) (:table-to-lisp ((\"X\" \"Y\") hline (\"1\" \"2\") (\"3\" \"4\") (\"5\" \"6\"))) (:row-count 5))""#
     ]];
@@ -160,7 +154,6 @@ fn combo60_plot_table_extract() {
 
 #[test]
 fn combo60_babel_ob_sh_integration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"ob-sh\")""#
     ]];
@@ -183,7 +176,6 @@ fn combo60_babel_ob_sh_integration() {
 
 #[test]
 fn combo60_export_with_include_directive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:export-ok t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -207,7 +199,6 @@ fn combo60_export_with_include_directive() {
 
 #[test]
 fn combo60_startup_visibility_settings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:A-invisible nil) (:A1-invisible org-fold-outline) (:after-show-A-invisible nil))""#
     ]];
@@ -236,7 +227,6 @@ fn combo60_startup_visibility_settings() {
 
 #[test]
 fn combo60_babel_var_complex_nested_reference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (14 (:result-count 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

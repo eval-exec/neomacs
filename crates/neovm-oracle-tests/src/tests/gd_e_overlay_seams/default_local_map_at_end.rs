@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_prop_gde_overlay_default_local_map_at_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((property-map (make-sparse-keymap)) (buffer-map (make-sparse-keymap)))
   (define-key property-map "x" #'ignore)
   (define-key buffer-map "x" #'forward-char)

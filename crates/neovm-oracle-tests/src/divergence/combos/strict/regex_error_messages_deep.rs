@@ -4,11 +4,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_r4_malformed_regex_error_messages_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (nil \"Unmatched [ or [^\" \"Invalid content of \\\\{\\\\}\" nil nil nil \"Unmatched [ or [^\")""#
     ]];
@@ -36,7 +34,6 @@ fn div_r4_malformed_regex_error_messages_deep() {
 
 #[test]
 fn div_r4_c_level_error_messages() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (other (fixnump nil) (fixnump nil) (characterp nil) (wholenump -1))""#
     ]];

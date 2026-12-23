@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo102_org_table_formula_debug_info() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:debugger-fbound t :edit-formula-fbound nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (list
@@ -11,7 +10,6 @@ fn combo102_org_table_formula_debug_info() {
 }
 #[test]
 fn combo102_org_babel_remove_blank_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:chomp-fbound t :trim-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ob-core) (list
@@ -21,7 +19,6 @@ fn combo102_org_babel_remove_blank_lines() {
 }
 #[test]
 fn combo102_org_export_reference_target() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox)
@@ -33,7 +30,6 @@ fn combo102_org_export_reference_target() {
 }
 #[test]
 fn combo102_org_latex_fragment_inline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -46,7 +42,6 @@ fn combo102_org_latex_fragment_inline() {
 }
 #[test]
 fn combo102_org_latex_environment_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -59,7 +54,6 @@ fn combo102_org_latex_environment_block() {
 }
 #[test]
 fn combo102_org_babel_call_with_arguments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ob-emacs-lisp)
@@ -74,7 +68,6 @@ fn combo102_org_babel_call_with_arguments() {
 }
 #[test]
 fn combo102_org_heading_levels_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:count 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -87,7 +80,6 @@ fn combo102_org_heading_levels_consistency() {
 }
 #[test]
 fn combo102_org_comment_block_content() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -101,7 +93,6 @@ fn combo102_org_comment_block_content() {
 }
 #[test]
 fn combo102_org_timestamp_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:has-schedule nil :planning-count 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -114,7 +105,6 @@ fn combo102_org_timestamp_remove() {
 }
 #[test]
 fn combo102_org_babel_chomp_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:chomp-empty \"\" :chomp-spaces \"  hello  \" :trim-empty \"\" :trim-spaces \"hello\")""#
     ]];

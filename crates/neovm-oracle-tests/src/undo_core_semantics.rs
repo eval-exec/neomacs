@@ -6,12 +6,9 @@
 //! depending on interactive command-loop undo state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_undo_boundary_idempotence_and_disabled_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (let ((results nil))
@@ -32,8 +29,6 @@ fn oracle_undo_boundary_idempotence_and_disabled_buffer() {
 
 #[test]
 fn oracle_buffer_enable_disable_undo_current_and_named_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((buf (generate-new-buffer "neovm--undo-core")))
   (unwind-protect
@@ -61,8 +56,6 @@ fn oracle_buffer_enable_disable_undo_current_and_named_buffers() {
 
 #[test]
 fn oracle_primitive_undo_manual_insert_and_delete_records() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcd")
@@ -86,8 +79,6 @@ fn oracle_primitive_undo_manual_insert_and_delete_records() {
 
 #[test]
 fn oracle_primitive_undo_property_records_preserve_nil_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcd")
@@ -108,8 +99,6 @@ fn oracle_primitive_undo_property_records_preserve_nil_values() {
 
 #[test]
 fn oracle_text_property_undo_records_use_character_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "aβc")
@@ -124,8 +113,6 @@ fn oracle_text_property_undo_records_use_character_positions() {
 
 #[test]
 fn oracle_primitive_undo_property_records_use_character_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "aβc")
@@ -142,8 +129,6 @@ fn oracle_primitive_undo_property_records_use_character_positions() {
 
 #[test]
 fn oracle_undo_restores_heterogeneous_text_property_intervals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdef")
@@ -163,8 +148,6 @@ fn oracle_undo_restores_heterogeneous_text_property_intervals() {
 
 #[test]
 fn oracle_undo_restores_removed_property_when_range_start_was_unpropertied() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdef")
@@ -182,8 +165,6 @@ fn oracle_undo_restores_removed_property_when_range_start_was_unpropertied() {
 
 #[test]
 fn oracle_let_bound_buffer_undo_list_on_modified_buffer_skips_first_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcd")

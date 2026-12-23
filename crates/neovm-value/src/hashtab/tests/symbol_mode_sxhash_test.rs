@@ -13,22 +13,21 @@ fn sxhash_positioned_builtin_modes_are_explicit() {
     let symbol = Value::symbol("sxhash-positioned-builtin");
     let first = positioned(symbol, 3);
     let second = positioned(symbol, 9);
-    let hashes: [fn(Vec<Value>, SymbolMode) -> EvalResult; 4] = [
-        builtin_sxhash_eq_with_mode,
-        builtin_sxhash_eql_with_mode,
-        builtin_sxhash_equal_with_mode,
-        builtin_sxhash_equal_including_properties_with_mode,
+    let hashes: [fn(Value, SymbolMode) -> EvalResult; 4] = [
+        builtin_sxhash_eq_with_mode_1,
+        builtin_sxhash_eql_with_mode_1,
+        builtin_sxhash_equal_with_mode_1,
+        builtin_sxhash_equal_including_properties_with_mode_1,
     ];
     for hash in hashes {
-        let bare = hash(vec![symbol], SymbolMode::Positioned).unwrap();
-        assert_eq!(hash(vec![first], SymbolMode::Positioned).unwrap(), bare);
-        assert_eq!(hash(vec![second], SymbolMode::Positioned).unwrap(), bare);
+        let bare = hash(symbol, SymbolMode::Positioned).unwrap();
+        assert_eq!(hash(first, SymbolMode::Positioned).unwrap(), bare);
+        assert_eq!(hash(second, SymbolMode::Positioned).unwrap(), bare);
         // Bare-mode SWPs remain opaque objects; do not globally strip positions.
         assert_eq!(
-            hash(vec![first], SymbolMode::Bare).unwrap(),
-            hash(vec![first], SymbolMode::Bare).unwrap()
+            hash(first, SymbolMode::Bare).unwrap(),
+            hash(first, SymbolMode::Bare).unwrap()
         );
-        assert!(hash(vec![], SymbolMode::Positioned).is_err());
     }
 }
 
@@ -161,4 +160,39 @@ fn repeated_equal_hash_of_a_raw_symbol_skips_name_validation() {
     }
     assert_eq!(symbol_equal_hash_name_validations(), 0);
     assert_eq!(crate::intern::resolve_sym_lisp_string_registry_reads(), 0);
+}
+
+#[test]
+fn sxhash_equal_hashes_equal_interpreted_lambdas_identically() {
+    crate::test_utils::init_test_tracing();
+    let sym = Value::symbol("sxhash-lambda-body-sym");
+    let pos_sym = positioned(sym, 17);
+    let make_fn = |body_sym: Value| {
+        Value::make_lambda(crate::value::LambdaData {
+            params: crate::value::LambdaParams::simple(vec![crate::intern::intern("x")]).into(),
+            body: vec![Value::list(vec![body_sym, Value::symbol("x")])],
+            env: Some(Value::list(vec![Value::cons(
+                Value::symbol("k"),
+                Value::fixnum(1),
+            )])),
+            docstring: None,
+            doc_form: None,
+            interactive: None,
+        })
+    };
+    let a = make_fn(sym);
+    let b = make_fn(sym);
+    let c = make_fn(pos_sym);
+    assert_ne!(a.bits(), b.bits());
+    assert!(crate::value::equal_value(&a, &b, 0));
+    assert_eq!(
+        sxhash_for(&a, HashTableTest::Equal, SymbolMode::Bare),
+        sxhash_for(&b, HashTableTest::Equal, SymbolMode::Bare),
+        "distinct equal interpreted closures must produce identical sxhash-equal"
+    );
+    assert_eq!(
+        sxhash_for(&a, HashTableTest::Equal, SymbolMode::Positioned),
+        sxhash_for(&c, HashTableTest::Equal, SymbolMode::Positioned),
+        "positioned symbols inside closures hash identically in Positioned mode"
+    );
 }

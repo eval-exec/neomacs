@@ -559,10 +559,9 @@ impl GuiTestPlan {
             self.scenario.name.as_str(),
         );
         let mut command = CommandSpec {
-            program: self
-                .program
-                .clone()
-                .unwrap_or_else(|| self.workspace_root.join("target/release-fast/neomacs")),
+            program: self.program.clone().unwrap_or_else(|| {
+                neomacs_test_env::default_neomacs_binary_path(&self.workspace_root)
+            }),
             args: self.args.clone().unwrap_or_else(|| {
                 vec![
                     "-Q".to_string(),

@@ -89,6 +89,29 @@ impl LinuxMonitorTracker {
             Self::Uninitialized | Self::Unavailable => PhysicalMonitorSizes::default(),
         }
     }
+
+    /// Return the persistent X11 tracker when the caller has verified that the
+    /// live winit window is on X11 (never called for Wayland windows).
+    pub(super) fn x11_tracker_for_x11_window(
+        &mut self,
+    ) -> Option<&super::x11_monitors::X11MonitorTracker> {
+        if matches!(self, Self::Uninitialized) {
+            *self = super::x11_monitors::X11MonitorTracker::connect(None)
+                .map_or(Self::Unavailable, Self::X11);
+        }
+        match self {
+            Self::X11(tracker) => Some(tracker),
+            Self::Wayland(_) | Self::Uninitialized | Self::Unavailable => None,
+        }
+    }
+
+    /// Return the persistent X11 tracker only if an X11 session is already active.
+    pub(super) fn existing_x11_tracker(&self) -> Option<&super::x11_monitors::X11MonitorTracker> {
+        match self {
+            Self::X11(tracker) => Some(tracker),
+            Self::Wayland(_) | Self::Uninitialized | Self::Unavailable => None,
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -337,6 +360,12 @@ impl RenderApp {
             self.comms
                 .send_input(InputEvent::MonitorsChanged { monitors: snapshot });
         }
+
+        if notify_monitors_changed {
+            self.reconcile_all_window_scales(
+                super::surface_resize::ScaleReconciliationTrigger::MonitorsChanged,
+            );
+        }
     }
 
     pub(super) fn handle_resumed(&mut self, event_loop: &dyn ActiveEventLoop) {
@@ -344,7 +373,7 @@ impl RenderApp {
         // surfaces are requested; route its Quit command through Emacs.
         #[cfg(target_os = "macos")]
         {
-            super::macos_quit_redirect::install(&self.comms.input_tx);
+            super::macos_quit_redirect::install_quit_menu(&self.comms.input_tx);
             self.macos_menu_bar.install(
                 &self.comms.input_tx,
                 &self.comms.cmd_rx,
@@ -384,7 +413,7 @@ impl RenderApp {
             .primary_window()
             .is_some_and(|ws| !ws.lifecycle.is_active());
         if needs_native && self.gpu_startup.is_none() {
-            let (width, height, title, decorations_enabled, visibility) = {
+            let (width, height, title, decorations_enabled, transparent_titlebar, visibility) = {
                 let primary = self.frame_windows.primary_window().unwrap();
                 let (w, h) = primary.lifecycle.native_size();
                 let chrome = primary.lifecycle.chrome();
@@ -393,6 +422,7 @@ impl RenderApp {
                     h,
                     chrome.title.clone(),
                     chrome.decorations_enabled,
+                    chrome.transparent_titlebar,
                     primary.visibility,
                 )
             };
@@ -402,12 +432,16 @@ impl RenderApp {
                 .with_surface_size(window_size_from_emacs_pixels(width, height))
                 .with_decorations(decorations_enabled)
                 .with_transparent(true);
-            let attrs =
-                crate::window_chrome::WindowChromeController::prepare(attrs, decorations_enabled);
+            let attrs = crate::window_chrome::WindowChromeController::prepare(
+                attrs,
+                decorations_enabled,
+                transparent_titlebar,
+            );
             let attrs = crate::window_identity::apply_platform_window_identity(
                 attrs,
                 event_loop,
                 self.frame_windows.window_identity(),
+                self.frame_windows.primary_override_redirect(),
             );
 
             tracing::info!(
@@ -423,16 +457,29 @@ impl RenderApp {
                 .get_or_insert(super::startup::RequestedContentSize::new(width, height));
             match event_loop.create_window(attrs) {
                 Ok(window) => {
+                    // The compositor has configured the window, so a wait for
+                    // the GPU now ends without Lisp having to act first.
+                    self.image_metadata.mark_primary_window_mapped();
                     let window: Arc<dyn winit::window::Window> = Arc::from(window);
                     if matches!(visibility, crate::thread_comm::WindowVisibility::Iconified) {
                         window.set_minimized(true);
                     }
                     NativeTextInputPolicy::for_gui_frame().apply_to_window(window.as_ref());
                     apply_option_key_policy(window.as_ref(), self.frame_windows.option_as_alt);
+                    // Publish the X11 window ids under the pending primary id
+                    // (0); AdoptPrimaryFrame rekeys them to the real frame id.
+                    crate::native_window_id::record_native_window_ids(
+                        &self.comms.native_window_ids,
+                        0,
+                        window.as_ref(),
+                    );
 
                     if self.clipboard.is_err() {
                         self.clipboard = crate::clipboard::ClipboardService::for_display(
                             event_loop.owned_display_handle(),
+                            crate::clipboard::SelectionRefreshClient::new(
+                                self.comms.input_tx.clone(),
+                            ),
                         );
                         if let Err(err) = &self.clipboard {
                             tracing::error!("Failed to initialize clipboard service: {err}");
@@ -445,7 +492,8 @@ impl RenderApp {
                     self.presentation_observer
                         .attach_display(event_loop.owned_display_handle());
 
-                    let raw_scale_factor = window.scale_factor();
+                    let raw_scale_factor =
+                        super::surface_resize::observe_live_window_scale(window.as_ref()).raw_scale;
                     let effective_scale = effective_window_scale_factor(raw_scale_factor);
                     {
                         let primary = self.frame_windows.primary_window_mut().unwrap();
@@ -464,6 +512,7 @@ impl RenderApp {
                         crate::window_chrome::WindowChromeController::request_initial_content_size(
                             window.as_ref(),
                             decorations_enabled,
+                            transparent_titlebar,
                             window_size_from_emacs_pixels(width, height)
                                 .to_physical(raw_scale_factor),
                         );
@@ -484,14 +533,24 @@ impl RenderApp {
                         phys.width,
                         phys.height
                     );
-
-                    let descriptor = crate::wgpu_instance_descriptor_with_display(
-                        event_loop.owned_display_handle(),
+                    neomacs_display_protocol::startup_timeline::record(
+                        neomacs_display_protocol::startup_timeline::StartupMilestone::NativeWindowCreated,
                     );
+
+                    // Only the first window can use the prelude; a retry or a
+                    // recreated window opens its stage cold.
+                    let source = match self.gpu_prelude.take() {
+                        Some(prelude) => super::gpu_startup::GpuStartupSource::Prelude(prelude),
+                        None => super::gpu_startup::GpuStartupSource::Cold(Box::new(
+                            crate::wgpu_instance_descriptor_with_display(
+                                event_loop.owned_display_handle(),
+                            ),
+                        )),
+                    };
                     let proxy = event_loop.create_proxy();
                     match super::gpu_startup::PendingGpuAttempt::start(
                         window.clone(),
-                        descriptor,
+                        source,
                         proxy,
                         neomacs_display_protocol::frame_time::observe_platform_now(),
                     ) {
@@ -582,9 +641,14 @@ impl RenderApp {
                     self.startup_adapter_choice = pending.adapter_choice().clone();
                     self.gpu_startup = Some(pending)
                 }
-                Ok(super::gpu_startup::GpuAttemptPoll::Ready { gpu, input, choice }) => {
+                Ok(super::gpu_startup::GpuAttemptPoll::Ready {
+                    gpu,
+                    pipelines,
+                    input,
+                    choice,
+                }) => {
                     self.startup_adapter_choice = choice;
-                    self.install_wgpu(gpu);
+                    self.install_wgpu(gpu, pipelines);
                     self.startup_input = Some(input);
                 }
                 Err(error) => {
@@ -606,22 +670,23 @@ impl RenderApp {
                 .primary_window()
                 .is_some_and(|primary| !primary.lifecycle.is_active())
         {
-            // Keep GPU-dependent commands in their original order. Shutdown
-            // must remain observable even for the legacy render-loop caller
-            // that has no evaluator preparation lifetime to monitor.
-            while let Ok(command) = self.comms.cmd_rx.try_recv() {
-                if matches!(
-                    command,
-                    crate::thread_comm::RenderCommand::Lifecycle(
-                        crate::thread_comm::LifecycleCommand::Shutdown
-                    )
-                ) {
-                    self.lifecycle_flags
-                        .request_shutdown(super::state::RenderShutdownReason::EvaluatorShutdown);
-                    self.exit_after_webview_shutdown(event_loop);
-                    return;
-                }
-                self.startup_commands.push_back(command);
+            // Keep GPU-dependent commands in their original order, and serve
+            // the ones that need no GPU now. Shutdown must remain observable
+            // even for the legacy render-loop caller that has no evaluator
+            // preparation lifetime to monitor.
+            let cmd_rx = self.comms.cmd_rx.clone();
+            let mut startup_commands = std::mem::take(&mut self.startup_commands);
+            let drained = hold_commands_during_gpu_startup(
+                &cmd_rx,
+                &mut startup_commands,
+                &mut |clipboard| self.serve_held_clipboard(clipboard, event_loop, now),
+            );
+            self.startup_commands = startup_commands;
+            if drained == StartupHold::ShutdownRequested {
+                self.lifecycle_flags
+                    .request_shutdown(super::state::RenderShutdownReason::EvaluatorShutdown);
+                self.exit_after_webview_shutdown(event_loop);
+                return;
             }
             // Enumeration can outlive this wake. Arm the 10s watch or the
             // warning never runs until the worker itself finishes.
@@ -645,7 +710,17 @@ impl RenderApp {
             self.monitor_refresh_gate.mark_dirty();
             self.recover_from_device_loss(event_loop);
         }
+        let windows_display_changed =
+            super::native_size_move::take_windows_display_change_pending();
+        if windows_display_changed {
+            self.monitor_refresh_gate.mark_dirty();
+        }
         self.refresh_monitor_snapshot(event_loop, now, true);
+        if windows_display_changed {
+            self.reconcile_all_window_scales(
+                super::surface_resize::ScaleReconciliationTrigger::WindowsDisplayChange,
+            );
+        }
         self.complete_pending_scale_changes();
         self.presentation_observer.dispatch_pending(
             self.renderer
@@ -665,6 +740,8 @@ impl RenderApp {
         }
         #[cfg(target_os = "linux")]
         self.flush_pending_wayland_selections(event_loop, now.into_instant());
+        #[cfg(target_os = "linux")]
+        self.report_wayland_selection_loss(event_loop);
         #[cfg(target_os = "macos")]
         {
             self.macos_menu_bar.service_test_control();
@@ -727,6 +804,9 @@ impl RenderApp {
             );
         }
         let destroyed = self.frame_windows.process_destroys();
+        for frame_id in &destroyed {
+            crate::thread_comm::remove_native_window_ids(&self.comms.native_window_ids, *frame_id);
+        }
         if self
             .tooltips
             .owner()
@@ -886,13 +966,16 @@ impl RenderApp {
         if let Some(selection_flush) = self.wayland_selections.next_flush_deadline() {
             deadline = Some(deadline.map_or(selection_flush, |d| d.min(selection_flush)));
         }
-        // A deferred application Quit must not wait for an unrelated event:
-        // keep a bounded retry deadline until the queue has room.
+        // Retry native application requests even when no new event arrives.
         #[cfg(target_os = "macos")]
-        if super::macos_quit_redirect::quit_is_pending() {
-            const QUIT_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
-            let quit_retry = now.plus(QUIT_RETRY_INTERVAL).into_instant();
-            deadline = Some(deadline.map_or(quit_retry, |d| d.min(quit_retry)));
+        {
+            let files_pending = super::macos_quit_redirect::deliver_pending_files();
+            if files_pending || super::macos_quit_redirect::quit_is_pending() {
+                const INPUT_RETRY_INTERVAL: std::time::Duration =
+                    std::time::Duration::from_millis(50);
+                let retry = now.plus(INPUT_RETRY_INTERVAL).into_instant();
+                deadline = Some(deadline.map_or(retry, |d| d.min(retry)));
+            }
         }
         match deadline {
             Some(deadline) => event_loop.set_control_flow(ControlFlow::WaitUntil(deadline)),
@@ -1171,7 +1254,15 @@ impl RenderApp {
             // contribute to the aggregate rate because the cycle cannot change
             // their pixels. Color remains a function of elapsed presentation
             // time, not the number of ticks.
-            let cycle_frame = if dynamic_effects_allowed {
+            // A nil `neomacs-visual-effects-mode` withdraws the standing color-cycle
+            // clock even when a buffer-local cursor profile would keep it.
+            let cycle_frame = if dynamic_effects_allowed
+                && self
+                    .render_policy
+                    .effective_visual_config()
+                    .visual_effects
+                    .enabled
+            {
                 window_state.render.compositor.current_frame.as_ref()
             } else {
                 None
@@ -1434,18 +1525,22 @@ impl RenderApp {
     pub(super) fn observe_pending_content(&mut self, surface: winit::dpi::PhysicalSize<u32>) {
         if let Some(pending) = &self.gpu_startup {
             let window = pending.window();
-            let decorated = self
-                .frame_windows
-                .primary_window()
-                .unwrap()
-                .chrome()
-                .decorations_enabled;
-            let insets = crate::window_chrome::WindowChromeController::insets(window, decorated);
+            let (decorated, transparent_titlebar) = {
+                let chrome = self.frame_windows.primary_window().unwrap().chrome();
+                (chrome.decorations_enabled, chrome.transparent_titlebar)
+            };
+            let insets = crate::window_chrome::WindowChromeController::insets(
+                window,
+                decorated,
+                transparent_titlebar,
+            );
             let content = insets.content_size(surface.width, surface.height);
             let (width, height) = super::state::emacs_pixels_from_window_size(
                 content.0,
                 content.1,
-                effective_window_scale_factor(window.scale_factor()),
+                effective_window_scale_factor(
+                    super::surface_resize::observe_live_window_scale(window).raw_scale,
+                ),
             );
             self.pending_content_size.observe_content(width, height);
         }
@@ -1662,6 +1757,44 @@ pub(super) fn publish_monitor_snapshot(
         false
     }
 }
+
+/// How [`hold_commands_during_gpu_startup`] left the command channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StartupHold {
+    /// Every queued command was served or deferred.
+    Drained,
+    /// The evaluator asked the render thread to shut down.
+    ShutdownRequested,
+}
+
+/// Take every command queued on CMD_RX while GPU startup holds command
+/// processing. Clipboard commands need no GPU and go to SERVE_CLIPBOARD now
+/// (Lisp's first redisplay asks for the selection owner); every other command
+/// is pushed on DEFERRED in arrival order. A shutdown stops the drain.
+pub(super) fn hold_commands_during_gpu_startup(
+    cmd_rx: &crossbeam_channel::Receiver<crate::thread_comm::RenderCommand>,
+    deferred: &mut std::collections::VecDeque<crate::thread_comm::RenderCommand>,
+    serve_clipboard: &mut dyn FnMut(crate::thread_comm::ClipboardCommand),
+) -> StartupHold {
+    use crate::thread_comm::{HeldCommandClass, LifecycleCommand, RenderCommand};
+    while let Ok(command) = cmd_rx.try_recv() {
+        if matches!(
+            command,
+            RenderCommand::Lifecycle(LifecycleCommand::Shutdown)
+        ) {
+            return StartupHold::ShutdownRequested;
+        }
+        match command.classify_while_held() {
+            HeldCommandClass::Serviced(clipboard) => serve_clipboard(clipboard),
+            HeldCommandClass::Deferred(command) => deferred.push_back(command),
+        }
+    }
+    StartupHold::Drained
+}
+
+#[cfg(test)]
+#[path = "tests/startup_hold_test.rs"]
+mod startup_hold_tests;
 
 #[cfg(test)]
 mod monitor_mm_tests {

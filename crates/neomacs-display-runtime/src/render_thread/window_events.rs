@@ -67,9 +67,19 @@ impl RenderApp {
                 device_id,
                 delta,
                 phase,
+                source,
                 ..
             } => {
-                self.handle_mouse_wheel(window_id, device_id, delta, phase);
+                self.handle_mouse_wheel(window_id, device_id, delta, phase, source);
+                Ok(())
+            }
+            WindowEvent::PinchGesture {
+                device_id,
+                delta,
+                phase,
+                ..
+            } => {
+                self.handle_pinch_gesture(window_id, device_id, delta, phase);
                 Ok(())
             }
             other => Err(other),
@@ -148,6 +158,36 @@ impl RenderApp {
             .unwrap_or(0)
     }
 
+    fn keyboard_frame_for_window_event(&self, window_id: WindowId) -> u64 {
+        self.frame_windows
+            .keyboard_frame_for_winit(window_id)
+            .unwrap_or(0)
+    }
+
+    pub(super) fn apply_intra_window_focus_transition(
+        &mut self,
+        transition: super::frame_windows::IntraWindowFocusTransition,
+    ) {
+        {
+            let mut opacity = self
+                .comms
+                .frame_opacity
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            opacity.focus(transition.previous_frame_id, false);
+            opacity.focus(transition.next_frame_id, true);
+        }
+        self.refresh_frame_opacity();
+        self.comms.send_input(InputEvent::WindowFocus {
+            focused: false,
+            emacs_frame_id: transition.previous_frame_id,
+        });
+        self.comms.send_input(InputEvent::WindowFocus {
+            focused: true,
+            emacs_frame_id: transition.next_frame_id,
+        });
+    }
+
     fn record_typing_speed_keypress(&mut self, window_id: WindowId) {
         if !self.effects.typing_speed.enabled {
             return;
@@ -206,7 +246,8 @@ impl RenderApp {
                 state: ElementState::Pressed,
                 ..
             }
-            | WindowEvent::MouseWheel { .. } => live_owner,
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. } => live_owner,
             WindowEvent::KeyboardInput { event, .. } => {
                 live_owner && event.state == ElementState::Pressed
             }
@@ -294,12 +335,20 @@ impl RenderApp {
                     size.height
                 );
                 self.monitor_refresh_gate.mark_dirty();
+                self.reconcile_window_scale(
+                    window_id,
+                    super::surface_resize::ScaleReconciliationTrigger::WindowSurfaceResized,
+                );
 
                 self.apply_native_surface_resize(window_id, size);
             }
 
             WindowEvent::Moved(position) => {
                 self.monitor_refresh_gate.mark_dirty();
+                self.reconcile_window_scale(
+                    window_id,
+                    super::surface_resize::ScaleReconciliationTrigger::WindowMoved,
+                );
                 let emacs_fid = self.emacs_frame_for_window_event(window_id);
                 if let Some(ws) = self.frame_windows.get_by_winit_mut(window_id) {
                     ws.publish_moved_position(&self.comms, emacs_fid, position.x, position.y);
@@ -307,7 +356,23 @@ impl RenderApp {
             }
 
             WindowEvent::Focused(focused) => {
-                let emacs_fid = self.emacs_frame_for_window_event(window_id);
+                if focused {
+                    self.reconcile_window_scale(
+                        window_id,
+                        super::surface_resize::ScaleReconciliationTrigger::WindowFocused,
+                    );
+                }
+                #[cfg(target_os = "linux")]
+                if focused {
+                    self.retry_pending_wayland_selections(
+                        event_loop,
+                        neomacs_display_protocol::frame_time::observe_platform_now().into_instant(),
+                    );
+                }
+                if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
+                    window_state.set_os_focused(focused);
+                }
+                let emacs_fid = self.keyboard_frame_for_window_event(window_id);
                 if let Some(sched_id) = self.frame_windows.event_frame_for_winit(window_id) {
                     self.frame_coordinator
                         .set_focused(super::frame_sched::NativeWindowId(sched_id), focused);
@@ -363,10 +428,24 @@ impl RenderApp {
                 // nothing; exposure issues exactly one recovery frame. On
                 // Wayland this event also stands in for hidden/minimized,
                 // where frame callbacks would otherwise stop delivering.
+                // On X11 a window manager can configure a not-yet-mapped
+                // client (EXWM resizes before MapWindow); its swapchain can
+                // become outdated while hidden, so exposure must refresh the
+                // surface before presenting again.
+                let mut reconfigured = false;
+                if !occluded
+                    && let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id)
+                    && let super::frame_windows::FrameLifecycle::Active { native, .. } =
+                        &mut window_state.lifecycle
+                {
+                    native.mark_surface_needs_configure();
+                    window_state.render.mark_dirty();
+                    reconfigured = true;
+                }
                 if let Some(sched_id) = self.frame_windows.event_frame_for_winit(window_id) {
                     let id = super::frame_sched::NativeWindowId(sched_id);
                     let action = self.frame_coordinator.set_occluded(id, occluded);
-                    if action == super::frame_sched::PacingAction::RequestRedraw
+                    if (action == super::frame_sched::PacingAction::RequestRedraw || reconfigured)
                         && let Some(window_state) = self.frame_windows.get(sched_id)
                     {
                         window_state.request_redraw();
@@ -470,7 +549,7 @@ impl RenderApp {
                                 key: FrontendKey::Keysym(control_keysym),
                                 modifiers: ordinary_modifiers,
                                 pressed: true,
-                                emacs_frame_id: self.emacs_frame_for_window_event(window_id),
+                                emacs_frame_id: self.keyboard_frame_for_window_event(window_id),
                             });
                             self.record_idle_dim_activity(window_id);
                             self.record_typing_speed_keypress(window_id);
@@ -494,7 +573,7 @@ impl RenderApp {
                                     key,
                                     modifiers: ordinary_modifiers,
                                     pressed: true,
-                                    emacs_frame_id: self.emacs_frame_for_window_event(window_id),
+                                    emacs_frame_id: self.keyboard_frame_for_window_event(window_id),
                                 });
                                 self.record_idle_dim_activity(window_id);
                                 self.record_typing_speed_keypress(window_id);
@@ -537,7 +616,7 @@ impl RenderApp {
                                     key,
                                     modifiers: key_modifiers,
                                     pressed: state == ElementState::Pressed,
-                                    emacs_frame_id: self.emacs_frame_for_window_event(window_id),
+                                    emacs_frame_id: self.keyboard_frame_for_window_event(window_id),
                                 });
                             if let Some(receipt) = receipt
                                 && let Some(window) = self.frame_windows.get_by_winit_mut(window_id)
@@ -565,7 +644,8 @@ impl RenderApp {
             | WindowEvent::PointerEntered { .. }
             | WindowEvent::PointerMoved { .. }
             | WindowEvent::PointerLeft { .. }
-            | WindowEvent::MouseWheel { .. }) => {
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. }) => {
                 let _ = self.dispatch_pointer_window_event(window_id, event);
             }
 
@@ -758,7 +838,7 @@ impl RenderApp {
                                 key: FrontendKey::Character(ch),
                                 modifiers: 0,
                                 pressed: true,
-                                emacs_frame_id: self.emacs_frame_for_window_event(window_id),
+                                emacs_frame_id: self.keyboard_frame_for_window_event(window_id),
                             });
                             self.record_idle_dim_activity(window_id);
                             self.record_typing_speed_keypress(window_id);

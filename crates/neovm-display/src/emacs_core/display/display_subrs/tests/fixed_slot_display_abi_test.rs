@@ -5,9 +5,7 @@
 //! xdisp.c:12136, and font.c:3999/4210. The terminal arity is the existing
 //! Neo declaration. Synthetic functions are type witnesses and never run.
 
-use neovm_eval::emacs_core::subr::{
-    FixedMin1, FixedMin2, FixedMin4, NativeFn, SubrArity, SubrBatch, SubrSpec,
-};
+use neovm_eval::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin4, SubrBatch, SubrSpec};
 use neovm_value::value::Value;
 use std::mem::discriminant;
 
@@ -97,10 +95,67 @@ fn existing_typed_display_and_many_font_entries_keep_their_abi() {
     );
     assert_entry_abi(
         named_spec(crate::emacs_core::font::SUBRS, "font-spec"),
-        SubrSpec::new(
-            "font-spec",
-            NativeFn::NoContextVec(|_arguments| Ok(Value::NIL)),
-            SubrArity::new(0, None),
+        SubrSpec::variadic("font-spec", |_ctx, _arguments| Ok(Value::NIL), 0),
+    );
+}
+
+#[test]
+fn display_subrs_registrar_has_zero_vec_wrappers_and_zero_context_vec_specs() {
+    let registrars: [(&str, &str); 9] = [
+        ("display_subrs/mod.rs", include_str!("../mod.rs")),
+        ("font/subrs.rs", include_str!("../../font/subrs.rs")),
+        ("video/subrs.rs", include_str!("../../video/subrs.rs")),
+        (
+            "neo/terminal/subrs.rs",
+            include_str!("../../neo/terminal/subrs.rs"),
         ),
+        (
+            "neo/chrome/subrs.rs",
+            include_str!("../../neo/chrome/subrs.rs"),
+        ),
+        (
+            "neo/modifiers/subrs.rs",
+            include_str!("../../neo/modifiers/subrs.rs"),
+        ),
+        (
+            "neo/effects/subrs.rs",
+            include_str!("../../neo/effects/subrs.rs"),
+        ),
+        (
+            "shader_surface/subrs.rs",
+            include_str!("../../shader_surface/subrs.rs"),
+        ),
+        ("xwidget/subrs.rs", include_str!("../../xwidget/subrs.rs")),
+    ];
+
+    let mut vec_wrappers = Vec::new();
+    let mut vec_native_fns = Vec::new();
+    for (label, source) in registrars {
+        for (idx, line) in source.lines().enumerate() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            if line.contains("::std::vec![") {
+                vec_wrappers.push(format!("{label}:{}: {}", idx + 1, line.trim()));
+            }
+            if line.contains("NativeFn::ContextVec")
+                || line.contains("NativeFn::PureVec")
+                || line.contains("NativeFn::NoContextVec")
+            {
+                vec_native_fns.push(format!("{label}:{}: {}", idx + 1, line.trim()));
+            }
+        }
+    }
+
+    assert!(
+        vec_wrappers.is_empty(),
+        "neovm-display subr registrars must not allocate temporary `::std::vec![` argument buffers in fixed-arity wrappers; pass `&[...]` to a slice entry point instead:\n{}",
+        vec_wrappers.join("\n")
+    );
+    assert!(
+        vec_native_fns.is_empty(),
+        "neovm-display subr registrars must not register `NativeFn::*Vec` specs; use `SubrSpec::fixed*` or `NativeFn::ContextSlice` instead:\n{}",
+        vec_native_fns.join("\n")
     );
 }

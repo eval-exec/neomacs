@@ -3,8 +3,6 @@
 //! building a symbol table for a mini language, symbol-name/symbol-value/symbol-plist
 //! round-trips, make-symbol (uninterned), and gensym-like patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_interning_intern_soft_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test intern and intern-soft with various name patterns,
     // repeated interning, and identity guarantees.
     let form = r#"(let ((names '("neovm--si-test-alpha-4410"
@@ -61,8 +57,6 @@ fn oracle_prop_string_interning_intern_soft_comprehensive() {
 
 #[test]
 fn oracle_prop_string_interning_symbol_properties_metadata() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use symbol properties (plist) to store structured metadata on symbols
     let form = r#"(let ((syms (mapcar #'intern
                                        '("neovm--si-meta-x-5521"
@@ -117,8 +111,6 @@ fn oracle_prop_string_interning_symbol_properties_metadata() {
 
 #[test]
 fn oracle_prop_string_interning_roundtrip_name_value_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Exercise the full lifecycle: create symbol, set value, set plist,
     // read everything back, modify, read again.
     let form = r#"(let ((sym (make-symbol "neovm--si-roundtrip-test")))
@@ -174,8 +166,6 @@ fn oracle_prop_string_interning_roundtrip_name_value_plist() {
 
 #[test]
 fn oracle_prop_string_interning_gensym_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a gensym-like facility that produces unique uninterned symbols
     // with sequential names. Verify all are distinct and uninterned.
     let form = r#"(let ((counter 0))
@@ -232,8 +222,6 @@ fn oracle_prop_string_interning_gensym_pattern() {
 
 #[test]
 fn oracle_prop_string_interning_mini_language_symtab() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a symbol table for a mini language with variable declarations,
     // type checking, scope lookup, and shadowing.
     let form = r#"(progn
@@ -327,8 +315,6 @@ fn oracle_prop_string_interning_mini_language_symtab() {
 
 #[test]
 fn oracle_prop_string_interning_uninterned_independent_namespaces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create multiple uninterned symbols with the same name, verify
     // they have completely independent value cells, function cells, and plists.
     let form = r#"(let ((name "shared-name"))
@@ -385,8 +371,6 @@ fn oracle_prop_string_interning_uninterned_independent_namespaces() {
 
 #[test]
 fn oracle_prop_string_interning_type_registry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a type registry using interned symbols with properties
     // for type validation, coercion rules, and hierarchy.
     let form = r#"(let ((type-table (make-hash-table :test 'eq)))
@@ -457,8 +441,6 @@ fn oracle_prop_string_interning_type_registry() {
 
 #[test]
 fn oracle_prop_string_interning_custom_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create a custom obarray and verify that symbols interned into it
     // are isolated from the global obarray.
     let form = r#"(let ((my-obarray (obarray-make 7)))

@@ -4,12 +4,9 @@
 //! empty, and argument type checks run before DBus side effects.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_dbus_inhibitor_lock_argument_checks_and_initial_registry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (dbus-registered-inhibitor-locks)
@@ -33,8 +30,6 @@ fn oracle_dbus_inhibitor_lock_argument_checks_and_initial_registry() {
 
 #[test]
 fn oracle_dbus_inhibitor_lock_registry_and_call_arguments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let (calls)
   (fset 'dbus-call-method
