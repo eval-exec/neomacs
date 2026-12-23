@@ -101,13 +101,13 @@ fn a_worker_that_stops_without_pipelines_leaves_borders_solid() {
     ));
 }
 
-/// A styled batch asks for another frame only while its pipelines compile:
-/// that frame is what swaps the solid stand-in for the style. Once they are
-/// compiled the batch asks nothing more (the layer that draws it decides
-/// about its animation), and when they can never exist it asks nothing, so a
-/// failed compile cannot keep the renderer drawing frames forever.
+/// A styled batch asks for another frame while its pipelines compile (that
+/// frame swaps the solid stand-in for the style) and once they are compiled
+/// (the style animates). When they can never exist it asks for nothing, so a
+/// failed compile cannot keep the renderer drawing frames forever. A solid
+/// batch never asks.
 #[test]
-fn a_styled_batch_asks_for_another_frame_only_while_its_pipelines_compile() {
+fn a_styled_batch_asks_for_frames_unless_its_pipelines_are_unavailable() {
     let (device, queue) = real_device();
     let set =
         super::super::RenderPipelineSet::compile(&device, wgpu::TextureFormat::Rgba8UnormSrgb);
@@ -138,14 +138,47 @@ fn a_styled_batch_asks_for_another_frame_only_while_its_pipelines_compile() {
     renderer.fx.has_animated_borders = false;
     renderer.prepare_box_border_batch(true);
     assert!(
-        !renderer.fx.has_animated_borders,
-        "compiled: nothing is pending"
+        renderer.fx.has_animated_borders,
+        "a compiled styled border animates"
     );
 
+    renderer.fx.has_animated_borders = false;
     renderer.styled_borders = StyledBorders::Unavailable;
     renderer.prepare_box_border_batch(true);
     assert!(
         !renderer.fx.has_animated_borders,
         "unavailable pipelines must not keep the renderer drawing frames"
     );
+}
+
+/// `prepare_box_border_batch` decides whether a box border asks for another
+/// frame, so the decision can depend on the styled pipelines' availability.
+/// A draw path that set `has_animated_borders` itself would ask for frames
+/// even when they can never exist, so no other renderer code sets it.
+#[test]
+fn only_prepare_box_border_batch_asks_for_frames_for_box_borders() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/renderer");
+    let mut setters = Vec::new();
+    for entry in std::fs::read_dir(&dir).expect("renderer sources") {
+        let path = entry.expect("renderer source entry").path();
+        if path.extension().is_none_or(|extension| extension != "rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).expect("renderer source");
+        for (index, line) in source.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or_default();
+            if code.contains("has_animated_borders = true")
+                || code.contains("has_animated_borders |=")
+            {
+                let file = path.file_name().expect("file name").to_string_lossy();
+                setters.push(format!("{file}:{}", index + 1));
+            }
+        }
+    }
+    assert_eq!(
+        setters.len(),
+        1,
+        "only prepare_box_border_batch (renderer/mod.rs) may set has_animated_borders: {setters:?}"
+    );
+    assert!(setters[0].starts_with("mod.rs:"), "{setters:?}");
 }
