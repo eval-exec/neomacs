@@ -4,7 +4,6 @@
 //! dolist with result, catch/throw early exit, loop building
 //! complex data structures, and mutation tracking.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_while_complex_conditions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // and condition: both conditions must hold
     let form = r#"(let ((i 0) (j 100) (result nil))
                     (while (and (< i 10) (> j 90))
@@ -65,8 +62,6 @@ fn oracle_prop_while_complex_conditions() {
 
 #[test]
 fn oracle_prop_while_setq_accumulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Running sum, product, and count simultaneously
     let form = r#"(let ((data '(3 1 4 1 5 9 2 6 5 3 5))
                         (rest nil)
@@ -126,8 +121,6 @@ fn oracle_prop_while_setq_accumulation() {
 
 #[test]
 fn oracle_prop_while_nested_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Matrix transpose via nested while
     let form = r#"(let ((matrix '((1 2 3) (4 5 6) (7 8 9)))
                         (rows 3) (cols 3)
@@ -184,8 +177,6 @@ fn oracle_prop_while_nested_comprehensive() {
 
 #[test]
 fn oracle_prop_dotimes_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 45""#]];
     // Basic dotimes with result
     crate::common::assert_oracle_parity_expect(
@@ -251,8 +242,6 @@ fn oracle_prop_dotimes_comprehensive() {
 
 #[test]
 fn oracle_prop_dolist_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Basic dolist with result
     let form = r#"(let ((sum 0))
                     (dolist (x '(1 2 3 4 5) sum)
@@ -308,8 +297,6 @@ fn oracle_prop_dolist_comprehensive() {
 
 #[test]
 fn oracle_prop_loop_catch_throw_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Early exit from while using catch/throw
     let form = r#"(catch 'found
                     (let ((i 0))
@@ -375,8 +362,6 @@ fn oracle_prop_loop_catch_throw_exit() {
 
 #[test]
 fn oracle_prop_loop_build_complex_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build association list from parallel lists
     let form = r#"(let ((keys '(name age city score))
                         (vals '("Alice" 30 "NYC" 95))
@@ -447,8 +432,6 @@ fn oracle_prop_loop_build_complex_structures() {
 
 #[test]
 fn oracle_prop_loop_mutation_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Track all state changes in a state machine
     let form = r#"(let ((state 'idle)
                         (events '(start process pause resume process finish reset start))

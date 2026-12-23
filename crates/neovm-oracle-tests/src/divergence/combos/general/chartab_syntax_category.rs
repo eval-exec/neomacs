@@ -1,12 +1,9 @@
 //! Divergence tests: char-table + syntax + category table combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_char_table_basic_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function char-table-type)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -30,8 +27,6 @@ fn divergence_char_table_basic_operations() {
 
 #[test]
 fn divergence_syntax_table_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (119 t 32 t 40 t 41 t 34 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -52,8 +47,6 @@ fn divergence_syntax_table_access() {
 
 #[test]
 fn divergence_modify_syntax_entry_effect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (39 t 95 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -71,8 +64,6 @@ fn divergence_modify_syntax_entry_effect() {
 
 #[test]
 fn divergence_category_table_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"Category ‘1’ is already defined\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -97,8 +88,6 @@ fn divergence_category_table_operations() {
 
 #[test]
 fn divergence_char_table_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (wrong-number-of-arguments set-char-table-range 4)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -122,8 +111,6 @@ fn divergence_char_table_range() {
 
 #[test]
 fn divergence_syntax_class_of_various_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (119 t 119 t 62 nil 32 t 95 t 95 nil 60 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -147,8 +134,6 @@ fn divergence_syntax_class_of_various_chars() {
 
 #[test]
 fn divergence_parse_partial_sexp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -167,8 +152,6 @@ fn divergence_parse_partial_sexp_basic() {
 
 #[test]
 fn divergence_forward_comment_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 14 99 t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -189,8 +172,6 @@ fn divergence_forward_comment_navigation() {
 
 #[test]
 fn divergence_syntax_text_property_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable p1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -212,8 +193,6 @@ fn divergence_syntax_text_property_override() {
 
 #[test]
 fn divergence_char_table_parent_extra_slot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (from-parent t from-child t nil t #^[nil nil test-ct-parent-xxx #^^[3 0 nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil from-parent nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] #^^[1 0 #^^[2 0 #^^[3 0 nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil from-parent nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] t)""#
     ]];

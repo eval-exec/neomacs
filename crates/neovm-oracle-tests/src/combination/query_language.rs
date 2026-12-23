@@ -3,7 +3,6 @@
 //! LIMIT, nested subqueries, aggregate functions, DISTINCT, UNION of result sets.
 //! Data represented as list-of-alists.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,7 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_ql_select_where_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Query engine primitives
   (fset 'neovm--ql-project
@@ -79,7 +77,6 @@ fn oracle_prop_ql_select_where_basic() {
 
 #[test]
 fn oracle_prop_ql_order_by_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--ql-order-by
     (lambda (table col direction)
@@ -146,7 +143,6 @@ fn oracle_prop_ql_order_by_limit() {
 
 #[test]
 fn oracle_prop_ql_aggregate_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--ql-group-by
     (lambda (table col)
@@ -234,7 +230,6 @@ fn oracle_prop_ql_aggregate_functions() {
 
 #[test]
 fn oracle_prop_ql_distinct_union() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--ql-distinct
     (lambda (table cols)
@@ -308,7 +303,6 @@ fn oracle_prop_ql_distinct_union() {
 
 #[test]
 fn oracle_prop_ql_nested_subqueries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--ql-filter
     (lambda (table pred)
@@ -396,7 +390,6 @@ fn oracle_prop_ql_nested_subqueries() {
 
 #[test]
 fn oracle_prop_ql_join_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--ql-inner-join
     (lambda (t1 t2 col1 col2)
@@ -490,7 +483,6 @@ fn oracle_prop_ql_join_operations() {
 
 #[test]
 fn oracle_prop_ql_full_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Reusable query primitives
   (fset 'neovm--ql2-filter
@@ -594,7 +586,6 @@ fn oracle_prop_ql_full_pipeline() {
 
 #[test]
 fn oracle_prop_ql_having_clause() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((sales '(((seller . "Alice") (item . "A") (amount . 100))
                       ((seller . "Bob") (item . "B") (amount . 200))
                       ((seller . "Alice") (item . "C") (amount . 150))

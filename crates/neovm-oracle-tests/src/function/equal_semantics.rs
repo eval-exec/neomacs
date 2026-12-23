@@ -5,12 +5,9 @@
 //! functions are not treated as equal.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_function_equal_closure_and_symbol_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((maker (lambda (y) (lambda (x) (+ x y))))
        (a (funcall maker 1))

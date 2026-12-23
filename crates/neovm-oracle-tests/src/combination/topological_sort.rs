@@ -2,8 +2,6 @@
 //! in Elisp: DAG representation, in-degree computation, cycle detection,
 //! dependency resolution, task scheduling, and multi-level grouping.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_toposort_basic_dag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement Kahn's algorithm. DAG as alist: ((node . (successors ...)) ...)
     // Returns (ok . sorted-list) or (cycle . remaining-nodes).
     // For determinism, always pick the lexicographically smallest among
@@ -104,8 +100,6 @@ fn oracle_prop_toposort_basic_dag() {
 
 #[test]
 fn oracle_prop_toposort_cycle_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ts2-toposort
     (lambda (dag)
@@ -186,8 +180,6 @@ fn oracle_prop_toposort_cycle_detection() {
 
 #[test]
 fn oracle_prop_toposort_in_degree_computation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute in-degree for each node and return sorted results
     let form = r#"(progn
   (fset 'neovm--ts-in-degrees
@@ -246,8 +238,6 @@ fn oracle_prop_toposort_in_degree_computation() {
 
 #[test]
 fn oracle_prop_toposort_package_manager() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a package manager that resolves build order from dependencies
     let form = r#"(progn
   (fset 'neovm--pkg-toposort
@@ -362,8 +352,6 @@ fn oracle_prop_toposort_package_manager() {
 
 #[test]
 fn oracle_prop_toposort_task_scheduling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Given tasks with dependencies and durations, compute earliest start times
     let form = r#"(progn
   (fset 'neovm--task-toposort
@@ -483,8 +471,6 @@ fn oracle_prop_toposort_task_scheduling() {
 
 #[test]
 fn oracle_prop_toposort_level_grouping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Group nodes by their "level" — nodes at level 0 have no dependencies,
     // level 1 depends only on level 0, etc.
     let form = r#"(progn
@@ -597,8 +583,6 @@ fn oracle_prop_toposort_level_grouping() {
 
 #[test]
 fn oracle_prop_toposort_transitive_reduction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Remove redundant edges: if a->c exists and a->b->c exists, remove a->c.
     // Use topological order + reachability.
     let form = r#"(progn

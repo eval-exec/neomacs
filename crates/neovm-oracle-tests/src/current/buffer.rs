@@ -1,7 +1,5 @@
 //! Oracle parity tests for `current-buffer`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{
@@ -10,8 +8,6 @@ use crate::common::{
 
 #[test]
 fn oracle_prop_current_buffer_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     let (oracle, neovm) =
         crate::common::eval_oracle_and_neovm_expect("(bufferp (current-buffer))", expect);
@@ -23,8 +19,6 @@ fn oracle_prop_current_buffer_basics() {
 
 #[test]
 fn oracle_prop_current_buffer_wrong_arity_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments current-buffer 1)""#]];
     let (oracle, neovm) =
         crate::common::eval_oracle_and_neovm_expect("(current-buffer nil)", expect);
@@ -38,8 +32,6 @@ proptest! {
     fn oracle_prop_current_buffer_name_after_set_buffer(
         suffix in proptest::string::string_regex(r"[a-z0-9-]{1,10}").expect("regex should compile"),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let name = format!("*neovm-oracle-current-buffer-{}*", suffix);
         let form = format!(
             "(let ((b (get-buffer-create {:?}))) (set-buffer b) (buffer-name (current-buffer)))",

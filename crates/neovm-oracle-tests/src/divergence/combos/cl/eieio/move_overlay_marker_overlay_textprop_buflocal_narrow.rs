@@ -4,12 +4,9 @@
 //! overlapping overlays after moves, and marker tracking through moves.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_move_overlay_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -90,8 +87,6 @@ fn combo_eieio_move_overlay_basic() {
 
 #[test]
 fn combo_eieio_move_overlay_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -179,8 +174,6 @@ fn combo_eieio_move_overlay_narrow() {
 
 #[test]
 fn combo_eieio_move_overlay_multi_swap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -262,8 +255,6 @@ fn combo_eieio_move_overlay_multi_swap() {
 
 #[test]
 fn combo_eieio_move_overlay_undo_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -333,8 +324,6 @@ fn combo_eieio_move_overlay_undo_restore() {
 
 #[test]
 fn combo_eieio_move_overlay_with_mod_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

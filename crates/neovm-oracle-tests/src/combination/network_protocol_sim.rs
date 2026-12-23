@@ -4,8 +4,6 @@
 //! congestion control (AIMD), DNS resolution simulation, ARP table
 //! management, and NAT translation table.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_network_protocol_packet_routing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate packet routing through a network of routers.
     // Each router has a routing table mapping destination prefixes to next-hop.
     // Packets carry TTL that decrements at each hop; dropped if TTL=0.
@@ -104,8 +100,6 @@ fn oracle_prop_network_protocol_packet_routing() {
 
 #[test]
 fn oracle_prop_network_protocol_tcp_reliable_delivery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a TCP sender with sequence numbers.
     // Sender transmits segments; receiver ACKs received segments.
     // Sender retransmits unacknowledged segments after timeout.
@@ -198,8 +192,6 @@ fn oracle_prop_network_protocol_tcp_reliable_delivery() {
 
 #[test]
 fn oracle_prop_network_protocol_sliding_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a sliding window protocol with window size W.
     // Sender can have at most W unacknowledged packets in flight.
     // Returns the transmission log showing window state at each step.
@@ -273,8 +265,6 @@ fn oracle_prop_network_protocol_sliding_window() {
 
 #[test]
 fn oracle_prop_network_protocol_congestion_aimd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate AIMD congestion control:
     // - On successful transmission: window += 1 (additive increase)
     // - On congestion/loss event: window = window / 2 (multiplicative decrease)
@@ -348,8 +338,6 @@ fn oracle_prop_network_protocol_congestion_aimd() {
 
 #[test]
 fn oracle_prop_network_protocol_dns_resolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate DNS resolution with a hierarchy of name servers.
     // Root -> TLD -> Authoritative -> final IP.
     // Both recursive and iterative query modes.
@@ -430,8 +418,6 @@ fn oracle_prop_network_protocol_dns_resolution() {
 
 #[test]
 fn oracle_prop_network_protocol_arp_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate ARP (Address Resolution Protocol) table management:
     // - Add/update entries mapping IP -> MAC with timestamps
     // - Lookup IP to get MAC
@@ -516,8 +502,6 @@ fn oracle_prop_network_protocol_arp_table() {
 
 #[test]
 fn oracle_prop_network_protocol_nat_translation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate Network Address Translation (NAT):
     // Internal hosts have private IPs. The NAT gateway maps
     // (internal-ip, internal-port) -> (public-ip, mapped-port).

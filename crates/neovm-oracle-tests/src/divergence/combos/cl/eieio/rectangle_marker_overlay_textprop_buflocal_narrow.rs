@@ -2,12 +2,9 @@
 //! Tests rectangle insert/extract/delete/kill with EIEIO objects tracking.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_extract_rectangle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -61,8 +58,6 @@ fn combo_eieio_extract_rectangle() {
 
 #[test]
 fn combo_eieio_insert_rectangle_with_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 21 27)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -119,8 +114,6 @@ fn combo_eieio_insert_rectangle_with_markers() {
 
 #[test]
 fn combo_eieio_delete_rectangle_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -180,8 +173,6 @@ fn combo_eieio_delete_rectangle_overlay() {
 
 #[test]
 fn combo_eieio_rect_narrow_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -240,8 +231,6 @@ fn combo_eieio_rect_narrow_interaction() {
 
 #[test]
 fn combo_eieio_rect_kill_yank_with_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

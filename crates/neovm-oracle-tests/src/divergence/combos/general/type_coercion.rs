@@ -1,12 +1,9 @@
 //! Divergence tests: complex type coercion + conversion chains.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_number_string_conversion_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (42 \"42\" 42 \"2a\" \"52\" \"101010\" 42 t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -28,8 +25,6 @@ fn divergence_number_string_conversion_chain() {
 
 #[test]
 fn divergence_char_string_number_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((char ?A)
@@ -48,8 +43,6 @@ fn divergence_char_string_number_roundtrip() {
 
 #[test]
 fn divergence_sequence_type_conversions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument characterp \"A\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((lst '(1 2 3 4 5))
@@ -69,8 +62,6 @@ fn divergence_sequence_type_conversions() {
 
 #[test]
 fn divergence_float_integer_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 4 4 3 -4 -3 -4 -3 t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -92,8 +83,6 @@ fn divergence_float_integer_boundary() {
 
 #[test]
 fn divergence_symbol_string_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t hello-world t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((sym 'hello-world)
@@ -110,8 +99,6 @@ fn divergence_symbol_string_conversion() {
 
 #[test]
 fn divergence_format_specs_all_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"symbol\" \"(a b c)\" \"42\" \"ff\" \"10\" \"3.140000\" \"1.000000e+03\" \"A\" \"%\" \"         7\" \"0000000007\" \"+7\" \"-7\")""#
     ]];
@@ -136,8 +123,6 @@ fn divergence_format_specs_all_types() {
 
 #[test]
 fn divergence_bool_coercion_in_conditionals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (yes yes no yes yes no 3 nil 3 nil nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -160,8 +145,6 @@ fn divergence_bool_coercion_in_conditionals() {
 
 #[test]
 fn divergence_list_vector_hash_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (wrong-type-argument listp #s(hash-table test equal))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -180,8 +163,6 @@ fn divergence_list_vector_hash_conversion() {
 
 #[test]
 fn divergence_string_bytes_chars_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((ascii \"hello\")
@@ -202,8 +183,6 @@ fn divergence_string_bytes_chars_multibyte() {
 
 #[test]
 fn divergence_propertized_string_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 t bold t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((s (propertize \"hello\" 'face 'bold 'data 42))

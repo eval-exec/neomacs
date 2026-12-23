@@ -4,8 +4,6 @@
 //! (alias-to-alias), introspection via `symbol-function`, `fboundp`/`fmakunbound`
 //! cleanup, and building a command dispatch table.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_defalias_basic_alias() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defalias 'neovm--da-add '+)
   (unwind-protect
@@ -35,8 +31,6 @@ fn oracle_prop_defalias_basic_alias() {
 
 #[test]
 fn oracle_prop_defalias_with_docstring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // defalias accepts an optional docstring; verify the function works
     // and that documentation-property reflects the docstring
     let form = r#"(progn
@@ -61,8 +55,6 @@ fn oracle_prop_defalias_with_docstring() {
 
 #[test]
 fn oracle_prop_defalias_overwrite_existing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defalias 'neovm--da-overwrite (lambda (x) (* x 2)))
   (unwind-protect
@@ -83,8 +75,6 @@ fn oracle_prop_defalias_overwrite_existing() {
 
 #[test]
 fn oracle_prop_defalias_to_lambda_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defalias 'neovm--da-classify
     (lambda (n)
@@ -116,8 +106,6 @@ fn oracle_prop_defalias_to_lambda_complex() {
 
 #[test]
 fn oracle_prop_defalias_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a chain: neovm--da-c -> neovm--da-b -> neovm--da-a -> lambda
     // Then verify indirect-function resolves the full chain.
     let form = r#"(progn
@@ -154,8 +142,6 @@ fn oracle_prop_defalias_chain() {
 
 #[test]
 fn oracle_prop_defalias_symbol_function_introspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defalias 'neovm--da-intr (lambda (a b) (cons a b)))
   (unwind-protect
@@ -184,8 +170,6 @@ fn oracle_prop_defalias_symbol_function_introspection() {
 
 #[test]
 fn oracle_prop_defalias_fboundp_fmakunbound_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (let ((results nil))
     ;; Initially unbound
@@ -220,8 +204,6 @@ fn oracle_prop_defalias_fboundp_fmakunbound_lifecycle() {
 
 #[test]
 fn oracle_prop_defalias_dispatch_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a command dispatch system: register named handlers via defalias,
     // look them up dynamically, execute them, collect results.
     let form = r#"(progn
@@ -293,8 +275,6 @@ fn oracle_prop_defalias_dispatch_table() {
 
 #[test]
 fn oracle_prop_defalias_predicate_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build composed predicates using defalias: AND, OR, NOT combinators
     let form = r#"(progn
   (fset 'neovm--pred-and

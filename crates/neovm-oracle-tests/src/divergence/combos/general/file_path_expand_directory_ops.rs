@@ -2,12 +2,9 @@
 //! Tests path manipulation and file system introspection functions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_expand_file_name_relative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"[ORACLE-PROJECT-ROOT]/crates/neovm-oracle-tests/foo/bar\" \"[ORACLE-PROJECT-ROOT]/crates/neovm-oracle-tests/bar\" \"[ORACLE-HOME]/test\")""#
     ]];
@@ -22,8 +19,6 @@ fn deficiency_expand_file_name_relative() {
 
 #[test]
 fn deficiency_file_name_directory_and_nondirectory() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"/home/user/\" \"file.txt\" nil \"file.txt\" \"/home/user/\")""#
     ]];
@@ -40,8 +35,6 @@ fn deficiency_file_name_directory_and_nondirectory() {
 
 #[test]
 fn deficiency_file_name_extension_and_sans() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"el\" \"elc\" nil \"gz\" \"test\" \"test.tar\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -58,8 +51,6 @@ fn deficiency_file_name_extension_and_sans() {
 
 #[test]
 fn deficiency_file_name_as_directory() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"/home/user/\" \"/home/user\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -71,8 +62,6 @@ fn deficiency_file_name_as_directory() {
 
 #[test]
 fn deficiency_concat_and_expand_path_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"/tmp/sub/dir/file.txt\" \"/tmp/sub/dir/\" \"file.txt\")""#
     ]];
@@ -90,8 +79,6 @@ fn deficiency_concat_and_expand_path_combo() {
 
 #[test]
 fn deficiency_substitute_in_file_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"[ORACLE-HOME]/test\" \"~/exec\" \"plain/path\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -105,8 +92,6 @@ fn deficiency_substitute_in_file_name() {
 
 #[test]
 fn deficiency_file_truename_vs_expand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"/var/log\" \"/var/\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -119,8 +104,6 @@ fn deficiency_file_truename_vs_expand() {
 
 #[test]
 fn deficiency_file_name_absolute_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -134,8 +117,6 @@ fn deficiency_file_name_absolute_p() {
 
 #[test]
 fn deficiency_make_temp_file_and_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -150,8 +131,6 @@ fn deficiency_make_temp_file_and_delete() {
 
 #[test]
 fn deficiency_directory_files_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"a.txt\" \"b.txt\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

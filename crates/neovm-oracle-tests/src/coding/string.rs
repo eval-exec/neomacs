@@ -1,7 +1,5 @@
 //! Oracle parity tests for string encoding/decoding operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_err_kind, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -10,8 +8,6 @@ use crate::common::{assert_err_kind, assert_ok_eq, assert_oracle_parity, eval_or
 
 #[test]
 fn oracle_prop_encode_coding_string_utf8_and_latin1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Encode various strings and compare byte lengths and content.
     // ASCII should be identity; multibyte chars should produce longer byte sequences.
     let form = r#"(list
@@ -35,8 +31,6 @@ fn oracle_prop_encode_coding_string_utf8_and_latin1() {
 
 #[test]
 fn oracle_prop_decode_encode_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Encode then decode should yield the original string.
     let form = r#"(let ((test-strings '("hello" "world" "")))
   (let ((results nil))
@@ -55,8 +49,6 @@ fn oracle_prop_decode_encode_roundtrip() {
 
 #[test]
 fn oracle_prop_encode_coding_string_nocopy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The NOCOPY parameter (3rd arg) allows returning the original string
     // if no conversion is needed. For ASCII+utf-8, the result should be eq
     // to the original when NOCOPY is t (or at least equal).
@@ -83,8 +75,6 @@ fn oracle_prop_encode_coding_string_nocopy() {
 
 #[test]
 fn oracle_prop_multibyte_encode_decode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test with a string containing mixed ASCII, Latin, CJK, and emoji-range chars.
     // Verify byte lengths and roundtrip correctness.
     let form = r#"(let* ((mixed "ABC\u00e9\u00f1\u4e16\u754c")
@@ -111,8 +101,6 @@ fn oracle_prop_multibyte_encode_decode() {
 
 #[test]
 fn oracle_prop_ascii_encoding_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // For pure ASCII strings, encoding with any common coding system
     // should produce an identical (or equal) unibyte string.
     let form = r#"(let ((ascii-strs '("" "a" "hello" "0123456789" "!@#$%^&*()")))
@@ -140,8 +128,6 @@ fn oracle_prop_ascii_encoding_identity() {
 
 #[test]
 fn oracle_prop_coding_string_error_invalid_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (coding-system-error neovm-bogus-coding)""#]];
     let (oracle_enc, neovm_enc) = crate::common::eval_oracle_and_neovm_expect(
         "(encode-coding-string \"abc\" 'neovm-bogus-coding)",
@@ -159,8 +145,6 @@ fn oracle_prop_coding_string_error_invalid_system() {
 
 #[test]
 fn oracle_prop_coding_string_wrong_type_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument stringp 42)""#]];
     let (oracle, neovm) =
         crate::common::eval_oracle_and_neovm_expect("(encode-coding-string 42 'utf-8)", expect);
@@ -178,8 +162,6 @@ fn oracle_prop_coding_string_wrong_type_errors() {
 
 #[test]
 fn oracle_prop_encode_manipulate_decode_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Encode a multibyte string to UTF-8 bytes, reverse the bytes of each
     // 3-byte CJK character segment, then decode. Also verify that
     // concatenating encoded segments and decoding works correctly.
@@ -212,8 +194,6 @@ fn oracle_prop_encode_manipulate_decode_pipeline() {
 
 #[test]
 fn oracle_prop_batch_encode_statistics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Encode multiple strings, collect statistics on byte expansion ratios.
     let form = r#"(let ((strings '("ASCII only"
                         "\u00e9\u00e8\u00ea"

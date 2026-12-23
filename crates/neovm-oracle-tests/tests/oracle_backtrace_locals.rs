@@ -2,14 +2,11 @@
 
 use crate::common;
 
-use common::return_if_neovm_enable_oracle_proptest_not_set;
-
 const SIM: &[(&str, &str)] = &[("NEOVM_THREADS", "sim"), ("NEOVM_JIT", "0")];
 const GREEN: &[(&str, &str)] = &[("NEOVM_THREADS", "green")];
 
 #[test]
 fn backtrace_locals_dynamic_arguments_and_original_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r#"(progn
  (thread-join (make-thread (lambda () nil)))
@@ -26,7 +23,6 @@ fn backtrace_locals_dynamic_arguments_and_original_order() {
 
 #[test]
 fn backtrace_locals_lexical_arguments_and_special_declarations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r#"(progn
  (thread-join (make-thread (lambda () nil)))
@@ -44,7 +40,6 @@ fn backtrace_locals_lexical_arguments_and_special_declarations() {
 
 #[test]
 fn backtrace_locals_duplicate_let_bindings_and_void_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r#"(progn
  (thread-join (make-thread (lambda () nil)))
@@ -58,7 +53,6 @@ fn backtrace_locals_duplicate_let_bindings_and_void_values() {
 
 #[test]
 fn backtrace_locals_lexical_let_environment_and_base() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r#"(progn
  (thread-join (make-thread (lambda () nil)))
@@ -74,7 +68,6 @@ fn backtrace_locals_lexical_let_environment_and_base() {
 
 #[test]
 fn backtrace_locals_buffer_local_bindings_restore_storage() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r#"(progn
  (thread-join (make-thread (lambda () nil)))
@@ -90,7 +83,6 @@ fn backtrace_locals_buffer_local_bindings_restore_storage() {
 
 #[test]
 fn backtrace_locals_owner_entries_after_admission() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r#"(progn
  (defvar btl-owner 'global)
@@ -104,7 +96,6 @@ fn backtrace_locals_owner_entries_after_admission() {
 
 #[test]
 fn backtrace_locals_owner_entries_keep_the_original_alias_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r#"(progn
  (defvar btl-source 'source-global)
@@ -133,7 +124,6 @@ fn backtrace_locals_owner_entries_keep_the_original_alias_symbol() {
 
 #[test]
 fn backtrace_locals_void_binding_exposes_the_real_unbound_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r#"(progn
  (thread-join (make-thread (lambda () nil)))

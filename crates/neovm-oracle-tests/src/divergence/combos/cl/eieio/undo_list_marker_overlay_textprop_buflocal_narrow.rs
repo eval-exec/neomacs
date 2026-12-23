@@ -2,12 +2,9 @@
 //! Tests undo list structure inspection with EIEIO objects.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_undo_list_insert_entries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -79,8 +76,6 @@ fn combo_eieio_undo_list_insert_entries() {
 
 #[test]
 fn combo_eieio_undo_list_prop_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -148,8 +143,6 @@ fn combo_eieio_undo_list_prop_changes() {
 
 #[test]
 fn combo_eieio_undo_list_overlay_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -217,8 +210,6 @@ fn combo_eieio_undo_list_overlay_changes() {
 
 #[test]
 fn combo_eieio_undo_narrow_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -287,8 +278,6 @@ fn combo_eieio_undo_narrow_interaction() {
 
 #[test]
 fn combo_eieio_undo_list_marker_movement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -3,11 +3,8 @@
 //! and decompose-region.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_compose_string_region_decompose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'composite)
 (with-temp-buffer
@@ -25,7 +22,6 @@ fn div_v8_compose_string_region_decompose() {
 
 #[test]
 fn div_v8_compose_string_explicit_components() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'composite)
 (with-temp-buffer
@@ -42,7 +38,6 @@ fn div_v8_compose_string_explicit_components() {
 
 #[test]
 fn div_v8_auto_compose_chars_composition_func() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'composite)
 (with-temp-buffer

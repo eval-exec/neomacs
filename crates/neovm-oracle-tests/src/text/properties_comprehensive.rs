@@ -5,8 +5,6 @@
 //! next/previous-single-property-change, remove-text-properties,
 //! remove-list-of-text-properties, and complex multi-property scenarios.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_text_props_add_text_properties_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // add-text-properties adds without replacing existing properties,
     // unlike put-text-property which overwrites.
     let form = r#"(let ((s (copy-sequence "abcdefghij")))
@@ -64,8 +60,6 @@ fn oracle_prop_text_props_add_text_properties_comprehensive() {
 
 #[test]
 fn oracle_prop_text_props_not_all_and_any() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // text-property-not-all: returns first pos where property != value (or nil)
     // text-property-any: returns first pos where property is non-nil
     let form = r#"(let ((s (copy-sequence "0123456789")))
@@ -100,8 +94,6 @@ fn oracle_prop_text_props_not_all_and_any() {
 
 #[test]
 fn oracle_prop_text_props_previous_property_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Walk backward through property boundaries
     let form = r#"(let ((s (concat (propertize "AAA" 'face 'bold)
                           "BBB"
@@ -139,8 +131,6 @@ fn oracle_prop_text_props_previous_property_changes() {
 
 #[test]
 fn oracle_prop_text_props_next_single_property_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // next-single-property-change only looks at one specific property
     let form = r#"(let ((s (copy-sequence "0123456789ABCDEF")))
   ;; face changes at 3, 7, 12
@@ -185,8 +175,6 @@ fn oracle_prop_text_props_next_single_property_change() {
 
 #[test]
 fn oracle_prop_text_props_remove_list_of_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // remove-list-of-text-properties removes named properties (keys only, not plist)
     let form = r#"(let ((s (propertize "hello world" 'face 'bold 'help-echo "tip"
                                        'mouse-face 'highlight 'category 'my-cat
@@ -226,8 +214,6 @@ fn oracle_prop_text_props_remove_list_of_text_properties() {
 
 #[test]
 fn oracle_prop_text_props_property_interval_collection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Walk through a propertized string and collect intervals (start end property-value)
     let form = r#"(let ((s (copy-sequence "The quick brown fox jumps over the lazy dog")))
   ;; Apply various properties to simulate syntax highlighting
@@ -296,8 +282,6 @@ fn oracle_prop_text_props_property_interval_collection() {
 
 #[test]
 fn oracle_prop_text_props_syntax_highlight_full_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a multi-pass syntax highlighter that:
     // 1) Highlights keywords
     // 2) Highlights strings
@@ -368,8 +352,6 @@ fn oracle_prop_text_props_syntax_highlight_full_simulation() {
 
 #[test]
 fn oracle_prop_text_props_rich_text_builder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a rich text system where properties accumulate rather than
     // overwrite, simulating CSS-like cascading
     let form = r#"(progn
@@ -451,8 +433,6 @@ fn oracle_prop_text_props_rich_text_builder() {
 
 #[test]
 fn oracle_prop_text_props_get_char_property_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // get-char-property works on strings (same as get-text-property for strings)
     // Test with string argument to verify parity
     let form = r#"(let ((s (concat (propertize "abc" 'face 'bold 'custom 1)
@@ -483,8 +463,6 @@ fn oracle_prop_text_props_get_char_property_buffer() {
 
 #[test]
 fn oracle_prop_text_props_remove_with_overlapping_regions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test complex removal scenarios with overlapping property regions
     let form = r#"(let ((s (copy-sequence "0123456789ABCDEF")))
   ;; Layer multiple properties with overlapping ranges

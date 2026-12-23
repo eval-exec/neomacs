@@ -3,11 +3,8 @@
 //! window-edges/body-edges/inside-edges/pixel-edges round-trips.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_window_valid_live_at_edges_geometry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((w (selected-window)))
   (delete-other-windows)
@@ -28,7 +25,6 @@ fn div_v8_window_valid_live_at_edges_geometry() {
 
 #[test]
 fn div_v8_window_root_child_sibling_walk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-walk*")))
   (unwind-protect
@@ -52,7 +48,6 @@ fn div_v8_window_root_child_sibling_walk() {
 
 #[test]
 fn div_v8_window_total_body_pixel_size_ratio() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((w (selected-window)))
   (delete-other-windows)

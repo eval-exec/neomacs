@@ -6,12 +6,9 @@
 //! pin that contract beyond simple `princ`/`prin1` output cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_with_output_to_string_dynamic_output_buffer_contract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((outer-buffer (current-buffer))
       (seen nil)
@@ -44,8 +41,6 @@ fn oracle_prop_with_output_to_string_dynamic_output_buffer_contract() {
 
 #[test]
 fn oracle_prop_with_output_to_string_kills_temp_buffer_on_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((captured-buffer nil)
       (captured-name nil)
@@ -71,8 +66,6 @@ fn oracle_prop_with_output_to_string_kills_temp_buffer_on_error() {
 
 #[test]
 fn oracle_prop_with_output_to_string_nested_capture_isolated() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((inner-result nil)
       (inner-buffer-name nil)

@@ -7,12 +7,9 @@
 //! `textget`, `src/syntax.c:480` `parse_sexp_propertize` sharing contract).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_syntax_scan_admission_sees_positional_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdefghijklmnopqrstuvwxyz")

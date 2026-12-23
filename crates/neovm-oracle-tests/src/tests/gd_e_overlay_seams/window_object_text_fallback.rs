@@ -6,7 +6,6 @@ use super::*;
 /// (`src/textprop.c:619-715`).
 #[test]
 fn oracle_prop_gde_overlay_get_char_property_and_overlay_window_fallback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((safe (lambda (fn)
               (condition-case err
                   (list 'ok (funcall fn))
@@ -101,7 +100,6 @@ fn oracle_prop_gde_overlay_get_char_property_and_overlay_window_fallback() {
 ///   `(wrong-type-argument bufferp OBJECT)` before validating POSITION.
 #[test]
 fn oracle_prop_gde_overlay_pos_property_and_single_char_property_change_window_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((safe (lambda (fn)
               (condition-case err
                   (list 'ok (funcall fn))

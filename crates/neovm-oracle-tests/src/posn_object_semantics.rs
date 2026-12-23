@@ -1,11 +1,9 @@
 //! Oracle parity tests for GNU `subr.el` posn object accessors.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_posn_object_accessors_are_list_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el implements these as fixed-field accessors.  posn-object
     // prefers an image object over a string object, while object geometry comes
     // directly from fields 8 and 9.

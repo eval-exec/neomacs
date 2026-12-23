@@ -2,12 +2,9 @@
 //! Tests reader/printer consistency with symbols and objects.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_prin1_to_string_read_roundtrip_cons() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"((a . 1) (b . 2) (c 3 4 5))\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n(let ((data '((a . 1) (b . 2) (c . (3 4 5)))))\n(let ((printed (prin1-to-string data)))\n(let ((re-read (read-from-string printed)))\n(list printed (equal data (car re-read)))))))",
@@ -17,8 +14,6 @@ fn deficiency_prin1_to_string_read_roundtrip_cons() {
 
 #[test]
 fn deficiency_print_with_newline_vs_prin1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"(hello \\\"world\\\" 42 (nested list))\" \"\\n(hello \\\"world\\\" 42 (nested list))\\n\" t)""#
     ]];
@@ -35,8 +30,6 @@ fn deficiency_print_with_newline_vs_prin1() {
 
 #[test]
 fn deficiency_read_from_string_with_multiple_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((a b c) 42 \"hello\" (d . e))""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -54,8 +47,6 @@ fn deficiency_read_from_string_with_multiple_objects() {
 
 #[test]
 fn deficiency_prin1_special_strings_with_quotes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -70,8 +61,6 @@ fn deficiency_prin1_special_strings_with_quotes() {
 
 #[test]
 fn deficiency_intern_soft_after_prin1_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"my-test-symbol\" \"my-test-symbol\" t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n(let ((sym 'my-test-symbol))\n(let ((printed (prin1-to-string sym)))\n(let ((re-read (read printed)))\n(list printed\n(symbol-name re-read)\n(eq sym re-read)\n(eq sym (intern-soft printed)))))))",
@@ -81,8 +70,6 @@ fn deficiency_intern_soft_after_prin1_symbol() {
 
 #[test]
 fn deficiency_read_vector_and_nested_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"([1 2 3] ((a) (b) (c)) [(x y) z])\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -97,8 +84,6 @@ fn deficiency_read_vector_and_nested_structures() {
 
 #[test]
 fn deficiency_format_vs_prin1_for_different_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"42\" \"\\\"hello\\\"\" \"symbol\" \"(1 2 3)\" \"[1 2 3]\" \"nil\" \"t\")""#
     ]];
@@ -117,8 +102,6 @@ fn deficiency_format_vs_prin1_for_different_types() {
 
 #[test]
 fn deficiency_read_with_intern_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (found missing new-sym new-sym)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -136,8 +119,6 @@ fn deficiency_read_with_intern_obarray() {
 
 #[test]
 fn deficiency_prin1_with_print_length_and_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n(let ((deep '(a (b (c (d (e (f))))))))\n(let ((p1 (let ((print-level 3)) (prin1-to-string deep))))\n(let ((long (cl-loop for i from 1 to 20 collect i)))\n(let ((p2 (let ((print-length 5)) (prin1-to-string long))))\n(list p1 p2))))))",
@@ -147,8 +128,6 @@ fn deficiency_prin1_with_print_length_and_level() {
 
 #[test]
 fn deficiency_read_syntax_for_cons_cells() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

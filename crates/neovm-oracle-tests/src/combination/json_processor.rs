@@ -5,8 +5,6 @@
 //! (like "a.b.c"), transforms/maps over arrays, filters, flattens nested
 //! structures, and diffs two structures.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_json_proc_path_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a path-query function: given a nested alist and a dotted path
     // string like "a.b.c", navigate through nested alists to extract the value.
     let form = r#"(progn
@@ -89,8 +85,6 @@ fn oracle_prop_json_proc_path_query() {
 
 #[test]
 fn oracle_prop_json_proc_path_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set a value at a given path in a nested alist, creating
     // intermediate nodes as needed.
     let form = r#"(progn
@@ -175,8 +169,6 @@ fn oracle_prop_json_proc_path_set() {
 
 #[test]
 fn oracle_prop_json_proc_array_transform() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Given a nested data structure containing lists that act as "arrays",
     // apply transformations: map, filter, reduce over those arrays.
     let form = r#"(let ((data '((students . ((name . "Alice") (score . 90)))
@@ -228,8 +220,6 @@ fn oracle_prop_json_proc_array_transform() {
 
 #[test]
 fn oracle_prop_json_proc_flatten() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Flatten a nested alist into a flat alist with dotted-path keys.
     // E.g., ((a . ((b . 1) (c . 2)))) -> (("a.b" . 1) ("a.c" . 2))
     let form = r#"(progn
@@ -280,8 +270,6 @@ fn oracle_prop_json_proc_flatten() {
 
 #[test]
 fn oracle_prop_json_proc_diff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare two flat alists (or flatten first), report:
     // - added: keys in new but not old
     // - removed: keys in old but not new
@@ -345,8 +333,6 @@ fn oracle_prop_json_proc_diff() {
 
 #[test]
 fn oracle_prop_json_proc_full_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // End-to-end pipeline:
     // 1. Build a data structure representing a config file
     // 2. Query specific settings
@@ -471,8 +457,6 @@ fn oracle_prop_json_proc_full_pipeline() {
 
 #[test]
 fn oracle_prop_json_proc_merge_with_strategy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Deep merge two nested alists with configurable conflict resolution:
     // - :left = keep left value on conflict
     // - :right = keep right value on conflict

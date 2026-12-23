@@ -6,8 +6,6 @@
 //! liveness checking, trace generation, sequence diagram extraction,
 //! deadlock-freedom verification, protocol composition, bisimulation checking.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_protocol_definition_and_step() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Protocol: list of (from-state event guard-fn next-state action-fn)
   ;; guard-fn: (lambda (ctx) -> bool), nil means always true
@@ -100,8 +96,6 @@ fn oracle_prop_protocol_definition_and_step() {
 
 #[test]
 fn oracle_prop_protocol_reachability_bfs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Collect all states reachable from initial state via BFS
   ;; Simplified: ignore guards, just look at (from-state -> next-state) edges
@@ -174,8 +168,6 @@ fn oracle_prop_protocol_reachability_bfs() {
 
 #[test]
 fn oracle_prop_protocol_safety_checking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--pv-reachable
     (lambda (transitions initial)
@@ -259,8 +251,6 @@ fn oracle_prop_protocol_safety_checking() {
 
 #[test]
 fn oracle_prop_protocol_deadlock_freedom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Check deadlock freedom: every reachable non-terminal state has outgoing transitions
   (fset 'neovm--pv-check-deadlock-free
@@ -356,8 +346,6 @@ fn oracle_prop_protocol_deadlock_freedom() {
 
 #[test]
 fn oracle_prop_protocol_trace_generation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Run a list of events through a protocol and record the trace
   (fset 'neovm--pv-run-trace
@@ -426,8 +414,6 @@ fn oracle_prop_protocol_trace_generation() {
 
 #[test]
 fn oracle_prop_protocol_sequence_diagram() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Generate a text-based sequence diagram from a message trace.
   ;; Trace entries: (tick sender receiver message)
@@ -507,8 +493,6 @@ fn oracle_prop_protocol_sequence_diagram() {
 
 #[test]
 fn oracle_prop_protocol_liveness_checking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Check liveness: from every reachable non-terminal state,
   ;; at least one of the goal states must be reachable.
@@ -601,8 +585,6 @@ fn oracle_prop_protocol_liveness_checking() {
 
 #[test]
 fn oracle_prop_protocol_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Parallel product: two protocols run concurrently,
   ;; synchronizing on shared events.
@@ -694,8 +676,6 @@ fn oracle_prop_protocol_composition() {
 
 #[test]
 fn oracle_prop_protocol_bisimulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Naive bisimulation check: two protocols are bisimilar if their
   ;; reachable state transition graphs have the same event structure
@@ -793,8 +773,6 @@ fn oracle_prop_protocol_bisimulation() {
 
 #[test]
 fn oracle_prop_protocol_path_finding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; BFS to find shortest event path from start to goal
   (fset 'neovm--pv-find-path
@@ -859,8 +837,6 @@ fn oracle_prop_protocol_path_finding() {
 
 #[test]
 fn oracle_prop_protocol_invariant_checking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Check that an invariant holds at every reachable state.
   ;; The invariant is a function: (lambda (state ctx) -> bool)
@@ -945,8 +921,6 @@ fn oracle_prop_protocol_invariant_checking() {
 
 #[test]
 fn oracle_prop_protocol_state_space_stats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Compute various statistics about a protocol's state space
   (fset 'neovm--pv-state-stats

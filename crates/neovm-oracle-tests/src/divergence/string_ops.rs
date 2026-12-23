@@ -1,12 +1,9 @@
 //! Divergence tests: string manipulation, substring, concat, case conversion.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_substring_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"Hello\" \"World!\" \"World!\" \"World\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((s "Hello, World!"))
@@ -20,8 +17,6 @@ fn divergence_substring_edge_cases() {
 
 #[test]
 fn divergence_substring_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold bold 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((s (propertize "abcdef" 'face 'bold))
@@ -35,8 +30,6 @@ fn divergence_substring_properties() {
 
 #[test]
 fn divergence_string_bytes_vs_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (8 13 t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((s "Héllo 世界"))
@@ -51,8 +44,6 @@ fn divergence_string_bytes_vs_length() {
 
 #[test]
 fn divergence_case_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"HELLO WORLD\" \"hello world\" \"Hello World Foo\" \"Hello World Foo\")""#
     ]];
@@ -68,8 +59,6 @@ fn divergence_case_conversion() {
 
 #[test]
 fn divergence_case_conversion_unicode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"STRASSE\" \"i\u{307}stanbul\" \"Foo-Bar Baz\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -82,8 +71,6 @@ fn divergence_case_conversion_unicode() {
 
 #[test]
 fn divergence_string_multibyte_concat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"abc中文def\" 8 12 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((s (concat "abc" "中文" "def")))
@@ -98,8 +85,6 @@ fn divergence_string_multibyte_concat() {
 
 #[test]
 fn divergence_string_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable 0xc0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((s (string ?a ?b 0xc0 ?d)))
@@ -114,8 +99,6 @@ fn divergence_string_unibyte() {
 
 #[test]
 fn divergence_string_make_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((ms "Héllo")
@@ -129,8 +112,6 @@ fn divergence_string_make_unibyte() {
 
 #[test]
 fn divergence_string_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hello Emacs\" \"f00 b00 m00\" \"a#b#c#\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(list\n  (string-replace \"world\" \"Emacs\" \"hello world\")\n  (string-replace \"o\" \"0\" \"foo boo moo\")\n  (replace-regexp-in-string \"[0-9]\" \"#\" \"a1b2c3\"))",
@@ -140,8 +121,6 @@ fn divergence_string_replace() {
 
 #[test]
 fn divergence_split_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"foo\" \"bar\" \"baz\") (\"a\" \"b\" \"\" \"c\") (\"foo\" \"bar\" \"baz\"))""#
     ]];
@@ -156,8 +135,6 @@ fn divergence_split_string() {
 
 #[test]
 fn divergence_string_pad() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hi        \" \"hi--------\" \"hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

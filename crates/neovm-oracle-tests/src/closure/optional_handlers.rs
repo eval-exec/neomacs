@@ -1,5 +1,4 @@
 //! GNU ordered handler operands and count-sensitive forwarding controls.
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 fn check(form: &str, expected: expect_test::Expect) {
     crate::common::assert_oracle_parity_under_envs_expect(
@@ -23,7 +22,6 @@ fn check(form: &str, expected: expect_test::Expect) {
 // Pinned GNU fileio.c:2935-2938
 #[test]
 fn optional_handler_make_symbolic_link() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((make-symbolic-link \"target\" \"/itu-optional:link\" nil) (make-symbolic-link \"target\" \"/itu-optional:link\" nil) (make-symbolic-link \"other-target\" \"/itu-optional:other-link\" 17))""###
     ]];
@@ -45,7 +43,6 @@ fn optional_handler_make_symbolic_link() {
 // Pinned GNU fileio.c:2871-2881
 #[test]
 fn optional_handler_add_name_to_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((add-name-to-file \"/itu-optional:source\" \"/itu-optional:link\" nil) (add-name-to-file \"/itu-optional:source\" \"/itu-optional:link\" nil) (add-name-to-file \"/itu-optional:other-source\" \"/itu-optional:other-link\" 19))""###
     ]];
@@ -67,7 +64,6 @@ fn optional_handler_add_name_to_file() {
 // Pinned GNU lread.c:1136-1139
 #[test]
 fn optional_handler_load() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((load \"/itu-optional:file\" nil nil nil nil) (load \"/itu-optional:file\" nil nil nil nil) (load \"/itu-optional:other-file\" noerror nomessage nosuffix mustsuffix))""###
     ]];
@@ -89,7 +85,6 @@ fn optional_handler_load() {
 // Pinned GNU fileio.c:2762-2768
 #[test]
 fn optional_handler_rename_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((rename-file \"/itu-optional:a\" \"/itu-optional:b\" nil) (rename-file \"/itu-optional:a\" \"/itu-optional:b\" nil) (rename-file \"/itu-optional:c\" \"/itu-optional:d\" 23))""###
     ]];
@@ -111,7 +106,6 @@ fn optional_handler_rename_file() {
 // Pinned GNU files.el:6761-6780
 #[test]
 fn optional_handler_delete_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((delete-file \"/itu-optional:file\" nil) (delete-file \"/itu-optional:file\" nil) (delete-file \"/itu-optional:other-file\" trash))""###
     ]];
@@ -133,7 +127,6 @@ fn optional_handler_delete_file() {
 // Pinned GNU fileio.c:2309-2316
 #[test]
 fn optional_handler_copy_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((copy-file \"/itu-optional:a\" \"/itu-optional:b\" nil nil nil nil) (copy-file \"/itu-optional:a\" \"/itu-optional:b\" nil nil nil nil) (copy-file \"/itu-optional:c\" \"/itu-optional:d\" 29 keep-time preserve-uid preserve-permissions))""###
     ]];
@@ -155,7 +148,6 @@ fn optional_handler_copy_file() {
 // Pinned GNU fileio.c:3656-3658
 #[test]
 fn optional_handler_file_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((file-modes \"/itu-optional:file\" nil) (file-modes \"/itu-optional:file\" nil) (file-modes \"/itu-optional:other-file\" nofollow))""###
     ]];
@@ -177,7 +169,6 @@ fn optional_handler_file_modes() {
 // Pinned GNU fileio.c:3687-3689
 #[test]
 fn optional_handler_set_file_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((set-file-modes \"/itu-optional:file\" 420 nil) (set-file-modes \"/itu-optional:file\" 420 nil) (set-file-modes \"/itu-optional:other-file\" 385 nofollow))""###
     ]];
@@ -199,7 +190,6 @@ fn optional_handler_set_file_modes() {
 // Pinned GNU fileio.c:3761-3763
 #[test]
 fn optional_handler_set_file_times() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((set-file-times \"/itu-optional:file\" nil nil) (set-file-times \"/itu-optional:file\" nil nil) (set-file-times \"/itu-optional:other-file\" (1 2 3 4) nofollow))""###
     ]];
@@ -221,7 +211,6 @@ fn optional_handler_set_file_times() {
 // Pinned GNU dired.c:398-402
 #[test]
 fn optional_handler_directory_files() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((directory-files \"/itu-optional:dir\" nil nil nil nil) (directory-files \"/itu-optional:dir\" nil nil nil nil) (directory-files \"/itu-optional:other-dir\" full \"match\" nosort 7))""###
     ]];
@@ -243,7 +232,6 @@ fn optional_handler_directory_files() {
 // Pinned GNU dired.c:438-442
 #[test]
 fn optional_handler_directory_files_and_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((directory-files-and-attributes \"/itu-optional:dir\" nil nil nil nil nil) (directory-files-and-attributes \"/itu-optional:dir\" nil nil nil nil nil) (directory-files-and-attributes \"/itu-optional:other-dir\" full \"match\" nosort integer 9))""###
     ]];
@@ -265,7 +253,6 @@ fn optional_handler_directory_files_and_attributes() {
 // Pinned GNU dired.c:473-481
 #[test]
 fn optional_handler_file_name_completion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((file-name-completion \"\" \"/itu-optional:dir\" nil) (file-name-completion \"\" \"/itu-optional:dir\" nil) (file-name-completion \"prefix\" \"/itu-optional:other-dir\" file-readable-p))""###
     ]];
@@ -287,7 +274,6 @@ fn optional_handler_file_name_completion() {
 // Pinned GNU fileio.c:4163-4168
 #[test]
 fn optional_handler_insert_file_contents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((insert-file-contents \"/itu-optional:file\" nil nil nil nil) (insert-file-contents \"/itu-optional:file\" nil nil nil nil) (insert-file-contents \"/itu-optional:other-file\" visit 1 3 replace))""###
     ]];
@@ -309,7 +295,6 @@ fn optional_handler_insert_file_contents() {
 // Pinned GNU fileio.c:5561-5571
 #[test]
 fn optional_handler_write_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((write-region \"text\" nil \"/itu-optional:file\" nil nil \"/itu-optional:file\" nil) (write-region \"text\" nil \"/itu-optional:file\" nil nil \"/itu-optional:file\" nil) (write-region \"other-text\" nil \"/itu-optional:other-file\" 11 quiet \"/itu-optional:lock\" excl))""###
     ]];
@@ -331,7 +316,6 @@ fn optional_handler_write_region() {
 // Pinned GNU dired.c:1010-1018
 #[test]
 fn optional_handler_file_attributes_nil_gate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((file-attributes \"/itu-optional:file\") (file-attributes \"/itu-optional:file\") (file-attributes \"/itu-optional:file\" integer))""###
     ]];
@@ -353,7 +337,6 @@ fn optional_handler_file_attributes_nil_gate() {
 // Pinned GNU files.el:6811-6814
 #[test]
 fn optional_handler_delete_directory_wrapper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((delete-directory \"/itu-optional:dir\" nil nil) (delete-directory \"/itu-optional:dir\" nil nil) (delete-directory \"/itu-optional:other-dir\" recursive trash))""###
     ]];
@@ -375,7 +358,6 @@ fn optional_handler_delete_directory_wrapper() {
 // Pinned GNU files.el:1607-1612
 #[test]
 fn optional_handler_file_truename_wrapper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((file-truename \"/itu-optional:file\") (file-truename \"/itu-optional:file\"))""###
     ]];
@@ -396,7 +378,6 @@ fn optional_handler_file_truename_wrapper() {
 // Pinned GNU files.el:6708-6711
 #[test]
 fn optional_handler_make_directory_wrapper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((make-directory \"/itu-optional:dir\" nil) (make-directory \"/itu-optional:dir\" nil) (make-directory \"/itu-optional:other-dir\" parents))""###
     ]];
@@ -418,7 +399,6 @@ fn optional_handler_make_directory_wrapper() {
 // Pinned GNU minibuf.c:1575-1583
 #[test]
 fn optional_handler_read_buffer_predicate_nil_gate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((\"Prompt: \" nil nil) (\"Prompt: \" nil nil) (\"Prompt: \" nil nil bufferp) (\"Other: \" \"preset\" confirm bufferp))""###
     ]];
@@ -440,7 +420,6 @@ fn optional_handler_read_buffer_predicate_nil_gate() {
 // Pinned GNU process.c:1835-1847,8523-8526,8591-8594
 #[test]
 fn optional_handler_process_handler_fixed_and_keyword_protocol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r###""OK ((list-system-processes) (process-attributes 12345) (make-process :file-handler t :name \"ignored\") (make-process :file-handler t :name \"ignored\" :buffer nil) (make-process :file-handler t :name \"third\" :buffer \"handler-buffer\" :coding utf-8))""###
     ]];
@@ -466,7 +445,6 @@ fn optional_handler_process_handler_fixed_and_keyword_protocol() {
 // Preservation control: GNU and unchanged C0 both passed before 0b.
 #[test]
 fn optional_handler_nonnil_slots_preserve_identity_order_and_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r###"(let* ((overwrite (list 'overwrite)) (reply (list 'handler-reply))
        (flags (list 'noerror 'nomessage 'nosuffix 'mustsuffix)) (seen nil))

@@ -3,11 +3,8 @@
 //! time under UTC.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_iso8601_parse_date_datetime() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'iso8601)
 (list (iso8601-parse "2025-03-15T12:30:45Z")
@@ -25,7 +22,6 @@ fn div_v8_iso8601_parse_date_datetime() {
 
 #[test]
 fn div_v8_parse_time_string_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'parse-time)
 (list (parse-time-string "2025-03-15 12:30:45")
@@ -41,7 +37,6 @@ fn div_v8_parse_time_string_variants() {
 
 #[test]
 fn div_v8_decode_time_of_parsed_under_utc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'iso8601)
 (require 'parse-time)

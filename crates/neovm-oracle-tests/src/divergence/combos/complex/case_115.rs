@@ -3,11 +3,9 @@
 //! types and satisfies predicates.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx115_cl_letf_with_setf_place() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-letf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -23,7 +21,6 @@ fn div_cx115_cl_letf_with_setf_place() {
 
 #[test]
 fn div_cx115_cl_letf_star_chained_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-letf*)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -39,7 +36,6 @@ fn div_cx115_cl_letf_star_chained_bindings() {
 
 #[test]
 fn div_cx115_cl_letf_with_symbol_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-letf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -53,7 +49,6 @@ fn div_cx115_cl_letf_with_symbol_function() {
 
 #[test]
 fn div_cx115_cl_letf_restores_after_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-letf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -69,7 +64,6 @@ fn div_cx115_cl_letf_restores_after_throw() {
 
 #[test]
 fn div_cx115_cl_multiple_value_bind_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-multiple-value-bind)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -82,7 +76,6 @@ fn div_cx115_cl_multiple_value_bind_basic() {
 
 #[test]
 fn div_cx115_cl_multiple_value_bind_fewer_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-multiple-value-bind)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -95,7 +88,6 @@ fn div_cx115_cl_multiple_value_bind_fewer_values() {
 
 #[test]
 fn div_cx115_cl_multiple_value_bind_extra_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-multiple-value-bind)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -108,7 +100,6 @@ fn div_cx115_cl_multiple_value_bind_extra_values() {
 
 #[test]
 fn div_cx115_cl_multiple_value_list_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-multiple-value-list)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -122,7 +113,6 @@ fn div_cx115_cl_multiple_value_list_round_trip() {
 
 #[test]
 fn div_cx115_cl_typep_with_satisfies() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-typep)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -146,7 +136,6 @@ fn div_cx115_cl_typep_with_satisfies() {
 
 #[test]
 fn div_cx115_cl_check_type_with_message() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:no-error void-function :no-error void-function)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -162,7 +151,6 @@ fn div_cx115_cl_check_type_with_message() {
 
 #[test]
 fn div_cx115_cl_assert_with_message() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:err void-function :err void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -177,7 +165,6 @@ fn div_cx115_cl_assert_with_message() {
 
 #[test]
 fn div_cx115_cl_ecase_and_etypecase_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-ecase)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -194,7 +181,6 @@ fn div_cx115_cl_ecase_and_etypecase_dispatch() {
 
 #[test]
 fn div_cx115_cl_defstruct_with_predicate_and_included() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -219,7 +205,6 @@ fn div_cx115_cl_defstruct_with_predicate_and_included() {
 
 #[test]
 fn div_cx115_cl_letf_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-letf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -2,11 +2,9 @@
 //! `goto-address` / `ffap` (find file at point) interactions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx142_button_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx142_button_availability() {
 
 #[test]
 fn div_cx142_make_button_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -46,7 +43,6 @@ fn div_cx142_make_button_in_buffer() {
 
 #[test]
 fn div_cx142_insert_button_creates_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -66,7 +62,6 @@ fn div_cx142_insert_button_creates_overlay() {
 
 #[test]
 fn div_cx142_browse_url_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -84,7 +79,6 @@ fn div_cx142_browse_url_availability() {
 
 #[test]
 fn div_cx142_goto_address_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -103,7 +97,6 @@ fn div_cx142_goto_address_mode() {
 
 #[test]
 fn div_cx142_ffap_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -121,7 +114,6 @@ fn div_cx142_ffap_availability() {
 
 #[test]
 fn div_cx142_thing_at_point_url_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"https://example.com/path\" (5 . 29) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -139,7 +131,6 @@ fn div_cx142_thing_at_point_url_at_point() {
 
 #[test]
 fn div_cx142_thing_at_point_email() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"user@example.com\" t 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -157,7 +148,6 @@ fn div_cx142_thing_at_point_email() {
 
 #[test]
 fn div_cx142_thing_at_point_filename() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"/home/user/file.txt\" t (6 . 25))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -175,7 +165,6 @@ fn div_cx142_thing_at_point_filename() {
 
 #[test]
 fn div_cx142_button_next_previous() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -200,7 +189,6 @@ fn div_cx142_button_next_previous() {
 
 #[test]
 fn div_cx142_link_overlay_face_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (link highlight \"Click to open\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -222,7 +210,6 @@ fn div_cx142_link_overlay_face_default() {
 
 #[test]
 fn div_cx142_button_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

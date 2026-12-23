@@ -2,12 +2,9 @@
 //! Tests font-lock and jit-lock behavior with EIEIO objects and editing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_jit_lock_basic_face_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -65,8 +62,6 @@ fn combo_eieio_jit_lock_basic_face_props() {
 
 #[test]
 fn combo_eieio_jit_lock_overlay_priority_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -131,8 +126,6 @@ fn combo_eieio_jit_lock_overlay_priority_faces() {
 
 #[test]
 fn combo_eieio_jit_lock_narrow_refontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 3 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -193,8 +186,6 @@ fn combo_eieio_jit_lock_narrow_refontify() {
 
 #[test]
 fn combo_eieio_jit_lock_buflocal_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -255,8 +246,6 @@ fn combo_eieio_jit_lock_buflocal_keywords() {
 
 #[test]
 fn combo_eieio_jit_lock_overlay_evaporate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function overlay-live-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

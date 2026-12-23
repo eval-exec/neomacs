@@ -4,12 +4,9 @@
 //! alist-get, plist-get, cl-incf, push).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn func_arity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 . 1) (0 . many) (2 . 3) (1 . many) (2 . 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (func-arity #'car) (func-arity #'+) (func-arity (lambda (a b &optional c) a))
@@ -20,8 +17,6 @@ fn func_arity() {
 
 #[test]
 fn gv_plist_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (:a 100 :b 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -35,8 +30,6 @@ fn gv_plist_get() {
 
 #[test]
 fn gv_setf_places() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((2 99 3 x) ((a . 42)) [7 0])""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -50,8 +43,6 @@ fn gv_setf_places() {
 
 #[test]
 fn list_alist_get_testfn() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 b 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (alist-get "b" '(("a" . 1) ("b" . 2)) nil nil #'equal)
@@ -63,8 +54,6 @@ fn list_alist_get_testfn() {
 
 #[test]
 fn list_alist_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 2 (:b 2) ((b . 2)) (b . 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (alist-get 'b '((a . 1) (b . 2))) (plist-get '(:a 1 :b 2) :b)
@@ -76,8 +65,6 @@ fn list_alist_plist() {
 
 #[test]
 fn list_flatten_ensure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 2 3 4 5 6) (5) (1 2) nil 3 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (flatten-tree '(1 (2 (3 4)) (5) 6))
@@ -89,8 +76,6 @@ fn list_flatten_ensure() {
 
 #[test]
 fn list_set_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-remove-duplicates)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (number-sequence 1 10 2) (number-sequence 5 1 -1)
@@ -102,8 +87,6 @@ fn list_set_ops() {
 
 #[test]
 fn list_take_ntake() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 2) nil (1 2) (1 2) (3 4) (1 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (take 2 '(1 2 3 4)) (take 0 '(1 2)) (take 10 '(1 2))

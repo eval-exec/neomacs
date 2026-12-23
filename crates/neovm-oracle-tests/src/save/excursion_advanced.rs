@@ -2,8 +2,6 @@
 //! narrowing, mark, buffer modifications, loops, and multi-buffer
 //! scenarios.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_save_excursion_complex_movement_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple forward/backward movements, searches, and insertions
     // inside save-excursion; point must be restored precisely.
     let form = r#"(with-temp-buffer
@@ -41,8 +37,6 @@ fn oracle_prop_save_excursion_complex_movement_restore() {
 
 #[test]
 fn oracle_prop_save_excursion_restores_mark() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // save-excursion saves and restores the mark as well as point.
     let form = r#"(with-temp-buffer
       (insert "abcdefghijklmnopqrstuvwxyz")
@@ -64,8 +58,6 @@ fn oracle_prop_save_excursion_restores_mark() {
 
 #[test]
 fn oracle_prop_save_excursion_nested_different_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Outer save-excursion in buffer A, inner switches to buffer B,
     // modifies it, then both restore properly.
     let form = r#"(let ((buf-a (generate-new-buffer "neovm--test-se-A"))
@@ -105,8 +97,6 @@ fn oracle_prop_save_excursion_nested_different_buffers() {
 
 #[test]
 fn oracle_prop_save_excursion_with_modifications() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insertions/deletions shift point; save-excursion uses markers,
     // so the restored position adjusts to the modified buffer.
     let form = r#"(with-temp-buffer
@@ -133,8 +123,6 @@ fn oracle_prop_save_excursion_with_modifications() {
 
 #[test]
 fn oracle_prop_save_excursion_with_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // save-excursion inside a narrowed region; operations respect
     // narrowing bounds, but point is still restored.
     let form = r#"(with-temp-buffer
@@ -164,8 +152,6 @@ fn oracle_prop_save_excursion_with_narrowing() {
 
 #[test]
 fn oracle_prop_save_excursion_save_restriction_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Combine both: save-excursion saves point/mark/buffer,
     // save-restriction saves narrowing state. Interleave them.
     let form = r#"(with-temp-buffer
@@ -199,8 +185,6 @@ fn oracle_prop_save_excursion_save_restriction_combo() {
 
 #[test]
 fn oracle_prop_save_excursion_multi_pass_processing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three passes over a buffer:
     // Pass 1: Count occurrences of a pattern
     // Pass 2: Collect all matches with positions
@@ -249,8 +233,6 @@ fn oracle_prop_save_excursion_multi_pass_processing() {
 
 #[test]
 fn oracle_prop_save_excursion_in_loops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use save-excursion inside a loop to repeatedly scan from point-min
     // while maintaining an accumulator outside the save-excursion.
     let form = r#"(with-temp-buffer

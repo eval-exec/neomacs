@@ -1,12 +1,9 @@
 //! Divergence tests: undo stress + marker + textprop + overlay deep combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_undo_chain_50_edits_markers_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (60 t t 5 t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -38,8 +35,6 @@ fn divergence_undo_chain_50_edits_markers_overlays() {
 
 #[test]
 fn divergence_undo_after_textprop_overlay_rearrange() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 30)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -73,8 +68,6 @@ fn divergence_undo_after_textprop_overlay_rearrange() {
 
 #[test]
 fn divergence_undo_with_narrow_marker_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (7 17 #(\"ZZ-BBBB-CCCC-DDDD-EEEE\" 2 7 (tag first) 8 17 (tag second)) 5 15 #(\"AAAA-BBBB-CCCC-DDDD-EEEE-FFFF\" 0 4 (tag first) 4 9 (tag first) 10 19 (tag second)) first t second t)""#
     ]];
@@ -108,8 +101,6 @@ fn divergence_undo_with_narrow_marker_tracking() {
 
 #[test]
 fn divergence_undo_with_overlay_evaporate_and_reinsert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((nil t \"ABGHIJ\" t) #(\"ABCDEFGHIJ\" 2 6 (color blue)) t blue t)""#
     ]];
@@ -140,8 +131,6 @@ fn divergence_undo_with_overlay_evaporate_and_reinsert() {
 
 #[test]
 fn divergence_undo_after_kill_rectangle_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -174,8 +163,6 @@ fn divergence_undo_after_kill_rectangle_insert() {
 
 #[test]
 fn divergence_undo_preserves_overlay_priority_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((1 2 3) (1 2 3) t \"AAAA-BBBB-CCCC-DDDD-EEEE\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -217,8 +204,6 @@ fn divergence_undo_preserves_overlay_priority_order() {
 
 #[test]
 fn divergence_undo_with_insert_behind_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (13 6 #(\"STARTMIDDLE+-END\" 0 4 (part start) 12 15 (part end)) 6 6 #(\"START-END\" 0 4 (part start) 5 8 (part end)) t t start t end t)""#
     ]];
@@ -252,8 +237,6 @@ fn divergence_undo_with_insert_behind_marker() {
 
 #[test]
 fn divergence_undo_with_textprop_intervention() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"AAAAXXXX-BBBB-CCCC-DDDD\" 0 3 (type override) 3 4 (type override) 8 12 (type override) 12 13 (type override) 13 17 (type override) 17 20 (type override)) override nil #(\"AAAA-BBBB-CCCC-DDDD\" 0 3 (type override) 3 4 (type override) 4 8 (type override) 8 9 (type override) 9 13 (type override) 13 16 (type override)) override override #(\"AAAA-BBBB-CCCC-DDDD\" 0 3 (type override) 3 4 (type override) 4 8 (type override) 8 9 (type override) 9 13 (type override) 13 16 (type override)) override nil override nil)""#
     ]];
@@ -290,8 +273,6 @@ fn divergence_undo_with_textprop_intervention() {
 
 #[test]
 fn divergence_multiple_undo_boundaries_interleaved() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"ORIAAGINALBB\" 0 3 (status dirty) 3 5 (status dirty) 5 9 (status dirty) 9 10 (status dirty) 10 11 (status dirty)) modified dirty #(\"ORIAAGINALBB\" 0 3 (status clean) 3 5 (status nil) 5 9 (status clean) 9 10 (status nil) 10 11 (status nil)) modified clean #(\"ORIAAGINALBB\" 0 3 (status clean) 3 5 (status nil) 5 9 (status clean) 9 10 (status nil) 10 11 (status nil)) modified clean 6)""#
     ]];
@@ -328,8 +309,6 @@ fn divergence_multiple_undo_boundaries_interleaved() {
 
 #[test]
 fn divergence_undo_with_prop_change_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"ABCDEFGH\" 0 3 (state changed) 3 4 (state initial) 4 7 (state also-changed)) after changed also-changed #(\"ABCDEFGH\" 0 3 (state changed) 3 4 (state initial) 4 7 (state initial)) changed initial after)""#
     ]];

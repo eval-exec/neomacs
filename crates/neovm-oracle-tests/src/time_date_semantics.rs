@@ -4,12 +4,9 @@
 //! length helpers, interval formatting, and readable seconds formatting.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_time_date_parse_safe_and_day_helpers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'time-date)
@@ -32,8 +29,6 @@ fn oracle_prop_time_date_parse_safe_and_day_helpers() {
 
 #[test]
 fn oracle_prop_time_date_leap_month_and_ordinal_helpers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'time-date)
@@ -59,8 +54,6 @@ fn oracle_prop_time_date_leap_month_and_ordinal_helpers() {
 
 #[test]
 fn oracle_prop_time_date_format_seconds_flags_and_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'time-date)
@@ -91,8 +84,6 @@ fn oracle_prop_time_date_format_seconds_flags_and_errors() {
 
 #[test]
 fn oracle_prop_time_date_seconds_to_string_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'time-date)

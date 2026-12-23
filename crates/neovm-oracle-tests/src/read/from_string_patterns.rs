@@ -2,8 +2,6 @@
 //! reading various data types, tracking positions, sequential parsing,
 //! config parser implementation, tokenizer, and error handling.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_rfs_patterns_all_basic_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Integers: positive, negative, zero, explicit sign, large
   (car (read-from-string "0"))
@@ -62,8 +58,6 @@ fn oracle_prop_rfs_patterns_all_basic_types() {
 
 #[test]
 fn oracle_prop_rfs_patterns_compound_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Simple lists
   (car (read-from-string "(1 2 3)"))
@@ -105,8 +99,6 @@ fn oracle_prop_rfs_patterns_compound_types() {
 
 #[test]
 fn oracle_prop_rfs_patterns_position_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Position after simple values
   (cdr (read-from-string "42"))
@@ -150,8 +142,6 @@ fn oracle_prop_rfs_patterns_position_tracking() {
 
 #[test]
 fn oracle_prop_rfs_patterns_quoted_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; quote
   (car (read-from-string "'x"))
@@ -187,8 +177,6 @@ fn oracle_prop_rfs_patterns_quoted_forms() {
 
 #[test]
 fn oracle_prop_rfs_patterns_sequential_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Read successive forms from a string, collecting all objects and positions
     let form = r####"(progn
   (fset 'neovm--rfs-tokenize
@@ -255,8 +243,6 @@ fn oracle_prop_rfs_patterns_sequential_tokenizer() {
 
 #[test]
 fn oracle_prop_rfs_patterns_config_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse a config format: each form is a (key value) pair.
     // Support defaults, type checking, nested config sections.
     let form = r####"(progn
@@ -342,8 +328,6 @@ fn oracle_prop_rfs_patterns_config_parser() {
 
 #[test]
 fn oracle_prop_rfs_patterns_error_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Unclosed parenthesis
   (condition-case err
@@ -393,8 +377,6 @@ fn oracle_prop_rfs_patterns_error_handling() {
 
 #[test]
 fn oracle_prop_rfs_patterns_sexp_evaluator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse and evaluate arithmetic S-expressions from strings
     let form = r####"(progn
   (fset 'neovm--rfs-seval

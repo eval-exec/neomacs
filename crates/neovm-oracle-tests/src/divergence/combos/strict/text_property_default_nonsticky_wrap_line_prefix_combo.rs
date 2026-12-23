@@ -4,11 +4,8 @@
 //! subsequent insertion.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_text_property_default_nonsticky_control() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"
 (with-temp-buffer
   (insert "AAAAABBBBBCCCCC")
@@ -31,7 +28,6 @@ fn div_v8_text_property_default_nonsticky_control() {
 
 #[test]
 fn div_v8_wrap_prefix_line_prefix_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"
 (with-temp-buffer
   (insert "Line one\nLine two\nLine three")
@@ -47,7 +43,6 @@ fn div_v8_wrap_prefix_line_prefix_property() {
 
 #[test]
 fn div_v8_intangible_field_point_entered_left_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"
 (with-temp-buffer
   (insert "AAAintangibleBBB")

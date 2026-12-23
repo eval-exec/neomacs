@@ -3,11 +3,8 @@
 //! config type predicate, and point preservation across register jump.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_window_configuration_to_register_jump_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-wcr*")))
   (unwind-protect
@@ -30,7 +27,6 @@ fn div_v8_window_configuration_to_register_jump_roundtrip() {
 
 #[test]
 fn div_v8_register_number_string_rect_window_config_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (set-register ?n 42)
 (set-register ?s "a string")
@@ -49,7 +45,6 @@ fn div_v8_register_number_string_rect_window_config_types() {
 
 #[test]
 fn div_v8_point_to_register_jump_to_register_preserve() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-ppr*")))
   (unwind-protect

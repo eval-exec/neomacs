@@ -3,11 +3,8 @@
 //! forward-list matching-pair traversal.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_forward_backward_sexp_list_traversal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (emacs-lisp-mode)
@@ -25,7 +22,6 @@ fn div_v8_forward_backward_sexp_list_traversal() {
 
 #[test]
 fn div_v8_down_up_list_backward_up_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (emacs-lisp-mode)
@@ -43,7 +39,6 @@ fn div_v8_down_up_list_backward_up_nested() {
 
 #[test]
 fn div_v8_beginning_end_of_defun_top_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (emacs-lisp-mode)

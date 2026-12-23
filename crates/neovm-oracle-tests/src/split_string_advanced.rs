@@ -4,8 +4,6 @@
 //! multi-character delimiters, captured groups in separators,
 //! CSV parsing with escaping, and tokenization of code snippets.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_split_string_regex_separator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Split on various regex patterns: multiple whitespace, punctuation runs,
     // alternations, character classes
     let form = r#"(list
@@ -41,8 +37,6 @@ fn oracle_prop_split_string_regex_separator() {
 
 #[test]
 fn oracle_prop_split_string_omit_nulls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Demonstrate difference between omit-nulls t vs nil
     // Leading/trailing separators produce empty strings when omit-nulls is nil
     let form = r#"(list
@@ -71,8 +65,6 @@ fn oracle_prop_split_string_omit_nulls() {
 
 #[test]
 fn oracle_prop_split_string_trim() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The TRIM parameter is a regex applied to trim leading/trailing from each piece
     let form = r#"(list
   ;; Trim whitespace from each split piece
@@ -97,8 +89,6 @@ fn oracle_prop_split_string_trim() {
 
 #[test]
 fn oracle_prop_split_string_multi_char_delimiters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Split on literal multi-char string "->"
   (split-string "a->b->c->d" "->")
@@ -124,8 +114,6 @@ fn oracle_prop_split_string_multi_char_delimiters() {
 
 #[test]
 fn oracle_prop_split_string_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Empty string input
   (split-string "" "," t)
@@ -154,8 +142,6 @@ fn oracle_prop_split_string_edge_cases() {
 
 #[test]
 fn oracle_prop_split_string_csv_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse simple CSV rows: split on commas, then handle quoting by
     // detecting quoted fields and stripping quotes, trimming whitespace
     let form = r#"(progn
@@ -200,8 +186,6 @@ fn oracle_prop_split_string_csv_parser() {
 
 #[test]
 fn oracle_prop_split_string_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tokenize a simple expression language by splitting on whitespace,
     // then classifying each token via regex matching
     let form = r#"(progn

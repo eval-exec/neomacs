@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-list-struct
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn uf51_list_struct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 0 \"- \" nil nil nil 17) (5 2 \"- \" nil nil nil 11) (11 2 \"- \" nil nil nil 17) (17 0 \"- \" nil nil nil 20))""#
     ]];
@@ -30,7 +29,6 @@ fn uf51_list_struct() {
 
 #[test]
 fn uf51_list_prevs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1) (5) (11 . 5) (17 . 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -48,7 +46,6 @@ fn uf51_list_prevs() {
 
 #[test]
 fn uf51_list_parents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1) (5 . 1) (11 . 1) (17))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -66,7 +63,6 @@ fn uf51_list_parents() {
 
 #[test]
 fn uf51_list_nth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (3 . 3) 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -85,7 +81,6 @@ fn uf51_list_nth() {
 
 #[test]
 fn uf51_list_item_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (17 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -104,7 +99,6 @@ fn uf51_list_item_end() {
 
 #[test]
 fn uf51_list_item_begin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (0 . 0) 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -123,7 +117,6 @@ fn uf51_list_item_begin() {
 
 #[test]
 fn uf51_list_bullet() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"- \" nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -143,7 +136,6 @@ fn uf51_list_bullet() {
 
 #[test]
 fn uf51_list_checkbox() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"[X]\" nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -163,7 +155,6 @@ fn uf51_list_checkbox() {
 
 #[test]
 fn uf51_list_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-list-get-depth)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -183,7 +174,6 @@ fn uf51_list_depth() {
 
 #[test]
 fn uf51_list_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (3 . 3) 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -203,7 +193,6 @@ fn uf51_list_parent() {
 
 #[test]
 fn uf51_list_children() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (3 . 3) 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -222,7 +211,6 @@ fn uf51_list_children() {
 
 #[test]
 fn uf51_list_siblings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-list-get-siblings)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -241,7 +229,6 @@ fn uf51_list_siblings() {
 
 #[test]
 fn uf51_list_top() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 1) 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -258,7 +245,6 @@ fn uf51_list_top() {
 
 #[test]
 fn uf51_list_bottom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 1) 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -275,7 +261,6 @@ fn uf51_list_bottom() {
 
 #[test]
 fn uf51_at_item() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:before nil) (:item t) (:cont nil) (:after nil))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -302,7 +287,6 @@ fn uf51_at_item() {
 
 #[test]
 fn uf51_at_checkbox() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:1 t) (:2 t) (:3 nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -326,7 +310,6 @@ fn uf51_at_checkbox() {
 
 #[test]
 fn uf51_toggle_checkbox() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"- [ ] a\\n- [ ] b\\n- [-] c\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -345,7 +328,6 @@ fn uf51_toggle_checkbox() {
 
 #[test]
 fn uf51_toggle_checkbox_univ() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"- a\\n- [ ] b\\n- [-] c\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -364,7 +346,6 @@ fn uf51_toggle_checkbox_univ() {
 
 #[test]
 fn uf51_reset_checkbox() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* T\\n- [ ] a\\n- [ ] b\\n- [ ] c\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -383,7 +364,6 @@ fn uf51_reset_checkbox() {
 
 #[test]
 fn uf51_update_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* T [1/2]\\n- [X] a\\n- [ ] b\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -402,7 +382,6 @@ fn uf51_update_count() {
 
 #[test]
 fn uf51_update_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-update-parent-checkboxes)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -422,7 +401,6 @@ fn uf51_update_parent() {
 
 #[test]
 fn uf51_fix_box() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (3 . 4) 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -441,7 +419,6 @@ fn uf51_fix_box() {
 
 #[test]
 fn uf51_set_checkbox() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-list-struct-apply)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -462,7 +439,6 @@ fn uf51_set_checkbox() {
 
 #[test]
 fn uf51_list_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-list-toggle-checkbox)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

@@ -1,13 +1,11 @@
 //! Ported upstream ERT tests from org-mode's test-org-lint.el (9.7.11).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ── Lint: add-checker ────────────────────────────────────────────────
 
 #[test]
 fn upstream_org_lint_add_checker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -30,7 +28,6 @@ fn upstream_org_lint_add_checker() {
 
 #[test]
 fn upstream_org_lint_duplicate_custom_id() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((1 [#(\"3\" 0 1 (org-lint-marker #<marker in no buffer>)) \"nil\" \"Duplicate CUSTOM_ID property \\\"foo\\\"\" #s(org-lint-checker duplicate-custom-id \"Report duplicate CUSTOM_ID properties\" org-lint-duplicate-custom-id nil (link))]) (2 [#(\"8\" 0 1 (org-lint-marker #<marker in no buffer>)) \"nil\" \"Duplicate CUSTOM_ID property \\\"foo\\\"\" #s(org-lint-checker duplicate-custom-id \"Report duplicate CUSTOM_ID properties\" org-lint-duplicate-custom-id nil (link))])) nil)""#
     ]];
@@ -57,7 +54,6 @@ fn upstream_org_lint_duplicate_custom_id() {
 
 #[test]
 fn upstream_org_lint_duplicate_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((1 [#(\"1\" 0 1 (org-lint-marker #<marker in no buffer>)) \"nil\" \"Duplicate NAME \\\"foo\\\"\" #s(org-lint-checker duplicate-name \"Report duplicate NAME values\" org-lint-duplicate-name nil (babel 'link))]) (2 [#(\"4\" 0 1 (org-lint-marker #<marker in no buffer>)) \"nil\" \"Duplicate NAME \\\"foo\\\"\" #s(org-lint-checker duplicate-name \"Report duplicate NAME values\" org-lint-duplicate-name nil (babel 'link))])) nil)""#
     ]];
@@ -84,7 +80,6 @@ fn upstream_org_lint_duplicate_name() {
 
 #[test]
 fn upstream_org_lint_duplicate_target() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((1 [#(\"1\" 0 1 (org-lint-marker #<marker in no buffer>)) \"nil\" \"Duplicate target <<foo>>\" #s(org-lint-checker duplicate-target \"Report duplicate targets\" org-lint-duplicate-target nil (link))]) (2 [#(\"1\" 0 1 (org-lint-marker #<marker in no buffer>)) \"nil\" \"Duplicate target <<foo>>\" #s(org-lint-checker duplicate-target \"Report duplicate targets\" org-lint-duplicate-target nil (link))])) nil)""#
     ]];
@@ -111,7 +106,6 @@ fn upstream_org_lint_duplicate_target() {
 
 #[test]
 fn upstream_org_lint_duplicate_footnote_definition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((1 [#(\"1\" 0 1 (org-lint-marker #<marker in no buffer>)) \"nil\" \"Duplicate footnote definition \\\"1\\\"\" #s(org-lint-checker duplicate-footnote-definition \"Report duplicate footnote definitions\" org-lint-duplicate-footnote-definition nil (footnote))]) (2 [#(\"3\" 0 1 (org-lint-marker #<marker in no buffer>)) \"nil\" \"Duplicate footnote definition \\\"1\\\"\" #s(org-lint-checker duplicate-footnote-definition \"Report duplicate footnote definitions\" org-lint-duplicate-footnote-definition nil (footnote))])) nil)""#
     ]];
@@ -138,7 +132,6 @@ fn upstream_org_lint_duplicate_footnote_definition() {
 
 #[test]
 fn upstream_org_lint_orphaned_affiliated_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 [#(\"1\" 0 1 (org-lint-marker #<marker in no buffer>)) \"low\" \"Orphaned affiliated keyword: \\\"NAME\\\"\" #s(org-lint-checker orphaned-affiliated-keywords \"Report orphaned affiliated keywords\" org-lint-orphaned-affiliated-keywords low nil)]))""#
     ]];
@@ -158,7 +151,6 @@ fn upstream_org_lint_orphaned_affiliated_keywords() {
 
 #[test]
 fn upstream_org_lint_deprecated_export_blocks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 [#(\"1\" 0 1 (org-lint-marker #<marker in no buffer>)) \"low\" \"Deprecated syntax for export block.  Use \\\"BEGIN_EXPORT latex\\\" instead\" #s(org-lint-checker deprecated-export-blocks \"Report deprecated export block syntax\" org-lint-deprecated-export-blocks low (obsolete export))]))""#
     ]];
@@ -178,7 +170,6 @@ fn upstream_org_lint_deprecated_export_blocks() {
 
 #[test]
 fn upstream_org_lint_deprecated_header_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((1 [#(\"1\" 0 1 (org-lint-marker #<marker in no buffer>)) \"low\" \"Deprecated syntax for \\\"cache\\\".  Use header-args instead\" #s(org-lint-checker deprecated-header-syntax \"Report deprecated Babel header syntax\" org-lint-deprecated-header-syntax low (obsolete babel))])) ((1 [#(\"3\" 0 1 (org-lint-marker #<marker in no buffer>)) \"low\" \"Deprecated syntax for \\\"cache\\\".  Use :header-args: instead\" #s(org-lint-checker deprecated-header-syntax \"Report deprecated Babel header syntax\" org-lint-deprecated-header-syntax low (obsolete babel))])))""#
     ]];
@@ -205,7 +196,6 @@ fn upstream_org_lint_deprecated_header_syntax() {
 
 #[test]
 fn upstream_org_lint_missing_language_in_src_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 [#(\"1\" 0 1 (org-lint-marker #<marker in no buffer>)) \"nil\" \"Missing language in source block\" #s(org-lint-checker missing-language-in-src-block \"Report missing language in source blocks\" org-lint-missing-language-in-src-block nil (babel))]))""#
     ]];
@@ -225,7 +215,6 @@ fn upstream_org_lint_missing_language_in_src_block() {
 
 #[test]
 fn upstream_org_lint_missing_backend_in_export_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 [#(\"1\" 0 1 (org-lint-marker #<marker in no buffer>)) \"nil\" \"Missing backend in export block\" #s(org-lint-checker missing-backend-in-export-block \"Report missing backend in export blocks\" org-lint-missing-backend-in-export-block nil (export))]))""#
     ]];
@@ -245,7 +234,6 @@ fn upstream_org_lint_missing_backend_in_export_block() {
 
 #[test]
 fn upstream_org_lint_special_block_no_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -263,7 +251,6 @@ fn upstream_org_lint_special_block_no_name() {
 
 #[test]
 fn upstream_org_lint_obsolete_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((1 [#(\"1\" 0 1 (org-lint-marker #<marker in no buffer>)) \"low\" \"Deprecated syntax for export block.  Use \\\"BEGIN_EXPORT HTML\\\" instead\" #s(org-lint-checker deprecated-export-blocks \"Report deprecated export block syntax\" org-lint-deprecated-export-blocks low (obsolete export))])) ((1 [#(\"1\" 0 1 (org-lint-marker #<marker in no buffer>)) \"low\" \"Deprecated syntax for export block.  Use \\\"BEGIN_EXPORT LaTeX\\\" instead\" #s(org-lint-checker deprecated-export-blocks \"Report deprecated export block syntax\" org-lint-deprecated-export-blocks low (obsolete export))])))""#
     ]];
@@ -288,8 +275,6 @@ fn upstream_org_lint_obsolete_syntax() {
 
 #[test]
 fn org_lint_multi_checker_report_deep_state_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (nil ((25 \"Missing language in source block\")) nil ((77 \"Deprecated syntax for export block.  Use \\\"BEGIN_EXPORT HTML\\\" instead\")) 0 1 0)""#
     ]];

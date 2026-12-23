@@ -5,12 +5,9 @@
 //! and non-sequences signal `wrong-type-argument` for `sequencep`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_copy_sequence_shallow_list_spine_and_dotted_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((shared (list 'inner))
        (original (list shared 'tail))
@@ -33,8 +30,6 @@ fn oracle_copy_sequence_shallow_list_spine_and_dotted_error() {
 
 #[test]
 fn oracle_copy_sequence_circular_list_error_payload() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((x (list 'a 'b 'c)))
   (setcdr (last x) x)
@@ -49,8 +44,6 @@ fn oracle_copy_sequence_circular_list_error_payload() {
 
 #[test]
 fn oracle_copy_sequence_string_intervals_are_copied() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((s (copy-sequence "abcdef"))
        (_ (put-text-property 1 4 'face 'bold s))
@@ -74,8 +67,6 @@ fn oracle_copy_sequence_string_intervals_are_copied() {
 
 #[test]
 fn oracle_copy_sequence_vector_record_bool_vector_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((shared (list 'cell))
        (v (vector shared 1))
@@ -105,8 +96,6 @@ fn oracle_copy_sequence_vector_record_bool_vector_identity() {
 
 #[test]
 fn oracle_copy_sequence_empty_object_identity_observable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (eq nil (copy-sequence nil))

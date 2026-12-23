@@ -2,11 +2,9 @@
 //! TCP/UDP / `process-contact` / `process-datagram-address` queries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx230_make_network_process_ipv4() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored file-error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_cx230_make_network_process_ipv4() {
 
 #[test]
 fn div_cx230_network_process_family_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -45,7 +42,6 @@ fn div_cx230_network_process_family_variants() {
 
 #[test]
 fn div_cx230_network_interface_list_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -61,7 +57,6 @@ fn div_cx230_network_interface_list_query() {
 
 #[test]
 fn div_cx230_network_interface_info_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-type-argument)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -80,7 +75,6 @@ fn div_cx230_network_interface_info_query() {
 
 #[test]
 fn div_cx230_datagram_process_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -95,7 +89,6 @@ fn div_cx230_datagram_process_availability() {
 
 #[test]
 fn div_cx230_x_clipboard_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -113,7 +106,6 @@ fn div_cx230_x_clipboard_availability() {
 
 #[test]
 fn div_cx230_clipboard_manager_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -130,7 +122,6 @@ fn div_cx230_clipboard_manager_availability() {
 
 #[test]
 fn div_cx230_x_get_selection_owns_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -145,7 +136,6 @@ fn div_cx230_x_get_selection_owns_p() {
 
 #[test]
 fn div_cx230_interprogram_cut_paste_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -160,7 +150,6 @@ fn div_cx230_interprogram_cut_paste_functions() {
 
 #[test]
 fn div_cx230_network_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

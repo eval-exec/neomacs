@@ -1,12 +1,9 @@
 //! Divergence tests: keymap + command + advice + error recovery combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_keymap_lookup_with_advice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (test-kla-xxx t t \"original+advised\" t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -28,8 +25,6 @@ fn divergence_keymap_lookup_with_advice() {
 
 #[test]
 fn divergence_command_error_recovery_keymap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"caught: command error\" t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -59,8 +54,6 @@ fn divergence_command_error_recovery_keymap() {
 
 #[test]
 fn divergence_keymap_parent_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (test-kp2-xxx t test-kp1-xxx t test-kp1-xxx t \"child\" t \"parent\" t)""#
     ]];
@@ -90,8 +83,6 @@ fn divergence_keymap_parent_override() {
 
 #[test]
 fn divergence_keymap_prefix_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t test-pm1-xxx t test-pm2-xxx t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -115,8 +106,6 @@ fn divergence_keymap_prefix_map() {
 
 #[test]
 fn divergence_where_is_internal_with_advice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t test-wi-xxx t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -134,8 +123,6 @@ fn divergence_where_is_internal_with_advice() {
 
 #[test]
 fn divergence_keymap_menu_item() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -152,8 +139,6 @@ fn divergence_keymap_menu_item() {
 
 #[test]
 fn divergence_commandp_with_lambda_keymap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t \"lambda-cmd\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -174,8 +159,6 @@ fn divergence_commandp_with_lambda_keymap() {
 
 #[test]
 fn divergence_accessible_keymaps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t test-ak1-xxx t test-ak2-xxx t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -199,8 +182,6 @@ fn divergence_accessible_keymaps() {
 
 #[test]
 fn divergence_keymap_unbind_rebind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t \"second\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -224,8 +205,6 @@ fn divergence_keymap_unbind_rebind() {
 
 #[test]
 fn divergence_keymap_copy_and_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (test-cm1-xxx t test-cm2-xxx t test-cm1-xxx t test-cm1-xxx t \"copy\" t)""#
     ]];

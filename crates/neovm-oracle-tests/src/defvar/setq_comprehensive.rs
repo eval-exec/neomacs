@@ -2,8 +2,6 @@
 //! interactions: initial values, docstrings, computed symbols, multiple setq,
 //! dynamic scoping, variable registry patterns, and configuration management.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_defvar_setq_docstring_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // defvar with docstring: value semantics + docstring doesn't affect binding
     // Also: defvar without value is declaration-only (void but special)
     let form = r#"(unwind-protect
@@ -53,8 +49,6 @@ fn oracle_prop_defvar_setq_docstring_lifecycle() {
 
 #[test]
 fn oracle_prop_defvar_setq_multiple_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // setq with multiple pairs: evaluates and assigns left-to-right,
     // later assignments can reference earlier ones
     let form = r#"(unwind-protect
@@ -99,8 +93,6 @@ fn oracle_prop_defvar_setq_multiple_variables() {
 
 #[test]
 fn oracle_prop_defvar_setq_set_computed_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // set takes a symbol (evaluated) and a value - allows dynamic variable names
     let form = r#"(unwind-protect
     (progn
@@ -146,8 +138,6 @@ fn oracle_prop_defvar_setq_set_computed_symbol() {
 
 #[test]
 fn oracle_prop_defvar_setq_boundp_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full lifecycle: unbound -> set -> bound -> makunbound -> unbound -> set -> bound
     // Also test boundp with various types of bindings
     let form = r#"(unwind-protect
@@ -196,8 +186,6 @@ fn oracle_prop_defvar_setq_boundp_lifecycle() {
 
 #[test]
 fn oracle_prop_defvar_setq_declare_special_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // defvar without init declares the variable as special (dynamic)
     // This affects how let-bindings work across function calls
     let form = r#"(progn
@@ -244,8 +232,6 @@ fn oracle_prop_defvar_setq_declare_special_only() {
 
 #[test]
 fn oracle_prop_defvar_setq_variable_registry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a variable registry that tracks defined variables with metadata,
     // supports get/set/unset/list operations, and uses actual Elisp symbols
     let form = r#"(progn
@@ -358,8 +344,6 @@ fn oracle_prop_defvar_setq_variable_registry() {
 
 #[test]
 fn oracle_prop_defvar_setq_config_management() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A configuration system using defvar for defaults, let for temporary
     // overrides, and dynamic scoping for nested config contexts
     let form = r#"(progn

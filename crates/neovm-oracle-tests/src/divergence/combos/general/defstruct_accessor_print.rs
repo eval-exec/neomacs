@@ -1,12 +1,9 @@
 //! Divergence tests: defstruct + cl-defstruct + accessor + print combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_cl_defstruct_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -32,8 +29,6 @@ fn divergence_cl_defstruct_basic() {
 
 #[test]
 fn divergence_cl_defstruct_setf_accessor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -51,8 +46,6 @@ fn divergence_cl_defstruct_setf_accessor() {
 
 #[test]
 fn divergence_cl_defstruct_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -69,8 +62,6 @@ fn divergence_cl_defstruct_predicate() {
 
 #[test]
 fn divergence_cl_defstruct_copy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -93,8 +84,6 @@ fn divergence_cl_defstruct_copy() {
 
 #[test]
 fn divergence_cl_defstruct_named_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -115,8 +104,6 @@ fn divergence_cl_defstruct_named_print() {
 
 #[test]
 fn divergence_defstruct_included() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -140,8 +127,6 @@ fn divergence_defstruct_included() {
 
 #[test]
 fn divergence_defstruct_vector_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -163,8 +148,6 @@ fn divergence_defstruct_vector_type() {
 
 #[test]
 fn divergence_defstruct_list_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -184,8 +167,6 @@ fn divergence_defstruct_list_type() {
 
 #[test]
 fn divergence_defstruct_boa_constructor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -210,8 +191,6 @@ fn divergence_defstruct_boa_constructor() {
 
 #[test]
 fn divergence_defstruct_equal_and_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -4,8 +4,6 @@
 //! CPS with multiple continuations (success/failure), and CPS trampoline
 //! for stack-safe recursion.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cps_direct_to_cps_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare direct-style arithmetic with CPS-transformed equivalents.
     // Every operation takes an extra continuation argument.
     let form = r#"(progn
@@ -88,8 +84,6 @@ fn oracle_prop_cps_direct_to_cps_arithmetic() {
 
 #[test]
 fn oracle_prop_cps_explicit_continuations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define higher-level CPS functions that compose continuations.
     let form = r#"(progn
   ;; CPS compose: (f . g)(x) = f(g(x))
@@ -170,8 +164,6 @@ fn oracle_prop_cps_explicit_continuations() {
 
 #[test]
 fn oracle_prop_cps_conditional_expressions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // CPS if, cond, and case expressions.
     let form = r#"(progn
   ;; CPS if: test-k evaluates test, then branch on result
@@ -292,8 +284,6 @@ fn oracle_prop_cps_conditional_expressions() {
 
 #[test]
 fn oracle_prop_cps_recursive_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // CPS factorial and fibonacci, where the continuation captures
     // the "rest of the computation" after the recursive call.
     let form = r#"(progn
@@ -389,8 +379,6 @@ fn oracle_prop_cps_recursive_functions() {
 
 #[test]
 fn oracle_prop_cps_multiple_continuations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two-continuation CPS: each function receives a success continuation
     // and a failure continuation. Errors propagate through failure-k,
     // successes through success-k.
@@ -527,8 +515,6 @@ fn oracle_prop_cps_multiple_continuations() {
 
 #[test]
 fn oracle_prop_cps_trampoline_stack_safe() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Trampolined CPS: instead of direct recursive calls (which build stack),
     // return thunks. The trampoline bounces until a final value is produced.
     let form = r#"(progn
@@ -663,8 +649,6 @@ fn oracle_prop_cps_trampoline_stack_safe() {
 
 #[test]
 fn oracle_prop_cps_accumulator_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // CPS with accumulator-passing for tail-recursive-like behavior.
     // Combines CPS with accumulator to avoid deep continuation nesting.
     let form = r#"(progn

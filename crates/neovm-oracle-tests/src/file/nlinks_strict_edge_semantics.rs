@@ -5,12 +5,9 @@
 //! `file-attributes` nil-return behavior rather than signaling here.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_file_nlinks_regular_hardlink_missing_and_type_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((dir (make-temp-file "neomacs-oracle-nlinks-" t))
        (file (expand-file-name "file.txt" dir))

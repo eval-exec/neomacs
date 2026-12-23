@@ -3,8 +3,6 @@
 //! return value semantics, single/multiple properties, iterating through
 //! all property changes, and building a property span map.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_npc_patterns_position_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test next-property-change with various POSITION values:
     // start of string, middle of a property run, at a boundary,
     // past the last boundary, at the end of string.
@@ -53,8 +49,6 @@ fn oracle_prop_npc_patterns_position_arg() {
 
 #[test]
 fn oracle_prop_npc_patterns_object_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test next-property-change with string objects and buffer objects.
     // Strings use 0-based positions, buffers use 1-based positions.
     let form = r#"(let ((results nil))
@@ -107,8 +101,6 @@ fn oracle_prop_npc_patterns_object_arg() {
 
 #[test]
 fn oracle_prop_npc_patterns_limit_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Comprehensive testing of the LIMIT parameter:
     // - LIMIT before next boundary
     // - LIMIT exactly at next boundary
@@ -158,8 +150,6 @@ fn oracle_prop_npc_patterns_limit_arg() {
 
 #[test]
 fn oracle_prop_npc_patterns_return_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify return values: position of next change, or LIMIT, or nil.
     let form = r#"(let ((results nil))
   ;; Uniform property: returns nil (no change)
@@ -208,8 +198,6 @@ fn oracle_prop_npc_patterns_return_value() {
 
 #[test]
 fn oracle_prop_npc_patterns_single_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use next-single-property-change to track a specific property,
     // and compare with next-property-change (which tracks any property).
     let form = r#"(let ((s (copy-sequence "abcdefghijkl")))
@@ -255,8 +243,6 @@ fn oracle_prop_npc_patterns_single_property() {
 
 #[test]
 fn oracle_prop_npc_patterns_multiple_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a string with many layered properties and walk all boundaries.
     let form = r#"(let ((s (copy-sequence "0123456789abcdef")))
   ;; Layer 1: face on 0-4 and 8-12
@@ -300,8 +286,6 @@ fn oracle_prop_npc_patterns_multiple_properties() {
 
 #[test]
 fn oracle_prop_npc_patterns_iterate_all_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a rich propertized string and collect every boundary,
     // then verify we can reconstruct the original properties from the spans.
     let form = r#"(progn
@@ -371,8 +355,6 @@ fn oracle_prop_npc_patterns_iterate_all_changes() {
 
 #[test]
 fn oracle_prop_npc_patterns_property_span_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a map from property names to their span ranges,
     // then verify consistency by checking each property individually.
     let form = r#"(progn

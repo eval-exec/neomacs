@@ -7,12 +7,9 @@
 //! advances when text is inserted at its position.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_marker_insertion_type_insert_delete_undo_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -60,8 +57,6 @@ fn combo_marker_insertion_type_insert_delete_undo_overlay() {
 
 #[test]
 fn combo_marker_insertion_type_delete_region_undo_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -109,8 +104,6 @@ fn combo_marker_insertion_type_delete_region_undo_overlay() {
 
 #[test]
 fn combo_marker_insertion_type_replace_match_undo_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -159,8 +152,6 @@ fn combo_marker_insertion_type_replace_match_undo_overlay() {
 
 #[test]
 fn combo_marker_insertion_type_narrow_insert_undo_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -212,8 +203,6 @@ fn combo_marker_insertion_type_narrow_insert_undo_overlay() {
 
 #[test]
 fn combo_marker_insertion_type_buffer_local_insert_undo_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

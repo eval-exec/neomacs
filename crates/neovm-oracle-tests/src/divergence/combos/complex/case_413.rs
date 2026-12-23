@@ -4,12 +4,10 @@
 //! string distance, completion metadata, and buffer modification.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// seq-map / seq-filter / seq-sort / seq-uniq from seq.el.
 #[test]
 fn div_cx413_seq_map_filter_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((2 3 4) (1 3 5) (9 5 4 3 1 1) (1 2 3 4))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx413_seq_map_filter_sort() {
 /// map-elt / map-put! / map-delete / map-keys from map.el.
 #[test]
 fn div_cx413_map_elt_put_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function map-put!)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -44,7 +41,6 @@ fn div_cx413_map_elt_put_delete() {
 /// thread-first / thread-last: threading macros.
 #[test]
 fn div_cx413_thread_first_last() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function thread-first)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -58,7 +54,6 @@ fn div_cx413_thread_first_last() {
 /// when-let* / if-let* / and-let*: anaphoric conditionals.
 #[test]
 fn div_cx413_when_let_if_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (10 no 30)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -74,7 +69,6 @@ fn div_cx413_when_let_if_let() {
 /// setq-local / setq-default: buffer-local variable setting.
 #[test]
 fn div_cx413_setq_local_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"local-val\" \"global-val\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -91,7 +85,6 @@ fn div_cx413_setq_local_default() {
 /// defvar-local: defining buffer-local variables.
 #[test]
 fn div_cx413_defvar_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"default\" \"default\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -111,7 +104,6 @@ fn div_cx413_defvar_local() {
 /// compare-buffer-substrings: comparing buffer regions.
 #[test]
 fn div_cx413_compare_buffer_substrings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (-1 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -128,7 +120,6 @@ fn div_cx413_compare_buffer_substrings() {
 /// count-words / count-words-region: word counting.
 #[test]
 fn div_cx413_count_words_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -144,7 +135,6 @@ fn div_cx413_count_words_region() {
 /// flush-lines / keep-lines: line filtering operations.
 #[test]
 fn div_cx413_flush_keep_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"other\\nskip\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -161,7 +151,6 @@ fn div_cx413_flush_keep_lines() {
 /// how-many: counting pattern matches.
 #[test]
 fn div_cx413_how_many() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 4""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -176,7 +165,6 @@ fn div_cx413_how_many() {
 /// occur: searching and displaying matches.
 #[test]
 fn div_cx413_occur_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 4""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -198,7 +186,6 @@ fn div_cx413_occur_search() {
 /// assoc-string / assoc-default: case-insensitive alist lookup.
 #[test]
 fn div_cx413_assoc_string_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -215,7 +202,6 @@ fn div_cx413_assoc_string_default() {
 /// find-face / face-default-spec / face-user-default-spec.
 #[test]
 fn div_cx413_find_face_specs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function find-face)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -231,7 +217,6 @@ fn div_cx413_find_face_specs() {
 /// face-spec-set / face-spec-reset-face.
 #[test]
 fn div_cx413_face_spec_set_reset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"red\" nil \"unspecified-fg\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -248,7 +233,6 @@ fn div_cx413_face_spec_set_reset() {
 /// tty-color-define / tty-color-alist / tty-color-clear.
 #[test]
 fn div_cx413_tty_color_define() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t (\"red\" 1 65535 0 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -264,7 +248,6 @@ fn div_cx413_tty_color_define() {
 /// string-distance: Levenshtein distance between strings.
 #[test]
 fn div_cx413_string_distance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 0 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -279,7 +262,6 @@ fn div_cx413_string_distance() {
 /// buffer-chars-modified-tick: modification tracking.
 #[test]
 fn div_cx413_buffer_chars_modified_tick() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -298,7 +280,6 @@ fn div_cx413_buffer_chars_modified_tick() {
 /// completion-table-dynamic: dynamic completion table.
 #[test]
 fn div_cx413_completion_table_dynamic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"ap\" (\"apple\" \"apply\" \"apt\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -316,7 +297,6 @@ fn div_cx413_completion_table_dynamic() {
 /// completion-metadata / completion-metadata-get.
 #[test]
 fn div_cx413_completion_metadata() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -332,7 +312,6 @@ fn div_cx413_completion_metadata() {
 /// display-supports-face-attributes-p: face capability detection.
 #[test]
 fn div_cx413_display_supports_face_attrs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

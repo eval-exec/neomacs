@@ -3,8 +3,6 @@
 //! ranges, buffer operations within narrowed regions, markers under narrowing,
 //! section-by-section processing, and multi-region accumulation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_save_restr_adv_narrow_widen_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple narrow/widen cycles, verifying state at each step
     let form = r#"(with-temp-buffer
                     (insert "ABCDEFGHIJKLMNOPQRST")
@@ -46,8 +42,6 @@ fn oracle_prop_save_restr_adv_narrow_widen_cycle() {
 
 #[test]
 fn oracle_prop_save_restr_adv_preserves_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // save-restriction restores narrowing even after widen inside
     let form = r#"(with-temp-buffer
                     (insert "0123456789ABCDEF")
@@ -79,8 +73,6 @@ fn oracle_prop_save_restr_adv_preserves_state() {
 
 #[test]
 fn oracle_prop_save_restr_adv_deeply_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three levels of nested save-restriction with different ranges
     let form = r#"(with-temp-buffer
                     (insert "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
@@ -117,8 +109,6 @@ fn oracle_prop_save_restr_adv_deeply_nested() {
 
 #[test]
 fn oracle_prop_save_restr_adv_insert_delete_in_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insert and delete within narrowed region, then verify full buffer
     let form = r#"(with-temp-buffer
                     (insert "Hello, World! Goodbye, World!")
@@ -144,8 +134,6 @@ fn oracle_prop_save_restr_adv_insert_delete_in_narrow() {
 
 #[test]
 fn oracle_prop_save_restr_adv_search_in_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Searches confined to narrowed region, replace within narrow
     let form = r#"(with-temp-buffer
                     (insert "foo bar foo bar foo bar")
@@ -173,8 +161,6 @@ fn oracle_prop_save_restr_adv_search_in_narrow() {
 
 #[test]
 fn oracle_prop_save_restr_adv_point_bounds_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Track how point-min/point-max change through a series of operations
     let form = r#"(with-temp-buffer
                     (insert "0123456789ABCDEFGHIJ")
@@ -208,8 +194,6 @@ fn oracle_prop_save_restr_adv_point_bounds_tracking() {
 
 #[test]
 fn oracle_prop_save_restr_adv_markers_under_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Markers survive narrowing and track insertions
     let form = r#"(with-temp-buffer
                     (insert "ABCDEFGHIJKLMNOP")
@@ -243,8 +227,6 @@ fn oracle_prop_save_restr_adv_markers_under_narrow() {
 
 #[test]
 fn oracle_prop_save_restr_adv_section_processing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Process a structured document section by section using narrowing
     let form = r#"(with-temp-buffer
                     (insert "[HEADER]\ntitle=My Doc\nauthor=Test\n")
@@ -286,8 +268,6 @@ fn oracle_prop_save_restr_adv_section_processing() {
 
 #[test]
 fn oracle_prop_save_restr_adv_accumulate_from_regions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract and transform data from specific column ranges of a table
     let form = r#"(with-temp-buffer
                     (insert "Alice     85  A\n")

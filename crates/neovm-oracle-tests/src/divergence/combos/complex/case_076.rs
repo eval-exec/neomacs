@@ -4,11 +4,9 @@
 //! behavior and `ash`/`lsh` across widths.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx76_bignum_factorial_and_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (3628800 2432902008176640000 265252859812191058636308480000000 815915283247897734345611269596115894272000000000 \"30414093201713378043612608166064768844377641568960512000000000000\")""#
     ]];
@@ -27,7 +25,6 @@ fn div_cx76_bignum_factorial_and_comparison() {
 
 #[test]
 fn div_cx76_integer_overflow_into_bignum_seamless() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (0 2305843009213693952 4611686018427387902 5316911983139663487003542222693990401 12259964326927110850916040267783483001021757281745764351 18446744073709551616 340282366920938463463374607431768211456 115792089237316195423570985008687907853269984665640564039457584007913129639936)""#
     ]];
@@ -49,7 +46,6 @@ fn div_cx76_integer_overflow_into_bignum_seamless() {
 
 #[test]
 fn div_cx76_ratios_and_exact_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable 1/2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -69,7 +65,6 @@ fn div_cx76_ratios_and_exact_arithmetic() {
 
 #[test]
 fn div_cx76_float_precision_and_formatting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (0.1 0.30000000000000004 0.010000000000000002 0.09999999999999998 0.3333333333333333 1e+308 1e-300 1e-290)""#
     ]];
@@ -90,7 +85,6 @@ fn div_cx76_float_precision_and_formatting() {
 
 #[test]
 fn div_cx76_nan_inf_predicates_and_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -114,7 +108,6 @@ fn div_cx76_nan_inf_predicates_and_arithmetic() {
 
 #[test]
 fn div_cx76_modulo_and_remainder_with_negatives() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 -1 1 -1 1 2 -2 -1 2 -3 3 -2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -137,7 +130,6 @@ fn div_cx76_modulo_and_remainder_with_negatives() {
 
 #[test]
 fn div_cx76_floor_ceiling_truncate_round_to_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 3 2 2 2 3 4 -4 2.0 2.0 3.0 2.0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -160,7 +152,6 @@ fn div_cx76_floor_ceiling_truncate_round_to_multiple() {
 
 #[test]
 fn div_cx76_ash_lsh_logand_logior_logxor_across_widths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (1 1024 4294967296 18446744073709551616 340282366920938463463374607431768211456 128 -1 1024 15 255 240 -1 8 0)""#
     ]];
@@ -187,7 +178,6 @@ fn div_cx76_ash_lsh_logand_logior_logxor_across_widths() {
 
 #[test]
 fn div_cx76_expt_log_sqrt_pow_with_int_and_float() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable exp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -210,7 +200,6 @@ fn div_cx76_expt_log_sqrt_pow_with_int_and_float() {
 
 #[test]
 fn div_cx76_number_predicates_with_bignum_and_floats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable 1/3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -236,7 +225,6 @@ fn div_cx76_number_predicates_with_bignum_and_floats() {
 
 #[test]
 fn div_cx76_trigonometry_functions_pi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (0.0 1.0 0.0 1.0 6.123233995736766e-17 1.5707963267948966 1.5707963267948966 0.7853981633974483 0.7853981633974483 3.141592653589793 2.305843009213694e+18)""#
     ]];
@@ -260,7 +248,6 @@ fn div_cx76_trigonometry_functions_pi() {
 
 #[test]
 fn div_cx76_random_with_seed_reproducibility() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable seed)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -278,7 +265,6 @@ fn div_cx76_random_with_seed_reproducibility() {
 
 #[test]
 fn div_cx76_format_specifiers_for_bignum_and_ratios() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable 355/113)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -299,7 +285,6 @@ fn div_cx76_format_specifiers_for_bignum_and_ratios() {
 
 #[test]
 fn div_cx76_arithmetic_with_marker_overlay_textprop_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

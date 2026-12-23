@@ -5,8 +5,6 @@
 //! product, De Morgan's laws, distributive laws, and relation operations
 //! including composition and transitive closure.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_abstract_set_basic_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Create a set from an unsorted list with possible duplicates
   (fset 'neovm--as-make-set
@@ -117,8 +113,6 @@ fn oracle_prop_abstract_set_basic_operations() {
 
 #[test]
 fn oracle_prop_abstract_set_power_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--as-power-set
     (lambda (s)
@@ -197,8 +191,6 @@ fn oracle_prop_abstract_set_power_set() {
 
 #[test]
 fn oracle_prop_abstract_set_cartesian_product() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--as-cartesian
     (lambda (a b)
@@ -263,8 +255,6 @@ fn oracle_prop_abstract_set_cartesian_product() {
 
 #[test]
 fn oracle_prop_abstract_set_algebra_laws() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify set algebra laws:
     // De Morgan: complement(A union B) = complement(A) intersect complement(B)
     // Distributive: A intersect (B union C) = (A intersect B) union (A intersect C)
@@ -359,8 +349,6 @@ fn oracle_prop_abstract_set_algebra_laws() {
 
 #[test]
 fn oracle_prop_abstract_set_relation_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A relation is a set of (a . b) pairs. Composition of R and S:
     // R;S = { (a,c) | exists b: (a,b) in R and (b,c) in S }
     let form = r#"(progn
@@ -445,8 +433,6 @@ fn oracle_prop_abstract_set_relation_composition() {
 
 #[test]
 fn oracle_prop_abstract_set_transitive_closure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--as3-compose
     (lambda (r s)

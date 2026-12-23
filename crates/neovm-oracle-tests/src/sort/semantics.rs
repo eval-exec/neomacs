@@ -5,12 +5,9 @@
 //! `:in-place` is non-nil.  Equal keys retain input order.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_sort_old_style_list_is_destructive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((lst (list 3 1 2))
        (first lst)
@@ -29,8 +26,6 @@ fn oracle_sort_old_style_list_is_destructive() {
 
 #[test]
 fn oracle_sort_keyword_default_copies_list_and_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((lst (list 3 1 2))
        (vec (vector 3 1 2))
@@ -51,8 +46,6 @@ fn oracle_sort_keyword_default_copies_list_and_vector() {
 
 #[test]
 fn oracle_sort_keyword_in_place_and_reverse_stability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((vec (vector '(1 . a) '(2 . b) '(1 . c) '(2 . d) '(1 . e)))
        (sorted-vec (sort vec :key #'car :lessp #'< :in-place t))
@@ -72,8 +65,6 @@ fn oracle_sort_keyword_in_place_and_reverse_stability() {
 
 #[test]
 fn oracle_sort_default_value_lessp_and_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (sort nil :lessp #'<)
@@ -88,8 +79,6 @@ fn oracle_sort_default_value_lessp_and_nil() {
 
 #[test]
 fn oracle_sort_keyword_errors_and_type_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -117,8 +106,6 @@ fn oracle_sort_keyword_errors_and_type_errors() {
 
 #[test]
 fn oracle_sort_rejects_bool_vector_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs src/fns.c:Fsort only accepts nil, cons lists, and vectors.
     // Bool-vectors are sequences for some primitives, but `sort` rejects them
     // before invoking the comparator/key machinery.
@@ -140,8 +127,6 @@ fn oracle_sort_rejects_bool_vector_like_gnu() {
 
 #[test]
 fn oracle_sort_validates_list_before_key_or_lessp_calls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:sort_list calls list_length before extracting elements or
     // invoking tim_sort, so malformed/circular lists signal before :key or
     // :lessp can run.

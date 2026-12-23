@@ -3,8 +3,6 @@
 //! lens laws (get-put, put-get, put-put), prism for sum types, traversal for
 //! collections, lens-based data transformation pipeline, immutable record update.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_functional_lens_basic_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A lens is a pair of (getter . setter) functions.
     // Getter: record -> value
     // Setter: record -> new-value -> new-record
@@ -86,8 +82,6 @@ fn oracle_prop_functional_lens_basic_construction() {
 
 #[test]
 fn oracle_prop_functional_lens_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compose two lenses to access nested structures
     let form = r#"(progn
   (fset 'neovm--lens-make
@@ -168,8 +162,6 @@ fn oracle_prop_functional_lens_composition() {
 
 #[test]
 fn oracle_prop_functional_lens_laws() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify the three lens laws hold for our lens implementation
     let form = r#"(progn
   (fset 'neovm--lens-make
@@ -236,8 +228,6 @@ fn oracle_prop_functional_lens_laws() {
 
 #[test]
 fn oracle_prop_functional_lens_prism() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A prism is a lens for sum types: it may fail to get (returns nil)
     // and only sets if the variant matches.
     // Represent sum types as tagged values: (tag . value)
@@ -307,8 +297,6 @@ fn oracle_prop_functional_lens_prism() {
 
 #[test]
 fn oracle_prop_functional_lens_traversal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A traversal focuses on all elements of a collection.
     // traverse-over applies a function to every element.
     // traverse-get collects all focused values.
@@ -403,8 +391,6 @@ fn oracle_prop_functional_lens_traversal() {
 
 #[test]
 fn oracle_prop_functional_lens_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a pipeline of lens-based transformations on a data structure
     let form = r#"(progn
   (fset 'neovm--lens-make
@@ -475,8 +461,6 @@ fn oracle_prop_functional_lens_pipeline() {
 
 #[test]
 fn oracle_prop_functional_lens_record_update() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Demonstrate immutable record updates: each update produces a new record,
     // original is preserved, and all intermediate versions are accessible
     let form = r#"(progn

@@ -5,8 +5,6 @@
 //! tournament selection, symbolic regression (fitting polynomial),
 //! and population evolution over generations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_gp_tree_representation_and_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; GP trees: terminals are numbers or 'x (variable)
   ;; Functions: (+ left right), (- left right), (* left right), (safe-div left right)
@@ -118,8 +114,6 @@ fn oracle_prop_gp_tree_representation_and_eval() {
 
 #[test]
 fn oracle_prop_gp_fitness_evaluation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   (fset 'neovm--gp2-eval
     (lambda (tree env)
@@ -190,8 +184,6 @@ fn oracle_prop_gp_fitness_evaluation() {
 
 #[test]
 fn oracle_prop_gp_crossover() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; Get subtree at position N (pre-order traversal, 0-indexed)
   (fset 'neovm--gp3-get-subtree
@@ -291,8 +283,6 @@ fn oracle_prop_gp_crossover() {
 
 #[test]
 fn oracle_prop_gp_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   (fset 'neovm--gp4-node-count
     (lambda (tree)
@@ -397,8 +387,6 @@ fn oracle_prop_gp_mutation() {
 
 #[test]
 fn oracle_prop_gp_tournament_selection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   (fset 'neovm--gp5-eval
     (lambda (tree env)
@@ -495,8 +483,6 @@ fn oracle_prop_gp_tournament_selection() {
 
 #[test]
 fn oracle_prop_gp_symbolic_regression_polynomial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   (fset 'neovm--gp6-eval
     (lambda (tree env)
@@ -567,8 +553,6 @@ fn oracle_prop_gp_symbolic_regression_polynomial() {
 
 #[test]
 fn oracle_prop_gp_population_evolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   (fset 'neovm--gp7-eval
     (lambda (tree env)

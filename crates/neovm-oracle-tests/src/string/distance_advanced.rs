@@ -4,8 +4,6 @@
 //! Tests edge cases, fuzzy matching scoring, string similarity ranking,
 //! and diff-like algorithms built on string-distance.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_string_distance_edge_cases_and_symmetry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Edge cases: empty strings, single char, identical, completely different.
     // Also verify symmetry: distance(a,b) == distance(b,a).
     let form = r#"
@@ -52,8 +48,6 @@ fn oracle_prop_string_distance_edge_cases_and_symmetry() {
 
 #[test]
 fn oracle_prop_string_distance_byte_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Third argument t means compare by bytes instead of characters.
     // For pure ASCII strings the results are the same; for multibyte they differ.
     let form = r#"
@@ -83,8 +77,6 @@ fn oracle_prop_string_distance_byte_mode() {
 
 #[test]
 fn oracle_prop_string_version_lessp_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Systematic testing of version string comparison semantics.
     let form = r#"
 (let ((pairs '(("1.0"    "1.1"     t)
@@ -129,8 +121,6 @@ fn oracle_prop_string_version_lessp_comprehensive() {
 
 #[test]
 fn oracle_prop_string_comparison_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // string-lessp and string< should be identical (string< is an alias).
     // compare-strings provides richer output (position of first difference).
     let form = r#"
@@ -172,8 +162,6 @@ fn oracle_prop_string_comparison_functions() {
 
 #[test]
 fn oracle_prop_fuzzy_string_matching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a fuzzy matcher that scores candidates against a query.
     // Score = 1.0 - (distance / max-length). Return sorted candidates.
     let form = r#"
@@ -214,8 +202,6 @@ fn oracle_prop_fuzzy_string_matching() {
 
 #[test]
 fn oracle_prop_autocomplete_ranking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate an auto-complete ranking system that combines prefix matching,
     // string-distance, and string-version-lessp for tie-breaking.
     let form = r#"
@@ -269,8 +255,6 @@ fn oracle_prop_autocomplete_ranking() {
 
 #[test]
 fn oracle_prop_line_diff_algorithm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Given two "documents" (lists of lines), compute a simple diff.
     // For each line in doc-b, find the closest line in doc-a using
     // string-distance. Lines with distance 0 are "unchanged", small
@@ -323,8 +307,6 @@ fn oracle_prop_line_diff_algorithm() {
 
 #[test]
 fn oracle_prop_string_distance_triangle_inequality() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The Levenshtein distance satisfies the triangle inequality:
     // distance(a,c) <= distance(a,b) + distance(b,c) for all strings a,b,c.
     // Verify this property across many triples.

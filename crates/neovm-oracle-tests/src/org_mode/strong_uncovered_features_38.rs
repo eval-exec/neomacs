@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-macs
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn uf38_macs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-macs)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-macs "test")
@@ -25,7 +24,6 @@ fn uf38_macs() {
 
 #[test]
 fn uf38_trim() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-trim)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-trim "  hello  ")
@@ -41,7 +39,6 @@ fn uf38_trim() {
 
 #[test]
 fn uf38_string_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-string-width)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-string-width "hello")
@@ -57,7 +54,6 @@ fn uf38_string_width() {
 
 #[test]
 fn uf38_unescape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-unescape-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-unescape-string "hello\\nworld")
@@ -73,7 +69,6 @@ fn uf38_unescape() {
 
 #[test]
 fn uf38_escape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-escape-code-in-region)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -90,7 +85,6 @@ fn uf38_escape() {
 
 #[test]
 fn uf38_unescape_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-unescape-code-in-region)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -107,7 +101,6 @@ fn uf38_unescape_region() {
 
 #[test]
 fn uf38_remove_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-remove-indentation)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-remove-indentation "  hello\n  world")
@@ -123,7 +116,6 @@ fn uf38_remove_indent() {
 
 #[test]
 fn uf38_do_remove_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-do-remove-indentation)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -140,7 +132,6 @@ fn uf38_do_remove_indent() {
 
 #[test]
 fn uf38_replace_escapes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-replace-escapes)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-replace-escapes "hello\\nworld")
@@ -156,7 +147,6 @@ fn uf38_replace_escapes() {
 
 #[test]
 fn uf38_open_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -172,7 +162,6 @@ fn uf38_open_file() {
 
 #[test]
 fn uf38_open_file_emacs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -188,7 +177,6 @@ fn uf38_open_file_emacs() {
 
 #[test]
 fn uf38_switch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -204,7 +192,6 @@ fn uf38_switch() {
 
 #[test]
 fn uf38_pop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -220,7 +207,6 @@ fn uf38_pop() {
 
 #[test]
 fn uf38_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Invalid face\" org-level-1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (face-attribute 'org-level-1 :foreground nil t)
@@ -236,7 +222,6 @@ fn uf38_faces() {
 
 #[test]
 fn uf38_faces_todo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Invalid face\" org-todo)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (face-attribute 'org-todo :foreground nil t)
@@ -252,7 +237,6 @@ fn uf38_faces_todo() {
 
 #[test]
 fn uf38_faces_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Invalid face\" org-table)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (face-attribute 'org-table :foreground nil t)
@@ -268,7 +252,6 @@ fn uf38_faces_table() {
 
 #[test]
 fn uf38_faces_link() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Invalid face\" org-link)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (face-attribute 'org-link :foreground nil t)
@@ -284,7 +267,6 @@ fn uf38_faces_link() {
 
 #[test]
 fn uf38_faces_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Invalid face\" org-block)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (face-attribute 'org-block :foreground nil t)
@@ -300,7 +282,6 @@ fn uf38_faces_block() {
 
 #[test]
 fn uf38_faces_date() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Invalid face\" org-date)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (face-attribute 'org-date :foreground nil t)
@@ -316,7 +297,6 @@ fn uf38_faces_date() {
 
 #[test]
 fn uf38_faces_agenda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Invalid face\" org-agenda-structure)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (face-attribute 'org-agenda-structure :foreground nil t)
@@ -332,7 +312,6 @@ fn uf38_faces_agenda() {
 
 #[test]
 fn uf38_compat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-compat)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-compat "test")
@@ -347,7 +326,6 @@ fn uf38_compat() {
 
 #[test]
 fn uf38_check_external() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -363,7 +341,6 @@ fn uf38_check_external() {
 
 #[test]
 fn uf38_number_seq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-number-sequence)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-number-sequence 1 5)
@@ -379,7 +356,6 @@ fn uf38_number_seq() {
 
 #[test]
 fn uf38_not_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-not-nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-not-nil "test")
@@ -396,7 +372,6 @@ fn uf38_not_nil() {
 
 #[test]
 fn uf38_not_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-not-empty)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-not-empty "test")

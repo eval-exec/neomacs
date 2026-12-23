@@ -5,7 +5,7 @@
 //! heading mutation remap, export select+exclude tag combos, and
 //! element adopt/extract/adopt-back consistency.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Clone subtree → modify clone → verify isolation
@@ -13,7 +13,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn combo51_clone_mutate_verify_isolation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"‘org-id-get’ expects a file-visiting buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -51,7 +50,6 @@ fn combo51_clone_mutate_verify_isolation() {
 
 #[test]
 fn combo51_narrow_edit_widen_reparse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:pre-narrow-headlines 5) (:pre-narrow-sections 3) (:narrow-headlines 3) (:after-edit-narrow-headlines 4) (:after-widen-headlines 6) (:after-widen-raw (\"A\" \"B\" \"C\" \"B1\" \"D\" \"E\")) (:d-at headline))""#
     ]];
@@ -98,7 +96,6 @@ fn combo51_narrow_edit_widen_reparse() {
 
 #[test]
 fn combo51_table_formula_error_recovery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (search-failed \"| a |\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -158,7 +155,6 @@ fn combo51_table_formula_error_recovery() {
 
 #[test]
 fn combo51_babel_result_type_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 2 3 4 5) (:after-value \"* Babel\\n#+begin_src emacs-lisp :results value\\n'(1 2 3 4 5)\\n#+end_src\\n\\n#+RESULTS:\\n| 1 | 2 | 3 | 4 | 5 |\\n\") \"0123456789\" (:after-output \"* Babel\\n#+begin_src emacs-lisp :results output\\n(princ \\\"0123456789\\\")\\n#+end_src\\n\\n#+RESULTS:\\n: 0123456789\\n\") (:result-count 0))""#
     ]];
@@ -205,7 +201,6 @@ fn combo51_babel_result_type_change() {
 
 #[test]
 fn combo51_property_special_char_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:set1 \"key=value;path=/usr/local:8080\") (:set2 \"key=value;path=/usr/local:8080;extra=true\") (:set3 \"https://user:pass@host.com:8443/path?q=1\") (:set4 \"http://simple.com\") (:deleted nil) (:url-still-there \"http://simple.com\") (:all-keys (\"CATEGORY\")))""#
     ]];
@@ -244,7 +239,6 @@ fn combo51_property_special_char_cycle() {
 
 #[test]
 fn combo51_fold_edit_unfold_verify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:before-paras 4) (:after-unfold-headlines 5) (:after-unfold-raw (\"A\" \"A1\" \"A2\" \"A3\" \"B\")) (:after-unfold-paras 5))""#
     ]];
@@ -287,7 +281,6 @@ fn combo51_fold_edit_unfold_verify() {
 
 #[test]
 fn combo51_multi_heading_mutation_remap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (user-error \"State ‘WAIT’ not valid in this file\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -335,7 +328,6 @@ fn combo51_multi_heading_mutation_remap() {
 
 #[test]
 fn combo51_export_select_exclude_tag_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:has-A nil) (:has-B nil) (:has-C 80) (:has-D nil) (:after-has-B nil) (:after-has-D 170) (:after-has-A nil))""#
     ]];
@@ -379,7 +371,6 @@ fn combo51_export_select_exclude_tag_chain() {
 
 #[test]
 fn combo51_element_adopt_extract_adopt_back() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-adopt-element)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -419,7 +410,6 @@ fn combo51_element_adopt_extract_adopt_back() {
 
 #[test]
 fn combo51_multi_clock_sum_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:t1-minutes 0) (:t2-minutes 0) (:t3-minutes 0) (:total-clocks 3) (:total-logbooks 3))""#
     ]];

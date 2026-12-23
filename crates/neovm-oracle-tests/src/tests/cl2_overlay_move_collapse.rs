@@ -1,7 +1,5 @@
 //! GNU-refreshed deletion-collapse observations, with process-isolated A/B.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 const FORM: &str = r#"
 (let (out)
   (dolist (text (list (make-string 60 ?a)
@@ -39,7 +37,6 @@ fn oracle_prop_cl2_overlay_move_deletion_collapse_knob_off() {
     // SAFETY: nextest isolates tests in separate processes. Set process-only
     // policy before runtime initialization reads the once-published knob.
     unsafe { std::env::set_var("NEOVM_OVERLAY_LOCAL_MOVE", "off") };
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((nil ((a 6 11) (moving 6 11) (b 6 11)) moving 6 11) (t ((a 6 11) (moving 6 11) (b 6 11)) moving 6 11) (nil ((a 6 11) (moving 6 11) (b 6 11)) moving 6 11) (t ((a 6 11) (moving 6 11) (b 6 11)) moving 6 11))""#
     ]];
@@ -51,7 +48,6 @@ fn oracle_prop_cl2_overlay_move_deletion_collapse_knob_on() {
     // SAFETY: nextest isolates tests in separate processes. Each arm must
     // initialize its own policy; Lisp setenv cannot reset this OnceLock.
     unsafe { std::env::set_var("NEOVM_OVERLAY_LOCAL_MOVE", "on") };
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((nil ((a 6 11) (moving 6 11) (b 6 11)) moving 6 11) (t ((a 6 11) (moving 6 11) (b 6 11)) moving 6 11) (nil ((a 6 11) (moving 6 11) (b 6 11)) moving 6 11) (t ((a 6 11) (moving 6 11) (b 6 11)) moving 6 11))""#
     ]];

@@ -5,8 +5,6 @@
 //! `set-syntax-table` switching between tables, and building a custom mini-language
 //! syntax table with `char-syntax` verification.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_copy_syntax_table_adv_independent_copy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create a syntax table, set several entries, copy it,
     // verify the copy has identical entries, then mutate the copy
     // and verify the original is untouched.
@@ -66,8 +62,6 @@ fn oracle_prop_copy_syntax_table_adv_independent_copy() {
 
 #[test]
 fn oracle_prop_copy_syntax_table_adv_modify_copy_no_effect_on_original() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Aggressively mutate the copy: change classes, add paired delimiters,
     // add comment flags. The original must remain identical.
     let form = r#"(with-temp-buffer
@@ -121,8 +115,6 @@ fn oracle_prop_copy_syntax_table_adv_modify_copy_no_effect_on_original() {
 
 #[test]
 fn oracle_prop_copy_syntax_table_adv_make_with_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create a parent with custom entries. Create a child via make-syntax-table
     // with that parent. Child should inherit entries. Overriding in child
     // must not affect parent. Test multi-level: grandparent -> parent -> child.
@@ -178,8 +170,6 @@ fn oracle_prop_copy_syntax_table_adv_make_with_parent() {
 
 #[test]
 fn oracle_prop_copy_syntax_table_adv_syntax_table_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // syntax-table-p should return t for syntax tables (which are char-tables
     // with subtype 'syntax-table), nil for everything else.
     let form = r#"(list
@@ -212,8 +202,6 @@ fn oracle_prop_copy_syntax_table_adv_syntax_table_p() {
 
 #[test]
 fn oracle_prop_copy_syntax_table_adv_set_syntax_table_switching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create three syntax tables with distinct configurations.
     // Switch between them in a single buffer and across buffers.
     // Verify char-syntax always reflects the currently active table.
@@ -274,8 +262,6 @@ fn oracle_prop_copy_syntax_table_adv_set_syntax_table_switching() {
 
 #[test]
 fn oracle_prop_copy_syntax_table_adv_mini_language() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a syntax table for a mini-language "MiniML":
     //   - Identifiers: letters, digits, underscores (word constituents)
     //   - Operators: + - * / = < > (punctuation)
@@ -388,8 +374,6 @@ fn oracle_prop_copy_syntax_table_adv_mini_language() {
 
 #[test]
 fn oracle_prop_copy_syntax_table_adv_nil_copies_standard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // copy-syntax-table with no argument (or nil) should copy the
     // current buffer's syntax table. Verify by comparing entries
     // against the standard syntax table.

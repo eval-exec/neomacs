@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo101_org_reveal_full_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:overview-vis nil) (:reveal-A1-vis nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -16,7 +15,6 @@ fn combo101_org_reveal_full_tree() {
 }
 #[test]
 fn combo101_org_table_auto_fill_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:aligned t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -28,7 +26,6 @@ fn combo101_org_table_auto_fill_mode() {
 }
 #[test]
 fn combo101_org_babel_multi_lang_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"ob-sh\")""#
     ]];
@@ -46,7 +43,6 @@ fn combo101_org_babel_multi_lang_chain() {
 }
 #[test]
 fn combo101_org_export_ignore_headings_completely() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:has-B 11) (:no-A t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox-ascii)
@@ -61,7 +57,6 @@ fn combo101_org_export_ignore_headings_completely() {
 }
 #[test]
 fn combo101_org_update_todo_dependencies() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:ok :c3-ok)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -78,7 +73,6 @@ fn combo101_org_update_todo_dependencies() {
 }
 #[test]
 fn combo101_org_entry_clock_total() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:total 0 :clock-count 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-clock)
@@ -92,7 +86,6 @@ fn combo101_org_entry_clock_total() {
 }
 #[test]
 fn combo101_org_element_contents_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -107,7 +100,6 @@ fn combo101_org_element_contents_edge() {
 }
 #[test]
 fn combo101_org_babel_src_block_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:lang \"emacs-lisp\" :body \"(+ 1 2)\" :params ((:colname-names) (:rowname-names) (:result-params \"value\" \"replace\") (:result-type . value) (:results . \"value replace\") (:exports . \"code\") (:lexical . \"no\") (:tangle . \"no\") (:hlines . \"no\") (:noweb . \"no\") (:cache . \"no\") (:session . \"none\")))""#
     ]];
@@ -122,7 +114,6 @@ fn combo101_org_babel_src_block_at_point() {
 }
 #[test]
 fn combo101_org_time_stamp_active_range_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-timestamp-parser)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -137,7 +128,6 @@ fn combo101_org_time_stamp_active_range_format() {
 }
 #[test]
 fn combo101_org_fill_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:filled \"aaaa bbbb cccc dddd\\neeee ffff gggg hhhh\\niiii jjjj kkkk llll\\nmmmm\\n\")""#
     ]];

@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_link_doi_info_man_export_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"<a href=\\\"https://doi.example/10.1000/foo bar\\\">A DOI</a>\" \"\\\\href{https://doi.example/10.1000/foo bar}{A DOI}\" \"[A DOI] (<https://doi.example/10.1000/foo bar>)\" \"@uref{https://doi.example/10.1000/foo bar, A DOI}\" \"https://doi.example/10.1000/foo bar\") (\"<a href=\\\"https://www.gnu.org/software/emacs/manual/html_mono/elisp.html#Non_002dASCII-in-Strings\\\">Strings</a>\" \"@ref{Non-ASCII in Strings,Strings,,elisp,}\" nil) (\"<a target=\\\"_blank\\\" href=\\\"http://man.he.net/?topic=printf(3)::format&section=all\\\">printf</a>\" \"\\\\href{http://man.he.net/?topic=printf(3)::format&section=all}{printf}\" \"@uref{http://man.he.net/?topic=printf(3)::format&section=all,printf}\" \"[printf] (<http://man.he.net/?topic=printf(3)::format&section=all>)\" \"[printf](http://man.he.net/?topic=printf(3)::format&section=all)\" \"http://man.he.net/?topic=printf(3)::format&section=all\"))""#
     ]];
@@ -31,8 +28,6 @@ fn org_link_doi_info_man_export_combo() {
 
 #[test]
 fn org_info_link_file_node_description_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"dir\" . \"Top\") (\"dir\" . \"Top\") (\"emacs\" . \"Top\") (\"elisp\" . \"Non-ASCII in Strings\") (\"org\" . \"Tables\") (\"info\" . \"Special Node\")) (\"Top\" \"Non_002dASCII-in-Strings\" \"g_t1_002e2-Weird_002fNode\" \"spaced\") (\"info \\\"(dir)\\\"\" \"info elisp\" \"info \\\"(elisp) Non-ASCII in Strings\\\"\" \"Desc\"))""#
     ]];
@@ -57,8 +52,6 @@ fn org_info_link_file_node_description_combo() {
 
 #[test]
 fn org_info_man_store_link_context_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"info:elisp.info#Symbols\" (:type \"info\" :file \"/usr/share/info/elisp.info\" :node \"Symbols\" :link \"info:elisp.info#Symbols\" :description \"elisp.info#Symbols\") (:type \"man\" :link \"man:printf\" :description \"Manpage for printf\") (:type \"man\" :link \"man:printf\" :description \"Manpage for printf\") \"printf\")""#
     ]];
@@ -89,8 +82,6 @@ fn org_info_man_store_link_context_combo() {
 }
 #[test]
 fn org_link_abbrev_custom_follow_export_deep_state_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"https\" \"//github.com/eval-exec/neomacs\" \"https://github.com/eval-exec/neomacs\" \"Neomacs\") (\"https\" \"//www.rfc-editor.org/rfc/rfc9110.txt\" \"https://www.rfc-editor.org/rfc/rfc9110.txt\" \"HTTP\") (\"https\" \"//doi.org/10.1000/example\" \"https://doi.org/10.1000/example\" \"Paper\") (\"ticket\" \"ABC-123\" \"ticket:ABC-123\" \"Bug\")) \"https://github.com/user/repo\" \"https://www.rfc-editor.org/rfc/rfc9110.txt\" ((\"ABC-123\" nil)) 29 98)""#
     ]];

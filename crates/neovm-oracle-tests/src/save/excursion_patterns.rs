@@ -5,8 +5,6 @@
 //! and insert/delete in loops, unwind behavior on error, combined with
 //! save-restriction, and multi-buffer save-excursion scenarios.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_save_excursion_deeply_nested_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Five levels of nested save-excursion, each moving point to a
     // different position. After unwinding, each level should restore
     // the point it saved. We collect results at each level.
@@ -61,8 +57,6 @@ fn oracle_prop_save_excursion_deeply_nested_restore() {
 
 #[test]
 fn oracle_prop_save_excursion_interleaved_insert_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Marker-based point restoration interacts with buffer modifications.
     // Insert before saved point (shifts marker right), delete around saved
     // point, insert after saved point (no shift). Track the marker
@@ -108,8 +102,6 @@ fn oracle_prop_save_excursion_interleaved_insert_delete() {
 
 #[test]
 fn oracle_prop_save_excursion_loop_scan_collect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use save-excursion in a dotimes loop to collect the character at
     // successive line beginnings, always returning to the original point.
     // Also mutate the buffer inside the loop to test marker stability.
@@ -158,8 +150,6 @@ fn oracle_prop_save_excursion_loop_scan_collect() {
 
 #[test]
 fn oracle_prop_save_excursion_error_unwind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // save-excursion must restore point even when an error is signaled
     // inside. We use condition-case to catch the error and verify point
     // restoration afterward.
@@ -198,8 +188,6 @@ fn oracle_prop_save_excursion_error_unwind() {
 
 #[test]
 fn oracle_prop_save_excursion_restriction_nested_widen() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple interleaved save-excursion and save-restriction forms.
     // Widen inside an inner save-restriction, narrow differently, and
     // verify that each level restores independently.
@@ -243,8 +231,6 @@ fn oracle_prop_save_excursion_restriction_nested_widen() {
 
 #[test]
 fn oracle_prop_save_excursion_multi_buffer_switching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create three temp buffers, set different points in each, then use
     // save-excursion to switch between them. Verify that each buffer's
     // point is correctly restored when returning.
@@ -306,8 +292,6 @@ fn oracle_prop_save_excursion_multi_buffer_switching() {
 
 #[test]
 fn oracle_prop_save_excursion_multi_pass_transformer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a pipeline of buffer transformations, each wrapped in
     // save-excursion to preserve state. Transformations: (1) uppercase
     // all words matching a pattern, (2) wrap matches in brackets,
@@ -368,8 +352,6 @@ fn oracle_prop_save_excursion_multi_pass_transformer() {
 
 #[test]
 fn oracle_prop_save_excursion_recursive_processing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A recursive function uses save-excursion at each level to process
     // numbered markers in a buffer: find "{{N}}", replace with the result
     // of recursively processing the text, tracking depth.

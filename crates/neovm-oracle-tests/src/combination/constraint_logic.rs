@@ -4,8 +4,6 @@
 //! constraint propagation with arc consistency, SEND+MORE=MONEY puzzle,
 //! and a simplified Einstein's zebra puzzle.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_constraint_logic_finite_domains() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement finite domain variables: create with a range, constrain,
     // and propagate to narrow domains
     let form = r#"
@@ -104,8 +100,6 @@ fn oracle_prop_constraint_logic_finite_domains() {
 
 #[test]
 fn oracle_prop_constraint_logic_arithmetic_constraints() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build and solve systems of arithmetic constraints over finite domains
     let form = r#"
 (progn
@@ -209,8 +203,6 @@ fn oracle_prop_constraint_logic_arithmetic_constraints() {
 
 #[test]
 fn oracle_prop_constraint_logic_all_different() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement all-different constraint and use it to solve
     // a permutation problem with additional constraints
     let form = r#"
@@ -316,8 +308,6 @@ fn oracle_prop_constraint_logic_all_different() {
 
 #[test]
 fn oracle_prop_constraint_logic_arc_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement AC-3 algorithm for binary constraints
     let form = r#"
 (progn
@@ -436,8 +426,6 @@ fn oracle_prop_constraint_logic_arc_consistency() {
 
 #[test]
 fn oracle_prop_constraint_logic_send_more_money() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Solve a cryptarithmetic puzzle using constraint logic:
     // AB + CD = EFG where A,B,C,D,E,F,G are distinct digits,
     // A >= 1, C >= 1, E >= 1
@@ -531,8 +519,6 @@ fn oracle_prop_constraint_logic_send_more_money() {
 
 #[test]
 fn oracle_prop_constraint_logic_zebra_puzzle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simplified 3-house zebra puzzle:
     // 3 houses in a row (positions 1, 2, 3), each with:
     //   - Color: red, blue, green
@@ -671,8 +657,6 @@ fn oracle_prop_constraint_logic_zebra_puzzle() {
 
 #[test]
 fn oracle_prop_constraint_logic_magic_square() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find a 3x3 magic square using digits 1-9 (each used once)
     // where all rows, columns, and diagonals sum to 15
     let form = r#"

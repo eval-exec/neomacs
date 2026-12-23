@@ -4,11 +4,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_o4_org_table_align_and_analyze() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK #(\"| a | b |\\n|---+---|\\n| 1 | 2 |\\n\" 0 9 (face org-table) 9 10 (face org-table-row) 10 19 (face org-table) 19 20 (face org-table-row) 20 29 (face org-table) 29 30 (face org-table-row))""#
     ]];
@@ -27,7 +25,6 @@ fn div_o4_org_table_align_and_analyze() {
 
 #[test]
 fn div_o4_org_table_get_and_sum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Unknown field: value\")""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -46,7 +43,6 @@ fn div_o4_org_table_get_and_sum() {
 
 #[test]
 fn div_o4_enriched_encode_decode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 67)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -64,7 +60,6 @@ fn div_o4_enriched_encode_decode() {
 
 #[test]
 fn div_o4_ccl_program_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (err . error)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"

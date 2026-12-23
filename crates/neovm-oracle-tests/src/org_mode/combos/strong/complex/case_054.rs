@@ -8,7 +8,7 @@
 //! buffer (5 buffers) isolation, and 3x parse/modify/reparse
 //! stability check.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Nested block parsing: quote inside center inside example
@@ -16,7 +16,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn combo54_nested_blocks_deep_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:example-type example-block) (:center-type nil) (:quote-type nil) (:bold-count 0))""#
     ]];
@@ -54,7 +53,6 @@ fn combo54_nested_blocks_deep_parsing() {
 
 #[test]
 fn combo54_element_swap_restructure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:table-count-before 2) (:before-order (section section)) (:after-swap-order (section section)) (:interpretable t) (:table-count-after 2))""#
     ]];
@@ -90,7 +88,6 @@ fn combo54_element_swap_restructure() {
 
 #[test]
 fn combo54_element_create_multi_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:hl-todo \"TODO\") (:hl-priority 65) (:hl-tags (\"test\")) (:para-has-bold t) (:has-table t) (:re-headlines 1) (:re-tables 1) (:re-bolds 1) (:re-italics 1) (:interpreted-has-header 0) (:interpreted-length t))""#
     ]];
@@ -143,7 +140,6 @@ fn combo54_element_create_multi_type() {
 
 #[test]
 fn combo54_footnote_multi_create_delete_renumber() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-footnote-renumber-fn-n)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -184,7 +180,6 @@ fn combo54_footnote_multi_create_delete_renumber() {
 
 #[test]
 fn combo54_citation_complex_style_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:citation-count 3) (:style nil :ref-count 2 :ref-keys (\"doe2024\" \"smith2023\") :ref-prefixes (\"see \" \" \")) (:style \"text\" :ref-count 1 :ref-keys (\"jones2024\") :ref-prefixes (\"as mentioned in \")) (:style \"nocite\" :ref-count 1 :ref-keys (\"unreferenced\") :ref-prefixes (nil)))""#
     ]];
@@ -226,7 +221,6 @@ fn combo54_citation_complex_style_parsing() {
 
 #[test]
 fn combo54_dynamic_block_multi_type_update() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK ((:after-clocktable \"#+BEGIN: clocktable :maxlevel 2 :scope file\\n#+CAPTION: Clock summary at [2026-06-15 Mon 12:00]\\n| Headline     | Time   |\\n|--------------+--------|\\n| *Total time* | *0:00* |\\n#+END:\\n* Task A\\n:LOGBOOK:\\nCLOCK: [2026-06-15 Mon 12:00]--[2026-06-15 Mon 12:00] =>  0:00\\n:END:\\n** Sub A1\\n:LOGBOOK:\\nCLOCK: [2026-06-15 Mon 12:00]--[2026-06-15 Mon 12:00] =>  0:00\\n:END:\\n\") (:dblock-count 1) (:table-count 1))""##
     ]];
@@ -265,7 +259,6 @@ fn combo54_dynamic_block_multi_type_update() {
 
 #[test]
 fn combo54_multi_backend_export_no_cross_contamination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"(with-temp-buffer
   (org-mode)
@@ -303,7 +296,6 @@ fn combo54_multi_backend_export_no_cross_contamination() {
 
 #[test]
 fn combo54_multibuffer_5_isolation_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((r '()))
@@ -341,7 +333,6 @@ fn combo54_multibuffer_5_isolation_stress() {
 
 #[test]
 fn combo54_3x_parse_modify_reparse_stability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:iter1-headlines 2) (:iter1-after-todo 2) (:iter2-headlines 3) (:iter3-rows 2) (:final-headlines 3) (:final-cells 10) (:interpret-ok t))""#
     ]];
@@ -384,7 +375,6 @@ fn combo54_3x_parse_modify_reparse_stability() {
 
 #[test]
 fn combo54_entity_replacement_buffer_export() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:entities-before 5) (:latex-frags-before 0) (:buffer-after-toggle \"* Math symbols: \\\\alpha, \\\\beta, \\\\rightarrow\\nLaTeX: \\\\sum_{i=1}^{n} and \\\\int_{a}^{b}f(x)dx\\n\") (:export-has-alpha nil) (:export-has-beta nil) (:export-ok t))""#
     ]];

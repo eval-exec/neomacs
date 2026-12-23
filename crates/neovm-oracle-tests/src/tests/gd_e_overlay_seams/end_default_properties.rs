@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_prop_gde_overlay_end_default_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((default-text-properties '(probe fallback front-sticky t)))
 (list (let ((s "a")) (list (get-text-property 1 'probe s)
 (get-char-property 1 'probe s) (get-char-property-and-overlay 1 'probe s)))

@@ -2,11 +2,9 @@
 //! `recentf` / `saveplace` file-based persistence round-trips.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx213_desktop_save_read_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable buf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -36,7 +34,6 @@ fn div_cx213_desktop_save_read_round_trip() {
 
 #[test]
 fn div_cx213_session_save_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored file-missing)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -54,7 +51,6 @@ fn div_cx213_session_save_availability() {
 
 #[test]
 fn div_cx213_savehist_save_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -75,7 +71,6 @@ fn div_cx213_savehist_save_availability() {
 
 #[test]
 fn div_cx213_recentf_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -98,7 +93,6 @@ fn div_cx213_recentf_mode_availability() {
 
 #[test]
 fn div_cx213_saveplace_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -119,7 +113,6 @@ fn div_cx213_saveplace_mode_availability() {
 
 #[test]
 fn div_cx213_recentf_add_and_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"/tmp/neo-cx213-recentf.txt\") t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -138,7 +131,6 @@ fn div_cx213_recentf_add_and_query() {
 
 #[test]
 fn div_cx213_savehist_variable_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -159,7 +151,6 @@ fn div_cx213_savehist_variable_capture() {
 
 #[test]
 fn div_cx213_desktop_buffer_state_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -180,7 +171,6 @@ fn div_cx213_desktop_buffer_state_capture() {
 
 #[test]
 fn div_cx213_saveplace_visited_buffers_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -199,7 +189,6 @@ fn div_cx213_saveplace_visited_buffers_query() {
 
 #[test]
 fn div_cx213_persistence_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -4,8 +4,6 @@
 //! length verification (Shannon bound), canonical Huffman codes, tree
 //! serialization/deserialization, and compression ratio computation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_huffman_adv_canonical_codes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build Huffman tree, extract code lengths, then generate canonical codes.
     // Canonical Huffman: assign codes based on length only, in lexicographic order.
     let form = r#"
@@ -147,8 +143,6 @@ fn oracle_prop_huffman_adv_canonical_codes() {
 
 #[test]
 fn oracle_prop_huffman_adv_tree_serialization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Serialize a Huffman tree to a string representation and deserialize it.
     // Leaf=(L char), Internal=(I left right), stored as prefix notation.
     let form = r#"
@@ -249,8 +243,6 @@ fn oracle_prop_huffman_adv_tree_serialization() {
 
 #[test]
 fn oracle_prop_huffman_adv_roundtrip_extended() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full encode/decode roundtrip with varied input patterns.
     let form = r#"
 (progn
@@ -335,8 +327,6 @@ fn oracle_prop_huffman_adv_roundtrip_extended() {
 
 #[test]
 fn oracle_prop_huffman_adv_optimal_code_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that the Huffman code's average code length is within Shannon's
     // bound: H <= avg_len <= H + 1 where H is the entropy.
     let form = r#"
@@ -410,8 +400,6 @@ fn oracle_prop_huffman_adv_optimal_code_length() {
 
 #[test]
 fn oracle_prop_huffman_adv_compression_ratio_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute and compare compression ratios across different text patterns.
     let form = r#"
 (progn
@@ -484,8 +472,6 @@ fn oracle_prop_huffman_adv_compression_ratio_analysis() {
 
 #[test]
 fn oracle_prop_huffman_adv_frequency_update() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate adaptive Huffman by building separate trees for different
     // segments of text and comparing code tables.
     let form = r#"
@@ -559,8 +545,6 @@ fn oracle_prop_huffman_adv_frequency_update() {
 
 #[test]
 fn oracle_prop_huffman_adv_full_binary_tree_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that the Huffman tree is a full binary tree and that it has
     // exactly n-1 internal nodes for n leaves.
     let form = r#"
@@ -636,8 +620,6 @@ fn oracle_prop_huffman_adv_full_binary_tree_property() {
 
 #[test]
 fn oracle_prop_huffman_adv_bitwise_decode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Encode a message, then decode bit-by-bit, tracking the state
     // at each step (current node depth).
     let form = r#"
@@ -713,8 +695,6 @@ fn oracle_prop_huffman_adv_bitwise_decode() {
 
 #[test]
 fn oracle_prop_huffman_adv_merge_order_trace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Trace the merge order of the Huffman tree construction,
     // verifying that at each step the two lightest nodes are merged.
     let form = r#"
@@ -774,8 +754,6 @@ fn oracle_prop_huffman_adv_merge_order_trace() {
 
 #[test]
 fn oracle_prop_huffman_adv_single_char_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Single unique character needs special handling (only one leaf).
     let form = r#"
 (progn

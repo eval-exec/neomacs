@@ -6,8 +6,6 @@
 //! always-defect, random), tournament simulation, and minimax for
 //! zero-sum games.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_combination_game_theory_payoff_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; A game is: (strategies-p1 strategies-p2 payoff-matrix)
   ;; payoff-matrix: vector of vectors, each cell is (p1-payoff . p2-payoff)
@@ -81,8 +77,6 @@ fn oracle_prop_combination_game_theory_payoff_matrix() {
 
 #[test]
 fn oracle_prop_combination_game_theory_dominant_strategy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; A strategy i strictly dominates strategy j for player 1 if
   ;; p1-payoff(i, k) > p1-payoff(j, k) for ALL k (p2's strategies).
@@ -169,8 +163,6 @@ fn oracle_prop_combination_game_theory_dominant_strategy() {
 
 #[test]
 fn oracle_prop_combination_game_theory_nash_equilibrium() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Pure-strategy Nash equilibrium: strategy pair (i, j) where
   ;; i is p1's best response to j, and j is p2's best response to i.
@@ -254,8 +246,6 @@ fn oracle_prop_combination_game_theory_nash_equilibrium() {
 
 #[test]
 fn oracle_prop_combination_game_theory_iterated_pd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Strategies for iterated PD:
   ;; 'always-c, 'always-d, 'tit-for-tat, 'grudger
@@ -337,8 +327,6 @@ fn oracle_prop_combination_game_theory_iterated_pd() {
 
 #[test]
 fn oracle_prop_combination_game_theory_tournament() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Tournament: each strategy plays every other strategy for N rounds.
   ;; Total scores determine ranking.
@@ -424,8 +412,6 @@ fn oracle_prop_combination_game_theory_tournament() {
 
 #[test]
 fn oracle_prop_combination_game_theory_zero_sum_minimax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Zero-sum game: p2's payoff = -(p1's payoff).
   ;; Matrix stores only p1's payoffs.
@@ -522,8 +508,6 @@ fn oracle_prop_combination_game_theory_zero_sum_minimax() {
 
 #[test]
 fn oracle_prop_combination_game_theory_mixed_strategy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; For a 2x2 zero-sum game with no saddle point, compute the mixed strategy.
   ;; For p1: probability of playing row 0 = (d - c) / (a - b - c + d)

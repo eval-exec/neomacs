@@ -3,8 +3,6 @@
 //! point queries, inverse (find index with given cumulative frequency),
 //! and a 2D Fenwick tree variant.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_fenwick_point_update_prefix_sum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Fenwick tree: 1-indexed vector of size n+1.
   ;; bit[i] stores partial sums over ranges determined by lowest set bit.
@@ -80,8 +76,6 @@ fn oracle_prop_fenwick_point_update_prefix_sum() {
 
 #[test]
 fn oracle_prop_fenwick_range_sum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--fw2-make
     (lambda (n) (make-vector (1+ n) 0)))
@@ -147,8 +141,6 @@ fn oracle_prop_fenwick_range_sum() {
 
 #[test]
 fn oracle_prop_fenwick_build_from_array() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--fw3-update
     (lambda (bit i delta)
@@ -224,8 +216,6 @@ fn oracle_prop_fenwick_build_from_array() {
 
 #[test]
 fn oracle_prop_fenwick_point_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--fw4-update
     (lambda (bit i delta)
@@ -286,8 +276,6 @@ fn oracle_prop_fenwick_point_query() {
 
 #[test]
 fn oracle_prop_fenwick_find_index_by_cumulative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--fw5-update
     (lambda (bit i delta)
@@ -363,8 +351,6 @@ fn oracle_prop_fenwick_find_index_by_cumulative() {
 
 #[test]
 fn oracle_prop_fenwick_2d() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; 2D Fenwick tree: vector of vectors, 1-indexed.
   ;; Supports point update (x, y, delta) and prefix sum (1,1)...(x,y).

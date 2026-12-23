@@ -3,11 +3,8 @@
 //! across mixed types.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_mixed_type_mapcar_can_concat_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (mapcar #'1+ '(1 2 3))
@@ -23,7 +20,6 @@ fn div_v8_mixed_type_mapcar_can_concat_strings() {
 
 #[test]
 fn div_v8_hash_table_map_keys_values_sorted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((h (make-hash-table :test 'equal)))
   (puthash 'one 1 h)
@@ -40,7 +36,6 @@ fn div_v8_hash_table_map_keys_values_sorted() {
 
 #[test]
 fn div_v8_seq_map_filter_over_mixed_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'seq)
 (require 'cl-lib)

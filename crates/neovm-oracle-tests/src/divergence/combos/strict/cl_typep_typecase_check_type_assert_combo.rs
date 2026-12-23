@@ -3,11 +3,8 @@
 //! cl-check-type signal, and cl-assert with condition.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_typep_compound_and_or_satisfies_member() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-typep 5 'integer)
@@ -26,7 +23,6 @@ fn div_v8_cl_typep_compound_and_or_satisfies_member() {
 
 #[test]
 fn div_v8_cl_typecase_etypecase_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-typecase "x" (string 'str) (integer 'int) (t 'other))
@@ -45,7 +41,6 @@ fn div_v8_cl_typecase_etypecase_dispatch() {
 
 #[test]
 fn div_v8_cl_check_type_assert_signal_messages() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (let ((x "not-int"))

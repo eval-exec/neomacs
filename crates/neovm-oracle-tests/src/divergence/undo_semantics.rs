@@ -13,12 +13,9 @@
 //! granularity.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_undo_marker_position_restored_after_delete_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (user-error \"No undo information in this buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -34,8 +31,6 @@ fn divergence_undo_marker_position_restored_after_delete_undo() {
 
 #[test]
 fn divergence_undo_marker_inside_deleted_region_restored() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (user-error \"No undo information in this buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -52,8 +47,6 @@ fn divergence_undo_marker_inside_deleted_region_restored() {
 
 #[test]
 fn divergence_undo_multiple_markers_in_deleted_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (user-error \"No undo information in this buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -72,8 +65,6 @@ fn divergence_undo_multiple_markers_in_deleted_region() {
 
 #[test]
 fn divergence_undo_insertion_type_marker_restored() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (user-error \"No undo information in this buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -90,8 +81,6 @@ fn divergence_undo_insertion_type_marker_restored() {
 
 #[test]
 fn divergence_undo_multibyte_char_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -105,8 +94,6 @@ fn divergence_undo_multibyte_char_positions() {
 
 #[test]
 fn divergence_undo_multibyte_delete_char_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -120,8 +107,6 @@ fn divergence_undo_multibyte_delete_char_positions() {
 
 #[test]
 fn divergence_undo_multibyte_delete_and_undo_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (user-error \"No undo information in this buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -137,8 +122,6 @@ fn divergence_undo_multibyte_delete_and_undo_point() {
 
 #[test]
 fn divergence_undo_backward_merge_not_in_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -157,8 +140,6 @@ fn divergence_undo_backward_merge_not_in_gnu() {
 
 #[test]
 fn divergence_undo_first_change_sentinel_not_zero() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -177,8 +158,6 @@ fn divergence_undo_first_change_sentinel_not_zero() {
 
 #[test]
 fn divergence_undo_delete_point_at_end_negative_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -196,8 +175,6 @@ fn divergence_undo_delete_point_at_end_negative_position() {
 
 #[test]
 fn divergence_undo_boundary_separates_entries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (user-error \"No undo information in this buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -214,8 +191,6 @@ fn divergence_undo_boundary_separates_entries() {
 
 #[test]
 fn divergence_undo_full_cycle_insert_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (user-error \"No undo information in this buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -231,8 +206,6 @@ fn divergence_undo_full_cycle_insert_delete() {
 
 #[test]
 fn divergence_undo_marker_after_insert_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (user-error \"No undo information in this buffer\")""#]];
     crate::common::assert_oracle_parity_expect(

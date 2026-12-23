@@ -4,12 +4,9 @@
 //! minibuffer-window, set-window-buffer.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn frame_basic_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (framep (selected-frame)) (frame-live-p (selected-frame))
@@ -21,8 +18,6 @@ fn frame_basic_query() {
 
 #[test]
 fn frame_parameter_get_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (val42 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35,8 +30,6 @@ fn frame_parameter_get_set() {
 
 #[test]
 fn frame_parameters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t (name . \"F1\") t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((p (frame-parameters)))
@@ -47,8 +40,6 @@ fn frame_parameters() {
 
 #[test]
 fn get_buffer_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (eq (get-buffer-window (current-buffer)) (selected-window))
@@ -60,8 +51,6 @@ fn get_buffer_window() {
 
 #[test]
 fn minibuffer_window_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (windowp (minibuffer-window))
@@ -73,8 +62,6 @@ fn minibuffer_window_p() {
 
 #[test]
 fn window_basic_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (windowp (selected-window)) (window-live-p (selected-window))
@@ -86,8 +73,6 @@ fn window_basic_query() {
 
 #[test]
 fn window_buffer_switch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((b (generate-new-buffer " neo-wbs-xxx")))
@@ -101,8 +86,6 @@ fn window_buffer_switch() {
 
 #[test]
 fn window_edges_geom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (= (length (window-edges)) 4)
@@ -114,8 +97,6 @@ fn window_edges_geom() {
 
 #[test]
 fn window_point_start() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-current-buffer (window-buffer)
@@ -127,8 +108,6 @@ fn window_point_start() {
 
 #[test]
 fn window_scroll_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

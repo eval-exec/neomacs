@@ -7,7 +7,6 @@
 //! (decode) or nil (encode) instead of the correct characters.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- ISO-8859 single-byte family --------------------------------------------
 
@@ -15,7 +14,6 @@ macro_rules! iso_decode_test {
     ($name:ident, $coding:literal, $bytes:expr) => {
         #[test]
         fn $name() {
-            return_if_neovm_enable_oracle_proptest_not_set!();
             let form = concat!(
                 "(let ((d (decode-coding-string (unibyte-string ",
                 $bytes,
@@ -139,7 +137,6 @@ macro_rules! cjk_roundtrip_test {
     ($name:ident, $coding:literal, $text:literal) => {
         #[test]
         fn $name() {
-            return_if_neovm_enable_oracle_proptest_not_set!();
             let form = concat!(
                 "(let* ((s ",
                 $text,
@@ -186,7 +183,6 @@ cjk_roundtrip_test!(div_utf8_gb18030_mixed_roundtrip, "gb18030", "\"AB中¤文�
 // runs match GNU byte-for-byte.
 #[test]
 fn div_utf8_gb18030_decode_charset_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((65 214 208 161 232 148 57 252 54) t ((0 nil) (1 gb18030-2-byte) (2 gb18030-2-byte) (3 gb18030-4-byte-smp)))""#
     ]];
@@ -219,7 +215,6 @@ cjk_roundtrip_test!(div_utf8_emacs_mule_roundtrip, "emacs-mule", "\"café世界\
 
 #[test]
 fn div_utf8_find_auto_coding_expressions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((225 262 263 273))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -232,7 +227,6 @@ fn div_utf8_find_auto_coding_expressions() {
 
 #[test]
 fn div_utf8_decode_coding_string_cyrillic_iso8859_5() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 (1040 1041 1042 1043 1044))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"

@@ -4,8 +4,6 @@
 //! (union, concatenation, Kleene star on DFAs), DFA minimization
 //! (Hopcroft's algorithm), language equivalence checking.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_automata_pushdown_automaton() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // PDA for the language { a^n b^n | n >= 0 }
     // Push 'A on 'a', pop 'A on 'b', accept if stack empty at end
     let form = r#"(progn
@@ -102,8 +98,6 @@ fn oracle_prop_automata_pushdown_automaton() {
 
 #[test]
 fn oracle_prop_automata_turing_machine_single_tape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Turing machine that adds 1 to a binary number (LSB at left)
     // Also a TM that checks palindromes over {a,b}
     let form = r#"(progn
@@ -201,8 +195,6 @@ fn oracle_prop_automata_turing_machine_single_tape() {
 
 #[test]
 fn oracle_prop_automata_multi_tape_turing_machine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; 2-tape TM: copies content from tape 1 to tape 2
   ;; Transition: (state read1 read2) -> (new-state write1 write2 dir1 dir2)
@@ -292,8 +284,6 @@ fn oracle_prop_automata_multi_tape_turing_machine() {
 
 #[test]
 fn oracle_prop_automata_cfg_cyk_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // CYK algorithm for checking if a string belongs to a context-free language
     // Grammar must be in Chomsky Normal Form (CNF):
     // A -> BC  or  A -> a
@@ -429,8 +419,6 @@ fn oracle_prop_automata_cfg_cyk_parser() {
 
 #[test]
 fn oracle_prop_automata_regular_language_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; DFA represented as: (states alphabet transitions start accept-states)
   ;; transitions: hash-table (state . symbol) -> new-state
@@ -598,8 +586,6 @@ fn oracle_prop_automata_regular_language_operations() {
 
 #[test]
 fn oracle_prop_automata_dfa_minimization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Minimize a DFA by merging equivalent states using the
     // table-filling (Myhill-Nerode) algorithm
     let form = r#"(progn
@@ -713,8 +699,6 @@ fn oracle_prop_automata_dfa_minimization() {
 
 #[test]
 fn oracle_prop_automata_language_equivalence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Check if two DFAs accept the same language by simulating
     // the product automaton and checking for disagreeing accept states
     let form = r#"(progn

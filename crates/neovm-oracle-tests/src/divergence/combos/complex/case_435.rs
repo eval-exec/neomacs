@@ -5,12 +5,10 @@
 //! org-in-progress, org-log-note.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// org-export LaTeX: exporting to LaTeX format.
 #[test]
 fn div_cx435_org_export_latex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ox-latex)
@@ -27,7 +25,6 @@ fn div_cx435_org_export_latex() {
 /// org-export HTML: exporting to HTML.
 #[test]
 fn div_cx435_org_export_html() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (46 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ox-html)
@@ -44,7 +41,6 @@ fn div_cx435_org_export_html() {
 /// org-publish: publishing projects.
 #[test]
 fn div_cx435_org_publish_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ox-publish)
@@ -58,7 +54,6 @@ fn div_cx435_org_publish_ops() {
 /// org-datetree: date tree operations.
 #[test]
 fn div_cx435_org_datetree_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-datetree-insert-line)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-datetree)
@@ -74,7 +69,6 @@ fn div_cx435_org_datetree_ops() {
 /// org-clocktable: clock table generation.
 #[test]
 fn div_cx435_org_clocktable_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-clock)
@@ -91,7 +85,6 @@ fn div_cx435_org_clocktable_ops() {
 /// org-refile: refiling headings.
 #[test]
 fn div_cx435_org_refile_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -108,7 +101,6 @@ fn div_cx435_org_refile_ops() {
 /// org-toggle: toggling org features.
 #[test]
 fn div_cx435_org_toggle_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 1) 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -125,7 +117,6 @@ fn div_cx435_org_toggle_ops() {
 /// org-insert-link / org-store-link.
 #[test]
 fn div_cx435_org_store_insert_link() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -142,7 +133,6 @@ fn div_cx435_org_store_insert_link() {
 /// org-mark-ring: mark ring operations.
 #[test]
 fn div_cx435_org_mark_ring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -161,7 +151,6 @@ fn div_cx435_org_mark_ring() {
 /// org-speed-commands: speed keys.
 #[test]
 fn div_cx435_org_speed_commands() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable org-speed-commands-default)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -175,7 +164,6 @@ fn div_cx435_org_speed_commands() {
 /// org-find-entry-with-id: finding entry by ID.
 #[test]
 fn div_cx435_org_find_entry_with_id() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"‘org-id-get’ expects a file-visiting buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -195,7 +183,6 @@ fn div_cx435_org_find_entry_with_id() {
 /// org-log-note: logging notes.
 #[test]
 fn div_cx435_org_log_note() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -209,7 +196,6 @@ fn div_cx435_org_log_note() {
 /// org-plot: plotting org data.
 #[test]
 fn div_cx435_org_plot_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-plot)
@@ -223,7 +209,6 @@ fn div_cx435_org_plot_ops() {
 /// org-ctags: ctags integration.
 #[test]
 fn div_cx435_org_ctags_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-ctags)
@@ -237,7 +222,6 @@ fn div_cx435_org_ctags_ops() {
 /// org-indent: indentation mode.
 #[test]
 fn div_cx435_org_indent_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-indent)
@@ -254,7 +238,6 @@ fn div_cx435_org_indent_ops() {
 /// org-faces: org-mode face definitions.
 #[test]
 fn div_cx435_org_faces_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified])""#
     ]];

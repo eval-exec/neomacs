@@ -3,7 +3,6 @@
 //! difference, symmetric difference (logxor), popcount, subset testing,
 //! power set generation, and bit manipulation puzzles.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,7 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_bitset_fundamental_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--bs-set
     (lambda (bitset bit)
@@ -93,7 +91,6 @@ fn oracle_prop_bitset_fundamental_operations() {
 
 #[test]
 fn oracle_prop_bitset_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--bs-from-list
     (lambda (bits)
@@ -176,7 +173,6 @@ fn oracle_prop_bitset_set_operations() {
 
 #[test]
 fn oracle_prop_bitset_popcount() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--bs-popcount
     (lambda (n)
@@ -227,7 +223,6 @@ fn oracle_prop_bitset_popcount() {
 
 #[test]
 fn oracle_prop_bitset_subset_testing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--bs-from-list
     (lambda (bits)
@@ -298,7 +293,6 @@ fn oracle_prop_bitset_subset_testing() {
 
 #[test]
 fn oracle_prop_bitset_power_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--bs-to-list
     (lambda (bitset max-bit)
@@ -374,7 +368,6 @@ fn oracle_prop_bitset_power_set() {
 
 #[test]
 fn oracle_prop_bitset_manipulation_puzzles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Isolate lowest set bit: x & (-x)
   (fset 'neovm--bs-lowest-set-bit

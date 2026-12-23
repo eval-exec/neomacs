@@ -7,12 +7,9 @@
 //! destination changed.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_bool_vector_constructor_truthiness_and_negative_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (let ((bv (bool-vector nil 0 "" 'sym (list 1))))
@@ -46,8 +43,6 @@ fn oracle_bool_vector_constructor_truthiness_and_negative_length() {
 
 #[test]
 fn oracle_bool_vector_binary_ops_signal_wrong_length_argument() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((a (bool-vector t nil t))
       (b (bool-vector nil t))
@@ -85,8 +80,6 @@ fn oracle_bool_vector_binary_ops_signal_wrong_length_argument() {
 
 #[test]
 fn oracle_bool_vector_destination_return_value_tracks_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((a (bool-vector t nil t nil))
        (b (bool-vector nil t t nil))
@@ -121,8 +114,6 @@ fn oracle_bool_vector_destination_return_value_tracks_mutation() {
 
 #[test]
 fn oracle_bool_vector_destination_can_alias_inputs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((a (bool-vector t nil t nil))
       (b (bool-vector nil t t nil))
@@ -145,8 +136,6 @@ fn oracle_bool_vector_destination_can_alias_inputs() {
 
 #[test]
 fn oracle_bool_vector_count_consecutive_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((a (bool-vector t t nil nil t)))
   (list

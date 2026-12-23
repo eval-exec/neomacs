@@ -1,12 +1,9 @@
 //! Divergence tests: buffer-local + closure + advice + keymap + command combo.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_buflocal_closure_advice_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function advice--cdar)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -37,8 +34,6 @@ fn divergence_buflocal_closure_advice_chain() {
 
 #[test]
 fn divergence_buflocal_marker_undo_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"oriINSERTEDginal\" 0 3 (part first) 12 15 (part second)) 12 14 #(\"original\" 0 3 (part first) 4 7 (part second)) t 4 t 6 t first t second t)""#
     ]];
@@ -75,8 +70,6 @@ fn divergence_buflocal_marker_undo_chain() {
 
 #[test]
 fn divergence_keymap_closure_advice_interact() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 1 1 nil 2 2 nil ([f5]))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -105,8 +98,6 @@ fn divergence_keymap_closure_advice_interact() {
 
 #[test]
 fn divergence_buflocal_overlay_textprop_advice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((active active) (done done) done t label t value t #(\"STATUS-HERE\" 0 6 (type label) 7 10 (type value)))""#
     ]];
@@ -143,8 +134,6 @@ fn divergence_buflocal_overlay_textprop_advice() {
 
 #[test]
 fn divergence_closure_overwrite_with_advice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (wrong-number-of-arguments (closure ((val . alpha)) nil val) 1)""#
     ]];
@@ -172,8 +161,6 @@ fn divergence_closure_overwrite_with_advice() {
 
 #[test]
 fn divergence_buflocal_regex_match_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((5 11 \"KEY123\" nil) (16 22 \"KEY456\" nil)) t t t nil nil search t t t)""#
     ]];
@@ -209,8 +196,6 @@ fn divergence_buflocal_regex_match_overlay() {
 
 #[test]
 fn divergence_undo_buflocal_marker_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"ZZ-MIDD\" 2 7 (section mid)) 9 15 #(\"PREFIX-MIDDLE-SUFFIX\" 0 5 (section head) 6 11 (section mid) 12 18 (section tail)) t 1 t 7 t 13 t 19 t head t mid t middle t)""#
     ]];
@@ -260,8 +245,6 @@ fn divergence_undo_buflocal_marker_complex() {
 
 #[test]
 fn divergence_advice_let_binding_scope() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((around local-override local-override) (around local-override local-override) nil (around local-override local-override) nil nil)""#
     ]];
@@ -287,8 +270,6 @@ fn divergence_advice_let_binding_scope() {
 
 #[test]
 fn divergence_keymap_inheritance_advice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -317,8 +298,6 @@ fn divergence_keymap_inheritance_advice() {
 
 #[test]
 fn divergence_buflocal_kill_buffer_preserve() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t t t #(\"CONTENT2\" 0 7 (src buf2)) buf2 t buf2-value)""#
     ]];

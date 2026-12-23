@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_org_export_native_filter_options_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"* TODO [#A] Alpha                                               :work:urgent:\\nParagraph with [fn:one], [[https://example.org][Example]], and =code=.\\n|---+---+---|\\n| A | B | C |\\n:LOGBOOK:\\n:END:\\n\\n[fn:one] Footnote text.\\n\" ((\"TODO\" 65 \"Alpha\" (\"work\" \"urgent\"))) nil (\"one\"))""#
     ]];
@@ -60,8 +57,6 @@ fn org_org_export_native_filter_options_combo() {
 
 #[test]
 fn org_org_export_subtree_body_visible_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"* Alpha\\nVisible alpha.\\n** Hidden child\\n* Beta\\nBeta visible [fn:b].\\n\\n[fn:b] Beta footnote.\\n** Beta child                                                           :tag:\\nChild body.\\n\" \"Beta visible [fn:b].\\n\\n[fn:b] Beta footnote.\\n* Beta child\\nChild body.\\n\" (t t nil t) ((1 \"Beta child\" nil)) (\"b\"))""#
     ]];
@@ -117,8 +112,6 @@ fn org_org_export_subtree_body_visible_combo() {
 
 #[test]
 fn org_org_export_include_macro_custom_link_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (\"#+macro: word /$1/\\n** Included\\nIncluded text with /inside/.\\n* Local\\nMacro /local/ and [[https://tracker.example/42][org:bug]].\\n\" ((2 \"Included\") (1 \"Local\")) ((\"https\" \"//tracker.example/42\" \"org:bug\")))""##
     ]];
@@ -178,8 +171,6 @@ fn org_org_export_include_macro_custom_link_combo() {
 
 #[test]
 fn org_export_org_roundtrip_headline_link_property_deep_state_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (((1 \"TODO\" \"Alpha\" (\"work\")) (2 \"DONE\" \"Beta\" nil) (2 nil \"WAIT Gamma\" nil)) ((\"https\" \"//example.org\")) nil \"#+todo: TODO WAIT | DONE\\n* TODO Alpha                                                           :work:\\nAlpha body with *bold* and /italic/.\\n** DONE Beta\\nBeta body with [[https://example.org][link]].\\n** WAIT Gamma\\nGamma body.\\n\")""##
     ]];

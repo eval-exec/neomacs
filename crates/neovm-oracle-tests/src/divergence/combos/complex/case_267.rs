@@ -3,11 +3,9 @@
 //! `jit-lock-contextually`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx267_font_lock_keywords_anchored_matcher() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t (\"\\\\bdef\\\\b\" (0 font-lock-keyword-face) (\"\\\\b\\\\(\\\\w+\\\\)\\\\b\" (1 font-lock-function-name-face))) \"\\\\bdef\\\\b\")""#
     ]];
@@ -29,7 +27,6 @@ fn div_cx267_font_lock_keywords_anchored_matcher() {
 
 #[test]
 fn div_cx267_font_lock_keywords_eval_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -47,7 +44,6 @@ fn div_cx267_font_lock_keywords_eval_form() {
 
 #[test]
 fn div_cx267_font_lock_keywords_override_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"pattern\" 0 'face prepend) (\"pattern\" 0 'face append) (\"pattern\" 0 'face keep) (\"pattern\" 0 'face override))""#
     ]];
@@ -70,7 +66,6 @@ fn div_cx267_font_lock_keywords_override_modes() {
 
 #[test]
 fn div_cx267_font_lock_multiline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -89,7 +84,6 @@ fn div_cx267_font_lock_multiline() {
 
 #[test]
 fn div_cx267_jit_lock_contextually() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -109,7 +103,6 @@ fn div_cx267_jit_lock_contextually() {
 
 #[test]
 fn div_cx267_syntax_propertize_with_rules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -126,7 +119,6 @@ fn div_cx267_syntax_propertize_with_rules() {
 
 #[test]
 fn div_cx267_font_lock_default_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -141,7 +133,6 @@ fn div_cx267_font_lock_default_keywords() {
 
 #[test]
 fn div_cx267_font_lock_add_keywords_dynamic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored invalid-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -163,7 +154,6 @@ fn div_cx267_font_lock_add_keywords_dynamic() {
 
 #[test]
 fn div_cx267_font_lock_remove_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -181,7 +171,6 @@ fn div_cx267_font_lock_remove_keywords() {
 
 #[test]
 fn div_cx267_font_lock_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

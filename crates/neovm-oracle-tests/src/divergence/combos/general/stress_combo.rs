@@ -1,12 +1,9 @@
 //! Divergence tests: stress tests - many operations combined, edge case combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_stress_many_inserts_deletes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (691 400 399)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -26,8 +23,6 @@ fn divergence_stress_many_inserts_deletes() {
 
 #[test]
 fn divergence_stress_nested_save_excursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (11)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -46,8 +41,6 @@ fn divergence_stress_nested_save_excursion() {
 
 #[test]
 fn divergence_stress_many_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 10 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -64,8 +57,6 @@ fn divergence_stress_many_overlays() {
 
 #[test]
 fn divergence_stress_many_text_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((bold italic underline) (bold italic underline) nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -83,8 +74,6 @@ fn divergence_stress_many_text_props() {
 
 #[test]
 fn divergence_stress_many_narrows() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 11 \"ABCDEFGHIJ\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -102,8 +91,6 @@ fn divergence_stress_many_narrows() {
 
 #[test]
 fn divergence_stress_many_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 3 7 8 9 10 11 12 13)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -119,8 +106,6 @@ fn divergence_stress_many_markers() {
 
 #[test]
 fn divergence_stress_condition_case_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 (caught error \"boom at 3\") 2 1 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((result nil))
@@ -135,8 +120,6 @@ fn divergence_stress_condition_case_loop() {
 
 #[test]
 fn divergence_stress_undo_redo_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"onetwothree\" \"one\" \"one\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -158,8 +141,6 @@ fn divergence_stress_undo_redo_cycle() {
 
 #[test]
 fn divergence_stress_hash_many_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (100 100 2500 9801 missing)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ht (make-hash-table :test 'eql)))
@@ -176,8 +157,6 @@ fn divergence_stress_hash_many_ops() {
 
 #[test]
 fn divergence_stress_list_manipulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (48 3 50 13 (30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50))""#
     ]];

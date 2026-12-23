@@ -3,11 +3,9 @@
 //! distribution / `maphash` vs `map-keys` consistency.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx308_hash_table_clrhash_preserves_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (20 24 0 24)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_cx308_hash_table_clrhash_preserves_size() {
 
 #[test]
 fn div_cx308_hash_table_copy_independence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 3 :missing 3 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -47,7 +44,6 @@ fn div_cx308_hash_table_copy_independence() {
 
 #[test]
 fn div_cx308_hash_table_custom_test_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -69,7 +65,6 @@ fn div_cx308_hash_table_custom_test_function() {
 
 #[test]
 fn div_cx308_hash_table_weakness_all_kinds_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((key 5 0) (value 5 0) (key-and-value 5 0) (key-or-value 5 0))""#
     ]];
@@ -90,7 +85,6 @@ fn div_cx308_hash_table_weakness_all_kinds_gc() {
 
 #[test]
 fn div_cx308_hash_table_maphash_vs_map_keys_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function map-keys)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -110,7 +104,6 @@ fn div_cx308_hash_table_maphash_vs_map_keys_consistency() {
 
 #[test]
 fn div_cx308_sxhash_equal_consistency_across_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -133,7 +126,6 @@ fn div_cx308_sxhash_equal_consistency_across_types() {
 
 #[test]
 fn div_cx308_hash_table_resize_threshold_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (64 30 1.5 0.8125 equal nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -152,7 +144,6 @@ fn div_cx308_hash_table_resize_threshold_query() {
 
 #[test]
 fn div_cx308_obarray_intern_unintern_reuse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function make-obarray)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -177,7 +168,6 @@ fn div_cx308_obarray_intern_unintern_reuse() {
 
 #[test]
 fn div_cx308_hash_table_count_after_remhash_many() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (16 nil nil 9 :missing)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -200,7 +190,6 @@ fn div_cx308_hash_table_count_after_remhash_many() {
 
 #[test]
 fn div_cx308_hash_table_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

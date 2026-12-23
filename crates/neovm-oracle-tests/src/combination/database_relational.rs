@@ -3,7 +3,6 @@
 //! aggregation (COUNT, SUM, AVG, MAX, MIN), HAVING clause, DISTINCT,
 //! UNION, INTERSECT, INSERT/UPDATE/DELETE, index-based lookup, multi-table queries.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,7 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_db_relational_select_where_compound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((employees (list
                    '((id . 1) (name . "Alice") (dept . "Eng") (salary . 95000) (level . 3))
                    '((id . 2) (name . "Bob") (dept . "Sales") (salary . 72000) (level . 2))
@@ -75,7 +73,6 @@ fn oracle_prop_db_relational_select_where_compound() {
 
 #[test]
 fn oracle_prop_db_relational_left_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((orders (list
                    '((oid . 1) (cust-id . 101) (product . "Laptop") (amount . 1200))
                    '((oid . 2) (cust-id . 102) (product . "Phone") (amount . 800))
@@ -144,7 +141,6 @@ fn oracle_prop_db_relational_left_join() {
 
 #[test]
 fn oracle_prop_db_relational_cross_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((colors '(((color . "Red")) ((color . "Blue")) ((color . "Green"))))
               (sizes '(((size . "S")) ((size . "M")) ((size . "L")))))
   (let ((cross-join
@@ -180,7 +176,6 @@ fn oracle_prop_db_relational_cross_join() {
 
 #[test]
 fn oracle_prop_db_relational_group_by_having() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((sales (list
                    '((sid . 1) (rep . "Alice") (region . "East") (amount . 500) (quarter . 1))
                    '((sid . 2) (rep . "Bob") (region . "West") (amount . 300) (quarter . 1))
@@ -269,7 +264,6 @@ fn oracle_prop_db_relational_group_by_having() {
 
 #[test]
 fn oracle_prop_db_relational_distinct_union_intersect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((table-a (list
                    '((name . "Alice") (skill . "Python"))
                    '((name . "Bob") (skill . "Java"))
@@ -350,7 +344,6 @@ fn oracle_prop_db_relational_distinct_union_intersect() {
 
 #[test]
 fn oracle_prop_db_relational_insert_update_delete_constraints() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((table (list
                    '((id . 1) (name . "Alice") (email . "alice@test.com") (active . t))
                    '((id . 2) (name . "Bob") (email . "bob@test.com") (active . t))
@@ -440,7 +433,6 @@ fn oracle_prop_db_relational_insert_update_delete_constraints() {
 
 #[test]
 fn oracle_prop_db_relational_index_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((users (list
                    '((uid . 1) (uname . "Alice") (age . 30) (city . "NYC"))
                    '((uid . 2) (uname . "Bob") (age . 25) (city . "LA"))
@@ -506,7 +498,6 @@ fn oracle_prop_db_relational_index_lookup() {
 
 #[test]
 fn oracle_prop_db_relational_multi_table_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((departments '(((did . 10) (dname . "Engineering") (budget . 500000))
                        ((did . 20) (dname . "Marketing") (budget . 200000))
                        ((did . 30) (dname . "Sales") (budget . 300000))))
@@ -589,7 +580,6 @@ fn oracle_prop_db_relational_multi_table_query() {
 
 #[test]
 fn oracle_prop_db_relational_order_by_multi_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((students (list
                    '((sid . 1) (sname . "Alice") (grade . "A") (score . 95) (year . 3))
                    '((sid . 2) (sname . "Bob") (grade . "B") (score . 85) (year . 2))

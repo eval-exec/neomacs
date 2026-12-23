@@ -4,7 +4,6 @@
 //! chars/unicode, %S vs %s differences, float precision edge cases,
 //! and format producing very long strings.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_format_s_vs_S_differences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     // String: %s strips quotes, %S keeps them
     crate::common::assert_oracle_parity_expect(r#"(format "%s" "hello")"#, expect);
@@ -86,8 +83,6 @@ fn oracle_prop_format_s_vs_S_differences() {
 
 #[test]
 fn oracle_prop_format_c_characters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"A\"""#]];
     // ASCII printable
     crate::common::assert_oracle_parity_expect(r#"(format "%c" 65)"#, expect);
@@ -133,8 +128,6 @@ fn oracle_prop_format_c_characters() {
 
 #[test]
 fn oracle_prop_format_d_all_flags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"42\"""#]];
     // Basic
     crate::common::assert_oracle_parity_expect(r#"(format "%d" 42)"#, expect);
@@ -196,8 +189,6 @@ fn oracle_prop_format_d_all_flags() {
 
 #[test]
 fn oracle_prop_format_octal_hex_flags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"10\"""#]];
     // Basic octal
     crate::common::assert_oracle_parity_expect(r#"(format "%o" 8)"#, expect);
@@ -257,8 +248,6 @@ fn oracle_prop_format_octal_hex_flags() {
 
 #[test]
 fn oracle_prop_format_float_precision_extensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"3\"""#]];
     // %f with various precisions
     crate::common::assert_oracle_parity_expect(r#"(format "%.0f" 3.14159)"#, expect);
@@ -334,8 +323,6 @@ fn oracle_prop_format_float_precision_extensive() {
 
 #[test]
 fn oracle_prop_format_nested_calls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"00042\"""#]];
     // Format producing a format string that is then used
     crate::common::assert_oracle_parity_expect(r#"(format (format "%%0%dd" 5) 42)"#, expect);
@@ -381,8 +368,6 @@ fn oracle_prop_format_nested_calls() {
 
 #[test]
 fn oracle_prop_format_diverse_arg_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"nil t nil t\"""#]];
     // nil and t
     crate::common::assert_oracle_parity_expect(r#"(format "%s %s %S %S" nil t nil t)"#, expect);
@@ -442,8 +427,6 @@ fn oracle_prop_format_diverse_arg_types() {
 
 #[test]
 fn oracle_prop_format_literal_percent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"100%\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(format "100%%")"#, expect);
     let expect = expect_test::expect![[r#""OK \"50%\"""#]];
@@ -465,8 +448,6 @@ fn oracle_prop_format_literal_percent() {
 
 #[test]
 fn oracle_prop_format_unicode_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"cafe\u{301}\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(format "%s" "cafe\u0301")"#, expect);
     let expect = expect_test::expect![[r#""OK \"hello world\"""#]];
@@ -494,8 +475,6 @@ fn oracle_prop_format_unicode_strings() {
 
 #[test]
 fn oracle_prop_format_long_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK \"                                                                                                   x\"""#
     ]];
@@ -531,8 +510,6 @@ fn oracle_prop_format_long_output() {
 
 #[test]
 fn oracle_prop_format_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello world\"""#]];
     // No format specs
     crate::common::assert_oracle_parity_expect(r#"(format "hello world")"#, expect);
@@ -582,8 +559,6 @@ fn oracle_prop_format_edge_cases() {
 
 #[test]
 fn oracle_prop_format_table_alignment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a formatted table
     let form = r#"(let ((header (format "%-12s %8s %8s %10s" "Name" "Age" "Score" "Status"))
       (rows '(("Alice" 30 95 "pass")
@@ -611,8 +586,6 @@ fn oracle_prop_format_table_alignment() {
 
 #[test]
 fn oracle_prop_format_nested_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"((1 2) (3 4) (5 6))\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(format "%S" '((1 2) (3 4) (5 6)))"#, expect);
     let expect = expect_test::expect![[r#""OK \"((a . 1) (b . 2) (c . 3))\"""#]];
@@ -650,8 +623,6 @@ fn oracle_prop_format_nested_structures() {
 
 #[test]
 fn oracle_prop_format_combined_directives() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK \"s=hi S=sym d=42 o=52 x=2a X=2A c=A f=3.14 e=3.14e+00 g=0.0042 %\"""#
     ]];

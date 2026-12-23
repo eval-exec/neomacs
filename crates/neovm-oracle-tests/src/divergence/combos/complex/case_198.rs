@@ -2,11 +2,9 @@
 //! ALL supported and unsupported codings, with multibyte payload.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx198_encode_decode_roundtrip_utf8_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t 19 27 27)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx198_encode_decode_roundtrip_utf8_multibyte() {
 
 #[test]
 fn div_cx198_encode_with_signature_bom_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (11 14 239 187 191 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_cx198_encode_with_signature_bom_check() {
 
 #[test]
 fn div_cx198_decode_invalid_bytes_per_coding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((utf-8 7 9 (ascii ascii ascii ascii ascii eight-bit unicode-bmp)) (latin-1 8 11 (ascii ascii ascii ascii ascii unicode-bmp unicode-bmp unicode-bmp)) (iso-8859-1 8 11 (ascii ascii ascii ascii ascii unicode-bmp unicode-bmp unicode-bmp)) (no-conversion 8 8 (ascii ascii ascii ascii ascii unicode-bmp unicode-bmp unicode-bmp)))""#
     ]];
@@ -64,7 +60,6 @@ fn div_cx198_decode_invalid_bytes_per_coding() {
 
 #[test]
 fn div_cx198_encode_coding_region_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello\\377\\376\" 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -81,7 +76,6 @@ fn div_cx198_encode_coding_region_in_buffer() {
 
 #[test]
 fn div_cx198_decode_coding_region_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (wrong-number-of-arguments decode-coding-region 5)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -99,7 +93,6 @@ fn div_cx198_decode_coding_region_in_buffer() {
 
 #[test]
 fn div_cx198_coding_system_plist_query_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((utf-8 utf-8 85 utf-8 t) (utf-8-with-signature utf-8-with-signature 85 nil nil) (latin-1 iso-latin-1 49 iso-8859-1 t) (iso-8859-9 iso-latin-5 57 iso-8859-9 t) (utf-16 utf-16 85 utf-16 nil) (utf-16le utf-16le 85 utf-16le nil) (utf-16be utf-16be 85 utf-16be nil) (big5 chinese-big5 66 big5 t) (gb2312 chinese-iso-8bit 99 gb2312 t) (no-conversion no-conversion 61 nil t))""#
     ]];
@@ -121,7 +114,6 @@ fn div_cx198_coding_system_plist_query_all() {
 
 #[test]
 fn div_cx198_set_buffer_file_coding_system_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (utf-8-unix)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -135,7 +127,6 @@ fn div_cx198_set_buffer_file_coding_system_query() {
 
 #[test]
 fn div_cx198_string_make_unibyte_then_multibyte_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"café 世界\" \"caf� \u{16}L\" \"caf\\351 \u{16}L\" t nil t 7 7 7 12 7 8 nil)""#
     ]];
@@ -158,7 +149,6 @@ fn div_cx198_string_make_unibyte_then_multibyte_data() {
 
 #[test]
 fn div_cx198_coding_system_aliases_and_parents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((utf-8 :err void-function) (utf-8-unix :err void-function) (latin-1 :err void-function) (iso-8859-1 :err void-function))""#
     ]];
@@ -177,7 +167,6 @@ fn div_cx198_coding_system_aliases_and_parents() {
 
 #[test]
 fn div_cx198_coding_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -3,11 +3,8 @@
 //! completion-boundaries over list and obarray collections.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_completion_try_all_test_list_collection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((coll '("alpha" "alphabet" "beta" "gamma" "gamma2")))
   (list (try-completion "al" coll)
@@ -29,7 +26,6 @@ fn div_v8_completion_try_all_test_list_collection() {
 
 #[test]
 fn div_v8_completion_boundaries_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((coll '("car" "cdr" "car-safe" "cadr" "cdr-safe" "concat")))
   (list (completion-boundaries "ca" coll nil "r-safe")
@@ -47,7 +43,6 @@ fn div_v8_completion_boundaries_obarray() {
 
 #[test]
 fn div_v8_completion_predicate_lambda_and_style() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((coll '("apple" "apricot" "banana" "avocado" "cherry")))
   (list (all-completions "a" coll (lambda (s) (> (length s) 5)))

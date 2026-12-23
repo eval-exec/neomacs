@@ -5,11 +5,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_r9_regex_case_fold_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0 0 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"
@@ -26,7 +24,6 @@ fn div_r9_regex_case_fold_multibyte() {
 
 #[test]
 fn div_r9_word_boundary_cjk_and_char_fold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 \"\\\\(?:e\u{301}\\\\|é\\\\)\" 11 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"
@@ -43,7 +40,6 @@ fn div_r9_word_boundary_cjk_and_char_fold() {
 
 #[test]
 fn div_r9_regex_backreference_case_fold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<buffer *scratch*> 0 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"
@@ -59,7 +55,6 @@ fn div_r9_regex_backreference_case_fold() {
 
 #[test]
 fn div_r9_regex_alternation_precedence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"a\" \"ab\" \"a\" \"bc\" \"ab\")""#]];
     crate::common::assert_oracle_parity_expect(
         r####"

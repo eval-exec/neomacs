@@ -1,9 +1,7 @@
 //! GNU-refreshed parity of folded non-ASCII + ASCII literal searches.
 //! Run the same forms with the compile-time suffix knob off and on.
 
-use crate::common::{
-    assert_oracle_parity_under_envs_expect, return_if_neovm_enable_oracle_proptest_not_set,
-};
+use crate::common::assert_oracle_parity_under_envs_expect;
 
 const SUFFIX_MODES: &[&[(&str, &str)]] = &[
     &[("NEOVM_REGEX_SUFFIX_LITERAL", "off")],
@@ -12,7 +10,6 @@ const SUFFIX_MODES: &[&[(&str, &str)]] = &[
 
 #[test]
 fn oracle_suffix_literal_actual_raw_byte_character_prefixes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU character.h: BYTE8_TO_CHAR adds 0x3fff00. These construct actual
     // multibyte raw-byte characters, rather than Unicode Latin-1 characters.
     let form = r#"(let ((case-fold-search t) out)
@@ -35,7 +32,6 @@ fn oracle_suffix_literal_actual_raw_byte_character_prefixes() {
 
 #[test]
 fn oracle_suffix_literal_standard_case_corners() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((case-fold-search t) out)
   (dolist (case '(("жq" "ЖQ") ("σq" "ςQ") ("ςq" "ΣQ")
                   ("µq" "μQ") ("μq" "µQ") ("Μq" "µQ")
@@ -57,7 +53,6 @@ fn oracle_suffix_literal_standard_case_corners() {
 
 #[test]
 fn oracle_suffix_literal_bounds_posix_and_fallback_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert (make-string 300 ?ж) "ЖQ qq ΣQ жq " (make-string 300 ?q))
   (let ((case-fold-search t) out)
@@ -82,7 +77,6 @@ fn oracle_suffix_literal_bounds_posix_and_fallback_patterns() {
 
 #[test]
 fn oracle_suffix_literal_custom_case_table_and_wide_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (let ((table (copy-sequence (current-case-table))) (case-fold-search t) out)
     (set-case-syntax-pair ?中 ?é table)
@@ -112,7 +106,6 @@ fn oracle_suffix_literal_custom_case_table_and_wide_mutation() {
 
 #[test]
 fn oracle_suffix_literal_failed_scan_keeps_unused_ascii_translation_live() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (set-case-table (copy-sequence (current-case-table)))
   (insert (make-string 300 ?ж))
@@ -132,7 +125,6 @@ fn oracle_suffix_literal_failed_scan_keeps_unused_ascii_translation_live() {
 
 #[test]
 fn oracle_suffix_literal_raw_bytes_and_unibyte_targets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((case-fold-search t) out)
   (dolist (multibyte '(t nil))
     (with-temp-buffer
@@ -155,7 +147,6 @@ fn oracle_suffix_literal_raw_bytes_and_unibyte_targets() {
 
 #[test]
 fn oracle_suffix_literal_suffix_density_and_long_prefix_fallback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert (make-string 4000 ?q) "中" (make-string 4000 ?q) "ЖQ" (make-string 4000 ?q))
   (let ((case-fold-search t) out)
@@ -173,7 +164,6 @@ fn oracle_suffix_literal_suffix_density_and_long_prefix_fallback() {
 
 #[test]
 fn oracle_suffix_literal_string_search_and_match_data_preservation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((case-fold-search t) out)
   (dolist (re '("жq" "σq" "µq"))
     (let* ((text (concat (make-string 300 ?ж) "ЖQ ςQ μQ" (make-string 300 ?q)))

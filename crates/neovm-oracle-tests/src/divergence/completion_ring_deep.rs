@@ -1,12 +1,9 @@
 //! Divergence tests: minibuffer history, ring operations, completion deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_ring_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 c b a 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ring (make-ring 5)))
@@ -24,8 +21,6 @@ fn divergence_ring_functions() {
 
 #[test]
 fn divergence_ring_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 b a (b a))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ring (make-ring 5)))
@@ -43,8 +38,6 @@ fn divergence_ring_remove() {
 
 #[test]
 fn divergence_ring_overflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 3 d (d c b))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ring (make-ring 3)))
@@ -62,8 +55,6 @@ fn divergence_ring_overflow() {
 
 #[test]
 fn divergence_minibuffer_history() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -78,8 +69,6 @@ fn divergence_minibuffer_history() {
 
 #[test]
 fn divergence_history_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -93,8 +82,6 @@ fn divergence_history_length() {
 
 #[test]
 fn divergence_completion_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -108,8 +95,6 @@ fn divergence_completion_functions() {
 
 #[test]
 fn divergence_completion_try() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((coll '(\"apple\" \"apricot\" \"banana\" \"cherry\")))
@@ -125,8 +110,6 @@ fn divergence_completion_try() {
 
 #[test]
 fn divergence_completion_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"car\" \"calc-eval\" \"calendar-hebrew-list-yahrzeits\" \"canadian-aboriginal\" \"case-fold-search\" \"catch\" \"cancel-debug-on-entry\" \"call-pos\" \"capitalize\" \"calculate-lisp-indent\" \"category-table-p\" \"category-table\" \"calendar-bahai-all-holidays-flag\" \"cadddr\" \"caadar\" \"canonicalize-coding-system-name\" \"cari\" \"cancel-debug-watch\" \"caddar\" \"caaddr\" \"case-replace\") nil (\"catch\" \"cancel-debug-on-entry\" \"call-pos\" \"capitalize\" \"calculate-lisp-indent\" \"category-table-p\" \"category-table\" \"calendar-bahai-all-holidays-flag\" \"cadddr\" \"caadar\" \"canonicalize-coding-system-name\" \"cari\" \"cancel-debug-watch\" \"caddar\" \"caaddr\" \"case-replace\") t)""#
     ]];
@@ -142,8 +125,6 @@ fn divergence_completion_obarray() {
 
 #[test]
 fn divergence_completion_ignore_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((coll '(\"Hello\" \"HELLO\" \"hello\")))
@@ -157,8 +138,6 @@ fn divergence_completion_ignore_case() {
 
 #[test]
 fn divergence_completion_metadata() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

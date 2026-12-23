@@ -1,12 +1,9 @@
 //! Divergence tests: whitespace mode, trailing whitespace, tab settings.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_whitespace_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -19,8 +16,6 @@ fn divergence_whitespace_mode() {
 
 #[test]
 fn whitespace_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable whitespace-style)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -34,8 +29,6 @@ fn whitespace_cleanup() {
 
 #[test]
 fn divergence_tab_settings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t (t complete))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -51,8 +44,6 @@ fn divergence_tab_settings() {
 
 #[test]
 fn divergence_line_endings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -65,8 +56,6 @@ fn divergence_line_endings() {
 
 #[test]
 fn divergence_electric_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -81,8 +70,6 @@ fn divergence_electric_indent() {
 
 #[test]
 fn divergence_paren_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t (parenthesis expression mixed) t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -97,8 +84,6 @@ fn divergence_paren_mode() {
 
 #[test]
 fn divergence_electric_pair() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable electric-pair-pairs)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -113,8 +98,6 @@ fn divergence_electric_pair() {
 
 #[test]
 fn divergence_line_number_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable display-line-numbers-type)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -128,8 +111,6 @@ fn divergence_line_number_mode() {
 
 #[test]
 fn divergence_line_number_vars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -145,8 +126,6 @@ fn divergence_line_number_vars() {
 
 #[test]
 fn divergence_delete_selection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

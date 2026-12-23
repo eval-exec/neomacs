@@ -2,8 +2,6 @@
 //! INHERIT flag, Unicode characters, positional insertion, and
 //! complex patterns building structured output via insert-char.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_insert_char_basic_single() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert-char ?A)
       (insert-char ?B)
@@ -29,8 +25,6 @@ fn oracle_prop_insert_char_basic_single() {
 
 #[test]
 fn oracle_prop_insert_char_with_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert-char ?= 40)
       (insert-char ?\n 1)
@@ -52,8 +46,6 @@ fn oracle_prop_insert_char_with_count() {
 
 #[test]
 fn oracle_prop_insert_char_with_inherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When INHERIT is non-nil, text properties from adjacent text
     // are inherited.  We verify the insertion itself is correct and
     // that text-property inheritance does not change the string content.
@@ -74,8 +66,6 @@ fn oracle_prop_insert_char_with_inherit() {
 
 #[test]
 fn oracle_prop_insert_char_zero_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "before")
       (insert-char ?Z 0)
@@ -91,8 +81,6 @@ fn oracle_prop_insert_char_zero_count() {
 
 #[test]
 fn oracle_prop_insert_char_unicode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insert various Unicode characters by codepoint:
     // #x4e16 = CJK "world", #xe9 = e-acute, #x3b1 = Greek alpha,
     // #x2211 = summation sign, #x1f600 = grinning face emoji
@@ -121,8 +109,6 @@ fn oracle_prop_insert_char_unicode() {
 
 #[test]
 fn oracle_prop_insert_char_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insert at beginning, middle, and end, verifying that point
     // advances correctly and surrounding text is preserved.
     let form = r#"(with-temp-buffer
@@ -150,8 +136,6 @@ fn oracle_prop_insert_char_positions() {
 
 #[test]
 fn oracle_prop_insert_char_build_ruler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a bordered grid with numbered columns, using only insert-char
     // and insert for the column numbers.
     let form = r#"(with-temp-buffer
@@ -199,8 +183,6 @@ fn oracle_prop_insert_char_build_ruler() {
 
 #[test]
 fn oracle_prop_insert_char_dispatch_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a dispatch table mapping symbol names to repeat-char operations.
     // Each entry specifies a char and a count.  Apply them in sequence to
     // construct a visual "barcode" pattern.  Uses fset + fmakunbound cleanup.
@@ -242,8 +224,6 @@ fn oracle_prop_insert_char_dispatch_table() {
 
 #[test]
 fn oracle_prop_insert_char_large_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert-char ?A 500)
       (insert-char ?B 500)
@@ -258,8 +238,6 @@ fn oracle_prop_insert_char_large_count() {
 
 #[test]
 fn oracle_prop_insert_char_chunked_change_hooks_and_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((ascii-before 0) (ascii-after nil)
       (cjk-before 0) (cjk-after nil))
   (list
@@ -290,8 +268,6 @@ fn oracle_prop_insert_char_chunked_change_hooks_and_multibyte() {
 
 #[test]
 fn oracle_prop_self_insert_command_fast_path_parity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((hook-calls 0) (before-calls 0) (after-calls 0))
   (list
    (with-temp-buffer
@@ -329,8 +305,6 @@ fn oracle_prop_self_insert_command_fast_path_parity() {
 
 #[test]
 fn oracle_prop_insert_char_hook_point_move_chunk_quit_and_readonly_self_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
  ;; 1. before-change-functions moves point: after-change-functions reports live
  ;;    insertion start and committed char count (GNU insdel.c:687-705).

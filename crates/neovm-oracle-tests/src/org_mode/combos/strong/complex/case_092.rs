@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo92_config_org_babel_min_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:min-lines-fbound t :min-lines 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ob-core) (list
@@ -11,7 +10,6 @@ fn combo92_config_org_babel_min_lines() {
 }
 #[test]
 fn combo92_config_org_list_allow_alphabetical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:allow-alpha-fbound t :alpha-default nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (list
@@ -21,7 +19,6 @@ fn combo92_config_org_list_allow_alphabetical() {
 }
 #[test]
 fn combo92_config_org_table_number_regexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:number-regexp-bound t :number-fraction-bound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -32,7 +29,6 @@ fn combo92_config_org_table_number_regexp() {
 }
 #[test]
 fn combo92_config_org_timestamp_rounding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:round-minutes-fbound t :round-default (0 5))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (list
@@ -42,7 +38,6 @@ fn combo92_config_org_timestamp_rounding() {
 }
 #[test]
 fn combo92_config_org_export_backends_available() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:odt-loaded t :beamer-loaded t :total-backends 6 :default beamer)""#
     ]];
@@ -56,7 +51,6 @@ fn combo92_config_org_export_backends_available() {
 
 #[test]
 fn combo92_config_org_babel_python_session() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:python-ok t :output #(\"3\" 0 1 (field output)))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -70,7 +64,6 @@ fn combo92_config_org_babel_python_session() {
 
 #[test]
 fn combo92_config_org_agenda_entry_types_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:entry-types-bound t :default-types (:deadline :scheduled :timestamp :sexp))""#
     ]];
@@ -82,7 +75,6 @@ fn combo92_config_org_agenda_entry_types_all() {
 }
 #[test]
 fn combo92_config_org_export_latex_inputenc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:inputenc-fbound t :packages-fbound t :packages 13)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -94,7 +86,6 @@ fn combo92_config_org_export_latex_inputenc() {
 }
 #[test]
 fn combo92_config_org_entities_user_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:user-fbound t :user-default nil :ascii-fbound nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -106,7 +97,6 @@ fn combo92_config_org_entities_user_custom() {
 }
 #[test]
 fn combo92_config_org_startup_options_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:startup-folded-bound t :startup-align-bound t :startup-indented-bound t :startup-truncated-bound t)""#
     ]];

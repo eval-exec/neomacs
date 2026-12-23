@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-timer
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn uf13_timer_start() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"- 0:00:00 :: * T\\n:LOGBOOK:\\n:END:\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -30,7 +29,6 @@ fn uf13_timer_start() {
 
 #[test]
 fn uf13_todo_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (#(\"DONE\" 0 4 (org-todo-head \"TODO\")) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -52,7 +50,6 @@ fn uf13_todo_state() {
 
 #[test]
 fn uf13_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (65 67)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -74,7 +71,6 @@ fn uf13_priority() {
 
 #[test]
 fn uf13_tag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"existing\" \"new\") (\"new\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -96,7 +92,6 @@ fn uf13_tag() {
 
 #[test]
 fn uf13_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"3\" \"2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -117,7 +112,6 @@ fn uf13_prop() {
 
 #[test]
 fn uf13_columns_view() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-columns-get-format)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -135,7 +129,6 @@ fn uf13_columns_view() {
 
 #[test]
 fn uf13_agenda_skip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"B\" \"D\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -157,7 +150,6 @@ fn uf13_agenda_skip() {
 
 #[test]
 fn uf13_inherited() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:h1 nil) (:h2 nil) (:h3 nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -182,7 +174,6 @@ fn uf13_inherited() {
 
 #[test]
 fn uf13_at_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:before nil) (:at t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -204,7 +195,6 @@ fn uf13_at_prop() {
 
 #[test]
 fn uf13_multi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"v1\" \"v2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -222,7 +212,6 @@ fn uf13_multi() {
 
 #[test]
 fn uf13_multi_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"v1 v2 v3\" (\"v1\" \"v2\" \"v3\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -242,7 +231,6 @@ fn uf13_multi_put() {
 
 #[test]
 fn uf13_ts_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-timestamp-to-time)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((t (org-timestamp-to-time (org-timestamp-from-string "<2026-01-15 Wed>"))))
@@ -257,7 +245,6 @@ fn uf13_ts_time() {
 
 #[test]
 fn uf13_ts_from() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-timestamp-from-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ts (org-timestamp-from-string "<2026-01-15 Wed 10:30>")))
@@ -277,7 +264,6 @@ fn uf13_ts_from() {
 
 #[test]
 fn uf13_ts_fmt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-timestamp-from-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ts (org-timestamp-from-string "<2026-01-15 Wed 10:30>")))
@@ -292,7 +278,6 @@ fn uf13_ts_fmt() {
 
 #[test]
 fn uf13_ts_ud() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -317,7 +302,6 @@ fn uf13_ts_ud() {
 
 #[test]
 fn uf13_appt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"No event to add\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -335,7 +319,6 @@ fn uf13_appt() {
 
 #[test]
 fn uf13_lint() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -352,7 +335,6 @@ fn uf13_lint() {
 
 #[test]
 fn uf13_secondary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-map)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-element-map (org-element-parse-secondary-string "*bold* /italic/ \\usepackage{a}" (org-element-restriction 'paragraph))
@@ -368,7 +350,6 @@ fn uf13_secondary() {
 
 #[test]
 fn uf13_restriction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-restriction)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-element-restriction 'paragraph)
@@ -384,7 +365,6 @@ fn uf13_restriction() {
 
 #[test]
 fn uf13_robust() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -403,7 +383,6 @@ fn uf13_robust() {
 
 #[test]
 fn uf13_parent_element() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (search-failed \"bold\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -426,7 +405,6 @@ fn uf13_parent_element() {
 
 #[test]
 fn uf13_affiliated() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -445,7 +423,6 @@ fn uf13_affiliated() {
 
 #[test]
 fn uf13_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 10 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -465,7 +442,6 @@ fn uf13_positions() {
 
 #[test]
 fn uf13_greater() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-greater-element-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -484,7 +460,6 @@ fn uf13_greater() {
 
 #[test]
 fn uf13_contents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 21)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -504,7 +479,6 @@ fn uf13_contents() {
 
 #[test]
 fn uf13_el_pgd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-delete-property)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -525,7 +499,6 @@ fn uf13_el_pgd() {
 
 #[test]
 fn uf13_lineage() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (search-failed \"italic\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -545,7 +518,6 @@ fn uf13_lineage() {
 
 #[test]
 fn uf13_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp section)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -564,7 +536,6 @@ fn uf13_set() {
 
 #[test]
 fn uf13_swap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"A\" \"B\" \"C\") (\"B\" \"A\" \"C\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

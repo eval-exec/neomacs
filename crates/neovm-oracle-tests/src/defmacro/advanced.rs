@@ -2,8 +2,6 @@
 //! macro with body, &rest, backquote expansion, nested macros,
 //! macroexpand-all, and common macro idioms.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_defmacro_when_unless() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define and use when/unless style macros
     let form = "(progn
                   (defmacro neovm--test-my-when (cond &rest body)
@@ -34,8 +30,6 @@ fn oracle_prop_defmacro_when_unless() {
 
 #[test]
 fn oracle_prop_defmacro_with_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macro that introduces let binding
     let form = "(progn
                   (defmacro neovm--test-with-val (var expr &rest body)
@@ -56,8 +50,6 @@ fn oracle_prop_defmacro_with_let() {
 
 #[test]
 fn oracle_prop_macroexpand_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--test-double (x)
                     `(+ ,x ,x))
@@ -72,8 +64,6 @@ fn oracle_prop_macroexpand_basic() {
 
 #[test]
 fn oracle_prop_macroexpand_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--test-inc (var)
                     `(setq ,var (1+ ,var)))
@@ -97,8 +87,6 @@ fn oracle_prop_macroexpand_nested() {
 
 #[test]
 fn oracle_prop_defmacro_while_collect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--test-collect-while (var init test step)
                     `(let ((,var ,init)
@@ -121,8 +109,6 @@ fn oracle_prop_defmacro_while_collect() {
 
 #[test]
 fn oracle_prop_defmacro_cond_like() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a chain of if-else from macro args
     let form = "(progn
                   (defmacro neovm--test-match (val &rest clauses)
@@ -154,8 +140,6 @@ fn oracle_prop_defmacro_cond_like() {
 
 #[test]
 fn oracle_prop_defmacro_swap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--test-swap (a b)
                     (let ((tmp (make-symbol \"tmp\")))
@@ -172,8 +156,6 @@ fn oracle_prop_defmacro_swap() {
 
 #[test]
 fn oracle_prop_defmacro_push_pop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--test-push! (val place)
                     `(setq ,place (cons ,val ,place)))

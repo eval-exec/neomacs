@@ -4,8 +4,6 @@
 //! multi-char strings, roundtrip with `char-to-string`, character
 //! classification pipelines, and edge cases.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_to_char_ascii_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Lowercase letters
   (string-to-char "a")
@@ -65,8 +61,6 @@ fn oracle_prop_string_to_char_ascii_comprehensive() {
 
 #[test]
 fn oracle_prop_string_to_char_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Latin extended
   (string-to-char "\u00e9")
@@ -104,8 +98,6 @@ fn oracle_prop_string_to_char_multibyte() {
 
 #[test]
 fn oracle_prop_string_to_char_multi_char_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Multi-char ASCII strings -> first char
   (string-to-char "hello")
@@ -140,8 +132,6 @@ fn oracle_prop_string_to_char_multi_char_strings() {
 
 #[test]
 fn oracle_prop_string_to_char_empty_and_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Empty string returns 0
   (string-to-char "")
@@ -179,8 +169,6 @@ fn oracle_prop_string_to_char_empty_and_edges() {
 
 #[test]
 fn oracle_prop_string_to_char_roundtrip_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; char -> string -> char roundtrip for ASCII
   (= (string-to-char (char-to-string ?A)) ?A)
@@ -221,8 +209,6 @@ fn oracle_prop_string_to_char_roundtrip_comprehensive() {
 
 #[test]
 fn oracle_prop_string_to_char_classification_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; Helper: classify a string's first character
   (fset 'neovm--test-classify-first-char
@@ -274,8 +260,6 @@ fn oracle_prop_string_to_char_classification_pipeline() {
 
 #[test]
 fn oracle_prop_string_to_char_dynamic_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; From format
   (string-to-char (format "%d" 42))

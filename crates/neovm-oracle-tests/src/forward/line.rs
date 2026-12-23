@@ -1,7 +1,5 @@
 //! Oracle parity tests for `forward-line`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{
@@ -10,8 +8,6 @@ use crate::common::{
 
 #[test]
 fn oracle_prop_forward_line_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 0""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         "(progn (erase-buffer) (insert \"a\\nb\\nc\\n\") (goto-char 1) (forward-line 1))",
@@ -28,8 +24,6 @@ fn oracle_prop_forward_line_basics() {
 
 #[test]
 fn oracle_prop_forward_line_wrong_type_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument integerp \"x\")""#]];
     let (oracle, neovm) =
         crate::common::eval_oracle_and_neovm_expect(r#"(forward-line "x")"#, expect);
@@ -43,8 +37,6 @@ proptest! {
     fn oracle_prop_forward_line_remainder_and_point(
         n in -10i64..10i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn (erase-buffer) (insert \"a\\nb\\nc\\n\") (goto-char 1) (list (forward-line {}) (point)))",
             n

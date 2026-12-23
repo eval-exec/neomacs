@@ -3,8 +3,6 @@
 //! `replace-regexp-in-string` with all 6 parameters,
 //! Emacs-specific regex syntax (shy groups, word boundaries, etc.).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_regexp_string_match_start() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s "foo bar foo baz foo"))
                     (list (string-match "foo" s)
                           (string-match "foo" s 1)
@@ -27,8 +23,6 @@ fn oracle_prop_regexp_string_match_start() {
 
 #[test]
 fn oracle_prop_regexp_string_match_groups_at_start() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Groups with START offset
     let form = r#"(let ((s "key1=val1 key2=val2 key3=val3"))
                     (let ((pos 0) (results nil))
@@ -53,8 +47,6 @@ fn oracle_prop_regexp_string_match_groups_at_start() {
 
 #[test]
 fn oracle_prop_regexp_re_search_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "aaa bbb aaa ccc aaa ddd aaa")
                     (goto-char (point-min))
@@ -69,8 +61,6 @@ fn oracle_prop_regexp_re_search_count() {
 
 #[test]
 fn oracle_prop_regexp_re_search_count_negative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Negative count: search backward
     let form = r#"(with-temp-buffer
                     (insert "xx yy xx zz xx")
@@ -87,8 +77,6 @@ fn oracle_prop_regexp_re_search_count_negative() {
 
 #[test]
 fn oracle_prop_regexp_replace_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     (replace-regexp-in-string "foo" "bar" "foo baz foo")
                     (replace-regexp-in-string "[0-9]+" "N" "a1 b23 c456")
@@ -99,8 +87,6 @@ fn oracle_prop_regexp_replace_basic() {
 
 #[test]
 fn oracle_prop_regexp_replace_fixedcase() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // FIXEDCASE parameter (4th arg)
     let form = r#"(list
                     ;; Without fixedcase: case of replacement follows match
@@ -115,8 +101,6 @@ fn oracle_prop_regexp_replace_fixedcase() {
 
 #[test]
 fn oracle_prop_regexp_replace_literal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // LITERAL parameter (5th arg): don't treat \ specially in REP
     let form = r#"(list
                     ;; With literal=nil: \1 is backreference
@@ -134,8 +118,6 @@ fn oracle_prop_regexp_replace_literal() {
 
 #[test]
 fn oracle_prop_regexp_replace_start() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // START parameter (6th arg): begin replacing from position
     let form = r#"(list
                     (replace-regexp-in-string "x" "Y" "xAxBxCxDx" nil nil 4)
@@ -148,8 +130,6 @@ fn oracle_prop_regexp_replace_start() {
 
 #[test]
 fn oracle_prop_regexp_replace_function_rep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // REP can be a function that receives the matched string
     let form = r#"(list
                     (replace-regexp-in-string
@@ -171,8 +151,6 @@ fn oracle_prop_regexp_replace_function_rep() {
 
 #[test]
 fn oracle_prop_regexp_shy_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // \\(?: ... \\) is a shy group — doesn't capture
     let form = r#"(progn
                     (string-match
@@ -186,8 +164,6 @@ fn oracle_prop_regexp_shy_groups() {
 
 #[test]
 fn oracle_prop_regexp_word_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((text "cat concatenate category scat"))
                     (let ((pos 0) (matches nil))
                       (while (string-match "\\bcat\\b" text pos)
@@ -206,8 +182,6 @@ fn oracle_prop_regexp_word_boundary() {
 
 #[test]
 fn oracle_prop_regexp_url_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse URLs using regex groups
     let form = r#"(let ((urls '("https://example.com/path?q=1"
                                 "http://foo.bar:8080/api/v1"
@@ -234,8 +208,6 @@ fn oracle_prop_regexp_url_parser() {
 
 #[test]
 fn oracle_prop_regexp_text_transformer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert camelCase to snake_case using regex
     let form = r#"(let ((camel-to-snake
                          (lambda (s)

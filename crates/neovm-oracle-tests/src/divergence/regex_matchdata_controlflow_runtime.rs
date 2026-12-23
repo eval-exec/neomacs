@@ -4,12 +4,9 @@
 //! replace-region-contents function-argument divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn md_explicit_numbered_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"123\" \"abc\" 3 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -22,8 +19,6 @@ fn md_explicit_numbered_groups() {
 
 #[test]
 fn md_match_data_integers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 3 1 2 2 3) 6 (1 3 1 2 2 3))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36,8 +31,6 @@ fn md_match_data_integers() {
 
 #[test]
 fn md_match_data_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t \"wor\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -53,8 +46,6 @@ fn md_match_data_markers() {
 
 #[test]
 fn md_regex_alternation_anchors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 3 4 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-match "\\`foo" "foobar")
@@ -67,8 +58,6 @@ fn md_regex_alternation_anchors() {
 
 #[test]
 fn md_regex_repetition_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 4 2 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (progn (string-match "a\\{2,3\\}" "aaaa") (match-end 0))
@@ -81,8 +70,6 @@ fn md_regex_repetition_bounds() {
 
 #[test]
 fn divergence_replace_region_contents_fn() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"REPLACED\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((src (generate-new-buffer " neo-rrc-xxx")))
@@ -97,8 +84,6 @@ fn divergence_replace_region_contents_fn() {
 
 #[test]
 fn md_save_match_data_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 \"foo\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -111,8 +96,6 @@ fn md_save_match_data_form() {
 
 #[test]
 fn md_set_match_data_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -127,8 +110,6 @@ fn md_set_match_data_roundtrip() {
 
 #[test]
 fn md_shy_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"ababc\" \"c\" 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -140,8 +121,6 @@ fn md_shy_groups() {
 
 #[test]
 fn md_while_let_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 4 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((data '(1 2 3 nil 5)) (acc nil))

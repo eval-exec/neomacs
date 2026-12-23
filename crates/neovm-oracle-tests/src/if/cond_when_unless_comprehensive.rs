@@ -5,8 +5,6 @@
 //! `cl-typecase`, short-circuit evaluation, nested conditionals, conditionals
 //! with side effects, type-dispatch patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_if_cond_if_with_without_else() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic if true
   (if t 'yes 'no)
@@ -52,8 +48,6 @@ fn oracle_prop_if_cond_if_with_without_else() {
 
 #[test]
 fn oracle_prop_if_cond_multi_clause() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Classic type-dispatch
   (let ((dispatch (lambda (x)
@@ -93,8 +87,6 @@ fn oracle_prop_if_cond_multi_clause() {
 
 #[test]
 fn oracle_prop_if_cond_when_unless_special_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; when true: evaluates body, returns last form
   (when t 1 2 3)
@@ -128,8 +120,6 @@ fn oracle_prop_if_cond_when_unless_special_cases() {
 
 #[test]
 fn oracle_prop_if_cond_and_or_short_circuit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((trace nil))
   (list
    ;; and returns last value if all truthy
@@ -170,8 +160,6 @@ fn oracle_prop_if_cond_and_or_short_circuit() {
 
 #[test]
 fn oracle_prop_if_cond_cl_case_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -222,8 +210,6 @@ fn oracle_prop_if_cond_cl_case_forms() {
 
 #[test]
 fn oracle_prop_if_cond_short_circuit_side_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((log nil))
   (list
    ;; and: each form evaluated until nil
@@ -259,8 +245,6 @@ fn oracle_prop_if_cond_short_circuit_side_effects() {
 
 #[test]
 fn oracle_prop_if_cond_deeply_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((classify
          (lambda (x)
            (if (numberp x)
@@ -298,8 +282,6 @@ fn oracle_prop_if_cond_deeply_nested() {
 
 #[test]
 fn oracle_prop_if_cond_with_side_effects_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-cond-counter 0)
   (fset 'neovm--test-cond-process
@@ -342,8 +324,6 @@ fn oracle_prop_if_cond_with_side_effects_cleanup() {
 
 #[test]
 fn oracle_prop_if_cond_type_dispatch_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-serialize
     (lambda (obj)
@@ -388,8 +368,6 @@ fn oracle_prop_if_cond_type_dispatch_pattern() {
 
 #[test]
 fn oracle_prop_if_cond_mixed_conditionals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((evaluate
          (lambda (score)
            (let ((grade

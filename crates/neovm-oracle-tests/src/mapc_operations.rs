@@ -4,8 +4,6 @@
 //! `mapcar`, nested list traversal, hash-table population from alists,
 //! and complex buffer-style operations via mapc.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_mapc_returns_original_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // mapc must return its LIST argument unchanged, not a list of results.
     // We test by comparing the returned value with eq (identity check)
     // and also by inspecting its printed form.
@@ -34,8 +30,6 @@ fn oracle_prop_mapc_returns_original_list() {
 
 #[test]
 fn oracle_prop_mapc_accumulate_side_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use mapc to accumulate a running sum and a running product into
     // separate variables.  Also track the call count.
     let form = r#"(let ((sum 0)
@@ -57,8 +51,6 @@ fn oracle_prop_mapc_accumulate_side_effects() {
 
 #[test]
 fn oracle_prop_mapc_vs_mapcar_return_difference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // mapcar collects results, mapc discards them and returns original list.
     // Run the same lambda over the same list with both, compare.
     let form = r#"(let* ((input '(1 2 3 4 5))
@@ -90,8 +82,6 @@ fn oracle_prop_mapc_vs_mapcar_return_difference() {
 
 #[test]
 fn oracle_prop_mapc_complex_lambda_string_processing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Process a list of "key:value" strings, categorise by prefix,
     // and accumulate results into separate bins via mapc.
     let form = r#"(progn
@@ -142,8 +132,6 @@ fn oracle_prop_mapc_complex_lambda_string_processing() {
 
 #[test]
 fn oracle_prop_mapc_nested_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Flatten a nested list structure using mapc + recursion,
     // accumulating leaf values into a flat list.
     let form = r#"(progn
@@ -180,8 +168,6 @@ fn oracle_prop_mapc_nested_lists() {
 
 #[test]
 fn oracle_prop_mapc_populate_hash_table_from_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a frequency table from a word list using mapc,
     // then extract sorted results.
     let form = r#"(let ((freq (make-hash-table :test 'equal)))
@@ -218,8 +204,6 @@ fn oracle_prop_mapc_populate_hash_table_from_alist() {
 
 #[test]
 fn oracle_prop_mapc_chained_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pipeline: use mapc to validate and filter, mapcar to transform,
     // mapconcat to format.
     let form = r#"(let ((valid nil)
@@ -264,8 +248,6 @@ fn oracle_prop_mapc_chained_pipeline() {
 
 #[test]
 fn oracle_prop_mapc_with_error_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use mapc inside condition-case to handle errors mid-iteration,
     // collecting successes and error info separately.
     let form = r#"(let ((successes nil)
@@ -292,8 +274,6 @@ fn oracle_prop_mapc_with_error_handling() {
 
 #[test]
 fn oracle_prop_mapc_stateful_closure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create a closure that tracks state across mapc calls
     let form = r#"(let ((state (list 0 0 0)))
   ;; state = (count sum max)

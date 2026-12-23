@@ -5,8 +5,6 @@
 //! with subgroups, `replace-regexp-in-string` with function replacement,
 //! `regexp-quote`, and back-references.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_regexp_string_match_vs_match_p_side_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // string-match sets match-data, string-match-p does NOT
     let form = r#"(progn
       ;; First set match-data via string-match
@@ -60,8 +56,6 @@ fn oracle_prop_regexp_string_match_vs_match_p_side_effects() {
 
 #[test]
 fn oracle_prop_regexp_looking_at_vs_looking_at_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // looking-at sets match-data, looking-at-p does NOT
     let form = r#"(with-temp-buffer
       (insert "foobar baz quux")
@@ -102,8 +96,6 @@ fn oracle_prop_regexp_looking_at_vs_looking_at_p() {
 
 #[test]
 fn oracle_prop_regexp_re_search_forward_all_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // BOUND parameter: limit search to specific position
     let form = r#"(with-temp-buffer
       (insert "aaa bbb aaa ccc aaa")
@@ -148,8 +140,6 @@ fn oracle_prop_regexp_re_search_forward_all_params() {
 
 #[test]
 fn oracle_prop_regexp_re_search_backward_all_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // re-search-backward with BOUND
     let form = r#"(with-temp-buffer
       (insert "aaa bbb aaa ccc aaa")
@@ -192,8 +182,6 @@ fn oracle_prop_regexp_re_search_backward_all_params() {
 
 #[test]
 fn oracle_prop_regexp_complex_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"dog\"""#]];
     // Alternation with grouping
     crate::common::assert_oracle_parity_expect(
@@ -264,8 +252,6 @@ fn oracle_prop_regexp_complex_patterns() {
 
 #[test]
 fn oracle_prop_regexp_match_accessors_subgroups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple groups with match-beginning/match-end
     let form = r#"(progn
       (string-match "\\([a-z]+\\)@\\([a-z]+\\)\\.\\([a-z]+\\)"
@@ -313,8 +299,6 @@ fn oracle_prop_regexp_match_accessors_subgroups() {
 
 #[test]
 fn oracle_prop_regexp_replace_with_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"a3 b66 c999\"""#]];
     // Function replacement: receives matched string
     crate::common::assert_oracle_parity_expect(
@@ -361,8 +345,6 @@ fn oracle_prop_regexp_replace_with_function() {
 
 #[test]
 fn oracle_prop_regexp_quote_special_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"hello\" \"foo\\\\.bar\" \"a\\\\*b\\\\+c\\\\?\" \"\\\\[abc]\" \"\\\\\\\\(group\\\\\\\\)\" \"\\\\^start\\\\$end\" \"a|b\" \"price: \\\\$5\\\\.00\")""#
     ]];
@@ -405,8 +387,6 @@ fn oracle_prop_regexp_quote_special_chars() {
 
 #[test]
 fn oracle_prop_regexp_back_references() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"the the\" \"the\")""#]];
     // \1 back-reference: match repeated word
     crate::common::assert_oracle_parity_expect(
@@ -455,8 +435,6 @@ fn oracle_prop_regexp_back_references() {
 
 #[test]
 fn oracle_prop_regexp_iterative_search_collecting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Collect all matches of a pattern with their positions in a buffer
     let form = r#"(with-temp-buffer
       (insert "The quick brown fox jumps over the lazy fox")
@@ -492,8 +470,6 @@ fn oracle_prop_regexp_iterative_search_collecting() {
 
 #[test]
 fn oracle_prop_regexp_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a simple tokenizer that classifies tokens by regex
     let form = r#"(let ((input "let x = 42 + y * 3.14")
                        (pos 0)

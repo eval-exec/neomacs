@@ -3,11 +3,8 @@
 //! variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_backup_by_copying_version_control_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'backup-by-copying)
       (boundp 'backup-by-copying-when-linked)
@@ -29,7 +26,6 @@ fn div_v8_backup_by_copying_version_control_var_sweep() {
 
 #[test]
 fn div_v8_autosave_visit_require_final_newline_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'auto-save-default)
       (boundp 'auto-save-visited-file-name)
@@ -50,7 +46,6 @@ fn div_v8_autosave_visit_require_final_newline_var_sweep() {
 
 #[test]
 fn div_v8_find_file_large_file_warn_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'large-file-warning-threshold)
       (boundp 'find-file-suppress-same-file-warnings)

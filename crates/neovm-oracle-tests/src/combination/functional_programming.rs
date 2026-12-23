@@ -2,8 +2,6 @@
 //! map/filter/reduce pipelines, zip/unzip, group-by/partition, transducer-like
 //! composition, monadic bind (Maybe), and lazy thunk evaluation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_fp_map_filter_reduce_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pipeline: take numbers 1..20, keep evens, square them, sum those > 50
     let form = "(let* ((nums (let ((r nil))
                        (dotimes (i 20) (setq r (cons (1+ i) r)))
@@ -39,8 +35,6 @@ fn oracle_prop_fp_map_filter_reduce_pipeline() {
 
 #[test]
 fn oracle_prop_fp_nested_map_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Nested mapcar: matrix operations
     let form = "(let ((matrix '((1 2 3) (4 5 6) (7 8 9))))
                   (let* (;; Double each element
@@ -80,8 +74,6 @@ fn oracle_prop_fp_nested_map_pipeline() {
 
 #[test]
 fn oracle_prop_fp_zip_unzip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((zip (lambda (a b)
                     (let ((result nil))
                       (while (and a b)
@@ -125,8 +117,6 @@ fn oracle_prop_fp_zip_unzip() {
 
 #[test]
 fn oracle_prop_fp_group_by_partition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((partition-n
                        (lambda (pred lst)
                          ;; Returns (satisfying . not-satisfying)
@@ -172,8 +162,6 @@ fn oracle_prop_fp_group_by_partition() {
 
 #[test]
 fn oracle_prop_fp_transducer_compose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build composed transformers that produce a single reducing function
     let form = "(let ((mapping (lambda (f)
                     ;; Returns a transducer: (rf -> rf')
@@ -218,8 +206,6 @@ fn oracle_prop_fp_transducer_compose() {
 
 #[test]
 fn oracle_prop_fp_maybe_monad() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Maybe monad: nil = Nothing, non-nil = Just(value)
     let form = "(let ((maybe-return (lambda (x) x))
                       (maybe-bind (lambda (mv f)
@@ -269,8 +255,6 @@ fn oracle_prop_fp_maybe_monad() {
 
 #[test]
 fn oracle_prop_fp_lazy_thunks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate lazy sequences using thunks (lambda () ...)
     let form = "(let ((lazy-cons (lambda (head tail-thunk)
                     (cons head tail-thunk)))
@@ -319,8 +303,6 @@ fn oracle_prop_fp_lazy_thunks() {
 
 #[test]
 fn oracle_prop_fp_lazy_filtered_stream() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Lazy filter: build a stream of primes via sieve
     let form = "(progn
   (fset 'neovm--test-ints-from
@@ -372,8 +354,6 @@ fn oracle_prop_fp_lazy_filtered_stream() {
 
 #[test]
 fn oracle_prop_fp_church_numerals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Church numerals: numbers as higher-order functions
     let form = "(let ((church-zero (lambda (f) (lambda (x) x)))
                       (church-succ (lambda (n)

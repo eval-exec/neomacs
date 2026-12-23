@@ -2,12 +2,9 @@
 //! Tests cross-buffer operations with EIEIO objects, shared overlays, and marker relocation.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_two_buffers_shared_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (cl-no-applicable-method cbs-label t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -66,8 +63,6 @@ fn combo_eieio_two_buffers_shared_marker() {
 
 #[test]
 fn combo_eieio_two_buffers_overlay_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1-start)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -123,8 +118,6 @@ fn combo_eieio_two_buffers_overlay_edit() {
 
 #[test]
 fn combo_eieio_cross_buffer_copy_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK \"((\\\"src\\\" bold nil) (\\\"dst-after-insert\\\" bold bold) (\\\"dst-after-delete\\\" nil nil))\"""#
     ]];
@@ -172,8 +165,6 @@ fn combo_eieio_cross_buffer_copy_props() {
 
 #[test]
 fn combo_eieio_cross_buffer_narrow_sequential() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK \"((\\\"buf1-narrow\\\" (6 15) 9) (\\\"buf1-wide\\\" (1 20) 19) (\\\"buf2-narrow\\\" (11 20) 9) (\\\"buf2-wide\\\" (1 20) 19))\"""#
     ]];
@@ -237,8 +228,6 @@ fn combo_eieio_cross_buffer_narrow_sequential() {
 
 #[test]
 fn combo_eieio_cross_buffer_undo_sequential() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK \"((\\\"buf1-edit\\\" 16 0) (\\\"buf2-edit\\\" 0 16) (\\\"buf1-undo\\\" 14 0) (\\\"buf2-undo\\\" 0 14))\"""#
     ]];

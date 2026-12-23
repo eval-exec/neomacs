@@ -4,12 +4,10 @@
 //! special-mode, outline-mode, html-mode, sgml-mode.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// url-parse: parsing URL strings.
 #[test]
 fn div_cx446_url_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"https\" \"example.com\" \"/path?q=1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'url-parse)
@@ -22,7 +20,6 @@ fn div_cx446_url_parse() {
 /// url-encode-url / url-decode-url.
 #[test]
 fn div_cx446_url_encode_decode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function url-decode-url)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'url-util)
@@ -35,7 +32,6 @@ fn div_cx446_url_encode_decode() {
 /// url-hexify-string / url-unhex-string.
 #[test]
 fn div_cx446_url_hexify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"hello%20world\" \"hello world\" \"caf%C3%A9\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -51,7 +47,6 @@ fn div_cx446_url_hexify() {
 /// url-path-and-query / url-basepath.
 #[test]
 fn div_cx446_url_path_base() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (wrong-type-argument url \"https://example.com/a/b?q=1\")""#
     ]];
@@ -67,7 +62,6 @@ fn div_cx446_url_path_base() {
 /// url-file-extension.
 #[test]
 fn div_cx446_url_file_ext() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \".png\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'url)
@@ -80,7 +74,6 @@ fn div_cx446_url_file_ext() {
 /// text-mode activation and properties.
 #[test]
 fn div_cx446_text_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (text-mode text-mode)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -93,7 +86,6 @@ fn div_cx446_text_mode() {
 /// prog-mode activation.
 #[test]
 fn div_cx446_prog_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (prog-mode prog-mode)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -106,7 +98,6 @@ fn div_cx446_prog_mode() {
 /// fundamental-mode activation.
 #[test]
 fn div_cx446_fundamental_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK fundamental-mode""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -119,7 +110,6 @@ fn div_cx446_fundamental_mode() {
 /// special-mode activation.
 #[test]
 fn div_cx446_special_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (special-mode special-mode)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'simple)
@@ -133,7 +123,6 @@ fn div_cx446_special_mode() {
 /// outline-mode activation.
 #[test]
 fn div_cx446_outline_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (outline-mode outline-mode)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'outline)
@@ -147,7 +136,6 @@ fn div_cx446_outline_mode() {
 /// emacs-lisp-mode key features.
 #[test]
 fn div_cx446_emacs_lisp_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (emacs-lisp-mode t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -160,7 +148,6 @@ fn div_cx446_emacs_lisp_mode() {
 /// lisp-interaction-mode.
 #[test]
 fn div_cx446_lisp_interaction_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (lisp-interaction-mode t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -173,7 +160,6 @@ fn div_cx446_lisp_interaction_mode() {
 /// hexl-mode: hex editing.
 #[test]
 fn div_cx446_hexl_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'hexl)
@@ -185,7 +171,6 @@ fn div_cx446_hexl_mode() {
 /// view-mode: read-only viewing.
 #[test]
 fn div_cx446_view_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'view)
@@ -199,7 +184,6 @@ fn div_cx446_view_mode() {
 /// read-only-mode: toggling read-only.
 #[test]
 fn div_cx446_read_only_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t buffer-read-only)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

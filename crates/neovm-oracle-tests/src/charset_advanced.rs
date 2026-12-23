@@ -4,8 +4,6 @@
 //! across character ranges, max-char, characterp vs integerp,
 //! Unicode block classification, and multibyte string analysis.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_charset_advanced_charsetp_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (charsetp 'ascii)
   (charsetp 'unicode)
@@ -40,8 +36,6 @@ fn oracle_prop_charset_advanced_charsetp_various() {
 
 #[test]
 fn oracle_prop_charset_advanced_encode_decode_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Encode ASCII chars into UCS and decode back; verify full roundtrip
     let form = r#"(let ((results nil))
   ;; Test a range of ASCII characters
@@ -68,8 +62,6 @@ fn oracle_prop_charset_advanced_encode_decode_roundtrip() {
 
 #[test]
 fn oracle_prop_charset_advanced_char_charset_ranges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; ASCII range
   (char-charset 0)
@@ -105,8 +97,6 @@ fn oracle_prop_charset_advanced_char_charset_ranges() {
 
 #[test]
 fn oracle_prop_charset_advanced_max_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; max-char should be a large integer
   (integerp (max-char))
@@ -133,8 +123,6 @@ fn oracle_prop_charset_advanced_max_char() {
 
 #[test]
 fn oracle_prop_charset_advanced_characterp_integerp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // In Emacs, characters ARE integers but integerp is not characterp.
     let form = r#"(list
   ;; Characters satisfy both predicates
@@ -175,8 +163,6 @@ fn oracle_prop_charset_advanced_characterp_integerp() {
 
 #[test]
 fn oracle_prop_charset_advanced_unicode_block_classification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a classifier that identifies Unicode blocks by codepoint range
     let form = r#"(progn
   (fset 'neovm--ca-classify-char
@@ -221,8 +207,6 @@ fn oracle_prop_charset_advanced_unicode_block_classification() {
 
 #[test]
 fn oracle_prop_charset_advanced_multibyte_string_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Analyze strings of various compositions: pure ASCII, mixed, all multibyte
     let form = r#"(progn
   (fset 'neovm--ca-analyze-string
@@ -280,8 +264,6 @@ fn oracle_prop_charset_advanced_multibyte_string_analysis() {
 
 #[test]
 fn oracle_prop_charset_advanced_encode_char_membership() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // encode-char returns nil when a character is not in the specified charset
     let form = r#"(list
   ;; ASCII chars are in ascii charset

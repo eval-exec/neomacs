@@ -2,8 +2,6 @@
 //! building transition tables from text, generating sequences, N-gram support,
 //! probability distributions, most common transitions, and state space analysis.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_markov_build_transition_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a transition table: for each word, record which words follow it
     // and how often. Result is a hash table mapping word -> alist of (next . count).
     let form = r#"(progn
@@ -80,8 +76,6 @@ fn oracle_prop_markov_build_transition_table() {
 
 #[test]
 fn oracle_prop_markov_generate_deterministic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate a sequence by always choosing the most frequent next state.
     // When tied, choose alphabetically first. This makes the output deterministic.
     let form = r#"(progn
@@ -156,8 +150,6 @@ fn oracle_prop_markov_generate_deterministic() {
 
 #[test]
 fn oracle_prop_markov_trigram_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a trigram table: pairs of consecutive words map to next word.
     // State is represented as a cons cell (word1 . word2).
     let form = r#"(progn
@@ -222,8 +214,6 @@ fn oracle_prop_markov_trigram_table() {
 
 #[test]
 fn oracle_prop_markov_probability_distribution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert raw frequency counts into probability distributions (as percentages
     // to avoid floating-point comparison issues).
     let form = r#"(progn
@@ -305,8 +295,6 @@ fn oracle_prop_markov_probability_distribution() {
 
 #[test]
 fn oracle_prop_markov_most_common_transitions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find the top-K most common transitions across all states, and
     // identify "hub" states (states with the most outgoing transitions).
     let form = r#"(progn
@@ -396,8 +384,6 @@ fn oracle_prop_markov_most_common_transitions() {
 
 #[test]
 fn oracle_prop_markov_state_space_exploration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Analyze the state space of the Markov chain:
     // - Find all reachable states from a given start
     // - Identify absorbing states (no outgoing transitions)

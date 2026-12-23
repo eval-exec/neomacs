@@ -6,12 +6,9 @@
 //! behavior.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_region_bounds_clip_mark_to_current_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "0123456789")
@@ -33,8 +30,6 @@ fn oracle_region_bounds_clip_mark_to_current_narrowing() {
 
 #[test]
 fn oracle_mark_respects_transient_mark_mode_and_force() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abc")
@@ -60,8 +55,6 @@ fn oracle_mark_respects_transient_mark_mode_and_force() {
 
 #[test]
 fn oracle_set_mark_nil_clears_mark_and_region_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abc")
@@ -86,8 +79,6 @@ fn oracle_set_mark_nil_clears_mark_and_region_errors() {
 
 #[test]
 fn oracle_push_mark_return_value_and_ring_side_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdef")

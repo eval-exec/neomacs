@@ -14,7 +14,6 @@
 //! 5. `while-no-input` over a circular list (`t`).
 
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 const NMJIT_ERA_PRELUDE: &str = r#"(when (and (getenv "NEOVM_NMJIT_ERA")
                                            (fboundp 'neomacs-make-parallel-thread))
@@ -65,7 +64,6 @@ fn assert_nmjit_oracle_row(form: &str, min_dispatches: u64, expected: expect_tes
 
 #[test]
 fn nmjit_oracle_counted_rem_loop_and_non_fixnum_deopt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_nmjit_oracle_row(
         r##"
 (let ((f (make-byte-code 257
@@ -82,7 +80,6 @@ fn nmjit_oracle_counted_rem_loop_and_non_fixnum_deopt() {
 
 #[test]
 fn nmjit_oracle_uncounted_cons_listlen() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_nmjit_oracle_row(
         r##"
 (let ((listlen (make-byte-code 257
@@ -100,7 +97,6 @@ fn nmjit_oracle_uncounted_cons_listlen() {
 
 #[test]
 fn nmjit_oracle_two_closures_shared_template() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_nmjit_oracle_row(
         r##"
 (let* ((proto (make-byte-code 257
@@ -119,7 +115,6 @@ fn nmjit_oracle_two_closures_shared_template() {
 
 #[test]
 fn nmjit_oracle_closure_non_number_capture_signals_wrong_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_nmjit_oracle_row(
         r##"
 (let* ((proto (make-byte-code 257
@@ -326,8 +321,6 @@ fn run_live_signal_wni(
 #[cfg(unix)]
 #[test]
 fn nmjit_oracle_while_no_input_on_circular_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r##"(progn
   {NMJIT_ERA_PRELUDE}
@@ -410,8 +403,6 @@ fn nmjit_oracle_while_no_input_on_circular_list() {
 #[cfg(unix)]
 #[test]
 fn nmjit_oracle_while_no_input_sigusr2_arms_debugger_matching_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r##"(progn
   {NMJIT_ERA_PRELUDE}
@@ -486,7 +477,6 @@ fn nmjit_oracle_while_no_input_sigusr2_arms_debugger_matching_gnu() {
 
 #[test]
 fn nmjit_oracle_byte_compiled_rem_closure_factory_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_nmjit_oracle_row(
         r##"
 (let ((lexical-binding t))
@@ -526,7 +516,6 @@ const NMJIT_BG_PUBLISH_ATTEMPTS: u32 = 10_000;
 /// there.
 #[test]
 fn nmjit_oracle_background_default_compiles_and_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let dir = tempfile::tempdir().expect("nmjit bg oracle witness tempdir");
     let witness_path = dir
         .path()
@@ -651,7 +640,6 @@ fn assert_nmjit_osr_oracle_row(form: &str, min_osr_transfers: u64, expected: exp
 /// GNU Emacs 31.1 exactly.
 #[test]
 fn nmjit_oracle_osr_single_call_hot_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_nmjit_osr_oracle_row(
         r##"
 (let ((f (make-byte-code 257
@@ -671,7 +659,6 @@ fn nmjit_oracle_osr_single_call_hot_loop() {
 /// count matching GNU 31.1.
 #[test]
 fn nmjit_oracle_osr_mid_loop_side_effect_deopt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_nmjit_osr_oracle_row(
         r##"
 (let ((v (make-vector 50000 1))
@@ -693,7 +680,6 @@ fn nmjit_oracle_osr_mid_loop_side_effect_deopt() {
 /// `aset` side-effect count matching GNU 31.1.
 #[test]
 fn nmjit_oracle_osr_mid_loop_error_signal_caught() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_nmjit_osr_oracle_row(
         r##"
 (let ((counter (make-vector 1 0))
@@ -722,7 +708,6 @@ fn nmjit_oracle_osr_mid_loop_error_signal_caught() {
 /// `thread-last-error`, not re-signalled by `thread-join` (GNU thread.c).
 #[test]
 fn nmjit_oracle_serial_owner_call_at_the_depth_ceiling_signals_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_nmjit_oracle_row(
         r##"
 (progn

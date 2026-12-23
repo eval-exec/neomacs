@@ -2,8 +2,6 @@
 //! nested levels, computed splicing, code generation patterns,
 //! and macro-expansion interplay.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_backquote_nested_two_levels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two levels of backquote: the outer backquote produces a form that
     // itself contains a backquote.  When we eval the result twice we
     // should get the fully-resolved value.
@@ -30,8 +26,6 @@ fn oracle_prop_backquote_nested_two_levels() {
 
 #[test]
 fn oracle_prop_backquote_splice_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Splice at beginning
     let form = "(let ((xs '(1 2 3))) `(,@xs 4 5))";
     let expect = expect_test::expect![r#""OK (1 2 3 4 5)""#];
@@ -69,8 +63,6 @@ fn oracle_prop_backquote_splice_positions() {
 
 #[test]
 fn oracle_prop_backquote_construct_defun() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use backquote to build a defun form, eval it, call the function,
     // and clean up with unwind-protect.
     let form = r#"(let ((fname 'neovm--test-bq-adv-generated)
@@ -91,8 +83,6 @@ fn oracle_prop_backquote_construct_defun() {
 
 #[test]
 fn oracle_prop_backquote_macro_expansion_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A macro that builds a pipeline of function calls via backquote:
     //   (neovm--test-bq-pipe x f1 f2 f3) => (f3 (f2 (f1 x)))
     let form = r#"(progn
@@ -116,8 +106,6 @@ fn oracle_prop_backquote_macro_expansion_pipeline() {
 
 #[test]
 fn oracle_prop_backquote_full_expansion_keeps_equal_literal_tails_distinct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `backquote-list*' builds a fresh quoted tail for each source
     // occurrence.  Recursive eager expansion must not merge equal cons trees:
     // callers can observe their identity with `eq' (as face/theme code does).
@@ -151,8 +139,6 @@ fn oracle_prop_backquote_full_expansion_keeps_equal_literal_tails_distinct() {
 
 #[test]
 fn oracle_prop_backquote_computed_splice_mapcar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // ,@(mapcar ...) to splice computed values
     let form = r#"(let ((vars '(a b c))
                         (vals '(1 2 3)))
@@ -185,8 +171,6 @@ fn oracle_prop_backquote_computed_splice_mapcar() {
 
 #[test]
 fn oracle_prop_backquote_nested_inner_quote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Inner backquote stays quoted; outer comma substitutes
     let form = r#"(let ((x 'hello))
                     `(a ,x `(b ,x)))"#;
@@ -212,8 +196,6 @@ fn oracle_prop_backquote_nested_inner_quote() {
 
 #[test]
 fn oracle_prop_backquote_generate_let_from_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a let form from an alist and eval it
     let form = r#"(let ((bindings '((x . 10) (y . 20) (z . 30)))
                         (body-forms '((+ x y z))))
@@ -233,8 +215,6 @@ fn oracle_prop_backquote_generate_let_from_alist() {
 
 #[test]
 fn oracle_prop_backquote_code_rewriter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A simple code rewriter macro: transforms (neovm--test-bq-rewrite expr)
     // by walking the form and replacing arithmetic operators with
     // checked versions that signal on overflow.

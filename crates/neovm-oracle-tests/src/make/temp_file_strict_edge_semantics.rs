@@ -7,7 +7,6 @@
 //! created paths and contents.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// #949 portable control for the GT_NOCREATE contract. Windows additionally
 /// needs its real ERROR_INVALID_NAME regression in the named core CI row.
@@ -65,8 +64,6 @@ fn oracle_make_temp_name_keeps_non_file_prefixes_and_lookup_errors() {
 
 #[test]
 fn oracle_make_temp_file_prefix_suffix_text_directory_and_error_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((root (make-temp-file "neomacs-oracle-temp-root-" t))
        (temporary-file-directory (file-name-as-directory root))

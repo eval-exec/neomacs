@@ -3,8 +3,6 @@
 //! infinite streams (naturals, fibonacci), stream-based sieve of
 //! Eratosthenes, stream accumulation/reduction, and stream interleaving.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_stream_delay_force_memoized() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A promise is (forced-flag . thunk-or-value).
     // A stream is either nil (empty) or (value . promise-of-rest).
     let form = r#"(progn
@@ -109,8 +105,6 @@ fn oracle_prop_stream_delay_force_memoized() {
 
 #[test]
 fn oracle_prop_stream_map_filter_take_drop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--s2-delay (lambda (thunk) (cons nil thunk)))
   (fset 'neovm--s2-force
@@ -223,8 +217,6 @@ fn oracle_prop_stream_map_filter_take_drop() {
 
 #[test]
 fn oracle_prop_stream_zip_and_zipwith() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--s3-delay (lambda (thunk) (cons nil thunk)))
   (fset 'neovm--s3-force
@@ -353,8 +345,6 @@ fn oracle_prop_stream_zip_and_zipwith() {
 
 #[test]
 fn oracle_prop_stream_sieve_eratosthenes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--s4-delay (lambda (thunk) (cons nil thunk)))
   (fset 'neovm--s4-force
@@ -463,8 +453,6 @@ fn oracle_prop_stream_sieve_eratosthenes() {
 
 #[test]
 fn oracle_prop_stream_accumulate_reduce() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--s5-delay (lambda (thunk) (cons nil thunk)))
   (fset 'neovm--s5-force
@@ -573,8 +561,6 @@ fn oracle_prop_stream_accumulate_reduce() {
 
 #[test]
 fn oracle_prop_stream_interleave_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--s6-delay (lambda (thunk) (cons nil thunk)))
   (fset 'neovm--s6-force

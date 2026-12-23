@@ -8,12 +8,9 @@
 //! its own point position that must track markers correctly.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_split_window_point_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 11 11)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -54,8 +51,6 @@ fn combo_split_window_point_marker_overlay() {
 
 #[test]
 fn combo_with_selected_window_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 6 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -99,8 +94,6 @@ fn combo_with_selected_window_marker_overlay_undo() {
 
 #[test]
 fn combo_window_buffer_local_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable win-local)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -138,8 +131,6 @@ fn combo_window_buffer_local_marker_overlay() {
 
 #[test]
 fn combo_window_point_tracking_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 6 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -184,8 +175,6 @@ fn combo_window_point_tracking_marker_overlay() {
 
 #[test]
 fn combo_window_narrow_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 6 20)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

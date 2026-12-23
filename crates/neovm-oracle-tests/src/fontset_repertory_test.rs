@@ -1,13 +1,12 @@
 //! Fontset query metadata remains separate from native rendering coverage.
 
-use crate::common::{assert_oracle_parity_expect, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity_expect;
 
 /// GNU `check_fontset_name` (`src/fontset.c:1364-1391`): a nil fontset on a
 /// non-GUI frame and an unknown fontset name both signal. In batch, `t` is the
 /// default fontset and is the only way to name one.
 #[test]
 fn oracle_fontset_name_resolution_matches_check_fontset_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (list
  (condition-case e (set-fontset-font nil 'han "DejaVu Serif")
@@ -23,7 +22,6 @@ fn oracle_fontset_name_resolution_matches_check_fontset_name() {
 
 #[test]
 fn oracle_fontset_family_only_registry_preserves_query_encoding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((font-encoding-alist '(("-iso10646-1\\'" . unicode)))
       (family "Issue514 Family Only"))
@@ -51,7 +49,6 @@ fn oracle_fontset_family_only_registry_preserves_query_encoding() {
 
 #[test]
 fn oracle_fontset_encoding_and_repertory_have_distinct_query_roles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((family "Issue514 Repertory")
       (repertory (make-char-table nil nil))
@@ -82,7 +79,6 @@ fn oracle_fontset_encoding_and_repertory_have_distinct_query_roles() {
 
 #[test]
 fn oracle_fontset_range_script_and_charset_targets_preserve_metadata() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((font-encoding-alist '(("-iso10646-1\\'" . unicode)))
       (results nil))
@@ -111,7 +107,6 @@ fn oracle_fontset_range_script_and_charset_targets_preserve_metadata() {
 /// range and fallback entries.
 #[test]
 fn oracle_fontset_multi_range_targets_keep_add_mode_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((font-encoding-alist '(("-iso10646-1\\'" . unicode))))
   (set-fontset-font t '(#x80 . #x10ffff)

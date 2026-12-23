@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_mouse_insert_menu_priority_checkbox_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((headline-middle :middle \"A\" \"A\") (headline-end 18 \"* TODO [#A] Alpha\") (item-begin :beginning)) ((todo-menu ((\"TODO\" :style :selected) (\"WAIT\" :style :selected) (\"DONE\" :style :selected))) (tag-menu ((\"urgent\" :style :selected) (\"work\" :style :selected) \"--\" (\"Align Tags Here\" t nil) (\"Align Tags in Buffer\" t nil) (\"Set Tags ...\" t nil)))) ((\"Priority A\" :style :selected) (\"Priority B\" :style :selected) (\"Priority C\" :style :selected) (\"Priority D\" :style :selected) (\"None\" :style :selected)) \"* TODO [#C] Alpha :work:urgent:\\n- [ ] item one\\n- [ ] item two\\nMiddle line\\n       + dropped text\\n\\n* Inserted heading: tail text\" \"abcdefghi...\" \"TODO tree: \" \"Agenda command ???\" \"* TODO [#C] Alpha :work:urgent:\\n- [ ] item one\\n- [ ] item two\\nMiddle line\\n       + dropped text\\n\\n* Inserted heading: tail text\")""#
     ]];
@@ -109,8 +106,6 @@ fn org_mouse_insert_menu_priority_checkbox_combo() {
 
 #[test]
 fn org_mouse_timestamp_options_visibility_mutation_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""Date+time [2026-05-27]: OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -217,8 +212,6 @@ fn org_mouse_timestamp_options_visibility_mutation_combo() {
 }
 #[test]
 fn org_mouse_context_menu_move_drag_link_open_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"Tags and Priorities\" \"TODO Status\" \"Show Tags\" \"Show Priority\" \"--\" \"New Heading\" \"Set Deadline\" \"Schedule Task\" \"Insert Timestamp\" \"--\" \"Archive Subtree\" \"Cut Subtree\" \"Copy Subtree\" \"Paste Subtree\" \"Sort Children\" \"--\" \"Move Trees\") (\"* Beta :home:\\nBeta body.\\n** TODO Alpha                                                          :work:\\nBody with [[https://example.org][link]].\\n*** Child\\nchild body\\n* Gamma\\nGamma body.\\n\" ((\"Beta\" (\"home\")) (\"Alpha\" (\"work\")) (\"Child\" nil) (\"Gamma\" nil))) (\"* Gamma\\nGamma body.\\n* Beta :home:\\nBeta body.\\n** TODO Alpha                                                          :work:\\nBody with [[https://example.org][link]].\\n*** Child\\nchild body\\n\" ((\"Gamma\" nil) (\"Beta\" (\"home\")) (\"Alpha\" (\"work\")) (\"Child\" nil))) (\"* Gamma\\nGamma body.\\n* Beta                                                          :urgent:home:\\nBeta body.\\n** TODO Alpha                                                          :work:\\nBody with [[https://example.org][link]].\\n*** Child\\nchild body\\n\" ((\"Gamma\" nil) (\"Beta\" (\"urgent\" \"home\")) (\"Alpha\" (\"work\")) (\"Child\" nil))) \"https://example.org\")""#
     ]];

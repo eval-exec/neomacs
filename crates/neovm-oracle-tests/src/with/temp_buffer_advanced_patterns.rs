@@ -5,8 +5,6 @@
 //! temp buffer for parsing (splitting lines, extracting fields), temp buffer
 //! as string builder, and error handling inside temp buffer.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_multi_cycle_insert_delete_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Perform multiple rounds of insert, search, delete, and verify buffer
     // state after each cycle.
     let form = r####"(with-temp-buffer
@@ -54,8 +50,6 @@ fn oracle_prop_with_temp_buffer_adv_multi_cycle_insert_delete_search() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_interleaved_insert_search_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Interleave insertions, forward/backward searches, and deletions
     // tracking positions precisely.
     let form = r####"(with-temp-buffer
@@ -93,8 +87,6 @@ fn oracle_prop_with_temp_buffer_adv_interleaved_insert_search_delete() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_nested_data_flow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Outer temp buffer prepares data, inner temp buffer transforms it,
     // result flows back to outer.
     let form = r####"(with-temp-buffer
@@ -128,8 +120,6 @@ fn oracle_prop_with_temp_buffer_adv_nested_data_flow() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_deeply_nested_accumulate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Four levels of nesting, each producing a value that the next level uses.
     let form = r####"(with-temp-buffer
   (insert "seed")
@@ -163,8 +153,6 @@ fn oracle_prop_with_temp_buffer_adv_deeply_nested_accumulate() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_save_excursion_inside() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // save-excursion inside with-temp-buffer: point is restored after
     // excursion even within the temp buffer.
     let form = r####"(with-temp-buffer
@@ -189,8 +177,6 @@ fn oracle_prop_with_temp_buffer_adv_save_excursion_inside() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_save_excursion_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple nested save-excursions inside with-temp-buffer.
     let form = r####"(with-temp-buffer
   (insert "0123456789")
@@ -217,8 +203,6 @@ fn oracle_prop_with_temp_buffer_adv_save_excursion_nested() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_save_restriction_inside() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // save-restriction + narrow-to-region inside with-temp-buffer,
     // then widen to verify full contents.
     let form = r####"(with-temp-buffer
@@ -254,8 +238,6 @@ fn oracle_prop_with_temp_buffer_adv_save_restriction_inside() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_buffer_local_vars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set buffer-local variables inside with-temp-buffer; they should
     // not leak outside.
     let form = r####"(progn
@@ -285,8 +267,6 @@ fn oracle_prop_with_temp_buffer_adv_buffer_local_vars() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_return_hash_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a hash table inside with-temp-buffer by parsing structured text,
     // return it and verify outside.
     let form = r####"(let ((ht (with-temp-buffer
@@ -316,8 +296,6 @@ fn oracle_prop_with_temp_buffer_adv_return_hash_table() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_return_nested_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse a simple CSV-like format into nested lists.
     let form = r####"(let ((parsed
          (with-temp-buffer
@@ -354,8 +332,6 @@ fn oracle_prop_with_temp_buffer_adv_return_nested_lists() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_text_properties_multiple_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insert text with multiple overlapping text properties, verify them.
     let form = r####"(with-temp-buffer
   (insert "abcdefghij")
@@ -394,8 +370,6 @@ fn oracle_prop_with_temp_buffer_adv_text_properties_multiple_faces() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_split_lines_extract_fields() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use temp buffer to split a multi-line string into lines, extract
     // specific fields, and aggregate.
     let form = r####"(let ((input "Alice 30 Engineer\nBob 25 Designer\nCharlie 35 Manager\nDiana 28 Developer"))
@@ -440,8 +414,6 @@ fn oracle_prop_with_temp_buffer_adv_split_lines_extract_fields() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_string_builder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a complex string incrementally using a temp buffer as a
     // string builder, with conditional insertions and formatting.
     let form = r####"(let ((items '(("apple" . 3) ("banana" . 0) ("cherry" . 7) ("date" . 1) ("elderberry" . 0)))
@@ -469,8 +441,6 @@ fn oracle_prop_with_temp_buffer_adv_string_builder() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_string_builder_with_conditionals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Conditionally build different output formats using temp buffer.
     let form = r####"(let ((data '((1 "one" t) (2 "two" nil) (3 "three" t) (4 "four" nil) (5 "five" t))))
   (let ((result-plain
@@ -508,8 +478,6 @@ fn oracle_prop_with_temp_buffer_adv_string_builder_with_conditionals() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_unwind_protect_inside() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // unwind-protect inside with-temp-buffer ensures cleanup even on error.
     let form = r####"(let ((cleanup-ran nil))
   (condition-case err
@@ -528,8 +496,6 @@ fn oracle_prop_with_temp_buffer_adv_unwind_protect_inside() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_error_in_nested_does_not_corrupt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Error in deeply nested with-temp-buffer does not corrupt any
     // outer buffer's state.
     let form = r####"(with-temp-buffer
@@ -567,8 +533,6 @@ fn oracle_prop_with_temp_buffer_adv_error_in_nested_does_not_corrupt() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_regex_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use temp buffer with regex searching to parse structured text.
     let form = r####"(with-temp-buffer
   (insert "ERROR [2024-01-15] disk full\nWARN [2024-01-16] low memory\nINFO [2024-01-17] started\nERROR [2024-01-18] timeout\n")
@@ -602,8 +566,6 @@ fn oracle_prop_with_temp_buffer_adv_regex_parsing() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_adv_erase_and_reuse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Erase the temp buffer and reuse it multiple times within the same
     // with-temp-buffer form.
     let form = r####"(with-temp-buffer

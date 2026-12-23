@@ -3,12 +3,9 @@
 //! temp-file write/read roundtrip.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn expand_file_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"/a/b\" \"/a/c\" \"/a/d\" \"[ORACLE-HOME]/x\" t nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -21,8 +18,6 @@ fn expand_file_name() {
 
 #[test]
 fn file_attrs_tempfile() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-temp-file "neo-fa-")))
@@ -37,8 +32,6 @@ fn file_attrs_tempfile() {
 
 #[test]
 fn file_name_completion_quote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"/:/a/~b\" \"/a/~b\" t \"a/b\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (file-name-quote "/a/~b") (file-name-unquote "/:/a/~b")
@@ -49,8 +42,6 @@ fn file_name_completion_quote() {
 
 #[test]
 fn file_name_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"/a/b/\" \"c.txt\" \"txt\" \"/a/b/c\" \"c\" \"/a/b/\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -63,8 +54,6 @@ fn file_name_ops() {
 
 #[test]
 fn file_name_split_concat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((\"\" \"a\" \"b\" \"c\") \"a/b/c\" \"/a/b\" \"b/c\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -76,8 +65,6 @@ fn file_name_split_concat() {
 
 #[test]
 fn temp_file_write_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"line1\\nline2\\n\" 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-temp-file "neo-rw-")))

@@ -2,8 +2,6 @@
 //! patterns: START parameter, sequential reads, all data types,
 //! special characters, format differences, and roundtrip serialization.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_read_from_string_start_offsets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Read from various offsets within a multi-form string
     let form = r####"(let ((s "  42 hello (1 2) \"str\""))
                     (list
@@ -35,8 +31,6 @@ fn oracle_prop_read_from_string_start_offsets() {
 
 #[test]
 fn oracle_prop_read_from_string_sequential_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use the returned index to sequentially read multiple forms
     let form = r####"(let ((s "(+ 1 2) (* 3 4) (list 'a 'b 'c)")
                         (pos 0)
@@ -54,8 +48,6 @@ fn oracle_prop_read_from_string_sequential_forms() {
 
 #[test]
 fn oracle_prop_read_from_string_all_data_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Read every major data type from string
     let form = r####"(let ((types (list
                           (car (read-from-string "42"))
@@ -87,8 +79,6 @@ fn oracle_prop_read_from_string_all_data_types() {
 
 #[test]
 fn oracle_prop_prin1_to_string_special_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Strings with special characters must be properly escaped
     let form = r####"(list
                     (prin1-to-string "hello\nworld")
@@ -109,8 +99,6 @@ fn oracle_prop_prin1_to_string_special_chars() {
 
 #[test]
 fn oracle_prop_prin1_vs_format_differences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare prin1-to-string, format %S, format %s
     let form = r####"(let ((vals (list nil t 42 3.14 "hello" 'foo
                                     '(1 2 3) [4 5 6] '(a . b))))
@@ -131,8 +119,6 @@ fn oracle_prop_prin1_vs_format_differences() {
 
 #[test]
 fn oracle_prop_prin1_to_string_all_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Comprehensive type coverage for prin1-to-string
     let form = r####"(list
                     ;; nil and t
@@ -178,8 +164,6 @@ fn oracle_prop_prin1_to_string_all_types() {
 
 #[test]
 fn oracle_prop_read_eval_print_loop_with_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A REPL that handles evaluation errors gracefully
     let form = r####"(let ((input "(+ 1 2) (/ 10 0) (* 3 4) (car 1) (- 8 3)")
                         (pos 0)
@@ -206,8 +190,6 @@ fn oracle_prop_read_eval_print_loop_with_errors() {
 
 #[test]
 fn oracle_prop_serialization_roundtrip_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Roundtrip complex nested structures through prin1/read
     let form = r####"(let ((structures
                          (list
@@ -239,8 +221,6 @@ fn oracle_prop_serialization_roundtrip_complex() {
 
 #[test]
 fn oracle_prop_read_build_alist_from_kv_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse a sequence of key-value pairs from a string representation
     let form = r####"(let ((kv-string "(:name \"Alice\" :age 30 :scores (95 87 92) :active t)")
                         (parsed (car (read-from-string

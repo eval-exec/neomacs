@@ -1,12 +1,9 @@
 //! Divergence tests: match-data + registers + syntax + abbrev combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_match_data_with_registers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 7 \"foo\" \"123\" t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -29,8 +26,6 @@ fn divergence_match_data_with_registers() {
 
 #[test]
 fn divergence_nested_regex_match_data_save() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"AAA\" \"BBBB\" t t nil \"AAA\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -54,8 +49,6 @@ fn divergence_nested_regex_match_data_save() {
 
 #[test]
 fn divergence_syntax_table_modify_regex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"aaa_bbb\" \"aaa_bbb\" \"aaa\" t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -80,8 +73,6 @@ fn divergence_syntax_table_modify_regex() {
 
 #[test]
 fn divergence_abbrev_expand_with_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (wrong-type-argument obarrayp test-abbrev-tbl-xxx)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -103,8 +94,6 @@ fn divergence_abbrev_expand_with_undo() {
 
 #[test]
 fn divergence_match_data_overlay_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil 1 30)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -127,8 +116,6 @@ fn divergence_match_data_overlay_interaction() {
 
 #[test]
 fn divergence_register_point_marker_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (12 27 \"AAAAXX-BBBB-CCCC-DDDD-EEEE\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -151,8 +138,6 @@ fn divergence_register_point_marker_narrow() {
 
 #[test]
 fn divergence_syntax_forward_backward_word() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (14 5 8 t nil nil \"two\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -175,8 +160,6 @@ fn divergence_syntax_forward_backward_word() {
 
 #[test]
 fn divergence_re_search_with_match_data_swap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((\"abc\" \"123\") (\"def\" \"456\") (\"abc\" \"123\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -198,8 +181,6 @@ fn divergence_re_search_with_match_data_swap() {
 
 #[test]
 fn divergence_thing_at_point_bounds_with_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"foo\" (13 . 16) \"hello\" (1 . 6) t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -221,8 +202,6 @@ fn divergence_thing_at_point_bounds_with_syntax() {
 
 #[test]
 fn divergence_kill_ring_save_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"AAA\" t \"test-kill\" t \"AAA\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

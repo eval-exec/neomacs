@@ -82,7 +82,6 @@ macro_rules! matrix_arm {
     ($name:ident, $index:expr, $form:expr, $expect:expr) => {
         #[test]
         fn $name() {
-            $crate::common::return_if_neovm_enable_oracle_proptest_not_set!();
             $crate::inlined_call_semantics::check_arm($form, $expect, $index);
         }
     };

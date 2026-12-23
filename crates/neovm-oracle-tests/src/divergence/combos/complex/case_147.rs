@@ -2,11 +2,9 @@
 //! `pcase` macros for general reference / place semantics, `define-symbol-prop`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx147_gv_setf_expander_definition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_cx147_gv_setf_expander_definition() {
 
 #[test]
 fn div_cx147_cl_setf_with_custom_expander() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-type-argument)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -49,7 +46,6 @@ fn div_cx147_cl_setf_with_custom_expander() {
 
 #[test]
 fn div_cx147_cl_getf_setf_on_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ cl-getf\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -64,7 +60,6 @@ fn div_cx147_cl_getf_setf_on_plist() {
 
 #[test]
 fn div_cx147_cl_rotatef_three_places() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-rotatef)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -78,7 +73,6 @@ fn div_cx147_cl_rotatef_three_places() {
 
 #[test]
 fn div_cx147_cl_shiftf_chain_returns_first_old() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-shiftf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -92,7 +86,6 @@ fn div_cx147_cl_shiftf_chain_returns_first_old() {
 
 #[test]
 fn div_cx147_cl_letf_with_simple_var() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-letf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -107,7 +100,6 @@ fn div_cx147_cl_letf_with_simple_var() {
 
 #[test]
 fn div_cx147_cl_letf_with_setf_place() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-letf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -121,7 +113,6 @@ fn div_cx147_cl_letf_with_setf_place() {
 
 #[test]
 fn div_cx147_define_symbol_prop_usage() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:val)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -137,7 +128,6 @@ fn div_cx147_define_symbol_prop_usage() {
 
 #[test]
 fn div_cx147_cl_defmacro_complex_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (invalid-function (closure (t) ((a b &optional c) &rest body) `(let ((,a 1) (,b 2) (,c (or ,c 3))) ,@body)))""#
     ]];
@@ -156,7 +146,6 @@ fn div_cx147_cl_defmacro_complex_destructuring() {
 
 #[test]
 fn div_cx147_pcase_app_pred_and_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:big-int (:string-of-len 5) :cons :other :other :other)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -175,7 +164,6 @@ fn div_cx147_pcase_app_pred_and_combined() {
 
 #[test]
 fn div_cx147_pcase_with_map_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -195,7 +183,6 @@ fn div_cx147_pcase_with_map_pattern() {
 
 #[test]
 fn div_cx147_gv_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ cl-getf\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

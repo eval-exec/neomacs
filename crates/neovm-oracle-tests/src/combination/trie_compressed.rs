@@ -4,8 +4,6 @@
 //! edge splitting, exact lookup, prefix-based completion, delete with
 //! edge merging, and longest common prefix computation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_compressed_trie_insert_and_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A compressed trie node: (is-end children-alist)
     // where children-alist has entries (edge-label . child-node)
     // and edge-label is a multi-character string.
@@ -164,8 +160,6 @@ fn oracle_prop_compressed_trie_insert_and_lookup() {
 
 #[test]
 fn oracle_prop_compressed_trie_prefix_completion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rt2-make (lambda () (list nil nil)))
   (fset 'neovm--rt2-end-p (lambda (n) (car n)))
@@ -311,8 +305,6 @@ fn oracle_prop_compressed_trie_prefix_completion() {
 
 #[test]
 fn oracle_prop_compressed_trie_delete_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rt3-make (lambda () (list nil nil)))
   (fset 'neovm--rt3-end-p (lambda (n) (car n)))
@@ -488,8 +480,6 @@ fn oracle_prop_compressed_trie_delete_merge() {
 
 #[test]
 fn oracle_prop_compressed_trie_longest_common_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rt4-make (lambda () (list nil nil)))
   (fset 'neovm--rt4-end-p (lambda (n) (car n)))
@@ -601,8 +591,6 @@ fn oracle_prop_compressed_trie_longest_common_prefix() {
 
 #[test]
 fn oracle_prop_compressed_trie_count_with_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rt5-make (lambda () (list nil nil)))
   (fset 'neovm--rt5-end-p (lambda (n) (car n)))
@@ -724,8 +712,6 @@ fn oracle_prop_compressed_trie_count_with_prefix() {
 
 #[test]
 fn oracle_prop_compressed_trie_end_to_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (fset 'neovm--rt6-make (lambda () (list nil nil)))

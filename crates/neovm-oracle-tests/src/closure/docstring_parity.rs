@@ -7,12 +7,9 @@
 //! `equal` compares the live docstring contents.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_bytecode_docstring_slot_is_eq_stable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((doc (copy-sequence "Doc."))
        (proto (make-byte-code 0 "\300\207" [V0] 1 doc))
        (c (make-closure proto 1))

@@ -3,12 +3,9 @@
 //! Tests mode-line formatting interplay with EIEIO state and buffer ops.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_mode_line_basic_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -78,8 +75,6 @@ fn combo_eieio_mode_line_basic_state() {
 
 #[test]
 fn combo_eieio_mode_line_custom_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -150,8 +145,6 @@ fn combo_eieio_mode_line_custom_format() {
 
 #[test]
 fn combo_eieio_mode_line_read_only_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -224,8 +217,6 @@ fn combo_eieio_mode_line_read_only_overlay() {
 
 #[test]
 fn combo_eieio_mode_line_multibuf_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -301,8 +292,6 @@ fn combo_eieio_mode_line_multibuf_dispatch() {
 
 #[test]
 fn combo_eieio_mode_line_props_and_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

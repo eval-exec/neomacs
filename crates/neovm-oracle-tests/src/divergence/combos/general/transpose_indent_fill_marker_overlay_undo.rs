@@ -9,12 +9,9 @@
 //! track markers, overlays, text properties, and undo state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_transpose_chars_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 1) 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -59,8 +56,6 @@ fn combo_transpose_chars_marker_overlay_undo() {
 
 #[test]
 fn combo_transpose_words_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 27 35)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -108,8 +103,6 @@ fn combo_transpose_words_marker_overlay_undo() {
 
 #[test]
 fn combo_transpose_lines_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 1) 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -157,8 +150,6 @@ fn combo_transpose_lines_marker_overlay_undo() {
 
 #[test]
 fn combo_indent_region_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 31 40)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -198,8 +189,6 @@ fn combo_indent_region_marker_overlay_undo() {
 
 #[test]
 fn combo_indent_narrow_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

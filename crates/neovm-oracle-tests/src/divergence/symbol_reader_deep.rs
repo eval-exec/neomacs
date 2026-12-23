@@ -1,12 +1,9 @@
 //! Divergence tests: symbol property, obarray, and Lisp reader edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_symbol_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((a 1 b 2 c 3 d 4) 1 2 nil 4 4 (a 1 b 2 c 3 d 4))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -25,8 +22,6 @@ fn divergence_symbol_plist() {
 
 #[test]
 fn divergence_symbol_function_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((closure (t) (x) x) \"docstring\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -40,8 +35,6 @@ fn divergence_symbol_function_props() {
 
 #[test]
 fn divergence_obarray_iter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function make-obarray)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ob (make-obarray 127)))
@@ -59,8 +52,6 @@ fn divergence_obarray_iter() {
 
 #[test]
 fn divergence_mapatoms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function make-obarray)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ob (make-obarray 127))
@@ -76,8 +67,6 @@ fn divergence_mapatoms() {
 
 #[test]
 fn divergence_read_special_escapes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (invalid-read-syntax \"?\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -92,8 +81,6 @@ fn divergence_read_special_escapes() {
 
 #[test]
 fn divergence_read_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"hello world\" . 13) (\"hello \\\"world\\\"\" . 17) (\"a\\nb\" . 6) (\"\t\" . 4))""#
     ]];
@@ -109,8 +96,6 @@ fn divergence_read_strings() {
 
 #[test]
 fn divergence_read_list_dotted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((a b c) . 7) ((a . b) . 7) ((a b . c) . 9) (nil . 3) (nil . 2))""#
     ]];
@@ -127,8 +112,6 @@ fn divergence_read_list_dotted() {
 
 #[test]
 fn divergence_read_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (([1 2 3] . 7) ([a \\?b c] . 9) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -141,8 +124,6 @@ fn divergence_read_vector() {
 
 #[test]
 fn divergence_read_char_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 1 2 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ct (make-char-table 'foo)))
@@ -158,8 +139,6 @@ fn divergence_read_char_table() {
 
 #[test]
 fn divergence_read_bool_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function bool-vector-count-matches)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((bv (make-bool-vector 10 t)))

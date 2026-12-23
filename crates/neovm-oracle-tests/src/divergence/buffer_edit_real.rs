@@ -1,12 +1,9 @@
 //! Divergence tests: real buffer editing behavioral differences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_insert_delete_replacement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"The  slowquick brown fox\"""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -25,8 +22,6 @@ fn divergence_insert_delete_replacement() {
 
 #[test]
 fn divergence_buffer_substring_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold bold nil italic italic nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -45,8 +40,6 @@ fn divergence_buffer_substring_props() {
 
 #[test]
 fn divergence_replace_match_backref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hello\" \"world\" 1 6 7 12)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -65,8 +58,6 @@ fn divergence_replace_match_backref() {
 
 #[test]
 fn divergence_narrow_edit_widen() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"ABxyCDEFGHIJ\" 1 13)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -83,8 +74,6 @@ fn divergence_narrow_edit_widen() {
 
 #[test]
 fn divergence_overlay_layered_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold italic 1 10 2)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -107,8 +96,6 @@ fn divergence_overlay_layered_props() {
 
 #[test]
 fn divergence_undo_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"AAABBBCCC\" \"AAABBB\" \"AAABBB\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n  (insert \"AAA\")\n  (undo-boundary)\n  (insert \"BBB\")\n  (undo-boundary)\n  (insert \"CCC\")\n  (let ((s1 (buffer-string)))\n    (primitive-undo 1 buffer-undo-list)\n    (let ((s2 (buffer-string)))\n      (primitive-undo 1 buffer-undo-list)\n      (list s1 s2 (buffer-string)))))",
@@ -118,8 +105,6 @@ fn divergence_undo_chain() {
 
 #[test]
 fn divergence_marker_after_multiple_edits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (8 6 6 \"123CDEFGHXYZIJ\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -141,8 +126,6 @@ fn divergence_marker_after_multiple_edits() {
 
 #[test]
 fn divergence_textprop_after_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"foo quux baz\" 0 4 (test-prop original) 8 12 (test-prop original)) original nil original original)""#
     ]];
@@ -164,8 +147,6 @@ fn divergence_textprop_after_replace() {
 
 #[test]
 fn divergence_case_change_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"HELL\" \"HELLo WORLD\" \"HELLo world\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n  (insert \"hello WORLD\")\n  (narrow-to-region 1 5)\n  (upcase-region (point-min) (point-max))\n  (let ((s1 (buffer-string)))\n    (widen)\n    (let ((s2 (buffer-string)))\n      (downcase-region 7 12)\n      (list s1 s2 (buffer-string)))))",
@@ -175,8 +156,6 @@ fn divergence_case_change_operations() {
 
 #[test]
 fn divergence_rectangle_extract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"BC\") 1 (\"AB\"))""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn

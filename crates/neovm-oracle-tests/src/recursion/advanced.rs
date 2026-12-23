@@ -2,8 +2,6 @@
 //! tree operations, recursive descent parsing, accumulator-passing style,
 //! continuation-passing style, and complex algorithmic recursion.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_recursion_advanced_mutual_collatz() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two mutually recursive functions that classify numbers by a
     // Collatz-like rule, collecting the chain of operations.
     let form = r#"(progn
@@ -46,8 +42,6 @@ fn oracle_prop_recursion_advanced_mutual_collatz() {
 
 #[test]
 fn oracle_prop_recursion_advanced_tree_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       ;; Count all atoms (leaves) in a tree
       (fset 'neovm--radv-tree-count
@@ -95,8 +89,6 @@ fn oracle_prop_recursion_advanced_tree_operations() {
 
 #[test]
 fn oracle_prop_recursion_advanced_recursive_descent_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full four-operation arithmetic parser: +, -, *, /
     let form = r#"(progn
       (defvar neovm--radv-tokens nil)
@@ -170,8 +162,6 @@ fn oracle_prop_recursion_advanced_recursive_descent_parser() {
 
 #[test]
 fn oracle_prop_recursion_advanced_accumulator_passing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       ;; Reverse a list with accumulator (tail-recursive style)
       (fset 'neovm--radv-rev-acc
@@ -214,8 +204,6 @@ fn oracle_prop_recursion_advanced_accumulator_passing() {
 
 #[test]
 fn oracle_prop_recursion_advanced_continuation_passing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       ;; CPS factorial: (cps-fact n k) calls (funcall k result)
       (fset 'neovm--radv-cps-fact
@@ -269,8 +257,6 @@ fn oracle_prop_recursion_advanced_continuation_passing() {
 
 #[test]
 fn oracle_prop_recursion_advanced_pattern_matcher() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A simple recursive pattern matcher for lists.
     // Patterns: 'any matches anything, (quote x) matches literal x,
     // a list pattern matches element-by-element, nil matches nil.
@@ -318,8 +304,6 @@ fn oracle_prop_recursion_advanced_pattern_matcher() {
 
 #[test]
 fn oracle_prop_recursion_advanced_alist_tree_flattener() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An alist tree represents a file system: directories are alists,
     // files are strings. Flatten to a list of (path . content) pairs.
     let form = r#"(progn
@@ -359,8 +343,6 @@ fn oracle_prop_recursion_advanced_alist_tree_flattener() {
 
 #[test]
 fn oracle_prop_recursion_advanced_towers_of_hanoi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (defvar neovm--radv-hanoi-moves nil)
       (fset 'neovm--radv-hanoi

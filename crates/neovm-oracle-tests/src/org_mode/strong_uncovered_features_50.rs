@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-clock-sum
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn uf50_clock_sum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 150""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -27,7 +26,6 @@ fn uf50_clock_sum() {
 
 #[test]
 fn uf50_clock_current() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-clock-sum-current-entry)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -45,7 +43,6 @@ fn uf50_clock_current() {
 
 #[test]
 fn uf50_clock_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-clock-get-clock-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -63,7 +60,6 @@ fn uf50_clock_string() {
 
 #[test]
 fn uf50_clock_timestamps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-clock-get-timestamps)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -81,7 +77,6 @@ fn uf50_clock_timestamps() {
 
 #[test]
 fn uf50_clock_scheduled() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-clock-get-scheduled)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -99,7 +94,6 @@ fn uf50_clock_scheduled() {
 
 #[test]
 fn uf50_clock_deadline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-clock-get-deadline)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -117,7 +111,6 @@ fn uf50_clock_deadline() {
 
 #[test]
 fn uf50_clock_effort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-clock-get-effort)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -135,7 +128,6 @@ fn uf50_clock_effort() {
 
 #[test]
 fn uf50_clock_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-clock-get-state)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -153,7 +145,6 @@ fn uf50_clock_state() {
 
 #[test]
 fn uf50_clock_category() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-clock-get-category)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -171,7 +162,6 @@ fn uf50_clock_category() {
 
 #[test]
 fn uf50_clock_heading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-clock-get-heading)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -189,7 +179,6 @@ fn uf50_clock_heading() {
 
 #[test]
 fn uf50_collect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"TITLE\" \"Test\") (\"AUTHOR\" \"Me\") (\"DATE\" \"2026-01-15\") (\"OPTIONS\" \"toc:nil\") (\"FILETAGS\" \":t1:t2:\"))""#
     ]];
@@ -208,7 +197,6 @@ fn uf50_collect() {
 
 #[test]
 fn uf50_collect_multi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((\"TITLE\" \"T1\" \"T2\") (\"AUTHOR\" \"A\" \"B\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -226,7 +214,6 @@ fn uf50_collect_multi() {
 
 #[test]
 fn uf50_collect_cat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"CATEGORY\" \"default\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -243,7 +230,6 @@ fn uf50_collect_cat() {
 
 #[test]
 fn uf50_archive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H1\\n** TODO T1\\n* H2\\n** TODO T2\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -266,7 +252,6 @@ fn uf50_archive() {
 
 #[test]
 fn uf50_archive_sibling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"* H1\\n** Archive                                                          :ARCHIVE:\\n*** TODO T1\\n:PROPERTIES:\\n:ARCHIVE_TIME: 2026-06-15 Mon 12:00\\n:END:\\n* Archive :archive:\\n* H2\\n** TODO T2\"""#
     ]];
@@ -291,7 +276,6 @@ fn uf50_archive_sibling() {
 
 #[test]
 fn uf50_archive_tag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"ARCHIVE\") \"* T                                                                 :ARCHIVE:\")""#
     ]];
@@ -312,7 +296,6 @@ fn uf50_archive_tag() {
 
 #[test]
 fn uf50_archive_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-archive-set-tag)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -331,7 +314,6 @@ fn uf50_archive_set() {
 
 #[test]
 fn uf50_duration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-duration-to-minutes)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-duration-to-minutes "1:30")
@@ -348,7 +330,6 @@ fn uf50_duration() {
 
 #[test]
 fn uf50_duration_from() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-duration-from-minutes)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-duration-from-minutes 90)
@@ -364,7 +345,6 @@ fn uf50_duration_from() {
 
 #[test]
 fn uf50_duration_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-duration-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-duration-p "1:30")

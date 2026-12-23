@@ -3,8 +3,6 @@
 //! byte manipulation (XOR, rotate), checksum computation,
 //! base64-like encoding/decoding, hex string conversion.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_bytevector_string_bytes_aref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((s1 (string-to-unibyte "hello"))
          (s2 (make-string 5 0))
          (s3 (unibyte-string 72 101 108 108 111)))
@@ -61,8 +57,6 @@ fn oracle_prop_bytevector_string_bytes_aref() {
 
 #[test]
 fn oracle_prop_bytevector_build_binary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-make-bytes
     (lambda (byte-list)
@@ -156,8 +150,6 @@ fn oracle_prop_bytevector_build_binary() {
 
 #[test]
 fn oracle_prop_bytevector_xor_rotate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-xor-bytes
     (lambda (s1 s2)
@@ -252,8 +244,6 @@ fn oracle_prop_bytevector_xor_rotate() {
 
 #[test]
 fn oracle_prop_bytevector_checksum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-fletcher16
     (lambda (s)
@@ -330,8 +320,6 @@ fn oracle_prop_bytevector_checksum() {
 
 #[test]
 fn oracle_prop_bytevector_hex_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-bytes-to-hex
     (lambda (s)
@@ -441,8 +429,6 @@ fn oracle_prop_bytevector_hex_conversion() {
 
 #[test]
 fn oracle_prop_bytevector_base64_like() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-b64-encode
     (lambda (input)
@@ -549,8 +535,6 @@ fn oracle_prop_bytevector_base64_like() {
 
 #[test]
 fn oracle_prop_bytevector_pattern_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-byte-find
     (lambda (haystack needle)
@@ -656,8 +640,6 @@ fn oracle_prop_bytevector_pattern_search() {
 
 #[test]
 fn oracle_prop_bytevector_histogram() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-byte-histogram
     (lambda (s)

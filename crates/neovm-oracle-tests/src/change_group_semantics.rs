@@ -7,13 +7,10 @@
 //! top of buffer change state.  These tests compare the observable Elisp
 //! contract rather than approximating it.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_atomic_change_group_success_keeps_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "base")
@@ -34,8 +31,6 @@ fn oracle_prop_atomic_change_group_success_keeps_changes() {
 
 #[test]
 fn oracle_prop_atomic_change_group_error_rolls_back_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "base")
@@ -59,8 +54,6 @@ fn oracle_prop_atomic_change_group_error_rolls_back_changes() {
 
 #[test]
 fn oracle_prop_manual_change_group_cancel_and_accept() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abc")
@@ -88,8 +81,6 @@ fn oracle_prop_manual_change_group_cancel_and_accept() {
 
 #[test]
 fn oracle_with_undo_amalgamate_removes_inner_undo_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU lisp/subr.el:with-undo-amalgamate wraps a change group, then
     // GNU lisp/simple.el:undo-amalgamate-change-group removes nil undo
     // boundaries from the recorded group.
@@ -116,8 +107,6 @@ fn oracle_with_undo_amalgamate_removes_inner_undo_boundaries() {
 
 #[test]
 fn oracle_with_undo_amalgamate_keeps_disabled_undo_disabled() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (setq buffer-undo-list t)
@@ -133,8 +122,6 @@ fn oracle_with_undo_amalgamate_keeps_disabled_undo_disabled() {
 
 #[test]
 fn oracle_prop_with_silent_modifications_restores_modified_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abc")
@@ -166,8 +153,6 @@ fn oracle_prop_with_silent_modifications_restores_modified_state() {
 
 #[test]
 fn oracle_prop_combine_after_change_calls_coalesces_without_before_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdef")
@@ -191,8 +176,6 @@ fn oracle_prop_combine_after_change_calls_coalesces_without_before_hooks() {
 
 #[test]
 fn oracle_prop_combine_after_change_calls_disabled_by_before_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdef")
@@ -224,8 +207,6 @@ fn oracle_prop_combine_after_change_calls_disabled_by_before_hooks() {
 
 #[test]
 fn oracle_prop_combine_after_change_calls_flushes_during_unwind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abc")
@@ -251,8 +232,6 @@ fn oracle_prop_combine_after_change_calls_flushes_during_unwind() {
 
 #[test]
 fn oracle_prop_nested_combine_after_change_calls_defers_until_outer_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdef")
@@ -290,8 +269,6 @@ fn oracle_prop_nested_combine_after_change_calls_defers_until_outer_exit() {
 
 #[test]
 fn oracle_prop_combine_change_calls_runs_hooks_once_and_suppresses_body_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdef")
@@ -338,8 +315,6 @@ fn oracle_prop_combine_change_calls_runs_hooks_once_and_suppresses_body_hooks() 
 
 #[test]
 fn oracle_prop_combine_change_calls_records_single_undo_apply_entry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (buffer-enable-undo)

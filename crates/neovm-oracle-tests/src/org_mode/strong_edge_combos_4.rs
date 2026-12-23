@@ -2,11 +2,10 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn ec4_empty_buffer_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function insert-heading)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -20,7 +19,6 @@ fn ec4_empty_buffer_insert() {
 
 #[test]
 fn ec4_empty_buffer_meta_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"* Item\" headline)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -34,7 +32,6 @@ fn ec4_empty_buffer_meta_return() {
 
 #[test]
 fn ec4_deep_nesting_promote_demote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((3 \"H3\") (2 \"H3\") (4 \"H3\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -54,7 +51,6 @@ fn ec4_deep_nesting_promote_demote() {
 
 #[test]
 fn ec4_unicode_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"値\" \"名前\" \"新しい値\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -69,7 +65,6 @@ fn ec4_unicode_properties() {
 
 #[test]
 fn ec4_table_empty_rows() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((\"a\" \"b\") (\"\" \"\") (\"c\" \"d\")) ((#(\"a\" 0 1 (face org-table)) #(\"b\" 0 1 (face org-table))) (\"X\" \"\") (#(\"c\" 0 1 (face org-table)) #(\"d\" 0 1 (face org-table)))))""#
     ]];
@@ -88,7 +83,6 @@ fn ec4_table_empty_rows() {
 
 #[test]
 fn ec4_list_mixed_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((unordered 4))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -104,7 +98,6 @@ fn ec4_list_mixed_types() {
 
 #[test]
 fn ec4_footnote_inline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"1\" inline)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -119,7 +112,6 @@ fn ec4_footnote_inline() {
 
 #[test]
 fn ec4_timestamp_active_inactive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((active 2026 15) (inactive 2026 20))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -137,7 +129,6 @@ fn ec4_timestamp_active_inactive() {
 
 #[test]
 fn ec4_drawer_empty_content() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -152,7 +143,6 @@ fn ec4_drawer_empty_content() {
 
 #[test]
 fn ec4_link_no_description() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"https\" \"//example.com\" \"https://example.com\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -170,7 +160,6 @@ fn ec4_link_no_description() {
 
 #[test]
 fn ec4_planning_deadline_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"<2026-01-20>\" nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -184,7 +173,6 @@ fn ec4_planning_deadline_only() {
 
 #[test]
 fn ec4_tag_no_tags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -198,7 +186,6 @@ fn ec4_tag_no_tags() {
 
 #[test]
 fn ec4_priority_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument stringp 42)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -212,7 +199,6 @@ fn ec4_priority_default() {
 
 #[test]
 fn ec4_todo_no_keyword() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -226,7 +212,6 @@ fn ec4_todo_no_keyword() {
 
 #[test]
 fn ec4_visibility_single() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -242,7 +227,6 @@ fn ec4_visibility_single() {
 
 #[test]
 fn ec4_property_empty_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -256,7 +240,6 @@ fn ec4_property_empty_value() {
 
 #[test]
 fn ec4_macro_no_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Undefined Org macro: greeting; aborting\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -272,7 +255,6 @@ fn ec4_macro_no_args() {
 
 #[test]
 fn ec4_dynamic_block_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK #(\"#+BEGIN: clocktable\\n#+CAPTION: Clock summary at [2026-06-15 Mon 12:00]\\n| Headline     | Time   |\\n|--------------+--------|\\n| *Total time* | *0:00* |\\n#+END:\" 71 72 (face org-table) 72 73 (face org-table rear-nonsticky t display (space :relative-width 1)) 73 81 (face org-table) 81 85 (face org-table) 85 86 (face org-table display (space :relative-width 1.001)) 86 87 (face org-table) 87 88 (face org-table rear-nonsticky t display (space :relative-width 1)) 88 92 (face org-table) 92 94 (face org-table) 94 95 (face org-table display (space :relative-width 1.001)) 95 96 (face org-table) 96 97 (face org-table-row) 97 98 (face org-table) 98 122 (face org-table) 122 123 (face org-table-row) 123 124 (face org-table) 124 125 (face org-table rear-nonsticky t display (space :relative-width 1)) 125 137 (org-emphasis t font-lock-multiline t face (bold org-table)) 137 138 (face org-table display (space :relative-width 1.001)) 138 139 (face org-table) 139 140 (face org-table rear-nonsticky t display (space :relative-width 1)) 140 146 (org-emphasis t font-lock-multiline t face (bold org-table)) 146 147 (face org-table display (space :relative-width 1.001)) 147 148 (face org-table) 148 149 (face org-table-row))""##
     ]];
@@ -289,7 +271,6 @@ fn ec4_dynamic_block_empty() {
 
 #[test]
 fn ec4_structure_template_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-try-structure-completion)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -307,7 +288,6 @@ fn ec4_structure_template_various() {
 
 #[test]
 fn ec4_comment_single_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"Comment line\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -321,7 +301,6 @@ fn ec4_comment_single_line() {
 
 #[test]
 fn ec4_fixed_width_single() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"Fixed width\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -336,7 +315,6 @@ fn ec4_fixed_width_single() {
 
 #[test]
 fn ec4_export_empty_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -349,7 +327,6 @@ fn ec4_export_empty_buffer() {
 
 #[test]
 fn ec4_element_buffer_start() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (headline 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -364,7 +341,6 @@ fn ec4_element_buffer_start() {
 
 #[test]
 fn ec4_element_buffer_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK paragraph""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -378,7 +354,6 @@ fn ec4_element_buffer_end() {
 
 #[test]
 fn ec4_clock_no_clock() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-clocking-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -391,7 +366,6 @@ fn ec4_clock_no_clock() {
 
 #[test]
 fn ec4_statistics_no_cookies() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* Task\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -406,7 +380,6 @@ fn ec4_statistics_no_cookies() {
 
 #[test]
 fn ec4_statistics_all_checked() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* Task [3/3]\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -421,7 +394,6 @@ fn ec4_statistics_all_checked() {
 
 #[test]
 fn ec4_sparse_tree_no_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"Task 1\" \"Task 2\") nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -443,7 +415,6 @@ fn ec4_sparse_tree_no_match() {
 
 #[test]
 fn ec4_table_single_row() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"a\" \"b\" \"c\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -456,7 +427,6 @@ fn ec4_table_single_row() {
 
 #[test]
 fn ec4_table_single_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"a\") (\"b\") (\"c\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

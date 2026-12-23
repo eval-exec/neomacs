@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo79_persist_write_all_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:write-all-fbound t :gc-fbound t :load-all-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -13,7 +12,6 @@ fn combo79_persist_write_all_gc() {
 }
 #[test]
 fn combo79_protocol_check_filename() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:check-filename-fbound t :protocol-fbound nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-protocol)
@@ -24,7 +22,6 @@ fn combo79_protocol_check_filename() {
 }
 #[test]
 fn combo79_publish_attachment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:attachment-fbound t :org-publish-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ox-publish)
@@ -35,7 +32,6 @@ fn combo79_publish_attachment() {
 }
 #[test]
 fn combo79_refile_check_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:check-fbound t :get-location-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-refile)
@@ -46,7 +42,6 @@ fn combo79_refile_check_position() {
 }
 #[test]
 fn combo79_timer_set_mode_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:mode-line-fbound t :item-fbound t :start-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -59,7 +54,6 @@ fn combo79_timer_set_mode_line() {
 }
 #[test]
 fn combo79_element_at_point_no_context() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:A-at headline) (:A-no-ctx headline) (:plain-at paragraph))""#
     ]];
@@ -76,7 +70,6 @@ fn combo79_element_at_point_no_context() {
 }
 #[test]
 fn combo79_export_prune_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:prune-fbound t) (:pruned-count 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox)
@@ -91,7 +84,6 @@ fn combo79_export_prune_tree() {
 }
 #[test]
 fn combo79_org_indent_to_virtual() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:enabled t) (:headlines 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-indent)
@@ -105,7 +97,6 @@ fn combo79_org_indent_to_virtual() {
 }
 #[test]
 fn combo79_babel_results_latex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"$x^2$\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ob-emacs-lisp)
@@ -118,7 +109,6 @@ fn combo79_babel_results_latex() {
 }
 #[test]
 fn combo79_org_babel_remove_result() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:remove-result-fbound t :remove-inline-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(

@@ -7,11 +7,9 @@
 //! print/read/funcall, display property + column.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx3_string_make_multibyte_utf8_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 (4194243 4194217 4194274 4194178 4194220))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx3_string_make_multibyte_utf8_bytes() {
 
 #[test]
 fn div_cx3_secure_hash_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"dfda11df060666bcc681d3c5086b4000b9153dda2f5d7918811e9bb571b88135\" \"d742e25bd2f38b17eca47d22363776a1\")""#
     ]];
@@ -39,7 +36,6 @@ fn div_cx3_secure_hash_multibyte() {
 
 #[test]
 fn div_cx3_base64_roundtrip_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Multibyte character in data for base64 encoding\")""#
     ]];
@@ -56,7 +52,6 @@ fn div_cx3_base64_roundtrip_multibyte() {
 
 #[test]
 fn div_cx3_compare_buffer_substrings_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -75,7 +70,6 @@ fn div_cx3_compare_buffer_substrings_case() {
 
 #[test]
 fn div_cx3_cl_defstruct_print_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -92,7 +86,6 @@ fn div_cx3_cl_defstruct_print_read() {
 
 #[test]
 fn div_cx3_filter_buffer_substring_invisible() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK #(\"visible INVISIBLE visibl\" 7 16 (invisible t))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -110,7 +103,6 @@ fn div_cx3_filter_buffer_substring_invisible() {
 
 #[test]
 fn div_cx3_nested_condition_unwind_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:outer-clean :caught :inner-clean) :inner2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -135,7 +127,6 @@ fn div_cx3_nested_condition_unwind_throw() {
 
 #[test]
 fn div_cx3_positional_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello world\" \"3 + 3 = 6\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -148,7 +139,6 @@ fn div_cx3_positional_format() {
 
 #[test]
 fn div_cx3_char_fold_search_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument sequencep 233)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -161,7 +151,6 @@ fn div_cx3_char_fold_search_replace() {
 
 #[test]
 fn div_cx3_text_property_search_forward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 5 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -180,7 +169,6 @@ fn div_cx3_text_property_search_forward() {
 
 #[test]
 fn div_cx3_closure_print_read_funcall() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t 42)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -197,7 +185,6 @@ fn div_cx3_closure_print_read_funcall() {
 
 #[test]
 fn div_cx3_display_property_column_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (end-of-buffer)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -214,7 +201,6 @@ fn div_cx3_display_property_column_interaction() {
 
 #[test]
 fn div_cx3_char_fold_table_modify_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function char-fold-table)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -228,7 +214,6 @@ fn div_cx3_char_fold_table_modify_search() {
 
 #[test]
 fn div_cx3_overlays_in_narrowed_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<killed buffer> 5 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -249,7 +234,6 @@ fn div_cx3_overlays_in_narrowed_delete() {
 
 #[test]
 fn div_cx3_buffer_hash_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"fd5a5c98b79d0a4eeebce6933dd52d4f6400611f\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -263,7 +247,6 @@ fn div_cx3_buffer_hash_multibyte() {
 
 #[test]
 fn div_cx3_put_text_property_on_string_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((face bold) (face italic))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -281,7 +264,6 @@ fn div_cx3_put_text_property_on_string_roundtrip() {
 
 #[test]
 fn div_cx3_string_match_multibyte_capture_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<buffer *scratch*> 2 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -297,7 +279,6 @@ fn div_cx3_string_match_multibyte_capture_groups() {
 
 #[test]
 fn div_cx3_recursive_macro_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 7""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -312,7 +293,6 @@ fn div_cx3_recursive_macro_expansion() {
 
 #[test]
 fn div_cx3_window_point_set_buffer_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -330,7 +310,6 @@ fn div_cx3_window_point_set_buffer_marker() {
 
 #[test]
 fn div_cx3_abbrev_expansion_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"dynamic \"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

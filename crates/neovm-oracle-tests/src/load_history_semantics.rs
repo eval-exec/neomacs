@@ -5,12 +5,10 @@
 //! `eval-after-load` path, so their exact file-name regexp behavior matters
 //! during startup and package loading.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_load_history_regexp_matches_suffix_rules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((root (file-truename "/tmp/neomacs-oracle-load-history"))
        (load-suffixes '(".elc" ".el" ""))
@@ -52,8 +50,6 @@ fn oracle_prop_gnu_load_history_regexp_matches_suffix_rules() {
 
 #[test]
 fn oracle_prop_gnu_load_history_filename_element_preserves_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 ;; load-history-regexp calls file-truename on absolute names
 ;; (lisp/subr.el:6296-6311), so build the fixture at the canonical root:

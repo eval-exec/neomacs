@@ -1,12 +1,9 @@
 //! Divergence tests: real read/print behavioral differences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_read_basic_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((42 . 2) (3.14 . 4) (\"hello\" . 7) (nil . 3) (t . 1) ((1 2 3) . 7) ([1 2 3] . 7) (65 . 2))""#
     ]];
@@ -26,8 +23,6 @@ fn divergence_read_basic_types() {
 
 #[test]
 fn divergence_print_circle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r##""OK (\"#1=(a b . #1#)\" t)""##]];
     crate::common::assert_oracle_parity_expect(
         "(let ((print-circle t)
@@ -41,8 +36,6 @@ fn divergence_print_circle() {
 
 #[test]
 fn divergence_print_gensym_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function interned-p)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((sym (make-symbol \"temp\")))
@@ -59,8 +52,6 @@ fn divergence_print_gensym_symbols() {
 
 #[test]
 fn divergence_print_escape_newlines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"hello\\nworld\" \"\\\"hello\\\\nworld\\\"\" \"\\\"hello\\nworld\\\"\")""#
     ]];
@@ -77,8 +68,6 @@ fn divergence_print_escape_newlines() {
 
 #[test]
 fn divergence_format_specifiers_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"hello world\" \"count: 42\" \"pi: 3.14\" \"char: A\" \"% literal\" \"        hi\" \"hi        |\" \"00007\")""#
     ]];
@@ -98,8 +87,6 @@ fn divergence_format_specifiers_real() {
 
 #[test]
 fn divergence_read_nested_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 27 t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((data '((1 (2 3)) [4 5] \"six\" :kw))
@@ -114,8 +101,6 @@ fn divergence_read_nested_structures() {
 
 #[test]
 fn divergence_print_length_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"(1 2 3 ...)\" \"[1 2 3 ...]\" \"\\\"abcdefghij\\\"\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -129,8 +114,6 @@ fn divergence_print_length_limit() {
 
 #[test]
 fn divergence_print_level_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"(1 (2 ...))\" \"((a ...))\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((print-level 2))
@@ -142,8 +125,6 @@ fn divergence_print_level_limit() {
 
 #[test]
 fn divergence_princ_vs_prin1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"\\\"hello\\\"\" \"hello\" \"(a \\\"b\\\" 3)\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -157,8 +138,6 @@ fn divergence_princ_vs_prin1() {
 
 #[test]
 fn divergence_print_escape_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t \"\\\"café\\\"\" 4 4)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((s \"caf\\u00e9\")

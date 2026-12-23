@@ -4,8 +4,6 @@
 //! multi-source merge/join, hierarchical flattening/reconstruction,
 //! and ETL pipelines.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_dt_alist_to_xml_like() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert nested alists to an XML-like string representation
     let form = r#"(let ((to-xml nil))
                     (setq to-xml
@@ -68,8 +64,6 @@ fn oracle_prop_dt_alist_to_xml_like() {
 
 #[test]
 fn oracle_prop_dt_table_pivot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pivot a table (list of alists) from row-oriented to column-oriented and back
     let form = r#"(let ((rows '(((name . "Alice") (score . 90) (grade . "A"))
                                 ((name . "Bob")   (score . 75) (grade . "B"))
@@ -123,8 +117,6 @@ fn oracle_prop_dt_table_pivot() {
 
 #[test]
 fn oracle_prop_dt_normalization_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pipeline: trim whitespace, downcase, validate format, transform
     let form = r#"(let ((trim-whitespace
                          (lambda (s)
@@ -179,8 +171,6 @@ fn oracle_prop_dt_normalization_pipeline() {
 
 #[test]
 fn oracle_prop_dt_merge_join_data_sources() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Left-join two tables on a shared key, like a database join
     let form = r#"(let ((users '((1 . "Alice") (2 . "Bob") (3 . "Carol") (4 . "Dave")))
                         (orders '((1 . "Book") (1 . "Pen") (2 . "Laptop") (3 . "Phone") (5 . "Tablet")))
@@ -234,8 +224,6 @@ fn oracle_prop_dt_merge_join_data_sources() {
 
 #[test]
 fn oracle_prop_dt_hierarchical_flatten_reconstruct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Flatten a nested tree to a flat list with path keys, then reconstruct
     let form = r#"(let ((flatten-tree nil)
                         (unflatten nil))
@@ -302,8 +290,6 @@ fn oracle_prop_dt_hierarchical_flatten_reconstruct() {
 
 #[test]
 fn oracle_prop_dt_etl_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse CSV-like string, transform data, aggregate into summary structure
     let form = r#"(let ((parse-csv-line
                          (lambda (line)

@@ -2,7 +2,6 @@
 //! Y-combinator, fold-based derivations, trampolined recursion,
 //! continuation-passing style, and monadic patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_funcadv_compose_pipe_partial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((compose (lambda (f g) (lambda (x) (funcall f (funcall g x)))))
                         (pipe    (lambda (f g) (lambda (x) (funcall g (funcall f x)))))
                         (partial (lambda (f &rest bound)
@@ -42,8 +39,6 @@ fn oracle_prop_funcadv_compose_pipe_partial() {
 
 #[test]
 fn oracle_prop_funcadv_church_numerals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Church encoding: a number n is (lambda (f) (lambda (x) (f (f ... (f x)))))
     let form = r#"(progn
   (fset 'neovm--church-zero  (lambda (f) (lambda (x) x)))
@@ -85,8 +80,6 @@ fn oracle_prop_funcadv_church_numerals() {
 
 #[test]
 fn oracle_prop_funcadv_y_combinator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Z-combinator (applicative-order Y) for strict languages
     let form = r#"(let ((Z (lambda (f)
                    (funcall
@@ -122,8 +115,6 @@ fn oracle_prop_funcadv_y_combinator() {
 
 #[test]
 fn oracle_prop_funcadv_fold_derived_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((foldl (lambda (f init lst)
                         (let ((acc init))
                           (dolist (x lst) (setq acc (funcall f acc x)))
@@ -171,8 +162,6 @@ fn oracle_prop_funcadv_fold_derived_operations() {
 
 #[test]
 fn oracle_prop_funcadv_trampoline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A trampoline repeatedly calls thunks until a non-function result.
     // We use this pattern to compute sum(1..N) without deep recursion.
     let form = r#"(progn
@@ -210,8 +199,6 @@ fn oracle_prop_funcadv_trampoline() {
 
 #[test]
 fn oracle_prop_funcadv_cps_tree_sum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // CPS transform of a tree-sum: each recursive call receives a continuation
     let form = r#"(progn
   (fset 'neovm--tree-sum-cps
@@ -246,8 +233,6 @@ fn oracle_prop_funcadv_cps_tree_sum() {
 
 #[test]
 fn oracle_prop_funcadv_maybe_monad() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Maybe monad: nil = Nothing, anything else = Just value
     // bind: if value is nil, short-circuit; else apply f
     let form = r#"(let ((maybe-return #'identity)
@@ -301,8 +286,6 @@ fn oracle_prop_funcadv_maybe_monad() {
 
 #[test]
 fn oracle_prop_funcadv_closure_iterator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build an iterator that yields elements of a list, supports
     // map-iterator and filter-iterator combinators
     let form = r#"(let ((make-iter

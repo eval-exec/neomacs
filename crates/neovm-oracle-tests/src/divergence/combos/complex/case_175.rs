@@ -2,11 +2,9 @@
 //! `composition` / `char-scripts` display engine queries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx175_compose_region_find_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((1 4 t) (1 4 t) nil (7 8 t) ((3 . \"\")) ((1 . \"\")))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -28,7 +26,6 @@ fn div_cx175_compose_region_find_composition() {
 
 #[test]
 fn div_cx175_compose_string_returns_composed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"café\" 1 4 (composition ((3 . \"\")))) 4 (composition ((3 . \"\"))) ((3 . \"\")))""#
     ]];
@@ -45,7 +42,6 @@ fn div_cx175_compose_string_returns_composed() {
 
 #[test]
 fn div_cx175_glyphless_char_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -61,7 +57,6 @@ fn div_cx175_glyphless_char_display() {
 
 #[test]
 fn div_cx175_char_script_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -76,7 +71,6 @@ fn div_cx175_char_script_get() {
 
 #[test]
 fn div_cx175_compose_text_property_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -96,7 +90,6 @@ fn div_cx175_compose_text_property_format() {
 
 #[test]
 fn div_cx175_decompose_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (((4 . \"\")) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -115,7 +108,6 @@ fn div_cx175_decompose_region() {
 
 #[test]
 fn div_cx175_char_script_table_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -132,7 +124,6 @@ fn div_cx175_char_script_table_query() {
 
 #[test]
 fn div_cx175_auto_composition_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -148,7 +139,6 @@ fn div_cx175_auto_composition_mode() {
 
 #[test]
 fn div_cx175_compose_last_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -163,7 +153,6 @@ fn div_cx175_compose_last_chars() {
 
 #[test]
 fn div_cx175_glyphless_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

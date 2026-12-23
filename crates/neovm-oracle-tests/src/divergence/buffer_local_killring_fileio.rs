@@ -1,12 +1,9 @@
 //! Divergence tests: buffer-local variables, defaults, and kill ring.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_buffer_local_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (42 0 t 42)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -22,8 +19,6 @@ fn divergence_buffer_local_set() {
 
 #[test]
 fn divergence_kill_buffer_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 nil 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -39,8 +34,6 @@ fn divergence_kill_buffer_local() {
 
 #[test]
 fn divergence_default_toplevel() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (20 20)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -54,8 +47,6 @@ fn divergence_default_toplevel() {
 
 #[test]
 fn divergence_buffer_local_value_across_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 55 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -74,8 +65,6 @@ fn divergence_buffer_local_value_across_buffers() {
 
 #[test]
 fn divergence_kill_ring_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"third\" \"second\" \"first\" 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((kill-ring nil))
@@ -92,8 +81,6 @@ fn divergence_kill_ring_basic() {
 
 #[test]
 fn divergence_kill_ring_append() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"b\" \"b\" \"b\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((kill-ring nil))
@@ -108,8 +95,6 @@ fn divergence_kill_ring_append() {
 
 #[test]
 fn divergence_kill_ring_max_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 \"4\" \"3\" \"2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((kill-ring nil)
@@ -126,8 +111,6 @@ fn divergence_kill_ring_max_size() {
 
 #[test]
 fn divergence_with_temp_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t \"hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((tmp (make-temp-file "neovm-test-")))
@@ -147,8 +130,6 @@ fn divergence_with_temp_file() {
 
 #[test]
 fn divergence_expand_file_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"/foo/bar/\" \"baz.el\" \"gz\" \"test\" \"file\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -164,8 +145,6 @@ fn divergence_expand_file_name() {
 
 #[test]
 fn divergence_directory_files() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"a.txt\" \"b.txt\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((tmp (make-temp-file "neovm-dir-test-" t)))
@@ -181,8 +160,6 @@ fn divergence_directory_files() {
 
 #[test]
 fn divergence_env_vars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"value\" nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((process-environment (list "NEOVM_TEST_ENV=value")))

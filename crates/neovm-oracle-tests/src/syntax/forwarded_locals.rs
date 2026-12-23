@@ -8,11 +8,8 @@
 //! (src/syntax.c:3773-3777, 3811-3815). The expects are GNU 31.1 answers
 //! recorded with `NEOVM_ORACLE_MODE=refresh UPDATE_EXPECT=1`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_prop_parse_sexp_lookup_properties_buffer_local_and_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (setq parse-sexp-lookup-properties nil)
@@ -38,7 +35,6 @@ fn oracle_prop_parse_sexp_lookup_properties_buffer_local_and_let() {
 
 #[test]
 fn oracle_prop_parse_sexp_ignore_comments_buffer_local_and_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (emacs-lisp-mode)
@@ -64,7 +60,6 @@ fn oracle_prop_parse_sexp_ignore_comments_buffer_local_and_let() {
 
 #[test]
 fn oracle_prop_comment_end_can_be_escaped_buffer_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (let ((st (make-syntax-table)))
@@ -90,7 +85,6 @@ fn oracle_prop_comment_end_can_be_escaped_buffer_local() {
 
 #[test]
 fn oracle_prop_syntax_propertize_done_buffer_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (setq parse-sexp-lookup-properties t)
@@ -112,7 +106,6 @@ fn oracle_prop_syntax_propertize_done_buffer_local() {
 
 #[test]
 fn oracle_prop_parse_partial_sexp_buffer_local_propertize_done() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (setq parse-sexp-lookup-properties t)

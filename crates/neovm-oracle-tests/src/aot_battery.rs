@@ -5,14 +5,10 @@
 //! binary built with `cargo xtask fresh-build --aot-preload`; see
 //! `common::assert_oracle_parity_under_aot_expect`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// Required-only `subr.el` predicates and list/string helpers, the shape
 /// the preload serves.
 #[test]
 fn oracle_aot_battery_subr_helpers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list (xor t nil) (xor 1 2) (ensure-list 3) (ensure-list '(3))
       (fixnump 5) (bignump (expt 2 70)) (booleanp nil) (zerop 0) (zerop 0.0)
@@ -31,8 +27,6 @@ fn oracle_aot_battery_subr_helpers() {
 /// served AOT leaves and JIT leaves meet in one loop.
 #[test]
 fn oracle_aot_battery_hot_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((acc nil) (i 0))
   (while (< i 200)
@@ -51,8 +45,6 @@ fn oracle_aot_battery_hot_loop() {
 /// Signals raised inside served functions keep GNU's data.
 #[test]
 fn oracle_aot_battery_signals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list (condition-case err (string-to-list 5) (error err))
       (condition-case err (flatten-tree 1) (error err))
@@ -69,7 +61,6 @@ fn oracle_aot_battery_signals() {
 /// through an explicit saved reference after the name is redefined and GC runs.
 #[test]
 fn oracle_aot_battery_preloaded_function_redefinition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((original (symbol-function 'flatten-tree)))
   (unwind-protect
@@ -94,7 +85,6 @@ fn oracle_aot_battery_preloaded_function_redefinition() {
 /// AOT must follow that definition and the restored preload object after remove.
 #[test]
 fn oracle_aot_battery_preloaded_function_advice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((original (symbol-function 'flatten-tree)) (calls 0))
   (let ((wrapper (lambda (function tree)
@@ -122,7 +112,6 @@ fn oracle_aot_battery_preloaded_function_advice() {
 /// calls the dynamically bound debugger with debug and a backtrace-base pair.
 #[test]
 fn oracle_aot_battery_preloaded_function_debug_on_entry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (require 'debug)
@@ -153,7 +142,6 @@ fn oracle_aot_battery_preloaded_function_debug_on_entry() {
 /// frame and its compiled caller while an error handler is running.
 #[test]
 fn oracle_aot_battery_preloaded_function_backtrace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defalias 'neovm--aot-frame-caller (byte-compile (lambda (x) (delete-dups x))))

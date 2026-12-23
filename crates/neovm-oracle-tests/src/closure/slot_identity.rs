@@ -11,15 +11,11 @@
 //! pool is not the Lisp vector `aref` returns: a Lisp `aset` into that vector
 //! is not seen by the function (P3.2 L4b), which stays an expected failure.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// `aref` on slots 1 and 2 returns the same objects on every read, through
 /// `append` and `vconcat` too, across a collection, and across `make-closure`
 /// instances exactly as GNU shares them.
 #[test]
 fn oracle_closure_code_and_constants_slots_are_eq_stable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((proto (make-byte-code 0 "\300\301\302E\207"
                               [V0 V1 neomacs--oracle-ci-tail] 3 "Doc."))
@@ -54,8 +50,6 @@ fn oracle_closure_code_and_constants_slots_are_eq_stable() {
 /// `print-circle` sees the closure's slot objects as the ones Lisp holds.
 #[test]
 fn oracle_closure_slot_objects_print_circle_shared() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((plain (make-byte-code 257 "\211\300\\\207" [3] 3))
        (v (aref plain 2))
@@ -75,8 +69,6 @@ fn oracle_closure_slot_objects_print_circle_shared() {
 /// and its interpreter reads its own pool, so the function still sees 3.
 #[test]
 fn oracle_closure_constants_aset_is_seen_by_the_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((proto (make-byte-code 257 "\211\300\\\207" [V0] 3))
        (f (make-closure proto 3))
@@ -94,8 +86,6 @@ fn oracle_closure_constants_aset_is_seen_by_the_function() {
 /// instances (`ByteCodeSlotObject::DocString`).
 #[test]
 fn oracle_closure_docstring_slot_is_eq_stable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((proto (make-byte-code 0 "\300\207" [V0] 1 "Doc."))
        (c (make-closure proto 1)))
@@ -112,8 +102,6 @@ fn oracle_closure_docstring_slot_is_eq_stable() {
 /// vector it was given.
 #[test]
 fn oracle_make_byte_code_slots_are_its_arguments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((s (unibyte-string 192 135)) (v (vector 42))
        (f (make-byte-code 0 s v 1)))
@@ -128,8 +116,6 @@ fn oracle_make_byte_code_slots_are_its_arguments() {
 /// function returns, matching GNU `src/alloc.c:3569-3571` and `src/bytecode.c:504`.
 #[test]
 fn oracle_make_byte_code_constants_aset_is_seen_by_the_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((v (vector 42)) (f (make-byte-code 0 (unibyte-string 192 135) v 1)))
   (list (funcall f) (progn (aset v 0 43) (funcall f))))

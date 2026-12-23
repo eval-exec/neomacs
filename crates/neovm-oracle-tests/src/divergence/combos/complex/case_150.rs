@@ -2,11 +2,9 @@
 //! integration stress combining 10+ subsystems per test.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx150_mega_buflocal_textprop_overlay_marker_undo_narrow_process_env_timer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -57,7 +55,6 @@ fn div_cx150_mega_buflocal_textprop_overlay_marker_undo_narrow_process_env_timer
 
 #[test]
 fn div_cx150_mega_clloop_eieio_hash_pcase_textprop_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable pcase-result)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -105,7 +102,6 @@ fn div_cx150_mega_clloop_eieio_hash_pcase_textprop_marker_overlay() {
 
 #[test]
 fn div_cx150_mega_eval_macro_closure_marker_overlay_undo_narrow_process() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -153,7 +149,6 @@ fn div_cx150_mega_eval_macro_closure_marker_overlay_undo_narrow_process() {
 
 #[test]
 fn div_cx150_mega_coding_charset_print_circle_secure_hash_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function make-obarray)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -183,7 +178,6 @@ fn div_cx150_mega_coding_charset_print_circle_secure_hash_obarray() {
 
 #[test]
 fn div_cx150_mega_advice_kmacro_register_window_config_buflocal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -224,7 +218,6 @@ fn div_cx150_mega_advice_kmacro_register_window_config_buflocal() {
 
 #[test]
 fn div_cx150_mega_subprocess_marker_overlay_textprop_undo_narrow_env_exitcode_timer_weak_hash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

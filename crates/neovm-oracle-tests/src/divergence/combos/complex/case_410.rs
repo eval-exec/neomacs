@@ -7,12 +7,10 @@
 //! mode-line-format, column-number-mode, and frame-title-format.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// display-warning: issuing warnings via the warning system.
 #[test]
 fn div_cx410_display_warning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 2) 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -29,7 +27,6 @@ fn div_cx410_display_warning() {
 /// scroll-up / scroll-down in batch: may be no-ops.
 #[test]
 fn div_cx410_scroll_up_down_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (end-of-buffer beginning-of-buffer)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -45,7 +42,6 @@ fn div_cx410_scroll_up_down_batch() {
 /// window-size-fixed: querying and setting fixed window size.
 #[test]
 fn div_cx410_window_size_fixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function window-size-fixed)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -61,7 +57,6 @@ fn div_cx410_window_size_fixed() {
 /// fit-window-to-buffer: resizing window to fit contents.
 #[test]
 fn div_cx410_fit_window_to_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -78,7 +73,6 @@ fn div_cx410_fit_window_to_buffer() {
 /// balance-windows-area: balancing window sizes.
 #[test]
 fn div_cx410_balance_windows_area() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -93,7 +87,6 @@ fn div_cx410_balance_windows_area() {
 /// window-full-height-p / window-full-width-p.
 #[test]
 fn div_cx410_window_full_height_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -109,7 +102,6 @@ fn div_cx410_window_full_height_width() {
 /// window-local parameter storage.
 #[test]
 fn div_cx410_window_parameter_store() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (test-val nil (neo-cx410-param . test-val))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -126,7 +118,6 @@ fn div_cx410_window_parameter_store() {
 /// window-margins / set-window-margins: display margins.
 #[test]
 fn div_cx410_window_margins() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((2 . 3) 2 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -143,7 +134,6 @@ fn div_cx410_window_margins() {
 /// window-fringes / set-window-fringes: fringe widths.
 #[test]
 fn div_cx410_window_fringes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((0 0 nil nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -158,7 +148,6 @@ fn div_cx410_window_fringes() {
 /// display-buffer / pop-to-buffer: buffer display in batch.
 #[test]
 fn div_cx410_display_pop_to_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -176,7 +165,6 @@ fn div_cx410_display_pop_to_buffer() {
 /// another buffer's content using diff-based replacement.
 #[test]
 fn div_cx410_replace_buffer_contents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -198,7 +186,6 @@ fn div_cx410_replace_buffer_contents() {
 /// replace-string / replace-regexp in buffer.
 #[test]
 fn div_cx410_replace_string_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"X bar X baz X qux\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -215,7 +202,6 @@ fn div_cx410_replace_string_in_buffer() {
 /// read-char-by-name with Unicode character names.
 #[test]
 fn div_cx410_read_char_by_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (void-function void-function \"SNOWMAN\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -230,7 +216,6 @@ fn div_cx410_read_char_by_name() {
 /// read-number / read-number-history: reading numbers in batch.
 #[test]
 fn div_cx410_read_number_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"
 (progn (require 'cus-edit)
@@ -244,7 +229,6 @@ fn div_cx410_read_number_batch() {
 /// or signal end-of-file.
 #[test]
 fn div_cx410_y_or_n_p_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"
 (list (condition-case e (y-or-n-p "Test? ") (error (car e)))
@@ -256,7 +240,6 @@ fn div_cx410_y_or_n_p_batch() {
 /// momentary-string-display: showing a string temporarily.
 #[test]
 fn div_cx410_momentary_string_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"original content\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -274,7 +257,6 @@ fn div_cx410_momentary_string_display() {
 /// mode-line-format / mode-line-position: mode line components.
 #[test]
 fn div_cx410_mode_line_format_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -293,7 +275,6 @@ fn div_cx410_mode_line_format_position() {
 /// toggling display modes.
 #[test]
 fn div_cx410_column_line_number_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -313,7 +294,6 @@ fn div_cx410_column_line_number_mode() {
 /// frame-title-format / icon-title-format.
 #[test]
 fn div_cx410_frame_title_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\" \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -327,7 +307,6 @@ fn div_cx410_frame_title_format() {
 /// with-help-window / print-help-return-message.
 #[test]
 fn div_cx410_with_help_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (buffer-read-only #<killed buffer>)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

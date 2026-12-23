@@ -1,12 +1,9 @@
 //! Divergence tests: text properties sticky, category, face deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_text_property_any() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 1 6 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -22,8 +19,6 @@ fn divergence_text_property_any() {
 
 #[test]
 fn divergence_next_single_property_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 nil 6 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -39,8 +34,6 @@ fn divergence_next_single_property_change() {
 
 #[test]
 fn divergence_text_property_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil test-val test-val nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -58,8 +51,6 @@ fn divergence_text_property_search() {
 
 #[test]
 fn divergence_set_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold bold bold (face bold))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -75,8 +66,6 @@ fn divergence_set_text_properties() {
 
 #[test]
 fn divergence_remove_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -91,8 +80,6 @@ fn divergence_remove_text_properties() {
 
 #[test]
 fn divergence_add_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold bold italic italic italic)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -110,8 +97,6 @@ fn divergence_add_text_properties() {
 
 #[test]
 fn divergence_sticky_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -126,8 +111,6 @@ fn divergence_sticky_text_properties() {
 
 #[test]
 fn divergence_field_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (greeting nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -143,8 +126,6 @@ fn divergence_field_property() {
 
 #[test]
 fn divergence_invisible_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -160,8 +141,6 @@ fn divergence_invisible_property() {
 
 #[test]
 fn divergence_intangible_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

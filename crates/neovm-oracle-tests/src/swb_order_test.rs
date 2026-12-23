@@ -3,11 +3,10 @@
 //! margins LAST (src/window.c:4347-4411, 4473). The reviewer's batch probe
 //! (tmp/v10x/integ-inbox/swb-order-REVIEW-62f86a5847.md).
 
-use crate::common::{assert_oracle_parity_expect, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity_expect;
 
 #[test]
 fn oracle_set_window_buffer_chrome_order_matches_gnu_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
 ;;; swb-order review probe.  -*- lexical-binding: t -*-
 (defvar swb-res nil)

@@ -3,11 +3,8 @@
 //! and unicode text + entity references.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_xml_parse_nested_attributes_children() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'xml)
 (with-temp-buffer
@@ -23,7 +20,6 @@ fn div_v8_xml_parse_nested_attributes_children() {
 
 #[test]
 fn div_v8_xml_parse_mixed_text_entities_unicode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'xml)
 (with-temp-buffer
@@ -39,7 +35,6 @@ fn div_v8_xml_parse_mixed_text_entities_unicode() {
 
 #[test]
 fn div_v8_xml_get_attribute_children_helpers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'xml)
 (with-temp-buffer

@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_h1_thing_at_point_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Hello\" \"Hello\" (1 . 6) \"(a b c)\" \"(a b c)\" (15 . 22))""#
     ]];
@@ -33,7 +31,6 @@ fn div_h1_thing_at_point_variants() {
 
 #[test]
 fn div_h1_ring_overflow_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 3 d c (d c b))""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -55,7 +52,6 @@ fn div_h1_ring_overflow_ops() {
 
 #[test]
 fn div_h1_pp_to_string_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"(a (b (c (d))) e)\\n\" \"(1 2 3)\\n\" \"((one . 1) (two . 2) (three . 3))\\n\" 12)""#
     ]];
@@ -73,7 +69,6 @@ fn div_h1_pp_to_string_structures() {
 
 #[test]
 fn div_h1_subword_motion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 10 14)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -93,7 +88,6 @@ fn div_h1_subword_motion() {
 
 #[test]
 fn div_h1_thing_at_point_word_neighborhood() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"second\" \"second\" \"second\")""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"

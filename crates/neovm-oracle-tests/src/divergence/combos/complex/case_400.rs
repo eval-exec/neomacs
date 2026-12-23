@@ -9,13 +9,11 @@
 //! weak-table+gc+print, and multi-way face/color matrix combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// CF/D1 case-fold asymmetry (lower→upper fails for Greek π–ω and Cyrillic
 /// р–я) via replace-regexp-in-string with narrow+multibyte context.
 #[test]
 fn div_cx400_casefold_cyrillic_narrow_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"БЕТА gamma Дelt\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -35,7 +33,6 @@ fn div_cx400_casefold_cyrillic_narrow_replace() {
 /// CF/D1 with Greek sigma/omega/pi replace across word boundaries.
 #[test]
 fn div_cx400_casefold_greek_multi_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"ΠΡΩΤ_ΟΣ δευτ_ερ_ος ΤΡΙΤ_ΟΣ\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -53,7 +50,6 @@ fn div_cx400_casefold_greek_multi_replace() {
 /// kill-region, and fill-paragraph on a read-only span.
 #[test]
 fn div_cx400_read_only_textprop_multi_op() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t text-read-only text-read-only \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -76,7 +72,6 @@ fn div_cx400_read_only_textprop_multi_op() {
 /// Neomacs ignores the display glyph width in column accounting.
 #[test]
 fn div_cx400_display_property_column_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (10 4 6 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -99,7 +94,6 @@ fn div_cx400_display_property_column_overlay() {
 /// string-bytes, =, and prin1-to-string — probes 2vs3 byte width.
 #[test]
 fn div_cx400_eightbit_recovered_width_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (6 6 3 3 t t \"\\\"\\\\200\\\\201\\\\377\\\"\" \"\\\"\\\\200\\\\201\\\\377\\\"\")""#
     ]];
@@ -123,7 +117,6 @@ fn div_cx400_eightbit_recovered_width_combo() {
 /// read back, check for BOM prefix.
 #[test]
 fn div_cx400_bom_encode_append_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 12 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -150,7 +143,6 @@ fn div_cx400_bom_encode_append_read() {
 /// insert+delete at varying points.
 #[test]
 fn div_cx400_overlay_lists_insert_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((3 0 1) (3 0 1) (3 0 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -182,7 +174,6 @@ fn div_cx400_overlay_lists_insert_delete() {
 /// probes data-loss off-by-one in raw-byte promotion.
 #[test]
 fn div_cx400_set_buf_multibyte_raw_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 #<killed buffer> \"\\310\\311ABC\" 5 6 1 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -210,7 +201,6 @@ fn div_cx400_set_buf_multibyte_raw_marker_overlay() {
 /// and void-variable inside unwind-protect.
 #[test]
 fn div_cx400_error_quote_style_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"abc\" \"abc\" does-not-exist)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -239,7 +229,6 @@ fn div_cx400_error_quote_style_deep() {
 /// insert/delete + overlay addition.
 #[test]
 fn div_cx400_composition_insert_delete_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((3 5 t) (3 4 nil) nil #(\"ab😀Y😁😂cd\" 2 3 (composition ((2 . \"X\"))) 4 5 (composition ((2 . \"X\")))) 1)""#
     ]];
@@ -267,7 +256,6 @@ fn div_cx400_composition_insert_delete_overlay() {
 /// probes the known RTL auto-detection breakage.
 #[test]
 fn div_cx400_bidi_rtl_auto_string_motion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (left-to-right 15 12 16)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -288,7 +276,6 @@ fn div_cx400_bidi_rtl_auto_string_motion() {
 /// :iso-final-char :emacs-mule-id :ascii-compatible-p :code-offset).
 #[test]
 fn div_cx400_charset_plist_completeness() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument charsetp utf-8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -309,7 +296,6 @@ fn div_cx400_charset_plist_completeness() {
 /// Weak hash-table + garbage-collect + print + read roundtrip.
 #[test]
 fn div_cx400_weak_hash_gc_print_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 1 t 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -336,7 +322,6 @@ fn div_cx400_weak_hash_gc_print_roundtrip() {
 /// case-symbols-as-words interaction with syntax.
 #[test]
 fn div_cx400_syntax_case_fold_word_motion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -359,7 +344,6 @@ fn div_cx400_syntax_case_fold_word_motion() {
 /// display property combo.
 #[test]
 fn div_cx400_display_table_column_display_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (end-of-buffer)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -381,7 +365,6 @@ fn div_cx400_display_table_column_display_prop() {
 /// output through filter, compares with expected.
 #[test]
 fn div_cx400_process_filter_multibyte_coding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Cannot convert character at index 3 to unibyte\")""#
     ]];
@@ -407,7 +390,6 @@ fn div_cx400_process_filter_multibyte_coding() {
 /// multiple faces: probes the face-id offset + attribute diff.
 #[test]
 fn div_cx400_face_id_attribute_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((0 \"unspecified-fg\" \"unspecified-bg\") (1 \"unspecified-fg\" \"unspecified-bg\") (2 \"unspecified-fg\" \"unspecified-bg\") (13 \"unspecified-fg\" \"unspecified-bg\") (25 \"unspecified-fg\" \"unspecified-bg\") (43 \"unspecified-fg\" \"gray\") (31 \"unspecified-fg\" \"unspecified-bg\"))""#
     ]];
@@ -427,7 +409,6 @@ fn div_cx400_face_id_attribute_matrix() {
 /// lifetime: marker position after deep nesting.
 #[test]
 fn div_cx400_unwind_excursion_marker_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 \"abcdef\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -449,7 +430,6 @@ fn div_cx400_unwind_excursion_marker_depth() {
 /// advice chain with partial application.
 #[test]
 fn div_cx400_advice_apply_partially_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (273 5 (5 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -475,7 +455,6 @@ fn div_cx400_advice_apply_partially_recursion() {
 /// multiple accumulation clauses with sorting.
 #[test]
 fn div_cx400_cl_loop_hash_accumulate_multi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -499,7 +478,6 @@ fn div_cx400_cl_loop_hash_accumulate_multi() {
 /// probes complex property navigation divergence.
 #[test]
 fn div_cx400_narrow_invisible_intangible_field() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

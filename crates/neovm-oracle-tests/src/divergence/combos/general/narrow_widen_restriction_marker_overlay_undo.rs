@@ -11,12 +11,9 @@
 //! buffer state through the restriction.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_nested_narrow_widen_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -82,8 +79,6 @@ fn combo_nested_narrow_widen_marker_overlay_undo() {
 
 #[test]
 fn combo_save_restriction_nested_narrow_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -143,8 +138,6 @@ fn combo_save_restriction_nested_narrow_marker_overlay_undo() {
 
 #[test]
 fn combo_narrow_regex_replace_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -196,8 +189,6 @@ fn combo_narrow_regex_replace_marker_overlay_undo() {
 
 #[test]
 fn combo_narrow_delete_region_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 26 26)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -248,8 +239,6 @@ fn combo_narrow_delete_region_marker_overlay_undo() {
 
 #[test]
 fn combo_narrow_buffer_local_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

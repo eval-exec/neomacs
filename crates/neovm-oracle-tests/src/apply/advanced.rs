@@ -2,8 +2,6 @@
 //! rest args, multiple argument spreading, apply with builtins,
 //! and apply in higher-order patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_apply_builtin_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 15""#];
     crate::common::assert_oracle_parity_expect("(apply #'+ '(1 2 3 4 5))", expect);
     let expect = expect_test::expect![r#""OK 120""#];
@@ -32,8 +28,6 @@ fn oracle_prop_apply_builtin_functions() {
 
 #[test]
 fn oracle_prop_apply_with_leading_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 15""#];
     // apply with individual args before the list
     crate::common::assert_oracle_parity_expect("(apply #'+ 1 2 '(3 4 5))", expect);
@@ -45,8 +39,6 @@ fn oracle_prop_apply_with_leading_args() {
 
 #[test]
 fn oracle_prop_apply_with_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 17""#];
     crate::common::assert_oracle_parity_expect(
         "(apply (lambda (a b c) (+ (* a b) c)) '(3 4 5))",
@@ -61,8 +53,6 @@ fn oracle_prop_apply_with_lambda() {
 
 #[test]
 fn oracle_prop_apply_with_optional_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(apply (lambda (a &optional b c)
                          (list a (or b 'default-b) (or c 'default-c)))
                        '(1))";
@@ -84,8 +74,6 @@ fn oracle_prop_apply_with_optional_args() {
 
 #[test]
 fn oracle_prop_apply_with_rest_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(apply (lambda (&rest args) (length args)) '(a b c d))";
     let expect = expect_test::expect![r#""OK 4""#];
     crate::common::assert_oracle_parity_expect(form, expect);
@@ -99,8 +87,6 @@ fn oracle_prop_apply_with_rest_args() {
 
 #[test]
 fn oracle_prop_apply_empty_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 0""#];
     crate::common::assert_oracle_parity_expect("(apply #'+ '())", expect);
     let expect = expect_test::expect![r#""OK 1""#];
@@ -115,8 +101,6 @@ fn oracle_prop_apply_empty_list() {
 
 #[test]
 fn oracle_prop_apply_variadic_compose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compose functions using apply
     let form = "(let ((pipe
                        (lambda (fns)
@@ -138,8 +122,6 @@ fn oracle_prop_apply_variadic_compose() {
 
 #[test]
 fn oracle_prop_apply_dispatch_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use apply with a dispatch table
     let form = "(let ((ops (list (cons '+ #'+)
                                 (cons '- #'-)
@@ -161,8 +143,6 @@ fn oracle_prop_apply_dispatch_table() {
 
 #[test]
 fn oracle_prop_apply_spread_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use apply to spread a list as args to format
     let form = r#"(let ((args-list '("hello %s, you are %d" "world" 42)))
                     (apply #'format args-list))"#;

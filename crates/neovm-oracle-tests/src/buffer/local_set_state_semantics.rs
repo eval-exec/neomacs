@@ -5,12 +5,10 @@
 //! small, but they combine macro expansion, buffer-local bindings, void
 //! variables, and restoration via `kill-local-variable`.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_buffer_local_boundp_uses_buffer_local_value_contract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el:buffer-local-boundp is a thin condition-case around
     // buffer-local-value.  It is true for a default binding even without a
     // local binding, false for void globals, and follows the queried buffer.
@@ -46,8 +44,6 @@ fn oracle_prop_gnu_buffer_local_boundp_uses_buffer_local_value_contract() {
 
 #[test]
 fn oracle_prop_gnu_buffer_local_set_state_restores_local_global_and_void_vars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neomacs--oracle-blss-a 'global-a)
@@ -85,8 +81,6 @@ fn oracle_prop_gnu_buffer_local_set_state_restores_local_global_and_void_vars() 
 
 #[test]
 fn oracle_prop_gnu_buffer_local_set_state_get_records_current_buffer_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neomacs--oracle-blss-current 'global-current)
@@ -115,8 +109,6 @@ fn oracle_prop_gnu_buffer_local_set_state_get_records_current_buffer_only() {
 
 #[test]
 fn oracle_prop_gnu_buffer_local_set_state_rejects_odd_pairs_at_macroexpand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (condition-case err
     (macroexpand '(buffer-local-set-state neomacs--oracle-blss-x 1 neomacs--oracle-blss-y))

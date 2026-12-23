@@ -3,11 +3,8 @@
 //! explicit bidi-paragraph-separate, and bidi-resolved-level probes.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_bidi_paragraph_direction_ltr_rtl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (with-temp-buffer
         (insert "English text here")
@@ -34,7 +31,6 @@ fn div_v8_bidi_paragraph_direction_ltr_rtl() {
 
 #[test]
 fn div_v8_bidi_resolved_level_and_mirror() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (bidi-resolved-level "abc" 0)
       (bidi-resolved-level "abc" 1)
@@ -51,7 +47,6 @@ fn div_v8_bidi_resolved_level_and_mirror() {
 
 #[test]
 fn div_v8_bidi_paragraph_explicit_direction_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (with-temp-buffer
         (insert "English")

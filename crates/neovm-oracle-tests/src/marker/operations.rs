@@ -2,8 +2,6 @@
 //! `copy-marker`, `marker-position`, `marker-buffer`,
 //! `set-marker`, `marker-insertion-type`, and complex marker patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_marker_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world")
                     (goto-char 6)
@@ -31,8 +27,6 @@ fn oracle_prop_marker_basic() {
 
 #[test]
 fn oracle_prop_copy_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world")
                     (goto-char 6)
@@ -53,8 +47,6 @@ fn oracle_prop_copy_marker() {
 
 #[test]
 fn oracle_prop_set_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "0123456789")
                     (let ((m (make-marker)))
@@ -76,8 +68,6 @@ fn oracle_prop_set_marker() {
 
 #[test]
 fn oracle_prop_marker_moves_with_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "ABCDE")
                     (let ((m (copy-marker 3)))
@@ -102,8 +92,6 @@ fn oracle_prop_marker_moves_with_insert() {
 
 #[test]
 fn oracle_prop_marker_insertion_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "ABCDE")
                     ;; Default: marker stays when text inserted at its position
@@ -127,8 +115,6 @@ fn oracle_prop_marker_insertion_type() {
 
 #[test]
 fn oracle_prop_marker_bracket_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Track positions of matching brackets
     let form = r#"(with-temp-buffer
                     (insert "(a (b c) (d (e) f) g)")
@@ -160,8 +146,6 @@ fn oracle_prop_marker_bracket_tracking() {
 
 #[test]
 fn oracle_prop_marker_survive_edits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "line1\nline2\nline3\nline4\n")
                     ;; Place markers at start of each line

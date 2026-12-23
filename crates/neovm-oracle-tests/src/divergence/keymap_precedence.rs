@@ -5,11 +5,9 @@
 //! current-active-maps ordering, where-is-internal, and command-remapping.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_km_lookup_key_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (act-a nil act-cc)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_km_lookup_key_basic() {
 
 #[test]
 fn div_km_keymap_parent_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (parent-act (keymap (97 . parent-act)) parent-act)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -44,7 +41,6 @@ fn div_km_keymap_parent_inheritance() {
 
 #[test]
 fn div_km_keymap_parent_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (grand mid)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -61,7 +57,6 @@ fn div_km_keymap_parent_chain() {
 
 #[test]
 fn div_km_local_overrides_global() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK local-act""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -79,7 +74,6 @@ fn div_km_local_overrides_global() {
 
 #[test]
 fn div_km_minor_mode_overrides_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK local-act""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -101,7 +95,6 @@ fn div_km_minor_mode_overrides_local() {
 
 #[test]
 fn div_km_text_property_local_map_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK text-act""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -121,7 +114,6 @@ fn div_km_text_property_local_map_at_point() {
 
 #[test]
 fn div_km_overlay_keymap_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK overlay-act""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -142,7 +134,6 @@ fn div_km_overlay_keymap_at_point() {
 
 #[test]
 fn div_km_current_active_maps_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +146,6 @@ fn div_km_current_active_maps_count() {
 
 #[test]
 fn div_km_current_active_maps_include_global() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -168,7 +158,6 @@ fn div_km_current_active_maps_include_global() {
 
 #[test]
 fn div_km_where_is_internal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ([97] [99])""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -189,7 +178,6 @@ fn div_km_where_is_internal_reduces_menu_item_leaves() {
     // `(menu-item NAME COMMAND)` must be discoverable by `where-is-internal`'s
     // reverse scan, mirroring GNU `where_is_internal_1`'s `get_keyelt` call
     // (issue #164 dashboard leader hints).
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ([114] [103])""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -208,7 +196,6 @@ fn div_km_where_is_internal_reports_inline_vector_bindings() {
     // A keymap element may be an inline vector indexing bindings by char code
     // (GNU `map_keymap_internal`). Forward `lookup-key` and the reverse
     // `where-is-internal` scan must agree about it.
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (vec-cmd [97] [112 97])""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -230,7 +217,6 @@ fn div_km_where_is_internal_descends_composed_keymaps() {
     // evil/general build active state keymaps this way, so a leader binding
     // reachable only through a composed submap (Doom's `SPC f r`) must resolve
     // (issue #164).
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK [32 102 114]""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -253,7 +239,6 @@ fn div_km_where_is_internal_descends_string_labelled_symbol_prefix() {
     // composed active-state keymap. Descent must reduce the label then resolve
     // the symbol to its keymap (GNU `accessible_keymaps_1`: get_keyelt +
     // get_keymap). This is the actual #164 dashboard blocker.
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK [32 102 114]""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -272,7 +257,6 @@ fn div_km_where_is_internal_descends_string_labelled_symbol_prefix() {
 fn div_km_where_is_internal_noindirect_keeps_menu_item_opaque() {
     // GNU's 4th arg NOINDIRECT: when non-nil, the menu-item wrapper is NOT
     // reduced, so searching for the underlying command finds nothing.
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ([114] nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -287,7 +271,6 @@ fn div_km_where_is_internal_noindirect_keeps_menu_item_opaque() {
 
 #[test]
 fn div_km_command_remapping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (my-forward nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -307,7 +290,6 @@ fn div_km_command_remapping() {
 /// `this-original-command` is the binding the keymaps produced.
 #[test]
 fn div_km_command_remapping_is_one_level_in_the_command_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (a remap-once-a next-line)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -333,7 +315,6 @@ fn div_km_command_remapping_is_one_level_in_the_command_loop() {
 
 #[test]
 fn div_km_accessible_keymaps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -348,7 +329,6 @@ fn div_km_accessible_keymaps() {
 
 #[test]
 fn div_km_map_keymap_collect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((97 . 1) (98 . 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -364,7 +344,6 @@ fn div_km_map_keymap_collect() {
 
 #[test]
 fn div_km_keymapp_and_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t act)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -380,7 +359,6 @@ fn div_km_keymapp_and_prefix() {
 
 #[test]
 fn div_km_lookup_key_returns_keymap_for_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -407,7 +385,6 @@ fn div_km_lookup_key_returns_keymap_for_prefix() {
 
 #[test]
 fn div_km_where_is_advertised_binding_wins_over_the_ascii_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ([67108896] [67108896] t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -430,7 +407,6 @@ fn div_km_where_is_advertised_binding_names_the_key_in_docstrings() {
     // The user-visible consequence, and the symptom entry 178 handed over:
     // `set-mark-command-repeat-pop' renders as `C-SPC' in GNU and rendered as
     // `C-@' here.
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"C-SPC\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -449,7 +425,6 @@ fn div_km_where_is_advertised_binding_names_the_key_in_docstrings() {
 fn div_km_where_is_advertised_binding_is_verified_before_it_is_trusted() {
     // A property whose key no longer runs the command is ignored; one that
     // does is returned VERBATIM, so a string property stays a string.
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ([120] \"m\" t [113])""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -475,7 +450,6 @@ fn div_km_where_is_advertised_binding_list_that_matches_nothing_signals() {
     // GNU offers the exhausted list's nil TAIL to `shadow_lookup' as one more
     // candidate, and `Flookup_key' rejects nil as a key sequence.  Pinned
     // because it is GNU's real answer and not an obvious one.
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (wrong-type-argument arrayp nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

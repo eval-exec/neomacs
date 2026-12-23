@@ -3,11 +3,9 @@
 //! match-data preservation across narrowing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx69_regex_groups_and_backrefs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (0 0 19 0 5 6 11 12 15 \"hello world foo bar\" \"hello\" \"world\" \"foo\" \"bar\" (0 19 0 5 6 11 12 15 16 19))""#
     ]];
@@ -32,7 +30,6 @@ fn div_cx69_regex_groups_and_backrefs() {
 
 #[test]
 fn div_cx69_backreference_match_word_repeat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"hello\" nil 0 \"123\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -49,7 +46,6 @@ fn div_cx69_backreference_match_word_repeat() {
 
 #[test]
 fn div_cx69_char_class_syntax_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"a\" \"abc\" \"123\" \" \" \"!!!\" \"var_123\" \"abcXYZ\" \"abcXYZ\")""#
     ]];
@@ -76,7 +72,6 @@ fn div_cx69_char_class_syntax_classes() {
 
 #[test]
 fn div_cx69_case_fold_search_vs_case_fold_in_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0 0 0 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -94,7 +89,6 @@ fn div_cx69_case_fold_search_vs_case_fold_in_pattern() {
 
 #[test]
 fn div_cx69_multibyte_ranges_in_char_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 \"世界\" 12 \"é\" 17 \"123\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -112,7 +106,6 @@ fn div_cx69_multibyte_ranges_in_char_class() {
 
 #[test]
 fn div_cx69_regexp_opt_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\\\(?:ap\\\\(?:ple\\\\|ricot\\\\)\\\\|b\\\\(?:anana\\\\|erry\\\\)\\\\|cherry\\\\)\" \"\\\\<\\\\(ap\\\\(?:ple\\\\|ricot\\\\)\\\\|b\\\\(?:anana\\\\|erry\\\\)\\\\|cherry\\\\)\\\\>\" \"\\\\_<\\\\(ap\\\\(?:ple\\\\|ricot\\\\)\\\\|b\\\\(?:anana\\\\|erry\\\\)\\\\|cherry\\\\)\\\\_>\" 7 \"apple\")""#
     ]];
@@ -132,7 +125,6 @@ fn div_cx69_regexp_opt_variants() {
 
 #[test]
 fn div_cx69_regexp_quote_special_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"\\\\.\" 0 \".\") (\"\\\\+\" 0 \"+\") (\"\\\\*\" 0 \"*\") (\"\\\\?\" 0 \"?\") (\"(\" 0 \"(\") (\")\" 0 \")\") (\"\\\\[\" 0 \"[\") (\"]\" 0 \"]\") (\"{\" 0 \"{\") (\"}\" 0 \"}\") (\"|\" 0 \"|\") (\"\\\\^\" 0 \"^\") (\"\\\\$\" 0 \"$\") (\"\\\\\\\\\" 0 \"\\\\\") (\"a\\\\.b\\\\*c\\\\?\" 0 \"a.b*c?\") (\"12\\\\+34\" 0 \"12+34\"))""#
     ]];
@@ -150,7 +142,6 @@ fn div_cx69_regexp_quote_special_chars() {
 
 #[test]
 fn div_cx69_looking_at_and_re_search_forward_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"alpha\" 10 \"123\" 5 \"a\" 10 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -172,7 +163,6 @@ fn div_cx69_looking_at_and_re_search_forward_backward() {
 
 #[test]
 fn div_cx69_match_data_save_and_restore_with_set_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<killed buffer> 0 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -194,7 +184,6 @@ fn div_cx69_match_data_save_and_restore_with_set_match_data() {
 
 #[test]
 fn div_cx69_skip_chars_forward_backward_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 9 10 15 16 19)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -220,7 +209,6 @@ fn div_cx69_skip_chars_forward_backward_syntax() {
 
 #[test]
 fn div_cx69_replace_match_with_backref_substitution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"third second first\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -237,7 +225,6 @@ fn div_cx69_replace_match_with_backref_substitution() {
 
 #[test]
 fn div_cx69_replace_regexp_in_buffer_global() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"let foo = bar;\\nlet baz = qux;\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -254,7 +241,6 @@ fn div_cx69_replace_regexp_in_buffer_global() {
 
 #[test]
 fn div_cx69_regex_match_replace_marker_overlay_narrow_undo_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -3,8 +3,6 @@
 //! buffer behavior, erase and text properties, erase+insert cycles, erase
 //! with undo, combined with save-excursion, buffer-size after erase.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_erase_buffer_advanced_markers_collapse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create markers at beginning, middle, and end of buffer content,
     // including insertion-type markers. After erase-buffer all marker
     // positions should be 1 regardless of original position or type.
@@ -72,8 +68,6 @@ fn oracle_prop_erase_buffer_advanced_markers_collapse() {
 
 #[test]
 fn oracle_prop_erase_buffer_advanced_narrowing_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // erase-buffer erases the entire buffer, even when narrowed.
     // Verify: the narrowing is effectively removed because all text is gone.
     let form = r#"(with-temp-buffer
@@ -126,8 +120,6 @@ fn oracle_prop_erase_buffer_advanced_narrowing_interaction() {
 
 #[test]
 fn oracle_prop_erase_buffer_advanced_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insert propertized text, verify properties exist, erase, then
     // insert again and verify no residual properties.
     let form = r#"(with-temp-buffer
@@ -167,8 +159,6 @@ fn oracle_prop_erase_buffer_advanced_text_properties() {
 
 #[test]
 fn oracle_prop_erase_buffer_advanced_insert_cycles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Repeatedly erase and fill with different content, tracking
     // buffer state invariants at each step. Simulates log rotation,
     // REPL output clearing, etc.
@@ -217,8 +207,6 @@ fn oracle_prop_erase_buffer_advanced_insert_cycles() {
 
 #[test]
 fn oracle_prop_erase_buffer_advanced_with_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Enable undo, insert text, erase, then undo to recover.
     // Verify that undo correctly restores the erased content.
     let form = r#"(with-temp-buffer
@@ -254,8 +242,6 @@ fn oracle_prop_erase_buffer_advanced_with_undo() {
 
 #[test]
 fn oracle_prop_erase_buffer_advanced_save_excursion_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Nested save-excursion with erase in inner scope, then check
     // point restoration in both inner and outer scopes.
     let form = r#"(with-temp-buffer
@@ -295,8 +281,6 @@ fn oracle_prop_erase_buffer_advanced_save_excursion_complex() {
 
 #[test]
 fn oracle_prop_erase_buffer_advanced_size_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify buffer-size, point-max, and (length (buffer-string)) are
     // consistent before and after erase-buffer, including multibyte content.
     let form = r#"(with-temp-buffer
@@ -352,8 +336,6 @@ fn oracle_prop_erase_buffer_advanced_size_consistency() {
 
 #[test]
 fn oracle_prop_erase_buffer_advanced_marker_reuse_after_erase() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // After erase-buffer, reposition markers to new content and verify
     // they work correctly. Tests that markers remain usable after erase.
     let form = r#"(with-temp-buffer

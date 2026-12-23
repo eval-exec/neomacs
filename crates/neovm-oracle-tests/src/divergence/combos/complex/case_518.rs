@@ -1,10 +1,8 @@
 /// Batch 518: hash-table test, weakness, iterator, compare-fn deep.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx518_hash_table_weak_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ht (make-hash-table :weakness 'key :test 'eq))
@@ -18,7 +16,6 @@ fn div_cx518_hash_table_weak_key() {
 
 #[test]
 fn div_cx518_hash_table_weak_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ht (make-hash-table :weakness 'value :test 'eq))
@@ -32,7 +29,6 @@ fn div_cx518_hash_table_weak_value() {
 
 #[test]
 fn div_cx518_hash_table_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (50 100)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ht (make-hash-table :size 100)))
@@ -45,7 +41,6 @@ fn div_cx518_hash_table_size() {
 
 #[test]
 fn div_cx518_hash_table_test_cmp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Invalid hash table test\" equalp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ht (make-hash-table :test 'equalp)))
@@ -57,7 +52,6 @@ fn div_cx518_hash_table_test_cmp() {
 
 #[test]
 fn div_cx518_hash_table_clear() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ht (make-hash-table)))
@@ -71,7 +65,6 @@ fn div_cx518_hash_table_clear() {
 
 #[test]
 fn div_cx518_hash_table_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function hash-table-keys)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ht (make-hash-table)))
@@ -85,7 +78,6 @@ fn div_cx518_hash_table_keys() {
 
 #[test]
 fn div_cx518_hash_table_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function hash-table-values)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ht (make-hash-table)))
@@ -98,7 +90,6 @@ fn div_cx518_hash_table_values() {
 
 #[test]
 fn div_cx518_hash_table_maphash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 6""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ht (make-hash-table)) (sum 0))
@@ -112,7 +103,6 @@ fn div_cx518_hash_table_maphash() {
 
 #[test]
 fn div_cx518_hash_table_iterate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"b\" . 2) (\"a\" . 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ht (make-hash-table :test 'equal)))
@@ -127,7 +117,6 @@ fn div_cx518_hash_table_iterate() {
 
 #[test]
 fn div_cx518_hash_table_rehash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 100""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ht (make-hash-table :size 5 :rehash-size 2.0 :rehash-threshold 0.8)))
@@ -140,7 +129,6 @@ fn div_cx518_hash_table_rehash() {
 
 #[test]
 fn div_cx518_hash_table_persist_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ht (make-hash-table)))
@@ -156,7 +144,6 @@ fn div_cx518_hash_table_persist_data() {
 
 #[test]
 fn div_cx518_hash_table_eq_test() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (val1 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((k (list 1))
@@ -170,7 +157,6 @@ fn div_cx518_hash_table_eq_test() {
 
 #[test]
 fn div_cx518_hash_table_eql_test() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ht (make-hash-table :test 'eql)))
@@ -183,7 +169,6 @@ fn div_cx518_hash_table_eql_test() {
 
 #[test]
 fn div_cx518_hash_table_custom_test() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (= (closure (t) (x) (abs x)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -196,7 +181,6 @@ fn div_cx518_hash_table_custom_test() {
 
 #[test]
 fn div_cx518_hash_table_plist_to_hash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function alist-to-hash-table)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'subr-x)

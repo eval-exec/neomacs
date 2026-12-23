@@ -10,13 +10,11 @@
 //! byte widths.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- hashes (byte-representation sensitive) ---------------------------------
 
 #[test]
 fn div_utf8_md5_ascii_and_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"900150983cd24fb0d6963f7d28e17f72\" \"07117fe4a1ebd544965dc19573183da2\" \"c086b3008aca0efa8f2ded065d6afb50\" \"be50e8478cf24ff3595bc7307fb91b50\")""#
     ]];
@@ -33,7 +31,6 @@ fn div_utf8_md5_ascii_and_multibyte() {
 
 #[test]
 fn div_utf8_md5_of_recovered_eightbit_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"1fab6b63ef2756a9df4f07be5bd5a122\" \"1fab6b63ef2756a9df4f07be5bd5a122\")""#
     ]];
@@ -49,7 +46,6 @@ fn div_utf8_md5_of_recovered_eightbit_bytes() {
 
 #[test]
 fn div_utf8_secure_hash_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e\" \"cf1656101ed511a094d1e4e515bbf8d32b266090\" \"be50e8478cf24ff3595bc7307fb91b50\" \"fc66507e73bf39f458cab64f2054b8007defe1c13fdaee21481cd6546b9eb056fa295ee7485c70f6f78f0cbbe797b1dda1483f922ed9687cda97ca1aca886d5f\")""#
     ]];
@@ -68,7 +64,6 @@ fn div_utf8_secure_hash_multibyte() {
 
 #[test]
 fn div_utf8_base64_multibyte_and_eightbit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Multibyte character in data for base64 encoding\")""#
     ]];
@@ -88,7 +83,6 @@ fn div_utf8_base64_multibyte_and_eightbit() {
 
 #[test]
 fn div_utf8_prin1_multibyte_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\\\"café世界\\\"\" t 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -103,7 +97,6 @@ fn div_utf8_prin1_multibyte_roundtrip() {
 
 #[test]
 fn div_utf8_prin1_eightbit_representation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"\\\"\\\\310\\\\311\\\\377\\\"\" nil (200 201 255))""#]];
     // How eight-bit chars are printed (octal \NNN vs \xNN) and whether they
@@ -121,7 +114,6 @@ fn div_utf8_prin1_eightbit_representation() {
 
 #[test]
 fn div_utf8_format_S_multibyte_and_eightbit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\\"café\\\"\" \"\\\"世界\\\"\" \"\\\"\\\\310\\\"\" \"\\\"\\\\310\\\"\")""#
     ]];
@@ -140,7 +132,6 @@ fn div_utf8_format_S_multibyte_and_eightbit() {
 
 #[test]
 fn div_utf8_pinned_decode_vs_make_eightbit_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 2 t (4194248) (4194248))""#]];
     // GNU: both construction paths yield identical 2-byte eight-bit chars.
     // Neomacs: decode-coding-string recovery yields 3-byte storage while
@@ -161,7 +152,6 @@ fn div_utf8_pinned_decode_vs_make_eightbit_width() {
 
 #[test]
 fn div_utf8_aref_unibyte_vs_multibyte_indexing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (200 201 4194248 4194249)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"

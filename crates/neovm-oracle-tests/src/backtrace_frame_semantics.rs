@@ -4,14 +4,10 @@
 //! `src/eval.c`; `backtrace-frame` and `backtrace-frames` are Lisp wrappers in
 //! `lisp/subr.el`.  The shape of evaluated frames is user-visible Elisp data.
 
-use crate::common::{
-    assert_ok_eq, eval_oracle_and_neovm, return_if_neovm_enable_oracle_proptest_not_set,
-};
+use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_backtrace_frame_base_counts_from_nearest_activation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defun neomacs--oracle-bt-target (x y)

@@ -5,12 +5,9 @@
 //! These tests compare text, point, mark, and error behavior.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_transpose_chars_eol_and_negative_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let (eol negative)
   (with-temp-buffer
@@ -32,8 +29,6 @@ fn oracle_prop_transpose_chars_eol_and_negative_arg() {
 
 #[test]
 fn oracle_prop_transpose_words_forward_backward_and_mark_arg_zero() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let (forward backward marked)
   (with-temp-buffer
@@ -63,8 +58,6 @@ fn oracle_prop_transpose_words_forward_backward_and_mark_arg_zero() {
 
 #[test]
 fn oracle_prop_transpose_lines_positive_negative_and_mark_arg_zero() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let (positive negative marked)
   (with-temp-buffer
@@ -94,8 +87,6 @@ fn oracle_prop_transpose_lines_positive_negative_and_mark_arg_zero() {
 
 #[test]
 fn oracle_prop_transpose_sexps_symbols_lists_and_interactive_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let (symbols lists error-shape)
   (with-temp-buffer

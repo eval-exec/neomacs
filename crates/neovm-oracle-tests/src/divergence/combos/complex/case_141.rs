@@ -2,11 +2,9 @@
 //! `custom-widgets` buffer-local persistence and validation.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx141_widget_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx141_widget_availability() {
 
 #[test]
 fn div_cx141_custom_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -44,7 +41,6 @@ fn div_cx141_custom_availability() {
 
 #[test]
 fn div_cx141_defcustom_with_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -65,7 +61,6 @@ fn div_cx141_defcustom_with_type() {
 
 #[test]
 fn div_cx141_custom_variable_persistence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-variable)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -83,7 +78,6 @@ fn div_cx141_custom_variable_persistence() {
 
 #[test]
 fn div_cx141_custom_theme_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -101,7 +95,6 @@ fn div_cx141_custom_theme_availability() {
 
 #[test]
 fn div_cx141_widget_button_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((item :button-prefix \"\" :button-suffix \"\" :value-create widget-push-button-value-create :format \"%[%v%]\") (closure (t) (&rest _) (message \"clicked\")) \"%[%v%]\")""#
     ]];
@@ -123,7 +116,6 @@ fn div_cx141_widget_button_creation() {
 
 #[test]
 fn div_cx141_widget_editable_field() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((default :convert-widget widget-value-convert-widget :keymap (keymap (5 . widget-end-of-line) (11 . widget-kill-line) (13 . widget-field-activate) (touchscreen-begin . widget-button-click) (down-mouse-1 . widget-button-click) (down-mouse-2 . widget-button-click) (backtab . widget-backward) (S-tab . widget-backward) (27 keymap (9 . widget-complete)) (9 . widget-forward)) :format \"%v\" :help-echo \"M-TAB: complete field; RET: enter value\" :value \"\" :prompt-internal widget-field-prompt-internal :prompt-history widget-field-history :prompt-value widget-field-prompt-value :action widget-field-action :validate widget-field-validate :valid-regexp \"\" :error \"Field's value doesn't match allowed forms\" :value-create widget-field-value-create :value-set widget-field-value-set :value-delete widget-field-value-delete :value-get widget-field-value-get :match widget-field-match) \"initial text\")""#
     ]];
@@ -144,7 +136,6 @@ fn div_cx141_widget_editable_field() {
 
 #[test]
 fn div_cx141_widget_checkbox_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -163,7 +154,6 @@ fn div_cx141_widget_checkbox_creation() {
 
 #[test]
 fn div_cx141_widget_choice_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((default :convert-widget widget-types-convert-widget :copy widget-types-copy :format \"%[%t%]: %v\" :case-fold t :tag \"choice\" :void (item :format \"invalid (%t)\\n\") :value-create widget-choice-value-create :value-get widget-child-value-get :value-inline widget-child-value-inline :default-get widget-choice-default-get :mouse-down-action widget-choice-mouse-down-action :action widget-choice-action :error \"Make a choice\" :validate widget-choice-validate :match widget-choice-match :match-inline widget-choice-match-inline) :a)""#
     ]];
@@ -185,7 +175,6 @@ fn div_cx141_widget_choice_creation() {
 
 #[test]
 fn div_cx141_custom_group_definition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -204,7 +193,6 @@ fn div_cx141_custom_group_definition() {
 
 #[test]
 fn div_cx141_custom_save_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -220,7 +208,6 @@ fn div_cx141_custom_save_query() {
 
 #[test]
 fn div_cx141_widget_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

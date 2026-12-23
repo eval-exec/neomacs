@@ -1,14 +1,10 @@
 //! Oracle parity tests for `match-data`, `set-match-data`, `match-string`,
 //! and `save-match-data`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_match_data_after_string_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
                     (string-match "\\(foo\\)\\(bar\\)" "foobar")
                     (match-data))"#;
@@ -18,8 +14,6 @@ fn oracle_prop_match_data_after_string_match() {
 
 #[test]
 fn oracle_prop_match_data_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
                     (string-match "\\([a-z]+\\)-\\([0-9]+\\)" "abc-123")
                     (list (match-beginning 0) (match-end 0)
@@ -31,8 +25,6 @@ fn oracle_prop_match_data_groups() {
 
 #[test]
 fn oracle_prop_match_string_from_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
                     (string-match "\\([a-z]+\\)-\\([0-9]+\\)" "abc-123-def-456")
                     (list (match-string 0 "abc-123-def-456")
@@ -44,8 +36,6 @@ fn oracle_prop_match_string_from_string() {
 
 #[test]
 fn oracle_prop_match_string_no_match_group() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Accessing a group that wasn't part of the match
     let form = r#"(progn
                     (string-match "foo" "foobar")
@@ -56,8 +46,6 @@ fn oracle_prop_match_string_no_match_group() {
 
 #[test]
 fn oracle_prop_set_match_data_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
                     (set-match-data '(0 3 1 2))
                     (list (match-beginning 0) (match-end 0)
@@ -68,8 +56,6 @@ fn oracle_prop_set_match_data_basic() {
 
 #[test]
 fn oracle_prop_save_match_data_restores() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
                     (string-match "\\(foo\\)" "foobar")
                     (let ((orig-begin (match-beginning 1)))
@@ -84,8 +70,6 @@ fn oracle_prop_save_match_data_restores() {
 
 #[test]
 fn oracle_prop_save_match_data_with_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // save-match-data restores even on error
     let form = r#"(progn
                     (string-match "\\(hello\\)" "hello world")
@@ -102,8 +86,6 @@ fn oracle_prop_save_match_data_with_error() {
 
 #[test]
 fn oracle_prop_match_data_complex_regex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Complex regex with multiple groups, optional groups
     let form = r#"(progn
                     (string-match
@@ -119,8 +101,6 @@ fn oracle_prop_match_data_complex_regex() {
 
 #[test]
 fn oracle_prop_match_data_successive_matches() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each string-match overwrites match data
     let form = r#"(let ((results nil))
                     (string-match "\\([a-z]+\\)" "hello world")
@@ -134,8 +114,6 @@ fn oracle_prop_match_data_successive_matches() {
 
 #[test]
 fn oracle_prop_match_data_with_buffer_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "foo-123 bar-456 baz-789")
                     (goto-char (point-min))
@@ -154,8 +132,6 @@ fn oracle_prop_match_data_with_buffer_search() {
 
 #[test]
 fn oracle_buffer_match_data_survives_deleting_matched_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "${1:`\"Foo\"`}")
                     (re-search-backward "`\"Foo\"`")
@@ -170,8 +146,6 @@ fn oracle_buffer_match_data_survives_deleting_matched_text() {
 
 #[test]
 fn oracle_buffer_match_data_uses_char_positions_before_multibyte_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "α${1:`\"Foo\"`}ω")
                     (re-search-backward "`\"Foo\"`")

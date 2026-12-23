@@ -5,12 +5,10 @@
 //! a large standalone subsystem; a partial port diverges here.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 fn req() {}
 #[test]
 fn div_calc_int_arith() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     req();
     let expect = expect_test::expect![[r#""OK (\"4\" \"391\" \"667\" \"12\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -27,7 +25,6 @@ fn div_calc_int_arith() {
 
 #[test]
 fn div_calc_big_powers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     req();
     let expect = expect_test::expect![[
         r#""OK (\"1267650600228229401496703205376\" \"717897987691852588770249\" \"1024\")""#
@@ -45,7 +42,6 @@ fn div_calc_big_powers() {
 
 #[test]
 fn div_calc_factorial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     req();
     let expect = expect_test::expect![[
         r#""OK (\"factorial(5)\" \"265252859812191058636308480000000\" \"2432902008176640000\")""#
@@ -63,7 +59,6 @@ fn div_calc_factorial() {
 
 #[test]
 fn div_calc_fractions_exact() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     req();
     let expect =
         expect_test::expect![[r#""OK (\"0.5\" \"0.0204081632653\" \"0.5\" \"0.166666666666\")""#]];
@@ -81,7 +76,6 @@ fn div_calc_fractions_exact() {
 
 #[test]
 fn div_calc_gcd_lcm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     req();
     let expect = expect_test::expect![[r#""OK (\"6\" \"12\" \"12\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -97,7 +91,6 @@ fn div_calc_gcd_lcm() {
 
 #[test]
 fn div_calc_sqrt_and_integer_root() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     req();
     let expect = expect_test::expect![[r#""OK (\"4\" \"1.99999999999\" \"1.189207115\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -113,7 +106,6 @@ fn div_calc_sqrt_and_integer_root() {
 
 #[test]
 fn div_calc_modulo_divmod() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     req();
     let expect = expect_test::expect![[r#""OK (\"2\" \"2\" \"3\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -129,7 +121,6 @@ fn div_calc_modulo_divmod() {
 
 #[test]
 fn div_calc_binomial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     req();
     let expect = expect_test::expect![[r#""OK (\"64 choose\" \"30 choose\" \"15 perm\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -145,7 +136,6 @@ fn div_calc_binomial() {
 
 #[test]
 fn div_calc_raw_math_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     req();
     let expect = expect_test::expect![[r#""OK (42 10 2 1024)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -162,7 +152,6 @@ fn div_calc_raw_math_functions() {
 
 #[test]
 fn div_calc_decimal_floats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     req();
     let expect = expect_test::expect![[r#""OK (\"4.\" \"0.3\" \"10.\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -178,7 +167,6 @@ fn div_calc_decimal_floats() {
 
 #[test]
 fn div_calc_comparison_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     req();
     let expect = expect_test::expect![[r#""OK (\"1\" \"0\" \"1\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -194,7 +182,6 @@ fn div_calc_comparison_predicates() {
 
 #[test]
 fn div_calc_prime_factor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     req();
     let expect = expect_test::expect![[r#""OK (\"[2, 2, 2, 3, 3, 5]\" \"[17]\")""#]];
     crate::common::assert_oracle_parity_expect(

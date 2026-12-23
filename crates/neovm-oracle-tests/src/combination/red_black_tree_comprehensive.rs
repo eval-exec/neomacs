@@ -7,8 +7,6 @@
 //! delete all nodes verifying invariants, bulk insert + range query,
 //! tree height bounds verification, node counting, and floor/ceiling.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -354,8 +352,6 @@ const RB3_CLEANUP: &str = r#"
 
 #[test]
 fn oracle_prop_rbtree3_insert_all_rotation_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB3_PREAMBLE}
@@ -407,8 +403,6 @@ fn oracle_prop_rbtree3_insert_all_rotation_cases() {
 
 #[test]
 fn oracle_prop_rbtree3_delete_rebalancing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB3_PREAMBLE}
@@ -457,8 +451,6 @@ fn oracle_prop_rbtree3_delete_rebalancing() {
 
 #[test]
 fn oracle_prop_rbtree3_delete_all_nodes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB3_PREAMBLE}
@@ -490,8 +482,6 @@ fn oracle_prop_rbtree3_delete_all_nodes() {
 
 #[test]
 fn oracle_prop_rbtree3_successor_predecessor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB3_PREAMBLE}
@@ -531,8 +521,6 @@ fn oracle_prop_rbtree3_successor_predecessor() {
 
 #[test]
 fn oracle_prop_rbtree3_height_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB3_PREAMBLE}
@@ -576,8 +564,6 @@ fn oracle_prop_rbtree3_height_bounds() {
 
 #[test]
 fn oracle_prop_rbtree3_bulk_insert_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB3_PREAMBLE}
@@ -618,8 +604,6 @@ fn oracle_prop_rbtree3_bulk_insert_range() {
 
 #[test]
 fn oracle_prop_rbtree3_duplicate_insertion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB3_PREAMBLE}
@@ -649,8 +633,6 @@ fn oracle_prop_rbtree3_duplicate_insertion() {
 
 #[test]
 fn oracle_prop_rbtree3_search_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB3_PREAMBLE}
@@ -690,8 +672,6 @@ fn oracle_prop_rbtree3_search_comprehensive() {
 
 #[test]
 fn oracle_prop_rbtree3_zigzag_insertion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB3_PREAMBLE}
@@ -723,8 +703,6 @@ fn oracle_prop_rbtree3_zigzag_insertion() {
 
 #[test]
 fn oracle_prop_rbtree3_mixed_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB3_PREAMBLE}
@@ -765,8 +743,6 @@ fn oracle_prop_rbtree3_mixed_operations() {
 
 #[test]
 fn oracle_prop_rbtree3_negative_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {RB3_PREAMBLE}

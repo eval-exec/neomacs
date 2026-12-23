@@ -1,7 +1,5 @@
 //! Oracle parity tests for `number-to-string`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{
@@ -10,8 +8,6 @@ use crate::common::{
 
 #[test]
 fn oracle_prop_number_to_string_integers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"42\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect("(number-to-string 42)", expect);
     assert_ok_eq(r#""42""#, &o, &n);
@@ -27,8 +23,6 @@ fn oracle_prop_number_to_string_integers() {
 
 #[test]
 fn oracle_prop_number_to_string_floats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"3.14\"""#]];
     crate::common::assert_oracle_parity_expect("(number-to-string 3.14)", expect);
     let expect = expect_test::expect![[r#""OK \"0.0\"""#]];
@@ -41,8 +35,6 @@ fn oracle_prop_number_to_string_floats() {
 
 #[test]
 fn oracle_prop_number_to_string_wrong_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(number-to-string "hello")"####;
     let (oracle, neovm) = eval_oracle_and_neovm(form);
     assert_err_kind(&oracle, &neovm, "wrong-type-argument");
@@ -50,8 +42,6 @@ fn oracle_prop_number_to_string_wrong_type() {
 
 #[test]
 fn oracle_prop_number_to_string_large_numbers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"1000000\"""#]];
     crate::common::assert_oracle_parity_expect("(number-to-string 1000000)", expect);
     let expect = expect_test::expect![[r#""OK \"-999999\"""#]];
@@ -65,8 +55,6 @@ proptest! {
     fn oracle_prop_number_to_string_roundtrip(
         n in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(string-to-number (number-to-string {}))", n);
         let expected = format!("OK {}", n);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);

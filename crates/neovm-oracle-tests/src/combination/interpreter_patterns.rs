@@ -4,8 +4,6 @@
 //! for a mini-language, and a recursive descent parser + interpreter
 //! for if/let/fn expressions.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_interp_pattern_arith_eval_with_vars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Evaluate arithmetic expressions with variable bindings, nested scopes,
     // and a special "let" form that introduces local bindings.
     // Grammar: (num N) | (var X) | (add E E) | (sub E E) | (mul E E)
@@ -118,8 +114,6 @@ fn oracle_prop_interp_pattern_arith_eval_with_vars() {
 
 #[test]
 fn oracle_prop_interp_pattern_stack_bytecode_vm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A stack-based bytecode interpreter supporting: PUSH, ADD, SUB, MUL,
     // DUP, SWAP, POP, CMP (push comparison result), JMP, JZ (jump if zero),
     // LOAD (from locals), STORE (to locals), HALT.
@@ -306,8 +300,6 @@ fn oracle_prop_interp_pattern_stack_bytecode_vm() {
 
 #[test]
 fn oracle_prop_interp_pattern_destructure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A pattern matching engine that destructures data against patterns.
     // Patterns: (quote val) = literal, _ = wildcard, SYMBOL = bind,
     // (cons P1 P2) = cons destructure, (list P...) = list destructure,
@@ -419,8 +411,6 @@ fn oracle_prop_interp_pattern_destructure() {
 
 #[test]
 fn oracle_prop_interp_pattern_type_checker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Static type checker for a mini-language with int, bool, string types.
     // Expressions:
     //   (lit-int N) : int
@@ -598,8 +588,6 @@ fn oracle_prop_interp_pattern_type_checker() {
 
 #[test]
 fn oracle_prop_interp_pattern_recursive_descent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A mini-language parsed from S-expressions and then interpreted.
     // Supports: numbers, strings, booleans, if, let, fn (lambda), apply,
     // arithmetic, comparisons, and sequencing (do ...).

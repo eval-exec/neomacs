@@ -6,7 +6,7 @@
 //! by cell verification, export structure diff after edits, and
 //! deep narrow/widen/subtree boundary checks.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Clock with multiple entries → exact duration checks → clock sum
@@ -14,7 +14,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn combo53_clock_exact_duration_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:entry1-minutes 0) (:entry2-minutes 0) (:entry3-minutes 0) (:clock-count 3) (:clock-durations (\"0:00\" \"0:00\" \"0:00\")) (:clock-values ((timestamp (:standard-properties [25 nil nil nil 72 1 nil nil nil nil nil nil nil nil nil nil nil nil] :type inactive-range :range-type daterange :raw-value \"[2026-06-15 Mon 12:00]--[2026-06-15 Mon 12:00]\" :year-start 2026 :month-start 6 :day-start 15 :hour-start 12 :minute-start 0 :year-end 2026 :month-end 6 :day-end 15 :hour-end 12 :minute-end 0)) (timestamp (:standard-properties [88 nil nil nil 135 1 nil nil nil nil nil nil nil nil nil nil nil nil] :type inactive-range :range-type daterange :raw-value \"[2026-06-15 Mon 12:00]--[2026-06-15 Mon 12:00]\" :year-start 2026 :month-start 6 :day-start 15 :hour-start 12 :minute-start 0 :year-end 2026 :month-end 6 :day-end 15 :hour-end 12 :minute-end 0)) (timestamp (:standard-properties [151 nil nil nil 198 1 nil nil nil nil nil nil nil nil nil nil nil nil] :type inactive-range :range-type daterange :raw-value \"[2026-06-15 Mon 12:00]--[2026-06-15 Mon 12:00]\" :year-start 2026 :month-start 6 :day-start 15 :hour-start 12 :minute-start 0 :year-end 2026 :month-end 6 :day-end 15 :hour-end 12 :minute-end 0)))) (:logbook-count 1))""#
     ]];
@@ -57,7 +56,6 @@ fn combo53_clock_exact_duration_chain() {
 
 #[test]
 fn combo53_babel_session_persistence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"ob-emacs-lisp backend does not support sessions\")""#
     ]];
@@ -94,7 +92,6 @@ fn combo53_babel_session_persistence() {
 
 #[test]
 fn combo53_element_deep_modify_reinterpret() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-adopt-element)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -142,7 +139,6 @@ fn combo53_element_deep_modify_reinterpret() {
 
 #[test]
 fn combo53_multi_list_full_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument stringp nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -189,7 +185,6 @@ fn combo53_multi_list_full_cycle() {
 
 #[test]
 fn combo53_map_entries_mutate_inside_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:todos-before (\"A\" \"B\" \"C\")) (:all-done ((#(\"A\" 0 1 (org-todo-head \"TODO\")) #(\"DONE\" 0 4 (org-todo-head \"TODO\")) \"2024-06-15\") (#(\"B\" 0 1 (org-todo-head \"TODO\")) #(\"DONE\" 0 4 (org-todo-head \"TODO\")) \"2024-06-15\") (#(\"C\" 0 1 (org-todo-head \"TODO\")) #(\"DONE\" 0 4 (org-todo-head \"TODO\")) \"2024-06-15\") (\"D\" \"DONE\" nil))) (:done-count 4) (:buffer \"* DONE A\\n:PROPERTIES:\\n:CLOSED_AT: 2024-06-15\\n:END:\\n* DONE B\\n:PROPERTIES:\\n:CLOSED_AT: 2024-06-15\\n:END:\\n* DONE C\\n:PROPERTIES:\\n:CLOSED_AT: 2024-06-15\\n:END:\\n* DONE D\\n\"))""#
     ]];
@@ -224,7 +219,6 @@ fn combo53_map_entries_mutate_inside_lambda() {
 
 #[test]
 fn combo53_property_inherit_override_clear_reinherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:leaf-color \"blue\") (:leaf-size \"medium\") (:leaf-size-after \"small\") (:leaf-size-reinherit \"medium\") (:leaf-color-after-delete nil) (:leaf-color-reinherit \"green\"))""#
     ]];
@@ -272,7 +266,6 @@ fn combo53_property_inherit_override_clear_reinherit() {
 
 #[test]
 fn combo53_table_cell_by_cell_formula() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p \"Total\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -320,7 +313,6 @@ fn combo53_table_cell_by_cell_formula() {
 
 #[test]
 fn combo53_export_struct_diff_after_edits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init-headlines (\"Doc\" \"A\" \"B\" \"Notes\")) (:init-sections 2) (:export1-has-A 28) (:export1-has-B 56) (:after-del-headlines (\"Doc\" \"B\" \"Notes\")) (:export2-has-A nil) (:export2-has-B 28))""#
     ]];
@@ -364,7 +356,6 @@ fn combo53_export_struct_diff_after_edits() {
 
 #[test]
 fn combo53_narrow_edit_widen_renarrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:full-headlines (\"A\" \"A1\" \"A2\" \"B\" \"B1\" \"C\")) (:narrow-A-headlines (\"A\" \"A1\" \"A2\")) (:narrow-B-headlines (\"B\" \"B1\")) (:final-headlines (\"A\" \"A1\" \"A2\" \"B\" \"B1\" \"C\")) (:a3-at-type paragraph) (:b2-at-type paragraph))""#
     ]];
@@ -416,7 +407,6 @@ fn combo53_narrow_edit_widen_renarrow() {
 
 #[test]
 fn combo53_merge_subtrees_verify_integrity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init-headlines ((1 \"A\") (2 \"A-child1\") (2 \"A-child2\") (1 \"B\") (2 \"B-child1\"))) (:after-promote ((1 \"A\") (1 \"A-child1\") (1 \"A-child2\") (1 \"B\") (2 \"B-child1\"))) (:after-move ((1 \"A\") (1 \"A-child2\") (1 \"B\") (2 \"B-child1\") (2 \"A-child1\"))) (:buffer \"* A\\nBody A.\\n* A-child2\\n* B\\nBody B.\\n** B-child1\\n** A-child1\\n\"))""#
     ]];

@@ -3,11 +3,9 @@
 //! dynamic-abbrev/hippie-expand availability.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx365_abbrev_define_with_hooks_and_case_fixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"neocx365-expanded\" neo)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_cx365_abbrev_define_with_hooks_and_case_fixed() {
 
 #[test]
 fn div_cx365_abbrev_case_fixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"alpha-beta-gamma\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_cx365_abbrev_case_fixed() {
 
 #[test]
 fn div_cx365_abbrev_enable_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"conditional\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -61,7 +57,6 @@ fn div_cx365_abbrev_enable_function() {
 
 #[test]
 fn div_cx365_pre_abbrev_expand_hook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -79,7 +74,6 @@ fn div_cx365_pre_abbrev_expand_hook() {
 
 #[test]
 fn div_cx365_abbrev_table_map_collect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"ab\" \"cd\" \"ef\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -102,7 +96,6 @@ fn div_cx365_abbrev_table_map_collect() {
 
 #[test]
 fn div_cx365_global_abbrev_table_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -117,7 +110,6 @@ fn div_cx365_global_abbrev_table_query() {
 
 #[test]
 fn div_cx365_abbrev_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -133,7 +125,6 @@ fn div_cx365_abbrev_mode_availability() {
 
 #[test]
 fn div_cx365_dabbrev_hippie_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +146,6 @@ fn div_cx365_dabbrev_hippie_availability() {
 
 #[test]
 fn div_cx365_abbrev_count_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -174,7 +164,6 @@ fn div_cx365_abbrev_count_query() {
 
 #[test]
 fn div_cx365_abbrev_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

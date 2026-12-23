@@ -2,11 +2,8 @@
 //! variable sweep. Any nil-in-Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_frame_alist_window_system_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'default-frame-alist)
       (boundp 'initial-frame-alist)
@@ -27,7 +24,6 @@ fn div_v8_frame_alist_window_system_var_sweep() {
 
 #[test]
 fn div_v8_mouse_yank_drag_autoselect_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'mouse-position-function)
       (boundp 'mouse-yank-at-point)
@@ -48,7 +44,6 @@ fn div_v8_mouse_yank_drag_autoselect_var_sweep() {
 
 #[test]
 fn div_v8_terminal_tool_bar_tab_bar_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'tool-bar-mode)
       (boundp 'tool-bar-map)

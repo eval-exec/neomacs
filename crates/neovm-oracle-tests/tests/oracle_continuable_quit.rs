@@ -9,7 +9,6 @@ use crate::common;
 /// and the watcher fires on the formal's `let`.
 #[test]
 fn debug_on_quit_continue_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar rv-dyn 'outer)
   (defvar rv-fdyn 'outer)
@@ -39,7 +38,6 @@ fn debug_on_quit_continue_oracle() {
 /// (`src/eval.c:1886-1894`). The next poll after the binding drops signals.
 #[test]
 fn inhibit_quit_defers_until_the_next_poll_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((during nil))
   (condition-case e
       (progn
@@ -58,7 +56,6 @@ fn inhibit_quit_defers_until_the_next_poll_oracle() {
 /// `with-local-quit` (`lisp/subr.el:5525-5540`).
 #[test]
 fn with_local_quit_escapes_or_stays_held_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (setq quit-flag nil)
   (let ((escaped
@@ -92,7 +89,6 @@ fn with_local_quit_escapes_or_stays_held_oracle() {
 /// (`src/eval.c:2591-2594`). A stale capture is `(1 9)`.
 #[test]
 fn continued_quit_rereads_dynamic_symbol_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar rv-reread 1)
   (setq rv-reread 1)
@@ -115,7 +111,6 @@ fn continued_quit_rereads_dynamic_symbol_oracle() {
 /// (`(1 t)`).
 #[test]
 fn continued_quit_rereads_lexical_symbol_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar rv-lex-saw nil)
   (setq rv-lex-saw nil)
@@ -143,7 +138,6 @@ fn continued_quit_rereads_lexical_symbol_oracle() {
 /// then the continued quit lets `(identity 1)` return 1.
 #[test]
 fn garbage_collect_during_continued_quit_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (setq debug-on-quit t)
   (setq debugger (lambda (&rest _) (setq r1 (garbage-collect)) nil))

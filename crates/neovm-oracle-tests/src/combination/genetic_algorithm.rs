@@ -5,8 +5,6 @@
 //! bit-flip mutation, population management, and generational evolution
 //! to solve the "maximize ones" optimization problem.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_ga_chromosome_and_fitness() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Chromosomes are vectors of 0s and 1s. Fitness = count of ones.
     // Test creation, fitness calculation, and chromosome manipulation.
     let form = r#"(progn
@@ -94,8 +90,6 @@ fn oracle_prop_ga_chromosome_and_fitness() {
 
 #[test]
 fn oracle_prop_ga_tournament_selection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tournament selection: pick k random individuals, return the fittest.
     // Using deterministic index selection for reproducibility.
     let form = r#"(progn
@@ -179,8 +173,6 @@ fn oracle_prop_ga_tournament_selection() {
 
 #[test]
 fn oracle_prop_ga_crossover_and_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Single-point crossover: pick a point, swap tails between two parents.
     // Bit-flip mutation: flip each bit with some probability (deterministic).
     let form = r#"(progn
@@ -286,8 +278,6 @@ fn oracle_prop_ga_crossover_and_mutation() {
 
 #[test]
 fn oracle_prop_ga_population_management() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create an initial population, compute population-level statistics:
     // best fitness, worst fitness, average fitness, diversity measure
     let form = r#"(progn
@@ -387,8 +377,6 @@ fn oracle_prop_ga_population_management() {
 
 #[test]
 fn oracle_prop_ga_full_evolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Run a complete genetic algorithm for several generations.
     // Problem: maximize the number of 1s in an 8-bit chromosome.
     // All randomness is deterministic (seeded PRNG).
@@ -560,8 +548,6 @@ fn oracle_prop_ga_full_evolution() {
 
 #[test]
 fn oracle_prop_ga_roulette_selection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Roulette wheel selection: probability of selection proportional to fitness.
     // Deterministic via seeded PRNG. Run multiple selections and tally.
     let form = r#"(progn
@@ -650,8 +636,6 @@ fn oracle_prop_ga_roulette_selection() {
 
 #[test]
 fn oracle_prop_ga_advanced_crossover_operators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two-point crossover and uniform crossover operators.
     let form = r#"(progn
   ;; Two-point crossover: swap segment between point1 and point2

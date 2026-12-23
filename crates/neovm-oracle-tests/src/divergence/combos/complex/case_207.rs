@@ -2,11 +2,9 @@
 //! `define-key` with various key types (vectors, strings, kbd).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx207_define_key_with_various_key_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (neo-cx207-a neo-cx207-b neo-cx207-find neo-cx207-f5 neo-cx207-mdown nil)""#
     ]];
@@ -32,7 +30,6 @@ fn div_cx207_define_key_with_various_key_types() {
 
 #[test]
 fn div_cx207_where_is_internal_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (([3 1]) ([3 2]) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -49,7 +46,6 @@ fn div_cx207_where_is_internal_lookup() {
 
 #[test]
 fn div_cx207_command_remap_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil neo-cx207-new nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -65,7 +61,6 @@ fn div_cx207_command_remap_lookup() {
 
 #[test]
 fn div_cx207_prefix_command_nested_keymap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t inner-a inner-b inner-c nil inner-a)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -89,7 +84,6 @@ fn div_cx207_prefix_command_nested_keymap() {
 
 #[test]
 fn div_cx207_define_prefix_command_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (nil neo-cx207-prefix neo-cx207-action-a neo-cx207-action-b)""#
     ]];
@@ -113,7 +107,6 @@ fn div_cx207_define_prefix_command_state() {
 
 #[test]
 fn div_cx207_accessible_keymaps_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -133,7 +126,6 @@ fn div_cx207_accessible_keymaps_query() {
 
 #[test]
 fn div_cx207_map_keymap_collect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((97 . cmd-a) (98 . cmd-b) (99 . cmd-c))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -153,7 +145,6 @@ fn div_cx207_map_keymap_collect() {
 
 #[test]
 fn div_cx207_key_description_and_single_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"C-x C-f\" \"C-x C-f\" \"a\" \"<return>\" \"C-x\" \"C-M-a\" \"C-<return>\" \"M-<mouse-1>\")""#
     ]];
@@ -174,7 +165,6 @@ fn div_cx207_key_description_and_single_key() {
 
 #[test]
 fn div_cx207_event_modifiers_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((97 nil) (C-a (control)) (M-a (meta)) (C-M-a (meta control)) (S-a (shift)) (return nil) (C-return (control)) (M-return (meta)) (mouse-1 (click)) (C-down-mouse-1 (control down)) (M-mouse-3 (meta click)) ((control meta shift 97) nil))""#
     ]];
@@ -192,7 +182,6 @@ fn div_cx207_event_modifiers_matrix() {
 
 #[test]
 fn div_cx207_keymap_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

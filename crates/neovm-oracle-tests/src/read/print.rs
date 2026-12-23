@@ -1,8 +1,6 @@
 //! Oracle parity tests for `read-from-string`, `prin1-to-string`,
 //! `message`, `char-equal`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,8 +9,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_read_from_string_integer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 42""#]];
     crate::common::assert_oracle_parity_expect(r#"(car (read-from-string "42"))"#, expect);
     let expect = expect_test::expect![[r#""OK -7""#]];
@@ -23,8 +19,6 @@ fn oracle_prop_read_from_string_integer() {
 
 #[test]
 fn oracle_prop_read_from_string_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK hello""#]];
     crate::common::assert_oracle_parity_expect(r#"(car (read-from-string "hello"))"#, expect);
     let expect = expect_test::expect![[r#""OK nil""#]];
@@ -35,8 +29,6 @@ fn oracle_prop_read_from_string_symbol() {
 
 #[test]
 fn oracle_prop_read_from_string_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 3)""#]];
     crate::common::assert_oracle_parity_expect(r#"(car (read-from-string "(1 2 3)"))"#, expect);
     let expect = expect_test::expect![[r#""OK (a . b)""#]];
@@ -47,16 +39,12 @@ fn oracle_prop_read_from_string_list() {
 
 #[test]
 fn oracle_prop_read_from_string_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(car (read-from-string "\"hello\""))"#, expect);
 }
 
 #[test]
 fn oracle_prop_read_from_string_returns_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 2""#]];
     // read-from-string returns (VALUE . END-POS)
     crate::common::assert_oracle_parity_expect(r#"(cdr (read-from-string "42 rest"))"#, expect);
@@ -66,8 +54,6 @@ fn oracle_prop_read_from_string_returns_position() {
 
 #[test]
 fn oracle_prop_read_from_string_start_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 42""#]];
     // START parameter (2nd arg)
     crate::common::assert_oracle_parity_expect(r#"(car (read-from-string "xxx 42" 4))"#, expect);
@@ -75,16 +61,12 @@ fn oracle_prop_read_from_string_start_position() {
 
 #[test]
 fn oracle_prop_read_from_string_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK [1 2 3]""#]];
     crate::common::assert_oracle_parity_expect(r#"(car (read-from-string "[1 2 3]"))"#, expect);
 }
 
 #[test]
 fn oracle_prop_read_from_string_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Read what prin1-to-string produces
     let form = r####"(let ((val '(1 "hello" (a b) [3 4])))
                     (equal val (car (read-from-string
@@ -100,8 +82,6 @@ fn oracle_prop_read_from_string_roundtrip() {
 
 #[test]
 fn oracle_prop_prin1_to_string_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"42\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(prin1-to-string 42)"#, expect);
     let expect = expect_test::expect![[r#""OK \"\\\"hello\\\"\"""#]];
@@ -116,8 +96,6 @@ fn oracle_prop_prin1_to_string_basic() {
 
 #[test]
 fn oracle_prop_prin1_to_string_complex_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"(1 2 3)\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(prin1-to-string '(1 2 3))"#, expect);
     let expect = expect_test::expect![[r#""OK \"(a . b)\"""#]];
@@ -133,8 +111,6 @@ fn oracle_prop_prin1_to_string_complex_structures() {
 
 #[test]
 fn oracle_prop_prin1_to_string_strings_are_quoted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // prin1-to-string quotes strings (unlike princ)
     let form = r####"(prin1-to-string "hello \"world\"")"####;
     let expect = expect_test::expect![[r#""OK \"\\\"hello \\\\\\\"world\\\\\\\"\\\"\"""#]];
@@ -143,8 +119,6 @@ fn oracle_prop_prin1_to_string_strings_are_quoted() {
 
 #[test]
 fn oracle_prop_prin1_to_string_noescape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     // NOESCAPE parameter (2nd arg) — like princ, don't quote
     crate::common::assert_oracle_parity_expect(r#"(prin1-to-string "hello" t)"#, expect);
@@ -158,8 +132,6 @@ fn oracle_prop_prin1_to_string_noescape() {
 
 #[test]
 fn oracle_prop_char_equal_same() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect("(char-equal ?a ?a)", expect);
     assert_ok_eq("t", &o, &n);
@@ -167,8 +139,6 @@ fn oracle_prop_char_equal_same() {
 
 #[test]
 fn oracle_prop_char_equal_different() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect("(char-equal ?a ?b)", expect);
     assert_ok_eq("nil", &o, &n);
@@ -176,8 +146,6 @@ fn oracle_prop_char_equal_different() {
 
 #[test]
 fn oracle_prop_char_equal_case_sensitive_by_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // By default (case-fold-search is t) char-equal is case-insensitive
     let form = "(let ((case-fold-search t))
                   (char-equal ?A ?a))";
@@ -187,8 +155,6 @@ fn oracle_prop_char_equal_case_sensitive_by_default() {
 
 #[test]
 fn oracle_prop_char_equal_case_sensitive_explicit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((case-fold-search nil))
                   (char-equal ?A ?a))";
     let expect = expect_test::expect![[r#""OK nil""#]];
@@ -201,8 +167,6 @@ fn oracle_prop_char_equal_case_sensitive_explicit() {
 
 #[test]
 fn oracle_prop_message_returns_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello world, 42\"""#]];
     // message returns its formatted string
     crate::common::assert_oracle_parity_expect(r#"(message "hello %s, %d" "world" 42)"#, expect);
@@ -216,8 +180,6 @@ fn oracle_prop_message_returns_string() {
 
 #[test]
 fn oracle_prop_read_print_repl_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a tiny REPL: read forms, eval them, collect results
     let form = r####"(let ((input "(+ 1 2) (* 3 4) (list 'a 'b)")
                         (pos 0)
@@ -238,8 +200,6 @@ fn oracle_prop_read_print_repl_pattern() {
 
 #[test]
 fn oracle_prop_read_print_serialization_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Serialize and deserialize complex data
     let form = r####"(let ((data '((name . "Alice")
                                  (scores . (95 87 92))

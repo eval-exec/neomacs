@@ -3,11 +3,8 @@
 //! after-load-functions, and load-suffixes.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_load_noerror_nosuffix_require_feature() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (load "nonexistent-file-xyz" t t t)
       (featurep 'subr)
@@ -20,7 +17,6 @@ fn div_v8_load_noerror_nosuffix_require_feature() {
 
 #[test]
 fn div_v8_autoload_do_load_function_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (autoloadp (symbol-function 'find-file))
       (functionp (symbol-function 'find-file))
@@ -36,7 +32,6 @@ fn div_v8_autoload_do_load_function_expansion() {
 
 #[test]
 fn div_v8_after_load_alist_eval_after_load_provide() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((eval-marker nil))
   (eval-after-load 'probe-ala '(setq eval-marker 'fired))

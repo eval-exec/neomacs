@@ -1,12 +1,9 @@
 //! Divergence tests: real text processing behavioral differences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_re_search_forward_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 13 5 8 \"bbb\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -27,8 +24,6 @@ fn divergence_re_search_forward_backward() {
 
 #[test]
 fn divergence_replace_regexp_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"fooNUMbarNUMbaz\"""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -43,8 +38,6 @@ fn divergence_replace_regexp_in_buffer() {
 
 #[test]
 fn divergence_query_replace_no_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -59,8 +52,6 @@ fn divergence_query_replace_no_query() {
 
 #[test]
 fn divergence_extract_words() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"The\" \"quick\" \"brown\" \"fox\" \"jumps\" \"over\" \"the\" \"lazy\" \"dog\") 9 4 \"quick\")""#
     ]];
@@ -76,8 +67,6 @@ fn divergence_extract_words() {
 
 #[test]
 fn divergence_thing_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hello\" (1 . 6) 6 \"hello\" (1 . 6))""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -94,8 +83,6 @@ fn divergence_thing_at_point() {
 
 #[test]
 fn divergence_forward_word_backward_word() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 6 12 7)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -115,8 +102,6 @@ fn divergence_forward_word_backward_word() {
 
 #[test]
 fn divergence_kill_ring_yank() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"first\" \" second thirdfirst\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -135,8 +120,6 @@ fn divergence_kill_ring_yank() {
 
 #[test]
 fn divergence_comment_region_behavior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\";; line1\\n;; line2\\n;; line3\" \"line1\\nline2\\nline3\")""#
     ]];
@@ -155,8 +138,6 @@ fn divergence_comment_region_behavior() {
 
 #[test]
 fn divergence_indent_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 0 4 0 0 19 22)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -176,8 +157,6 @@ fn divergence_indent_line() {
 
 #[test]
 fn divergence_whitespace_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"hello   \\nworld  \\nfoo bar\" \"hello\\nworld\\nfoo bar\\n\")""#
     ]];

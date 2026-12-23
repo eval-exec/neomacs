@@ -5,8 +5,6 @@
 //! undo/redo via persistent data, structural sharing verification with `eq`,
 //! and a transaction log with snapshots.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_immutable_persistent_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Demonstrate that cons-based lists naturally share structure.
     // Multiple "versions" of a list share common tails. Operations
     // (prepend, functional append, functional remove) produce new lists
@@ -92,8 +88,6 @@ fn oracle_prop_immutable_persistent_list() {
 
 #[test]
 fn oracle_prop_immutable_persistent_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a persistent alist where "update" conses a new pair on front.
     // "Delete" rebuilds without the key. Multiple versions coexist.
     // assoc finds the most recent binding (shadowing).
@@ -190,8 +184,6 @@ fn oracle_prop_immutable_persistent_alist() {
 
 #[test]
 fn oracle_prop_immutable_persistent_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a persistent vector using a balanced tree of small vectors.
     // Each node is either a leaf vector or an internal node (left . right).
     // Functional update: path-copy from root to leaf, sharing siblings.
@@ -325,8 +317,6 @@ fn oracle_prop_immutable_persistent_vector() {
 
 #[test]
 fn oracle_prop_immutable_undo_redo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Model a simple document editor with undo/redo using persistent data.
     // State is an alist. Each edit produces a new state. Undo pops from
     // history, pushes to redo stack. Redo pops from redo stack.
@@ -442,8 +432,6 @@ fn oracle_prop_immutable_undo_redo() {
 
 #[test]
 fn oracle_prop_immutable_structural_sharing_eq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Construct lists that share structure and verify sharing with eq.
     // Test that functional operations preserve sharing where possible
     // and break it only where necessary.
@@ -498,8 +486,6 @@ fn oracle_prop_immutable_structural_sharing_eq() {
 
 #[test]
 fn oracle_prop_immutable_transaction_log() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A transaction log that records operations and maintains snapshots.
     // Each transaction produces a new state. Named snapshots can be taken
     // and restored. The log itself is immutable (append-only via cons).

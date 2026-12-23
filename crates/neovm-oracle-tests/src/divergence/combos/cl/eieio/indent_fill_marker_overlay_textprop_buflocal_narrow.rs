@@ -2,12 +2,9 @@
 //! Tests indentation, fill-region, and line operations with EIEIO objects.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_indent_region_with_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 28 33)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -64,8 +61,6 @@ fn combo_eieio_indent_region_with_overlays() {
 
 #[test]
 fn combo_eieio_fill_region_with_textprops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -121,8 +116,6 @@ fn combo_eieio_fill_region_with_textprops() {
 
 #[test]
 fn combo_eieio_indent_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 28 33)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -187,8 +180,6 @@ fn combo_eieio_indent_narrow_undo() {
 
 #[test]
 fn combo_eieio_newline_indent_with_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -253,8 +244,6 @@ fn combo_eieio_newline_indent_with_markers() {
 
 #[test]
 fn combo_eieio_fill_narrow_overlay_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 116 120)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

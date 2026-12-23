@@ -7,11 +7,8 @@
 //! timer-idle-list membership, cancel-timer removal.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_timer_run_cancel_list_membership() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((t1 (run-with-timer 600 nil (lambda () (message "x")))))
   (unwind-protect
@@ -37,7 +34,6 @@ fn div_v8_timer_run_cancel_list_membership() {
 
 #[test]
 fn div_v8_timer_cancel_async_signal_idletime_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((fired 0)
        (t1 (run-with-timer 600 nil (lambda () (setq fired (1+ fired))))))
@@ -57,7 +53,6 @@ fn div_v8_timer_cancel_async_signal_idletime_predicates() {
 
 #[test]
 fn div_v8_timer_attributes_repeat_idle_indexed_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((log nil)
        (t1 (run-with-timer 600 60 (lambda () (push 'tick log)))))

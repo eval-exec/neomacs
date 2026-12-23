@@ -1,12 +1,9 @@
 //! Divergence tests: advice + EIEIO + undo + buffer + keymap deep combo.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_advice_on_buffer_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function advice--cdar)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -35,8 +32,6 @@ fn divergence_advice_on_buffer_functions() {
 
 #[test]
 fn divergence_keymap_with_eieio_command() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t counter t 3 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -69,8 +64,6 @@ fn divergence_keymap_with_eieio_command() {
 
 #[test]
 fn divergence_undo_with_advised_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function advice--cdar)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -108,8 +101,6 @@ fn divergence_undo_with_advised_insert() {
 
 #[test]
 fn divergence_eieio_with_advised_methods() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((result 10 before 5) t 10 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -139,8 +130,6 @@ fn divergence_eieio_with_advised_methods() {
 
 #[test]
 fn divergence_closure_with_buffer_local_and_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (modified t 17 t #(\"CONTENTINSERTED--HERE\" 0 6 (section header) 16 20 (section body)) #(\"CONTENT-HERE\" 0 6 (section header) 7 11 (section body)) t 8 t modified t local t header t body t)""#
     ]];
@@ -180,8 +169,6 @@ fn divergence_closure_with_buffer_local_and_undo() {
 
 #[test]
 fn divergence_keymap_advice_undo_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function advice--cdar)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -228,8 +215,6 @@ fn divergence_keymap_advice_undo_chain() {
 
 #[test]
 fn divergence_recursive_edit_with_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (13 nil 6 t #(\"STATE-BEFORE\" 0 4 (part state) 5 10 (part before)) t state t #(\"STATE-BEFORE-APPENDED\" 0 4 (part state) 5 10 (part before) 11 12 (part appended) 12 19 (part appended)) t state t appended t modified t)""#
     ]];
@@ -264,8 +249,6 @@ fn divergence_recursive_edit_with_state() {
 
 #[test]
 fn divergence_multibyte_undo_with_overlay_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 4 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -304,8 +287,6 @@ fn divergence_multibyte_undo_with_overlay_props() {
 
 #[test]
 fn divergence_edit_session_full_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"NEDIT1--MIDDLE\" 7 8 (region body)) 1 15 1 15 #(\"SESSION-START\" 0 6 (region header) 7 8 (region body) 8 12 (region body)) t 1 t 9 nil 1 t active t header t body t)""#
     ]];
@@ -348,8 +329,6 @@ fn divergence_edit_session_full_lifecycle() {
 
 #[test]
 fn divergence_propagate_props_through_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"aaa-REPLACED-ccc-REPLACED-eee-REPLACED-ggg\" 0 2 (idx 1) 13 15 (idx 3) 26 28 (idx 5) 39 41 (idx 7)) 1 nil nil nil #(\"aaa-bbb-ccc-ddd-eee-fff-ggg\" 0 2 (idx 1) 4 6 (idx 2) 8 10 (idx 3) 12 14 (idx 4) 16 18 (idx 5) 20 22 (idx 6) 24 26 (idx 7)) t 1 t 2 t 3 t 4 t 5 t 6 t 7 t all t)""#
     ]];

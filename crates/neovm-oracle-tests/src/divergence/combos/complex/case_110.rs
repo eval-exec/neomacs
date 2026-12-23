@@ -3,11 +3,9 @@
 //! narrow.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx110_search_forward_basic_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (12 7 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -23,7 +21,6 @@ fn div_cx110_search_forward_basic_ascii() {
 
 #[test]
 fn div_cx110_search_forward_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (7 11 12 14)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_cx110_search_forward_multibyte() {
 
 #[test]
 fn div_cx110_search_backward_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (18 18 22)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -59,7 +55,6 @@ fn div_cx110_search_backward_basic() {
 
 #[test]
 fn div_cx110_word_search_forward_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1 4) 21 24)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -77,7 +72,6 @@ fn div_cx110_word_search_forward_basic() {
 
 #[test]
 fn div_cx110_re_search_forward_with_groups_and_quantifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"name\" \"alpha\" \"age\" \"42\" (#<marker in no buffer> #<marker in no buffer> #<marker in no buffer> #<marker in no buffer> #<marker in no buffer> #<marker in no buffer>))""#
     ]];
@@ -100,7 +94,6 @@ fn div_cx110_re_search_forward_with_groups_and_quantifiers() {
 
 #[test]
 fn div_cx110_re_search_backward_with_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"e\" \"gamma\" 25 32)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -117,7 +110,6 @@ fn div_cx110_re_search_backward_with_groups() {
 
 #[test]
 fn div_cx110_looking_at_with_alternation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"Hello\" t \"Hello\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -136,7 +128,6 @@ fn div_cx110_looking_at_with_alternation() {
 
 #[test]
 fn div_cx110_match_data_save_restore_via_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<killed buffer> 0 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -157,7 +148,6 @@ fn div_cx110_match_data_save_restore_via_set() {
 
 #[test]
 fn div_cx110_search_with_bound_and_noerror() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (12 nil 20 nil 20)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -176,7 +166,6 @@ fn div_cx110_search_with_bound_and_noerror() {
 
 #[test]
 fn div_cx110_search_with_narrow_active() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (19 nil 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -197,7 +186,6 @@ fn div_cx110_search_with_narrow_active() {
 
 #[test]
 fn div_cx110_case_fold_search_t_affects_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 6 nil 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -215,7 +203,6 @@ fn div_cx110_case_fold_search_t_affects_search() {
 
 #[test]
 fn div_cx110_char_fold_search_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -234,7 +221,6 @@ fn div_cx110_char_fold_search_basic() {
 
 #[test]
 fn div_cx110_search_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

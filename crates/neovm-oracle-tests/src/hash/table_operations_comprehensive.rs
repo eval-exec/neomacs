@@ -5,8 +5,6 @@
 //! `hash-table-rehash-threshold`, `copy-hash-table`,
 //! `hash-table-keys`/`hash-table-values`, and `hash-table-p`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_hash_table_ops_make_all_kwargs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test every keyword arg of make-hash-table and the accessor roundtrip
     let form = r#"(let ((h1 (make-hash-table :test 'eq :size 64
                                               :rehash-size 2.0
@@ -52,8 +48,6 @@ fn oracle_prop_hash_table_ops_make_all_kwargs() {
 
 #[test]
 fn oracle_prop_hash_table_ops_make_keyword_validation_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fmake_hash_table parses keyword/value pairs from the end
     // while assigning to one slot per supported keyword.  That makes duplicate
     // keyword arguments first-one-wins from Lisp's left-to-right call shape.
@@ -106,8 +100,6 @@ fn oracle_prop_hash_table_ops_make_keyword_validation_order() {
 
 #[test]
 fn oracle_prop_hash_table_ops_gethash_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // gethash returns default when key is absent; nil when no default given
     let form = r#"(let ((h (make-hash-table :test 'eq)))
                     (puthash 'present 'here h)
@@ -137,8 +129,6 @@ fn oracle_prop_hash_table_ops_gethash_default() {
 
 #[test]
 fn oracle_prop_hash_table_ops_puthash_overwrite() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // puthash returns the value; overwrites preserve count
     let form = r#"(let ((h (make-hash-table :test 'equal)))
                     (let ((r1 (puthash "k1" 100 h))
@@ -167,8 +157,6 @@ fn oracle_prop_hash_table_ops_puthash_overwrite() {
 
 #[test]
 fn oracle_prop_hash_table_ops_remhash_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Remove, verify absence, re-insert, verify presence
     let form = r#"(let ((h (make-hash-table :test 'eq)))
                     (dotimes (i 8) (puthash i (* i 10) h))
@@ -199,8 +187,6 @@ fn oracle_prop_hash_table_ops_remhash_cycle() {
 
 #[test]
 fn oracle_prop_hash_table_ops_clrhash_reuse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // clrhash empties the table but preserves metadata
     let form = r#"(let ((h (make-hash-table :test 'equal :size 32)))
                     (dotimes (i 20) (puthash (number-to-string i) i h))
@@ -228,8 +214,6 @@ fn oracle_prop_hash_table_ops_clrhash_reuse() {
 
 #[test]
 fn oracle_prop_hash_table_ops_maphash_accumulate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // maphash collects all k/v pairs; order is unspecified so we sort
     let form = r#"(let ((h (make-hash-table :test 'eq)))
                     (puthash 'alpha 1 h)
@@ -259,8 +243,6 @@ fn oracle_prop_hash_table_ops_maphash_accumulate() {
 
 #[test]
 fn oracle_prop_hash_table_ops_count_precise_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Exhaustive count tracking through various operations
     let form = r#"(let ((h (make-hash-table :test 'eql))
                         (counts nil))
@@ -298,8 +280,6 @@ fn oracle_prop_hash_table_ops_count_precise_tracking() {
 
 #[test]
 fn oracle_prop_hash_table_ops_copy_independence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Copies share no state; metadata (test, rehash-*) is preserved
     let form = r#"(let ((orig (make-hash-table :test 'equal :size 32
                                                 :rehash-size 2.0 :rehash-threshold 0.8)))
@@ -331,8 +311,6 @@ fn oracle_prop_hash_table_ops_copy_independence() {
 
 #[test]
 fn oracle_prop_hash_table_ops_keys_and_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // hash-table-keys and hash-table-values should return all entries
     let form = r#"(progn (require 'subr-x) (let ((h (make-hash-table :test 'eq)))
                     (puthash 'x 10 h) (puthash 'y 20 h)
@@ -360,8 +338,6 @@ fn oracle_prop_hash_table_ops_keys_and_values() {
 
 #[test]
 fn oracle_prop_hash_table_ops_test_eq_eql_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Demonstrate how test affects key lookup for different types
     let form = r#"(let ((h-eq (make-hash-table :test 'eq))
                         (h-eql (make-hash-table :test 'eql))
@@ -400,8 +376,6 @@ fn oracle_prop_hash_table_ops_test_eq_eql_equal() {
 
 #[test]
 fn oracle_prop_hash_table_ops_frequency_counter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a word frequency table, then find top-N by count
     let form = r#"(let ((freq (make-hash-table :test 'equal))
                         (words '("the" "quick" "brown" "fox" "the" "quick"
@@ -444,8 +418,6 @@ fn oracle_prop_hash_table_ops_frequency_counter() {
 
 #[test]
 fn oracle_prop_hash_table_ops_relational_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a relational inner join: employees x departments
     let form = r#"(let ((employees (make-hash-table :test 'eq))
                         (departments (make-hash-table :test 'eq)))

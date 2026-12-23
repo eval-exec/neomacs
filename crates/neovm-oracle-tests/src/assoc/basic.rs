@@ -1,15 +1,11 @@
 //! Oracle parity tests for `assoc`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_err_kind, assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_assoc_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"b\" . 2)""#]];
     let (oracle_found, neovm_found) = crate::common::eval_oracle_and_neovm_expect(
         r#"(assoc "b" '(("a" . 1) ("b" . 2)))"#,
@@ -27,8 +23,6 @@ fn oracle_prop_assoc_basics() {
 
 #[test]
 fn oracle_prop_assoc_wrong_type_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp 1)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(r#"(assoc "a" 1)"#, expect);
     assert_err_kind(&oracle, &neovm, "wrong-type-argument");
@@ -42,8 +36,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(r#"(assoc "k" (list (cons "x" {}) (cons (concat "k") {})))"#, a, b);
         let expected = format!("(\"k\" . {})", b);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);

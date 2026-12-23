@@ -2,8 +2,6 @@
 //! `insert` with multiple arguments, `insert-before-markers`,
 //! `insert-buffer-substring`, and complex insertion scenarios.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_insert_multi_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello" " " "world" "!")
                     (buffer-string))"#;
@@ -23,8 +19,6 @@ fn oracle_prop_insert_multi_args() {
 
 #[test]
 fn oracle_prop_insert_mixed_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // insert accepts both strings and characters
     let form = r#"(with-temp-buffer
                     (insert ?H "ello" ?\ ?W "orld")
@@ -35,8 +29,6 @@ fn oracle_prop_insert_mixed_types() {
 
 #[test]
 fn oracle_prop_insert_at_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world")
                     (goto-char 6)
@@ -48,8 +40,6 @@ fn oracle_prop_insert_at_position() {
 
 #[test]
 fn oracle_prop_insert_empty_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "before" "" "after")
                     (buffer-string))"#;
@@ -63,8 +53,6 @@ fn oracle_prop_insert_empty_string() {
 
 #[test]
 fn oracle_prop_insert_before_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // insert-before-markers moves markers that are at point
     let form = r#"(with-temp-buffer
                     (insert "AB")
@@ -88,8 +76,6 @@ fn oracle_prop_insert_before_markers() {
 
 #[test]
 fn oracle_prop_insert_build_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (let ((data '(("Alice" 30 "Boston")
                                   ("Bob" 25 "NYC")
@@ -121,8 +107,6 @@ fn oracle_prop_insert_build_table() {
 
 #[test]
 fn oracle_prop_insert_incremental_assembly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build an S-expression incrementally
     let form = r#"(with-temp-buffer
                     (let ((items '((defun add (a b) (+ a b))
@@ -145,8 +129,6 @@ fn oracle_prop_insert_incremental_assembly() {
 
 #[test]
 fn oracle_prop_insert_and_delete_interleaved() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "aaXbbXccXdd")
                     ;; Replace all X with ---

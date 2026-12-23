@@ -1,12 +1,9 @@
 //! Divergence tests: save-excursion + marker + buffer-switch + undo combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_save_excursion_marker_after_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (28 nil 13 t #(\"AAAAXXX-BBBB-CCCC-DDDD-EEEE\" 0 3 (zone a) 12 16 (zone c)) a t c t nil 1)""#
     ]];
@@ -37,8 +34,6 @@ fn divergence_save_excursion_marker_after_edit() {
 
 #[test]
 fn divergence_buffer_switch_with_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -71,8 +66,6 @@ fn divergence_buffer_switch_with_narrow_undo() {
 
 #[test]
 fn divergence_save_restriction_overlay_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"XXAAAA-BBBB-CCCC-DDDD-EEEE-FFFF\" 6 10 (zone b)) (12 16) #(\"-BBBB-CCCC-DDDD\" 0 4 (zone b)) 12 16 middle b t)""#
     ]];
@@ -102,8 +95,6 @@ fn divergence_save_restriction_overlay_edit() {
 
 #[test]
 fn divergence_save_excursion_through_multiple_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (2 t 2 t \"ONE\" t \"TXWO\" t \"TYHREE\" nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -142,8 +133,6 @@ fn divergence_save_excursion_through_multiple_buffers() {
 
 #[test]
 fn divergence_marker_across_buffer_kill_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (9 14 start 5 10 t t start t mid t #(\"MAIN-CONTENT\" 0 3 (part start) 4 7 (part mid)) t)""#
     ]];
@@ -178,8 +167,6 @@ fn divergence_marker_across_buffer_kill_undo() {
 
 #[test]
 fn divergence_temp_buffer_undo_isolation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"OUTER\" t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -200,8 +187,6 @@ fn divergence_temp_buffer_undo_isolation() {
 
 #[test]
 fn divergence_save_excursion_with_narrow_and_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (22 nil \"-BBBB-CCCC-DDDD\" 17 t nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -227,8 +212,6 @@ fn divergence_save_excursion_with_narrow_and_marker() {
 
 #[test]
 fn divergence_overlay_in_killed_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 test t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -251,8 +234,6 @@ fn divergence_overlay_in_killed_buffer() {
 
 #[test]
 fn divergence_buffer_locals_with_temp_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (42 99 t t 99 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -274,8 +255,6 @@ fn divergence_buffer_locals_with_temp_buffer() {
 
 #[test]
 fn divergence_switch_buffer_preserves_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 1 t t buf1 t buf2 t first t second t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

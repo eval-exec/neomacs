@@ -3,8 +3,6 @@
 //! symbol-plist / setplist, put / get shorthand, record systems,
 //! merging/diffing, configuration with inheritance.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_plist_all_value_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Store and retrieve every value type in a plist
     let form = r#"(let* ((pl nil)
                          (pl (plist-put pl :int 42))
@@ -51,8 +47,6 @@ fn oracle_prop_plist_all_value_types() {
 
 #[test]
 fn oracle_prop_plist_create_vs_update() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Track the evolution of a plist through creates and updates
     let form = r#"(let* ((pl nil)
                          ;; Create three entries
@@ -89,8 +83,6 @@ fn oracle_prop_plist_create_vs_update() {
 
 #[test]
 fn oracle_prop_plist_member_tail_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // plist-member returns the tail starting at the key
     let form = r#"(let ((pl '(:a 1 :b 2 :c 3 :d 4)))
                     (list
@@ -118,8 +110,6 @@ fn oracle_prop_plist_member_tail_semantics() {
 
 #[test]
 fn oracle_prop_symbol_plist_full_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full lifecycle: empty -> populate -> read -> replace -> clear
     let form = r#"(progn
   (unwind-protect
@@ -158,8 +148,6 @@ fn oracle_prop_symbol_plist_full_lifecycle() {
 
 #[test]
 fn oracle_prop_put_get_shorthand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // put/get are shorthands for (plist-put (symbol-plist s) ...) etc.
     let form = r#"(progn
   (unwind-protect
@@ -190,8 +178,6 @@ fn oracle_prop_put_get_shorthand() {
 
 #[test]
 fn oracle_prop_plist_record_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define a record schema and validate instances
     let form = r#"(let ((schema '((:name  . stringp)
                                    (:age   . integerp)
@@ -243,8 +229,6 @@ fn oracle_prop_plist_record_system() {
 
 #[test]
 fn oracle_prop_plist_merge_and_diff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Deep merge, diff, and intersection of plists
     let form = r#"(let ((plist-keys
                          (lambda (pl)
@@ -325,8 +309,6 @@ fn oracle_prop_plist_merge_and_diff() {
 
 #[test]
 fn oracle_prop_plist_config_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Configuration system with layers: defaults -> env -> user -> override
     let form = r#"(let ((merge-configs
                          (lambda (&rest configs)

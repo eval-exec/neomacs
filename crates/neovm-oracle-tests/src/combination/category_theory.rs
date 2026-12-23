@@ -3,8 +3,6 @@
 //! natural transformation, Maybe monad (Just/Nothing) with bind/return,
 //! List monad with bind/return, and monad laws verification.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_category_theory_morphisms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // In category theory, morphisms are arrows between objects.
     // We represent them as functions (lambdas).
     // compose(f, g)(x) = f(g(x))
@@ -76,8 +72,6 @@ fn oracle_prop_category_theory_morphisms() {
 
 #[test]
 fn oracle_prop_category_theory_functor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A functor F maps objects and morphisms from one category to another.
     // For lists: fmap = mapcar
     // Functor laws:
@@ -141,8 +135,6 @@ fn oracle_prop_category_theory_functor() {
 
 #[test]
 fn oracle_prop_category_theory_natural_transformation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A natural transformation eta: F -> G is a family of morphisms
     // such that for every morphism f: A -> B,
     //   G(f) . eta_A = eta_B . F(f)
@@ -221,8 +213,6 @@ fn oracle_prop_category_theory_natural_transformation() {
 
 #[test]
 fn oracle_prop_category_theory_maybe_monad() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Maybe monad: (just . val) for Just, nil for Nothing.
     // return(x) = (just . x)
     // bind(m, f) = if m is Nothing then Nothing else f(value(m))
@@ -322,8 +312,6 @@ fn oracle_prop_category_theory_maybe_monad() {
 
 #[test]
 fn oracle_prop_category_theory_list_monad() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // List monad: return(x) = (list x), bind = flatmap
     // Represents non-deterministic computation.
     let form = r#"(let* ((mreturn (lambda (x) (list x)))
@@ -412,8 +400,6 @@ fn oracle_prop_category_theory_list_monad() {
 
 #[test]
 fn oracle_prop_category_theory_monad_laws_verification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Systematically verify all three monad laws for both Maybe and List monads
     // across multiple test values and functions.
     let form = r#"(let* (;; Maybe monad operations
@@ -495,8 +481,6 @@ fn oracle_prop_category_theory_monad_laws_verification() {
 
 #[test]
 fn oracle_prop_category_theory_kleisli() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Kleisli composition: given monadic functions f: A -> M B and g: B -> M C,
     // the Kleisli composition (f >=> g)(x) = bind(f(x), g)
     // This forms a category (the Kleisli category) with return as identity.

@@ -8,8 +8,6 @@
 //! - deep: (deep prefix middle suffix) where prefix/suffix are digit lists
 //!   (1-4 elements) and middle is a finger tree of nodes (2-3 element tuples).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 /// Returns Elisp code defining the finger tree functions.
@@ -285,8 +283,6 @@ fn finger_tree_cleanup() -> &'static str {
 
 #[test]
 fn oracle_prop_finger_tree_push_left_right() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -324,8 +320,6 @@ fn oracle_prop_finger_tree_push_left_right() {
 
 #[test]
 fn oracle_prop_finger_tree_pop_left_right() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -366,8 +360,6 @@ fn oracle_prop_finger_tree_pop_left_right() {
 
 #[test]
 fn oracle_prop_finger_tree_many_elements() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -410,8 +402,6 @@ fn oracle_prop_finger_tree_many_elements() {
 
 #[test]
 fn oracle_prop_finger_tree_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -446,8 +436,6 @@ fn oracle_prop_finger_tree_roundtrip() {
 
 #[test]
 fn oracle_prop_finger_tree_deque_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -504,8 +492,6 @@ fn oracle_prop_finger_tree_deque_operations() {
 
 #[test]
 fn oracle_prop_finger_tree_indexed_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -571,8 +557,6 @@ fn oracle_prop_finger_tree_indexed_access() {
 
 #[test]
 fn oracle_prop_finger_tree_concatenation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}

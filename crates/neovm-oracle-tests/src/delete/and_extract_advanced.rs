@@ -4,8 +4,6 @@
 //! combined with insert to move text, extract and compare with
 //! buffer-substring.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_delete_and_extract_various_regions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract different sub-regions from a buffer and verify both
     // the extracted text and the remaining buffer content.
     let form = r#"(let ((results nil))
@@ -65,8 +61,6 @@ fn oracle_prop_delete_and_extract_various_regions() {
 
 #[test]
 fn oracle_prop_delete_and_extract_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insert propertized text, extract a region spanning multiple
     // property runs, and verify the extracted string has the
     // correct properties while the buffer lost them.
@@ -107,8 +101,6 @@ fn oracle_prop_delete_and_extract_text_properties() {
 
 #[test]
 fn oracle_prop_delete_and_extract_narrowed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Narrow the buffer, extract from the narrowed region, then widen
     // to see the full picture. Positions are relative to narrowed region.
     let form = r#"(with-temp-buffer
@@ -144,8 +136,6 @@ fn oracle_prop_delete_and_extract_narrowed() {
 
 #[test]
 fn oracle_prop_delete_and_extract_entire_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extracting (point-min) to (point-max) should return the full
     // content and leave the buffer empty, similar to erase-buffer.
     let form = r#"(let ((content "The quick brown fox jumps over the lazy dog.\nSecond line.\n")
@@ -189,8 +179,6 @@ fn oracle_prop_delete_and_extract_entire_buffer() {
 
 #[test]
 fn oracle_prop_delete_and_extract_empty_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extracting a zero-length region (start = end) should return ""
     // and leave the buffer completely untouched.
     let form = r#"(with-temp-buffer
@@ -225,8 +213,6 @@ fn oracle_prop_delete_and_extract_empty_region() {
 
 #[test]
 fn oracle_prop_delete_and_extract_move_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a "move text" operation: extract from one location,
     // insert at another. Test moving text forward and backward.
     let form = r#"(progn
@@ -285,8 +271,6 @@ Returns the buffer content after the move."
 
 #[test]
 fn oracle_prop_delete_and_extract_vs_buffer_substring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // For various regions, compare the result of delete-and-extract-region
     // with what buffer-substring would have returned for the same region.
     // They should be string-equal (including text properties from
@@ -328,8 +312,6 @@ fn oracle_prop_delete_and_extract_vs_buffer_substring() {
 
 #[test]
 fn oracle_prop_delete_and_extract_chained_assembly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use delete-and-extract-region repeatedly to disassemble a buffer
     // into parts, then reassemble them in a different order in a new buffer.
     let form = r#"(let ((src (get-buffer-create " *neovm-extract-src*"))

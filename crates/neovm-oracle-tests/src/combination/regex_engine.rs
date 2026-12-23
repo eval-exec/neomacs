@@ -6,8 +6,6 @@
 //! Tests parsing regex into AST, compiling AST to NFA (Thompson's construction),
 //! and matching various patterns against test strings.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_regex_engine_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // AST node types:
     //   (lit CHAR)        - literal character
     //   (dot)             - any character
@@ -186,8 +182,6 @@ fn oracle_prop_regex_engine_parser() {
 
 #[test]
 fn oracle_prop_regex_engine_nfa_compiler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // NFA state: integer. Transitions stored in hash table.
     // Fragment: (start accept transitions) where transitions is a list
     // of (from-state match-spec to-state), match-spec is char, 'any, or 'epsilon
@@ -415,8 +409,6 @@ fn oracle_prop_regex_engine_nfa_compiler() {
 
 #[test]
 fn oracle_prop_regex_engine_nfa_simulator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--re-state-counter 0)
   (defvar neovm--re-tokens nil)
@@ -672,8 +664,6 @@ fn oracle_prop_regex_engine_nfa_simulator() {
 
 #[test]
 fn oracle_prop_regex_engine_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--re-state-counter 0)
   (defvar neovm--re-tokens nil)
@@ -933,8 +923,6 @@ fn oracle_prop_regex_engine_search() {
 
 #[test]
 fn oracle_prop_regex_engine_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--re-state-counter 0)
   (defvar neovm--re-tokens nil)
@@ -1169,8 +1157,6 @@ fn oracle_prop_regex_engine_edge_cases() {
 
 #[test]
 fn oracle_prop_regex_engine_practical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test the engine on practical-ish patterns, verify consistency
     let form = r#"(progn
   (defvar neovm--re-state-counter 0)

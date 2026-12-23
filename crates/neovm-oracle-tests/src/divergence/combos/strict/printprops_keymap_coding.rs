@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_e4_print_length_level_circle_escape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"(a b c ...)\" \"(a (b ...))\" \"(#1=(1 2) #1#)\" \"\\\"a\\\\nb\tc\\\"\" \"(...)\" \"(... ... ...)\")""#
     ]];
@@ -30,7 +28,6 @@ fn div_e4_print_length_level_circle_escape() {
 
 #[test]
 fn div_e4_prin1_multibyte_and_escape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\\"plain\\\"\" \"\\\"with \\\\\\\"quote\\\\\\\"\\\"\" \"\\\"tab\there\\\"\" \"\\\"café\\\"\" \"\\\"日本\\\"\" \"\\\"a\\\\nb\\\"\" \"\\\"caf\\\\x00e9\\\"\")""#
     ]];
@@ -50,7 +47,6 @@ fn div_e4_prin1_multibyte_and_escape() {
 
 #[test]
 fn div_e4_text_property_set_remove_returns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t (face bold) (face bold) t nil t (foo bar baz qux) t nil)""#
     ]];
@@ -74,7 +70,6 @@ fn div_e4_text_property_set_remove_returns() {
 
 #[test]
 fn div_e4_add_text_properties_multi_prop_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((c 3 b 2 a 1) (weight heavy face bold) (face bold weight heavy) (baz qux foo bar))""#
     ]];
@@ -97,7 +92,6 @@ fn div_e4_add_text_properties_multi_prop_order() {
 
 #[test]
 fn div_e4_add_text_prop_after_disjoint_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((face bold) (face italic weight heavy) (face italic weight heavy) nil)""#
     ]];
@@ -118,7 +112,6 @@ fn div_e4_add_text_prop_after_disjoint_set() {
 
 #[test]
 fn div_e4_keymap_inheritance_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (parent-a child-b t parent-a [97] t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -140,7 +133,6 @@ fn div_e4_keymap_inheritance_parent() {
 
 #[test]
 fn div_e4_frame_window_tree_traversal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function window-root)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -157,7 +149,6 @@ fn div_e4_frame_window_tree_traversal() {
 
 #[test]
 fn div_e4_encode_coding_various_lengths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 10 4 \"ABC\" 3 6 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -175,7 +166,6 @@ fn div_e4_encode_coding_various_lengths() {
 
 #[test]
 fn div_e4_current_active_maps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t 2 t Control-X-prefix find-file)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -6,12 +6,9 @@
 //! name must never share a plist.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_put_get_keep_uninterned_symbol_plists_separate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((uninterned (make-symbol "neomacs--oracle-plist-id"))
        (interned (intern "neomacs--oracle-plist-id"))
@@ -42,8 +39,6 @@ fn oracle_put_get_keep_uninterned_symbol_plists_separate() {
 
 #[test]
 fn oracle_setplist_is_verbatim_and_identity_based() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((uninterned (make-symbol "neomacs--oracle-setplist-id"))
        (interned (intern "neomacs--oracle-setplist-id"))
@@ -74,8 +69,6 @@ fn oracle_setplist_is_verbatim_and_identity_based() {
 
 #[test]
 fn oracle_get_honors_non_nil_overriding_plist_environment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((sym (make-symbol "neomacs--oracle-override-plist"))
        (prop (make-symbol "neomacs--oracle-override-prop"))
@@ -100,8 +93,6 @@ fn oracle_get_honors_non_nil_overriding_plist_environment() {
 
 #[test]
 fn oracle_symbol_plist_malformed_get_put_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((sym (make-symbol "neomacs--oracle-bad-plist")))
   (unwind-protect
@@ -126,8 +117,6 @@ fn oracle_symbol_plist_malformed_get_put_semantics() {
 
 #[test]
 fn oracle_symbol_plist_nil_and_t_are_mutable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((nil-old (symbol-plist nil))
       (t-old (symbol-plist t)))

@@ -6,7 +6,6 @@
 //! org-mode fontification. (Both engines (require 'org) successfully.)
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 fn org(form: &str) {
     let _ = form;
@@ -14,7 +13,6 @@ fn org(form: &str) {
 
 #[test]
 fn div_org_element_parse_root_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     org("");
     let expect = expect_test::expect![[r#""OK (org-data 1)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -34,7 +32,6 @@ fn div_org_element_parse_root_type() {
 
 #[test]
 fn div_org_headline_raw_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     org("");
     let expect = expect_test::expect![[r#""OK \"Buy milk\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -53,7 +50,6 @@ fn div_org_headline_raw_value() {
 
 #[test]
 fn div_org_headline_todo_keyword_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     org("");
     let expect = expect_test::expect![[r#""OK (\"DONE\" done 2)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -74,7 +70,6 @@ fn div_org_headline_todo_keyword_level() {
 
 #[test]
 fn div_org_headline_tags_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     org("");
     let expect = expect_test::expect![[r#""OK (65 (\"tag1\" \"tag2\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -94,7 +89,6 @@ fn div_org_headline_tags_priority() {
 
 #[test]
 fn div_org_link_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     org("");
     let expect =
         expect_test::expect![[r#""OK (\"https\" \"//example.com\" \"https://example.com\")""#]];
@@ -117,7 +111,6 @@ fn div_org_link_parse() {
 
 #[test]
 fn div_org_src_block_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     org("");
     let expect = expect_test::expect![[r#""OK (\"emacs-lisp\" \"(+ 1 2)\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -138,7 +131,6 @@ fn div_org_src_block_parse() {
 
 #[test]
 fn div_org_table_align() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     org("");
     let expect = expect_test::expect![[r#""OK \"| a | b |\\n| 1 | 2 |\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -157,7 +149,6 @@ fn div_org_table_align() {
 
 #[test]
 fn div_org_fontify_bold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     org("");
     let expect = expect_test::expect![[r#""OK (bold)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -176,7 +167,6 @@ fn div_org_fontify_bold() {
 
 #[test]
 fn div_org_property_drawer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     org("");
     let expect = expect_test::expect![[r#""OK ((\"KEY\" \"value\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -196,7 +186,6 @@ fn div_org_property_drawer() {
 
 #[test]
 fn div_org_itemize_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     org("");
     let expect = expect_test::expect![[r#""OK (\"- \" \"- \" \"- \")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -216,7 +205,6 @@ fn div_org_itemize_list() {
 
 #[test]
 fn div_org_map_entries_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     org("");
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp buffer)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -234,7 +222,6 @@ fn div_org_map_entries_count() {
 
 #[test]
 fn div_org_timestamp_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     org("");
     let expect = expect_test::expect![[r#""OK (2024 1 15)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -256,7 +243,6 @@ fn div_org_timestamp_parse() {
 
 #[test]
 fn div_org_todo_keywords_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     org("");
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
@@ -271,7 +257,6 @@ fn div_org_todo_keywords_default() {
 
 #[test]
 fn div_org_section_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     org("");
     let expect = expect_test::expect![[r#""OK 5""#]];
     crate::common::assert_oracle_parity_expect(

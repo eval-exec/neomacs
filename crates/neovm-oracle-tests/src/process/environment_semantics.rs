@@ -6,12 +6,9 @@
 //! let-bound environment changes.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_setenv_mutates_let_bound_process_environment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((process-environment (copy-sequence process-environment)))
   (setenv "NEOMACS_ORACLE_ENV_A" "one")
@@ -33,8 +30,6 @@ fn oracle_prop_setenv_mutates_let_bound_process_environment() {
 
 #[test]
 fn oracle_prop_setenv_nil_creates_negative_entry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((process-environment (copy-sequence process-environment)))
   (setenv "NEOMACS_ORACLE_ENV_NEG" "present")
@@ -53,8 +48,6 @@ fn oracle_prop_setenv_nil_creates_negative_entry() {
 
 #[test]
 fn oracle_prop_getenv_internal_explicit_env_list_first_match_and_negative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((env '("A=first" "B" "A=second" "C=")))
   (list
@@ -70,8 +63,6 @@ fn oracle_prop_getenv_internal_explicit_env_list_first_match_and_negative() {
 
 #[test]
 fn oracle_prop_getenv_internal_explicit_env_list_strict_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((env '("AA=long" "A=short" 42 "B" ("C=bad") "C=value"
              "D=one" "D" "E=" "=empty-name" "F")))
@@ -95,8 +86,6 @@ fn oracle_prop_getenv_internal_explicit_env_list_strict_edges() {
 
 #[test]
 fn oracle_prop_setenv_internal_mutation_and_scan_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (let ((env (list "A=old" "B=old" 42 "A=late")))
@@ -124,8 +113,6 @@ fn oracle_prop_setenv_internal_mutation_and_scan_edges() {
 
 #[test]
 fn oracle_prop_substitute_env_in_file_name_uses_lisp_environment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((process-environment (copy-sequence process-environment)))
   (setenv "NEOMACS_ORACLE_ENV_DIR" "/tmp/env-root")
@@ -144,8 +131,6 @@ fn oracle_prop_substitute_env_in_file_name_uses_lisp_environment() {
 
 #[test]
 fn oracle_prop_with_environment_variables_scoping_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((process-environment (copy-sequence process-environment)))
   (setenv "NEOMACS_ORACLE_WITH_ENV_A" "outer")

@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_prop_gde_review_empty_narrowing_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((default-text-properties '(face italic x fallback q default-q)) out)
   (with-temp-buffer
     (insert "abcdef")
@@ -36,7 +35,6 @@ fn oracle_prop_gde_review_empty_narrowing_properties() {
 
 #[test]
 fn oracle_prop_gde_review_empty_narrowing_compiled_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((f (byte-compile
           (lambda (pos object)
             (list (text-properties-at pos object)

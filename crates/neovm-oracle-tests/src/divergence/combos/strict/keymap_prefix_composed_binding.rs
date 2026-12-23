@@ -4,11 +4,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_p4_prefix_command_and_key_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (self-insert-command probe-prefix t bar)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_p4_prefix_command_and_key_binding() {
 
 #[test]
 fn div_p4_composed_keymap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (from-parent from-child t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -47,7 +44,6 @@ fn div_p4_composed_keymap() {
 
 #[test]
 fn div_p4_global_local_key_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (find-file keyboard-quit t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -62,7 +58,6 @@ fn div_p4_global_local_key_binding() {
 
 #[test]
 fn div_p4_keymap_parent_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (m1-x m2-y t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

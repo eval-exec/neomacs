@@ -5,12 +5,9 @@
 //! `void-variable` if the target buffer has no local value.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_buffer_local_toplevel_value_read_set_and_missing_local_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((b1 (get-buffer-create " *bltv-oracle-1*"))
       (b2 (get-buffer-create " *bltv-oracle-2*")))
@@ -36,8 +33,6 @@ fn oracle_buffer_local_toplevel_value_read_set_and_missing_local_errors() {
 
 #[test]
 fn oracle_buffer_local_toplevel_value_ignores_active_let_local_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/eval.c:local_toplevel_binding finds the saved SPECPDL_LET_LOCAL
     // entry.  set-buffer-local-toplevel-value updates that saved toplevel
     // value while the active let-bound value remains visible until unwind.

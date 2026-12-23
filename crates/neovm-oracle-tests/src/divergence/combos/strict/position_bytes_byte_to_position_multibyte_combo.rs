@@ -4,11 +4,8 @@
 //! prone surface (per the UTF-8 divergence notes).
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_position_bytes_byte_to_position_ascii_cjk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "abc日本語def")
@@ -33,7 +30,6 @@ fn div_v8_position_bytes_byte_to_position_ascii_cjk() {
 
 #[test]
 fn div_v8_position_bytes_combining_marks_emoji() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "xÄy您好z")
@@ -57,7 +53,6 @@ fn div_v8_position_bytes_combining_marks_emoji() {
 
 #[test]
 fn div_v8_position_bytes_empty_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "")

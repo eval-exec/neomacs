@@ -1,12 +1,9 @@
 //! Divergence tests: regex backreference + match-data + replace + overlay combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_regex_backref_replace_preserve_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"quxXXXbaz quxYYYbaz quxZZZbaz\" 1 1 middle 1 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -32,8 +29,6 @@ fn divergence_regex_backref_replace_preserve_overlay() {
 
 #[test]
 fn divergence_nested_match_data_save_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"alpha\" \"123\" \"beta\" \"alpha\" \"123\" t t nil t t)""#
     ]];
@@ -64,8 +59,6 @@ fn divergence_nested_match_data_save_restore() {
 
 #[test]
 fn divergence_replace_with_overlay_at_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"AAAA-XXXX-CCCC-XXXX-EEEE\" 4 5 6 10 14 15 a-b b-c c-d 24)""#
     ]];
@@ -96,8 +89,6 @@ fn divergence_replace_with_overlay_at_boundary() {
 
 #[test]
 fn divergence_regex_match_data_with_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"MATCH2\") t t \"MATCH1 nomatch MATCH2 nomatch MATCH3\")""#
     ]];
@@ -121,8 +112,6 @@ fn divergence_regex_match_data_with_narrowing() {
 
 #[test]
 fn divergence_replace_preserves_textprop_intervals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"keep-OK-keep-OK-keep\" 0 4 (zone start) 8 12 (zone middle) 16 20 (zone end)) start t nil nil nil end nil nil 20)""#
     ]];
@@ -154,8 +143,6 @@ fn divergence_replace_preserves_textprop_intervals() {
 
 #[test]
 fn divergence_regex_empty_match_advance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<buffer *scratch*> 0 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -176,8 +163,6 @@ fn divergence_regex_empty_match_advance() {
 
 #[test]
 fn divergence_match_data_after_failed_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (nil t (1 6 #<buffer *scratch*>) \"hello\" t (#<marker at 1 in *scratch*> #<marker at 6 in *scratch*>) nil)""#
     ]];
@@ -201,8 +186,6 @@ fn divergence_match_data_after_failed_search() {
 
 #[test]
 fn divergence_replace_case_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hello world test\" t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -220,8 +203,6 @@ fn divergence_replace_case_conversion() {
 
 #[test]
 fn divergence_regex_with_overlay_modification_hook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"AAAA-XXXX-CCCC-DDDD-EEEE\" (modified) t 5 6 24)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -247,8 +228,6 @@ fn divergence_regex_with_overlay_modification_hook() {
 
 #[test]
 fn divergence_multi_group_regex_replace_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"Alice\" 30) (\"Bob\" 25)) nil nil nil \"name:Alice age:30 name:Bob age:25\")""#
     ]];

@@ -2,12 +2,9 @@
 //! Tests diamond inheritance, C3 linearization, method dispatch order with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_diamond_inheritance_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -83,8 +80,6 @@ fn combo_eieio_diamond_inheritance_dispatch() {
 
 #[test]
 fn combo_eieio_multi_inherit_slot_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -155,8 +150,6 @@ fn combo_eieio_multi_inherit_slot_merge() {
 
 #[test]
 fn combo_eieio_c3_linearization_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -218,8 +211,6 @@ fn combo_eieio_c3_linearization_order() {
 
 #[test]
 fn combo_eieio_multi_inherit_accessor_conflict() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -294,8 +285,6 @@ fn combo_eieio_multi_inherit_accessor_conflict() {
 
 #[test]
 fn combo_eieio_deep_hierarchy_buffer_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 22 25)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -3,11 +3,8 @@
 //! src/xdisp.c): while `selective-display` is non-nil and not an integer, a
 //! `\r` ends a line too.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_prop_line_number_at_pos_counts_carriage_returns_under_selective_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (insert "a\rb\nc\rd\ne\r")

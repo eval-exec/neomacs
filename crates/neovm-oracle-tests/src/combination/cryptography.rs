@@ -4,8 +4,6 @@
 //! HMAC-like authentication, linear congruential generator, and
 //! Bloom filter simulation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_crypto_xor_cipher() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // XOR cipher: encrypt by XOR-ing each byte with repeating key,
     // decrypt by XOR-ing again (symmetric).
     let form = r#"(let ((xor-cipher
@@ -60,8 +56,6 @@ fn oracle_prop_crypto_xor_cipher() {
 
 #[test]
 fn oracle_prop_crypto_djb2_hash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // DJB2: hash = hash * 33 + c, seeded with 5381.
     // We mask to 28 bits to stay within Elisp fixnum range safely.
     let form = r#"(let ((djb2
@@ -101,8 +95,6 @@ fn oracle_prop_crypto_djb2_hash() {
 
 #[test]
 fn oracle_prop_crypto_block_cipher_spn() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple substitution-permutation network on 8-bit blocks:
     // 1. XOR with round key
     // 2. Substitute via S-box (4-bit nibble substitution)
@@ -173,8 +165,6 @@ fn oracle_prop_crypto_block_cipher_spn() {
 
 #[test]
 fn oracle_prop_crypto_hmac_like() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simplified HMAC: HMAC(key, msg) = hash(key XOR opad || hash(key XOR ipad || msg))
     // Using our DJB2-like hash, XOR pads are 0x5c and 0x36.
     let form = r#"(let ((djb2
@@ -234,8 +224,6 @@ fn oracle_prop_crypto_hmac_like() {
 
 #[test]
 fn oracle_prop_crypto_lcg_rng() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // LCG: next = (a * current + c) mod m
     // Classic parameters: a=1103515245, c=12345, m=2^24 (stay in fixnum range)
     let form = r#"(let ((lcg-a 1103515245)
@@ -282,8 +270,6 @@ fn oracle_prop_crypto_lcg_rng() {
 
 #[test]
 fn oracle_prop_crypto_bloom_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Bloom filter: bit array with k hash functions.
     // Uses DJB2 variants (different seeds) as hash functions.
     // Supports add and maybe-contains (with possible false positives).

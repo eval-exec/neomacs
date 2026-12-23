@@ -3,11 +3,9 @@
 //! with multibyte, double-width CJK, and combining marks.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx122_string_width_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 0 11)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -21,7 +19,6 @@ fn div_cx122_string_width_ascii() {
 
 #[test]
 fn div_cx122_string_width_multibyte_2_byte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 5 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -35,7 +32,6 @@ fn div_cx122_string_width_multibyte_2_byte() {
 
 #[test]
 fn div_cx122_string_width_cjk_double_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 4 6 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -50,7 +46,6 @@ fn div_cx122_string_width_cjk_double_width() {
 
 #[test]
 fn div_cx122_char_width_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((97 1) (65 1) (48 1) (32 1) (45 1) (95 1) (945 1) (937 1) (224 1) (233 1) (252 1) (241 1) (223 1) (19990 2) (30028 2) (26085 2) (26412 2) (35486 2) (128512 2) (10 0) (9 8))""#
     ]];
@@ -68,7 +63,6 @@ fn div_cx122_char_width_matrix() {
 
 #[test]
 fn div_cx122_truncate_string_to_width_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello\" \"hello world\" \"hello...\" \"llo\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -83,7 +77,6 @@ fn div_cx122_truncate_string_to_width_basic() {
 
 #[test]
 fn div_cx122_truncate_string_with_multibyte_widths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello\" \"hello\" \"hello世\" \"café 世\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -98,7 +91,6 @@ fn div_cx122_truncate_string_with_multibyte_widths() {
 
 #[test]
 fn div_cx122_window_text_pixel_width_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function window-text-pixel-width)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -114,7 +106,6 @@ fn div_cx122_window_text_pixel_width_consistency() {
 
 #[test]
 fn div_cx122_current_column_with_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 5 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -135,7 +126,6 @@ fn div_cx122_current_column_with_multibyte() {
 
 #[test]
 fn div_cx122_move_to_column_with_cjk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 7 9 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +145,6 @@ fn div_cx122_move_to_column_with_cjk() {
 
 #[test]
 fn div_cx122_indent_to_with_tabs_and_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"x         \" \"x\t\t  \" 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -178,7 +167,6 @@ fn div_cx122_indent_to_with_tabs_and_multibyte() {
 
 #[test]
 fn div_cx122_string_pixel_width_via_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"               hello|\" \"hello               |\" \"                世界|\" \"café 世界           |\")""#
     ]];
@@ -195,7 +183,6 @@ fn div_cx122_string_pixel_width_via_format() {
 
 #[test]
 fn div_cx122_window_max_chars_per_line_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -209,7 +196,6 @@ fn div_cx122_window_max_chars_per_line_query() {
 
 #[test]
 fn div_cx122_string_width_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

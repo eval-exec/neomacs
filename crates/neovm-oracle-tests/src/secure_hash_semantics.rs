@@ -5,12 +5,9 @@
 //! an optional BINARY flag that returns a unibyte digest string.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_secure_hash_ranges_binary_and_error_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (secure-hash 'sha256 "abcdef" 1 4)
@@ -34,8 +31,6 @@ fn oracle_secure_hash_ranges_binary_and_error_edges() {
 
 #[test]
 fn oracle_secure_hash_encodes_literal_raw_bytes_from_a_multibyte_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   ;; Inserting a unibyte string into a multibyte buffer stores the high bytes

@@ -8,12 +8,9 @@
 //! insertion type semantics.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_marker_copy_set_position_insertion_type_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -72,8 +69,6 @@ fn combo_marker_copy_set_position_insertion_type_overlay_undo() {
 
 #[test]
 fn combo_marker_set_marker_buffer_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -123,8 +118,6 @@ fn combo_marker_set_marker_buffer_overlay_undo() {
 
 #[test]
 fn combo_marker_narrow_set_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -173,8 +166,6 @@ fn combo_marker_narrow_set_marker_overlay_undo() {
 
 #[test]
 fn combo_marker_buffer_local_copy_set_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -228,8 +219,6 @@ fn combo_marker_buffer_local_copy_set_overlay_undo() {
 
 #[test]
 fn combo_marker_delete_region_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

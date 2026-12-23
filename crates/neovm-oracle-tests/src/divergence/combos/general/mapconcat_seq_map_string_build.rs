@@ -2,12 +2,9 @@
 //! Tests string building patterns with mapping and joining operations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_mapconcat_basic_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"a,b,c\" \"1-2-3-4-5\" \"[hello] [world]\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -21,8 +18,6 @@ fn deficiency_mapconcat_basic_join() {
 
 #[test]
 fn deficiency_string_join_with_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"name=Alice&age=30&city=NYC\"""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -36,8 +31,6 @@ fn deficiency_string_join_with_format() {
 
 #[test]
 fn deficiency_mapconcat_with_index_via_number_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-pairlis)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -52,8 +45,6 @@ fn deficiency_mapconcat_with_index_via_number_sequence() {
 
 #[test]
 fn deficiency_seq_map_into_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"0102030405\" \"1 10 11 100 101\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -66,8 +57,6 @@ fn deficiency_seq_map_into_string() {
 
 #[test]
 fn deficiency_build_csv_from_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"Alice,30,NYC\\nBob,25,LA\\nCarol,35,SF\"""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -85,8 +74,6 @@ fn deficiency_build_csv_from_alist() {
 
 #[test]
 fn deficiency_mapconcat_empty_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"\" \"single\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -98,8 +85,6 @@ fn deficiency_mapconcat_empty_list() {
 
 #[test]
 fn deficiency_with_output_to_string_build() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK \"Header\\nLine 1\\nLine 2\\nLine 3\\nLine 4\\nLine 5\\nFooter\"""#
     ]];
@@ -116,8 +101,6 @@ fn deficiency_with_output_to_string_build() {
 
 #[test]
 fn deficiency_string_build_with_propertize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"bold and italic\" 0 4 (face bold) 9 15 (face italic)) bold italic 15)""#
     ]];
@@ -137,8 +120,6 @@ fn deficiency_string_build_with_propertize() {
 
 #[test]
 fn deficiency_format_table_with_padding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK \"Alice       95\\nBob         87\\nCharlie     92\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -154,8 +135,6 @@ fn deficiency_format_table_with_padding() {
 
 #[test]
 fn deficiency_build_html_like_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK \"<ul>\\n  <li>Apple</li>\\n  <li>Banana</li>\\n  <li>Cherry</li>\\n</ul>\"""#
     ]];

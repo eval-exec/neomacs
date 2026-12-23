@@ -5,7 +5,6 @@
 //! topological sort with multiple valid orderings, and advanced
 //! cycle extraction.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_graph_adv_tarjan_scc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Tarjan's SCC using an explicit stack emulating recursion.
   ;; Graph: alist of (node . neighbors)
@@ -105,8 +102,6 @@ fn oracle_prop_graph_adv_tarjan_scc() {
 
 #[test]
 fn oracle_prop_graph_adv_dijkstra() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Weighted graph: alist of (node . ((neighbor . weight) ...))
   ;; Dijkstra with linear scan for min (no real priority queue in Elisp)
@@ -184,8 +179,6 @@ fn oracle_prop_graph_adv_dijkstra() {
 
 #[test]
 fn oracle_prop_graph_adv_bipartite_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Check if undirected graph is bipartite using BFS 2-coloring
   (fset 'neovm--is-bipartite
@@ -264,8 +257,6 @@ fn oracle_prop_graph_adv_bipartite_check() {
 
 #[test]
 fn oracle_prop_graph_adv_cycle_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Find a cycle in directed graph, return cycle as list of nodes
   (fset 'neovm--find-cycle
@@ -329,8 +320,6 @@ fn oracle_prop_graph_adv_cycle_extraction() {
 
 #[test]
 fn oracle_prop_graph_adv_greedy_coloring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Greedy coloring: assign smallest available color to each node
   (fset 'neovm--greedy-color
@@ -401,8 +390,6 @@ fn oracle_prop_graph_adv_greedy_coloring() {
 
 #[test]
 fn oracle_prop_graph_adv_topo_sort_all_orderings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Kahn's algorithm to find ONE topological sort + verify
   ;; Then enumerate all valid orderings for small DAGs via backtracking
@@ -477,8 +464,6 @@ fn oracle_prop_graph_adv_topo_sort_all_orderings() {
 
 #[test]
 fn oracle_prop_graph_adv_bridge_finding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Find bridges using DFS with discovery time and low values
   (fset 'neovm--find-bridges
@@ -553,8 +538,6 @@ fn oracle_prop_graph_adv_bridge_finding() {
 
 #[test]
 fn oracle_prop_graph_adv_eulerian_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Check if undirected graph has Eulerian circuit (all degrees even)
   ;; or Eulerian path (exactly 0 or 2 odd-degree vertices)
@@ -630,8 +613,6 @@ fn oracle_prop_graph_adv_eulerian_detection() {
 
 #[test]
 fn oracle_prop_graph_adv_kruskal_mst() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Union-Find with path compression
   (fset 'neovm--uf-make
@@ -718,8 +699,6 @@ fn oracle_prop_graph_adv_kruskal_mst() {
 
 #[test]
 fn oracle_prop_graph_adv_prim_mst() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Prim's algorithm with linear scan for min-weight edge
   (fset 'neovm--prim-mst
@@ -786,8 +765,6 @@ fn oracle_prop_graph_adv_prim_mst() {
 
 #[test]
 fn oracle_prop_graph_adv_degree_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Compute in-degree, out-degree, sources, sinks for directed graph
   (fset 'neovm--degree-analysis
@@ -843,8 +820,6 @@ fn oracle_prop_graph_adv_degree_analysis() {
 
 #[test]
 fn oracle_prop_graph_adv_transpose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Transpose: reverse all edge directions
   (fset 'neovm--transpose-graph

@@ -1,12 +1,9 @@
 //! Divergence tests: ERT testing framework, assertions deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_ert_core() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil nil t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -23,8 +20,6 @@ fn divergence_ert_core() {
 
 #[test]
 fn divergence_ert_selectors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -39,8 +34,6 @@ fn divergence_ert_selectors() {
 
 #[test]
 fn divergence_buttercup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -53,8 +46,6 @@ fn divergence_buttercup() {
 
 #[test]
 fn divergence_ert_mock() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -67,8 +58,6 @@ fn divergence_ert_mock() {
 
 #[test]
 fn divergence_debugger() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -85,8 +74,6 @@ fn divergence_debugger() {
 
 #[test]
 fn divergence_backtrace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -100,8 +87,6 @@ fn divergence_backtrace() {
 
 #[test]
 fn divergence_trace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -116,8 +101,6 @@ fn divergence_trace() {
 
 #[test]
 fn divergence_elisp_demos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -130,8 +113,6 @@ fn divergence_elisp_demos() {
 
 #[test]
 fn divergence_finder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -144,8 +125,6 @@ fn divergence_finder() {
 
 #[test]
 fn divergence_package_tests() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

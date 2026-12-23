@@ -3,8 +3,6 @@
 //! numbers, booleans, null, nested structures, whitespace handling,
 //! and error recovery/reporting.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_rd_adv_json_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--json-is-ws
@@ -134,8 +130,6 @@ fn oracle_prop_rd_adv_json_tokenizer() {
 
 #[test]
 fn oracle_prop_rd_adv_json_parser_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Tokenizer (compact)
@@ -299,8 +293,6 @@ fn oracle_prop_rd_adv_json_parser_full() {
 
 #[test]
 fn oracle_prop_rd_adv_json_deep_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Reuse tokenizer/parser from above (compact inline)
@@ -441,8 +433,6 @@ fn oracle_prop_rd_adv_json_deep_nesting() {
 
 #[test]
 fn oracle_prop_rd_adv_json_ast_queries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse JSON then query the AST: get by key, get by index,
     // walk paths, count nodes, extract leaf values.
     let form = r#"
@@ -637,8 +627,6 @@ fn oracle_prop_rd_adv_json_ast_queries() {
 
 #[test]
 fn oracle_prop_rd_adv_json_error_recovery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parser that reports errors but attempts to continue
     let form = r#"
 (progn
@@ -795,8 +783,6 @@ fn oracle_prop_rd_adv_json_error_recovery() {
 
 #[test]
 fn oracle_prop_rd_adv_json_serialize_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse JSON, serialize AST back to string, verify round-trip by re-parsing.
     let form = r#"
 (progn

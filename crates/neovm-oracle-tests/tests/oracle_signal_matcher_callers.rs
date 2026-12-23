@@ -32,7 +32,6 @@ use crate::common;
 
 #[test]
 fn file_error_family_is_fmemq_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (put 'file-error 'error-conditions '(error))
   (list (error-message-string '(file-error "a" "b"))

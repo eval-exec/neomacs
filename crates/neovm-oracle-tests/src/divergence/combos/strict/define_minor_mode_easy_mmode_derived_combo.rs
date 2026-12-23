@@ -3,11 +3,8 @@
 //! mode parent/body, and easy-mmode define-minor-mode keymap body.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_define_minor_mode_toggle_lighter_keymap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (define-minor-mode probe-mmr-mode
@@ -29,7 +26,6 @@ fn div_v8_define_minor_mode_toggle_lighter_keymap() {
 
 #[test]
 fn div_v8_define_global_minor_mode_globalized() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (define-minor-mode probe-gmm-mode
@@ -49,7 +45,6 @@ fn div_v8_define_global_minor_mode_globalized() {
 
 #[test]
 fn div_v8_define_derived_mode_parent_syntax_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (define-derived-mode probe-derived-mode prog-mode "ProbeDer"

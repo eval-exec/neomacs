@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_sort_vector_merge_unwind_and_live_key_reads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((out nil))
       (dolist (shape '(lo hi))
         (dolist (stop '(132 145 160 180 200))

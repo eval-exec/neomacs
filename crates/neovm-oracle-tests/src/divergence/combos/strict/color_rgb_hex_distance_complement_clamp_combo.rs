@@ -3,11 +3,8 @@
 //! color-srgb-to-xyz, and color-supported-p.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_color_rgb_hex_name_distance_complement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (color-rgb-to-hex 1.0 0.0 0.0 2)
       (color-rgb-to-hex 0.5 0.25 0.75)
@@ -26,7 +23,6 @@ fn div_v8_color_rgb_hex_name_distance_complement() {
 
 #[test]
 fn div_v8_color_clamp_srgb_to_lab_hsl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (color-clamp 1.5)
       (color-clamp -0.5)
@@ -42,7 +38,6 @@ fn div_v8_color_clamp_srgb_to_lab_hsl() {
 
 #[test]
 fn div_v8_color_defined_values_gray_p_nearest() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (color-defined-p "red")
       (color-defined-p "notacolor")

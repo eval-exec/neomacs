@@ -2,11 +2,8 @@
 //! Any nil-in-Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_face_new_frame_defaults_remapping_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'face-id)
       (boundp 'face-new-frame-defaults)
@@ -27,7 +24,6 @@ fn div_v8_face_new_frame_defaults_remapping_var_sweep() {
 
 #[test]
 fn div_v8_face_definition_face_attribute_resolved_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'face-documentation)
       (boundp 'face-override-user)
@@ -48,7 +44,6 @@ fn div_v8_face_definition_face_attribute_resolved_var_sweep() {
 
 #[test]
 fn div_v8_face_attr_constants_support_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'face-attribute-name-alist)
       (boundp 'face-attributes-as-vector)

@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_f4_mode_line_format_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"%e\" mode-line-front-space mode-line-mule-info mode-line-client mode-line-modified mode-line-remote mode-line-window-dedicated mode-line-frame-identification mode-line-buffer-identification \"   \" mode-line-position (project-mode-line project-mode-line-format) (vc-mode vc-mode) \"  \" mode-line-modes mode-line-misc-info mode-line-end-spaces) nil nil)""#
     ]];
@@ -26,7 +24,6 @@ fn div_f4_mode_line_format_defaults() {
 
 #[test]
 fn div_f4_frame_title_format_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((multiple-frames \"%b\" (\"\" \"%b - [EMACS-PRODUCT] at \" system-name)) (multiple-frames \"%b\" (\"\" \"%b - [EMACS-PRODUCT] at \" system-name)))""#
     ]];
@@ -50,7 +47,6 @@ fn div_f4_frame_title_format_defaults() {
 
 #[test]
 fn div_f4_display_line_numbers_body_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 t 80)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -74,7 +70,6 @@ fn div_f4_display_line_numbers_body_width() {
 
 #[test]
 fn div_f4_fringe_indicator_settings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -91,7 +86,6 @@ fn div_f4_fringe_indicator_settings() {
 
 #[test]
 fn div_f4_window_tree_complex_split() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (3 nil \" *probe-wtc2*\" 40 12 (\" *probe-wtc2*\" \" *probe-wtc3*\" \" *probe-wtc1*\"))""#
     ]];
@@ -126,7 +120,6 @@ fn div_f4_window_tree_complex_split() {
 
 #[test]
 fn div_f4_balance_windows_geometry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (7 17 12 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -153,7 +146,6 @@ fn div_f4_balance_windows_geometry() {
 
 #[test]
 fn div_f4_selective_display_motion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 4 7 19)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -172,7 +164,6 @@ fn div_f4_selective_display_motion() {
 
 #[test]
 fn div_f4_display_table_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function buffer-display-table)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

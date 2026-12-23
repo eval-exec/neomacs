@@ -6,12 +6,9 @@
 //! autoload conses whose FUNNAME would not be a symbol.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_func_arity_lambda_and_macro_arglist_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (func-arity '(lambda (a b) nil))
@@ -37,8 +34,6 @@ fn oracle_func_arity_lambda_and_macro_arglist_edges() {
 
 #[test]
 fn oracle_func_arity_symbol_indirection_and_subr_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (unwind-protect
     (progn
@@ -71,8 +66,6 @@ fn oracle_func_arity_symbol_indirection_and_subr_dispatch() {
 
 #[test]
 fn oracle_func_arity_error_ordering_for_non_functions_and_autoloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err

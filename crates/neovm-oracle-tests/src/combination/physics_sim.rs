@@ -5,8 +5,6 @@
 //! point-in-rect), gravitational N-body simulation, spring-mass system,
 //! projectile motion with drag, and elastic/inelastic collision response.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_physics_2d_vector_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; 2D vector as (x . y)
   (fset 'neovm--phys-vec2 (lambda (x y) (cons x y)))
@@ -103,8 +99,6 @@ fn oracle_prop_physics_2d_vector_operations() {
 
 #[test]
 fn oracle_prop_physics_verlet_integration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; Stormer-Verlet: x(t+dt) = 2*x(t) - x(t-dt) + a(t)*dt^2
   ;; More stable than Euler for oscillatory systems
@@ -164,8 +158,6 @@ fn oracle_prop_physics_verlet_integration() {
 
 #[test]
 fn oracle_prop_physics_collision_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; Circle: (cx cy radius)
   ;; Rect: (x y width height)
@@ -255,8 +247,6 @@ fn oracle_prop_physics_collision_detection() {
 
 #[test]
 fn oracle_prop_physics_nbody_gravity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; Body: (mass x y vx vy)
   (fset 'neovm--nbody-make (lambda (m x y vx vy) (list m x y vx vy)))
@@ -380,8 +370,6 @@ fn oracle_prop_physics_nbody_gravity() {
 
 #[test]
 fn oracle_prop_physics_spring_mass() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; 1D spring-mass-damper: F = -k*x - c*v
   ;; mass, spring constant k, damping c
@@ -457,8 +445,6 @@ fn oracle_prop_physics_spring_mass() {
 
 #[test]
 fn oracle_prop_physics_projectile_with_drag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; Projectile motion with air drag: F_drag = -drag_coeff * v * |v|
   ;; Using integer arithmetic: positions in units*10, velocities in units*10
@@ -558,8 +544,6 @@ fn oracle_prop_physics_projectile_with_drag() {
 
 #[test]
 fn oracle_prop_physics_collision_response() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; 1D elastic collision: conservation of momentum + kinetic energy
   ;; v1' = ((m1-m2)*v1 + 2*m2*v2) / (m1+m2)

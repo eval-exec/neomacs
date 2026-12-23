@@ -4,7 +4,6 @@ use super::*;
 
 #[test]
 fn oracle_sort_published_native_frames_for_lists_and_keyed_vectors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
       (defun neovm--gde-published-nest (levels function)
         (if (= levels 0) (funcall function)

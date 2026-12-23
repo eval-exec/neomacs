@@ -4,8 +4,6 @@
 //! roundtrip), JSON-like alist format, CSV serialization with quoting,
 //! INI-like config format, and binary-like pack/unpack of integers.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_serialization_sexp_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Serialize various Elisp data structures to strings via prin1-to-string,
     // then deserialize with read-from-string, and verify equality.
     // Covers integers, floats, strings, symbols, lists, vectors, alists, plists.
@@ -71,8 +67,6 @@ Returns (serialized deserialized equal-p)."
 
 #[test]
 fn oracle_prop_serialization_json_like_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a simple JSON-like serializer/deserializer for alists.
     // Supports: strings, integers, alists (objects), lists (arrays), nil, t.
     // Uses unwind-protect with fmakunbound for cleanup.
@@ -140,8 +134,6 @@ fn oracle_prop_serialization_json_like_format() {
 
 #[test]
 fn oracle_prop_serialization_csv_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement CSV serializer and parser:
     // - Fields containing commas, quotes, or newlines are quoted
     // - Quotes inside quoted fields are doubled
@@ -242,8 +234,6 @@ fn oracle_prop_serialization_csv_format() {
 
 #[test]
 fn oracle_prop_serialization_ini_config_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Serialize and parse an INI-like config format:
     // [section]
     // key = value
@@ -347,8 +337,6 @@ Ignores comments (lines starting with ;) and blank lines."
 
 #[test]
 fn oracle_prop_serialization_binary_pack_unpack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement pack/unpack for encoding integers as sequences of byte
     // characters in a string (big-endian). Supports u8, u16, u32.
     // Uses unwind-protect with fmakunbound for cleanup.
@@ -464,8 +452,6 @@ Returns list of unpacked values."
 
 #[test]
 fn oracle_prop_serialization_tagged_plist_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Serialize complex data to tagged plists that preserve type information,
     // then deserialize back. Tags: :int, :str, :bool, :list, :map.
     let form = r#"(unwind-protect

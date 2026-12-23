@@ -3,11 +3,8 @@
 //! and symbol-name/symbol-function/symbol-value over a private obarray.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_obarray_intern_soft_mapatoms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((ob (make-obarray 100)))
   (intern "probe-sym1" ob)
@@ -30,7 +27,6 @@ fn div_v8_obarray_intern_soft_mapatoms() {
 
 #[test]
 fn div_v8_unintern_symbol_plist_reintern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((ob (make-obarray 50)))
   (let ((s1 (intern "probe-key" ob)))
@@ -48,7 +44,6 @@ fn div_v8_unintern_symbol_plist_reintern() {
 
 #[test]
 fn div_v8_global_obmap_default_obarray_intern_soft() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (intern "probe-global-sym-xyz")

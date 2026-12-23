@@ -4,11 +4,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_s6_thread_api_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (list (fboundp 'make-thread)
@@ -29,7 +27,6 @@ fn div_s6_thread_api_availability() {
 
 #[test]
 fn div_s6_mutex_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (condition-case err
@@ -45,7 +42,6 @@ fn div_s6_mutex_basic() {
 
 #[test]
 fn div_s6_finalizer_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (condition-case err
@@ -61,7 +57,6 @@ fn div_s6_finalizer_basic() {
 
 #[test]
 fn div_s6_weak_hash_table_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (let ((h (make-hash-table :weakness 'key)))

@@ -3,11 +3,8 @@
 //! backward-same-level, and outline-level.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_outline_level_next_previous_visible_heading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'outline)
 (with-temp-buffer
@@ -27,7 +24,6 @@ fn div_v8_outline_level_next_previous_visible_heading() {
 
 #[test]
 fn div_v8_outline_forward_backward_same_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'outline)
 (with-temp-buffer
@@ -44,7 +40,6 @@ fn div_v8_outline_forward_backward_same_level() {
 
 #[test]
 fn div_v8_outline_hide_body_show_all_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'outline)
 (with-temp-buffer

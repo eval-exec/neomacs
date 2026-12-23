@@ -2,11 +2,9 @@
 //! real-world flows with markers, deadlines, and scheduling.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx144_org_agenda_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx144_org_agenda_availability() {
 
 #[test]
 fn div_cx144_org_clock_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -44,7 +41,6 @@ fn div_cx144_org_clock_availability() {
 
 #[test]
 fn div_cx144_org_capture_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -62,7 +58,6 @@ fn div_cx144_org_capture_availability() {
 
 #[test]
 fn div_cx144_org_deadline_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"<2024-12-31 Mon>\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -82,7 +77,6 @@ fn div_cx144_org_deadline_parsing() {
 
 #[test]
 fn div_cx144_org_schedule_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"<2024-06-15 Sat>\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -102,7 +96,6 @@ fn div_cx144_org_schedule_parsing() {
 
 #[test]
 fn div_cx144_org_tag_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"alpha\" \"beta\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -122,7 +115,6 @@ fn div_cx144_org_tag_extraction() {
 
 #[test]
 fn div_cx144_org_priority_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"A\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -142,7 +134,6 @@ fn div_cx144_org_priority_extraction() {
 
 #[test]
 fn div_cx144_org_property_drawer_full_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"0:30\" nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -165,7 +156,6 @@ fn div_cx144_org_property_drawer_full_parse() {
 
 #[test]
 fn div_cx144_org_todo_state_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"TODO\" 0 \"DONE\" 0 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -187,7 +177,6 @@ fn div_cx144_org_todo_state_extraction() {
 
 #[test]
 fn div_cx144_org_table_alignment_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t \"| Name | Age |\\n|------+-----|\\n| Bob  | 30  |\\n\")""#
     ]];
@@ -210,7 +199,6 @@ fn div_cx144_org_table_alignment_basic() {
 
 #[test]
 fn div_cx144_org_sparse_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t \"* Task A\\n** Sub A1\\ncontent alpha\\n** Sub A2\\ncontent beta\\n* Task B\\ncontent gamma\\n\")""#
     ]];
@@ -236,7 +224,6 @@ fn div_cx144_org_sparse_tree() {
 
 #[test]
 fn div_cx144_org_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

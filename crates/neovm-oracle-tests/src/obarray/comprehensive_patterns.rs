@@ -4,8 +4,6 @@
 //! symbol collision behavior, obarray-make/get/put/remove/size (Emacs 30+),
 //! and large-scale intern/lookup patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_obarray_comprehensive_custom_sizes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that obarrays of different sizes all work correctly for intern/intern-soft.
     // Smaller obarrays mean more hash collisions; verify correctness regardless.
     let form = r#"(let ((results nil))
@@ -48,8 +44,6 @@ fn oracle_prop_obarray_comprehensive_custom_sizes() {
 
 #[test]
 fn oracle_prop_obarray_comprehensive_unintern_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Unintern a symbol from a custom obarray and verify it's gone,
     // while other symbols remain. Test unintern by name and by symbol object.
     let form = r#"(let ((ob (make-vector 17 0)))
@@ -86,8 +80,6 @@ fn oracle_prop_obarray_comprehensive_unintern_custom() {
 
 #[test]
 fn oracle_prop_obarray_comprehensive_mapatoms_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use mapatoms to collect all symbol names from a custom obarray,
     // verify the exact set matches what was interned.
     let form = r#"(let ((ob (make-vector 11 0))
@@ -116,8 +108,6 @@ fn oracle_prop_obarray_comprehensive_mapatoms_custom() {
 
 #[test]
 fn oracle_prop_obarray_comprehensive_mapatoms_set_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use mapatoms to set symbol values in a custom obarray, then read them back.
     let form = r#"(let ((ob (make-vector 7 0)))
   (intern "neovm--ocp-msv-alpha-3301" ob)
@@ -146,8 +136,6 @@ fn oracle_prop_obarray_comprehensive_mapatoms_set_values() {
 
 #[test]
 fn oracle_prop_obarray_comprehensive_isolation_between_obarrays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two custom obarrays are fully isolated: same name interned in
     // different obarrays yields different symbol objects.
     let form = r#"(let ((ob1 (make-vector 13 0))
@@ -179,8 +167,6 @@ fn oracle_prop_obarray_comprehensive_isolation_between_obarrays() {
 
 #[test]
 fn oracle_prop_obarray_comprehensive_unintern_return_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // unintern returns t if the symbol was present, nil if not.
     // Test both cases, and test unintern from default obarray.
     let form = r#"(let ((ob (make-vector 11 0)))
@@ -200,8 +186,6 @@ fn oracle_prop_obarray_comprehensive_unintern_return_value() {
 
 #[test]
 fn oracle_prop_obarray_comprehensive_large_scale_intern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Intern 50 symbols into a small obarray (size 7) forcing heavy collisions,
     // then verify all are findable.
     let form = r#"(let ((ob (make-vector 7 0))
@@ -246,8 +230,6 @@ fn oracle_prop_obarray_comprehensive_large_scale_intern() {
 
 #[test]
 fn oracle_prop_obarray_comprehensive_collision_behavior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // With obarray size 1, ALL symbols hash to the same bucket.
     // Verify intern/lookup/unintern still works correctly in this worst case.
     let form = r#"(let ((ob (make-vector 1 0)))
@@ -287,8 +269,6 @@ fn oracle_prop_obarray_comprehensive_collision_behavior() {
 
 #[test]
 fn oracle_prop_obarray_comprehensive_emacs30_obarray_api() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test obarray-make, obarray-get, obarray-put, obarray-remove, obarray-size
     // if available (Emacs 30+). If not available, return a known sentinel.
     let form = r#"(if (fboundp 'obarray-make)
@@ -324,8 +304,6 @@ fn oracle_prop_obarray_comprehensive_emacs30_obarray_api() {
 
 #[test]
 fn oracle_prop_obarray_comprehensive_mapatoms_default_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // mapatoms on default obarray: verify known built-in symbols are present.
     // We can't compare full counts (may vary), but we can check membership.
     let form = r#"(let ((found-car nil)
@@ -354,8 +332,6 @@ fn oracle_prop_obarray_comprehensive_mapatoms_default_obarray() {
 
 #[test]
 fn oracle_prop_obarray_comprehensive_symbol_properties_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set properties on symbols in custom obarrays and verify isolation.
     let form = r#"(let ((ob1 (make-vector 11 0))
       (ob2 (make-vector 11 0)))
@@ -396,8 +372,6 @@ fn oracle_prop_obarray_comprehensive_symbol_properties_custom() {
 
 #[test]
 fn oracle_prop_obarray_comprehensive_empty_string_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // It's valid to intern a symbol with an empty string name.
     let form = r#"(let ((ob (make-vector 11 0)))
   (let ((s (intern "" ob)))

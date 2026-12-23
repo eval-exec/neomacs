@@ -6,12 +6,9 @@
 //! preserves historical slash-collapsing behavior for leading `//+`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_parse_colon_path_empty_env_slash_and_type_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((process-environment (copy-sequence process-environment)))
   (setenv "NEOMACS_ORACLE_PATH_ROOT" "/tmp/neomacs-root")

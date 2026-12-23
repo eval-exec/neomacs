@@ -1,12 +1,9 @@
 //! Divergence tests: print/read roundtrip + obarray + symbol + intern combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_symbol_function_plist_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (result-a t result-b t \"Function A\" t 1 t \"Function B\" t 2 t (doc \"Function A\" version 1) t t t)""#
     ]];
@@ -33,8 +30,6 @@ fn deficiency_symbol_function_plist_roundtrip() {
 
 #[test]
 fn deficiency_intern_soft_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (hello t world t foo t nil t hello t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -54,8 +49,6 @@ fn deficiency_intern_soft_obarray() {
 
 #[test]
 fn deficiency_mapatoms_symbol_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t (test-mapatoms-alpha test-mapatoms-delta test-mapatoms-gamma) (test-mapatoms-delta test-mapatoms-gamma))""#
     ]];
@@ -81,8 +74,6 @@ fn deficiency_mapatoms_symbol_count() {
 
 #[test]
 fn deficiency_prin1_to_string_read_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments equal 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -102,8 +93,6 @@ fn deficiency_prin1_to_string_read_roundtrip() {
 
 #[test]
 fn deficiency_obarray_modification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t sym-0 t sym-19 t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -122,8 +111,6 @@ fn deficiency_obarray_modification() {
 
 #[test]
 fn deficiency_symbol_name_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"test-sym-eq\" t \"test-sym-eq\" t nil t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -140,8 +127,6 @@ fn deficiency_symbol_name_equal() {
 
 #[test]
 fn deficiency_keyword_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t \":hello\" t \"hello\" t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -160,8 +145,6 @@ fn deficiency_keyword_symbol() {
 
 #[test]
 fn deficiency_read_string_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((42 . 2) t ((a b c) . 7) t (\"hello\" . 7) t (nil . 3) t (t . 1) t)""#
     ]];
@@ -183,8 +166,6 @@ fn deficiency_read_string_edge_cases() {
 
 #[test]
 fn deficiency_format_encoded_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"(1 2 3 4 5 6 7 8 9 10)\" t \"(\\\"a\\\" \\\"bb\\\" \\\"ccc\\\" \\\"dddd\\\")\" t \"(alpha beta gamma delta)\" t \"1 + 2 = 3\" t 22 t)""#
     ]];
@@ -204,8 +185,6 @@ fn deficiency_format_encoded_data() {
 
 #[test]
 fn deficiency_symbol_properties_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (1 t 2 t 3 t 4 t 5 t (a 1 b 2 c 3 d 4 e 5) t 1 t 5 t (c 3 d 4 e 5) t)""#
     ]];

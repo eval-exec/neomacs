@@ -3,8 +3,6 @@
 //! of two filters, spell-checker with Bloom filter pre-check, and set
 //! membership testing with false-positive rate estimation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_bloom_adv_multiple_hash_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that different hash function indices produce different hash values
     // for the same key, providing better bit distribution.
     let form = r#"(progn
@@ -70,8 +66,6 @@ fn oracle_prop_bloom_adv_multiple_hash_functions() {
 
 #[test]
 fn oracle_prop_bloom_adv_configurable_fp_rate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // More hash functions generally means lower false-positive rate (up to a point).
     // Test filters with 1, 3, 5, 7 hash functions on the same data.
     let form = r#"(progn
@@ -170,8 +164,6 @@ fn oracle_prop_bloom_adv_configurable_fp_rate() {
 
 #[test]
 fn oracle_prop_bloom_adv_union() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Union of two Bloom filters = bitwise OR of their bit vectors.
     // The union filter should report "maybe" for all elements of both sets.
     let form = r#"(progn
@@ -282,8 +274,6 @@ fn oracle_prop_bloom_adv_union() {
 
 #[test]
 fn oracle_prop_bloom_adv_intersection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Bitwise AND of two Bloom filters approximates intersection:
     // if an element is in both A and B, it will be in the AND filter.
     // But false positives from both filters can also appear.
@@ -390,8 +380,6 @@ fn oracle_prop_bloom_adv_intersection() {
 
 #[test]
 fn oracle_prop_bloom_adv_spell_checker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a "dictionary" Bloom filter, then use it as a fast pre-check
     // before doing an expensive exact lookup in a hash table.
     let form = r#"(progn
@@ -482,8 +470,6 @@ fn oracle_prop_bloom_adv_spell_checker() {
 
 #[test]
 fn oracle_prop_bloom_adv_fp_rate_estimation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Empirically estimate false-positive rate by testing many non-member items.
     // Compare filters of different sizes to verify that larger filters have
     // lower FP rates.
@@ -589,8 +575,6 @@ fn oracle_prop_bloom_adv_fp_rate_estimation() {
 
 #[test]
 fn oracle_prop_bloom_adv_counting_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Instead of bits, use counters. Add increments counters, delete decrements.
     // Check: all counters at hash positions > 0.
     let form = r#"(progn

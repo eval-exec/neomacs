@@ -6,8 +6,6 @@
 //! match-string extraction, save-match-data interaction, multi-group regex
 //! patterns, and match data manipulation for custom replace functions.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_set_match_data_explicit_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // set-match-data takes a list of (beg end beg end ...) for each group.
     // Test with varying numbers of groups, then retrieve via match-beginning,
     // match-end, and match-data.
@@ -66,8 +62,6 @@ fn oracle_prop_set_match_data_explicit_positions() {
 
 #[test]
 fn oracle_prop_match_data_after_success_and_failure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify match-data returns a list of integers after string-match,
     // and that a failed match clears match data.
     let form = r#"(let ((results nil))
@@ -109,8 +103,6 @@ fn oracle_prop_match_data_after_success_and_failure() {
 
 #[test]
 fn oracle_prop_match_beginning_end_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test match-beginning and match-end with many groups, optional groups,
     // and unmatched groups returning nil.
     let form = r#"(let ((results nil))
@@ -172,8 +164,6 @@ fn oracle_prop_match_beginning_end_comprehensive() {
 
 #[test]
 fn oracle_prop_match_string_all_groups_and_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test match-string with group 0 and sub-groups, unmatched groups
     // returning nil, and match-string in both string and buffer contexts.
     let form = r#"(let ((results nil))
@@ -233,8 +223,6 @@ fn oracle_prop_match_string_all_groups_and_edge_cases() {
 
 #[test]
 fn oracle_prop_save_match_data_with_set_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // save-match-data should preserve and restore match data across
     // inner set-match-data and string-match operations.
     let form = r#"(progn
@@ -274,8 +262,6 @@ fn oracle_prop_save_match_data_with_set_match_data() {
 
 #[test]
 fn oracle_prop_match_data_multi_group_nested_alternation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Complex regex patterns: nested groups, alternation affecting which
     // groups participate, and iterative matching collecting all groups.
     let form = r#"(let ((results nil))
@@ -331,8 +317,6 @@ fn oracle_prop_match_data_multi_group_nested_alternation() {
 
 #[test]
 fn oracle_prop_match_data_custom_replace_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a custom replace function that uses match-data to build
     // transformed replacement strings based on captured group content.
     let form = r#"(unwind-protect
@@ -401,8 +385,6 @@ fn oracle_prop_match_data_custom_replace_function() {
 
 #[test]
 fn oracle_prop_match_data_markers_vs_integers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // string-match sets integer positions in match-data.
     // re-search-forward sets marker objects. Both should yield the same
     // logical positions when compared, and match-beginning/match-end

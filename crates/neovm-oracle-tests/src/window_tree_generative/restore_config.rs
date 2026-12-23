@@ -5,11 +5,10 @@
 //! and the live engine comparison. Expectations are populated from GNU only.
 
 use super::{Side, WindowOp, program};
-use crate::common::{assert_oracle_parity_expect, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity_expect;
 
 #[test]
 fn oracle_restore_window_configuration_preserves_top_then_bottom_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = program(&[
         WindowOp::SideWindow {
             side: Side::Above,
@@ -32,7 +31,6 @@ fn oracle_restore_window_configuration_preserves_top_then_bottom_edges() {
 
 #[test]
 fn oracle_restore_window_configuration_preserves_bottom_then_top_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = program(&[
         WindowOp::SideWindow {
             side: Side::Below,
@@ -55,7 +53,6 @@ fn oracle_restore_window_configuration_preserves_bottom_then_top_edges() {
 
 #[test]
 fn oracle_restore_window_configuration_preserves_left_then_right_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = program(&[
         WindowOp::SideWindow {
             side: Side::Left,
@@ -78,7 +75,6 @@ fn oracle_restore_window_configuration_preserves_left_then_right_edges() {
 
 #[test]
 fn oracle_restore_window_configuration_preserves_right_then_left_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = program(&[
         WindowOp::SideWindow {
             side: Side::Right,
@@ -101,7 +97,6 @@ fn oracle_restore_window_configuration_preserves_right_then_left_edges() {
 
 #[test]
 fn oracle_restore_window_configuration_preserves_two_top_slots_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = program(&[
         WindowOp::SideWindow {
             side: Side::Above,
@@ -124,7 +119,6 @@ fn oracle_restore_window_configuration_preserves_two_top_slots_edges() {
 
 #[test]
 fn oracle_restore_window_configuration_preserves_two_bottom_slots_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = program(&[
         WindowOp::SideWindow {
             side: Side::Below,
@@ -147,7 +141,6 @@ fn oracle_restore_window_configuration_preserves_two_bottom_slots_edges() {
 
 #[test]
 fn oracle_restore_window_configuration_preserves_two_left_slots_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = program(&[
         WindowOp::SideWindow {
             side: Side::Left,
@@ -170,7 +163,6 @@ fn oracle_restore_window_configuration_preserves_two_left_slots_edges() {
 
 #[test]
 fn oracle_restore_window_configuration_preserves_two_right_slots_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = program(&[
         WindowOp::SideWindow {
             side: Side::Right,
@@ -193,7 +185,6 @@ fn oracle_restore_window_configuration_preserves_two_right_slots_edges() {
 
 #[test]
 fn oracle_restore_window_configuration_preserves_frame_geometry_budget() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let side_windows = program(&[
         WindowOp::SideWindow {
             side: Side::Above,
@@ -242,7 +233,6 @@ fn oracle_restore_window_configuration_preserves_frame_geometry_budget() {
 
 #[test]
 fn oracle_restore_window_configuration_preserves_fixed_normal_window_height() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let side_windows = program(&[
         WindowOp::SideWindow {
             side: Side::Above,
@@ -277,7 +267,6 @@ fn oracle_restore_window_configuration_preserves_fixed_normal_window_height() {
 
 #[test]
 fn oracle_restore_window_configuration_preserves_normal_window_height() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let side_windows = program(&[
         WindowOp::SideWindow {
             side: Side::Above,
@@ -311,7 +300,6 @@ fn oracle_restore_window_configuration_preserves_normal_window_height() {
 
 #[test]
 fn oracle_restore_window_configuration_propagates_root_resize_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let saved_windows = program(&[
         WindowOp::SideWindow {
             side: Side::Above,
@@ -345,7 +333,6 @@ fn oracle_restore_window_configuration_propagates_root_resize_error() {
 
 #[test]
 fn oracle_restore_window_configuration_propagates_cell_reconciliation_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let saved_windows = program(&[
         WindowOp::SideWindow {
             side: Side::Above,

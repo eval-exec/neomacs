@@ -14,8 +14,6 @@
 //! 4. Idle timer interaction with `this-single-command-keys` and
 //!    `this-command` during `read_key_sequence`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -24,8 +22,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_this_command_initially_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect("(null this-command)", expect);
     assert_ok_eq("t", &o, &n);
@@ -33,8 +29,6 @@ fn oracle_prop_this_command_initially_nil() {
 
 #[test]
 fn oracle_prop_real_this_command_initially_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect("(null real-this-command)", expect);
     assert_ok_eq("t", &o, &n);
@@ -42,8 +36,6 @@ fn oracle_prop_real_this_command_initially_nil() {
 
 #[test]
 fn oracle_prop_this_original_command_initially_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect("(null this-original-command)", expect);
@@ -52,8 +44,6 @@ fn oracle_prop_this_original_command_initially_nil() {
 
 #[test]
 fn oracle_prop_last_command_initially_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect("(null last-command)", expect);
     assert_ok_eq("t", &o, &n);
@@ -65,8 +55,6 @@ fn oracle_prop_last_command_initially_nil() {
 
 #[test]
 fn oracle_prop_echo_keystrokes_help_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect("(symbol-value 'echo-keystrokes-help)", expect);
@@ -75,8 +63,6 @@ fn oracle_prop_echo_keystrokes_help_default() {
 
 #[test]
 fn oracle_prop_echo_keystrokes_default_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect("(default-value 'echo-keystrokes)", expect);
 }
@@ -87,8 +73,6 @@ fn oracle_prop_echo_keystrokes_default_value() {
 
 #[test]
 fn oracle_prop_this_command_after_call_interactively() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (call-interactively (setq this-command 'ignore))
       this-command)"#;
@@ -98,8 +82,6 @@ fn oracle_prop_this_command_after_call_interactively() {
 
 #[test]
 fn oracle_prop_this_command_set_by_setq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (setq this-command 'some-command)
       this-command)"#;
@@ -114,8 +96,6 @@ fn oracle_prop_this_command_set_by_setq() {
 
 #[test]
 fn oracle_prop_minibuffer_depth_initial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 0""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect("(minibuffer-depth)", expect);
     assert_ok_eq("0", &o, &n);
@@ -123,8 +103,6 @@ fn oracle_prop_minibuffer_depth_initial() {
 
 #[test]
 fn oracle_prop_minibufferp_initially_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect("(minibufferp)", expect);
     assert_ok_eq("nil", &o, &n);
@@ -132,8 +110,6 @@ fn oracle_prop_minibufferp_initially_nil() {
 
 #[test]
 fn oracle_prop_active_minibuffer_window_initial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect("(active-minibuffer-window)", expect);
     assert_ok_eq("nil", &o, &n);
@@ -141,8 +117,6 @@ fn oracle_prop_active_minibuffer_window_initial() {
 
 #[test]
 fn oracle_prop_minibuffer_exit_hook_bound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect("(boundp 'minibuffer-exit-hook)", expect);
@@ -151,8 +125,6 @@ fn oracle_prop_minibuffer_exit_hook_bound() {
 
 #[test]
 fn oracle_prop_minibuffer_exit_hook_is_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(listp (symbol-value 'minibuffer-exit-hook))";
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(form, expect);
@@ -165,8 +137,6 @@ fn oracle_prop_minibuffer_exit_hook_is_list() {
 
 #[test]
 fn oracle_prop_command_execute_sets_this_command() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (let ((this-command nil))
         (command-execute 'ignore)
@@ -177,8 +147,6 @@ fn oracle_prop_command_execute_sets_this_command() {
 
 #[test]
 fn oracle_prop_this_command_keys_initially_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (let ((keys (this-command-keys)))
         (length keys)))"#;
@@ -189,8 +157,6 @@ fn oracle_prop_this_command_keys_initially_empty() {
 
 #[test]
 fn oracle_unread_select_window_event_is_one_key_sequence_event() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((event (list 'select-window (list (selected-window))))
@@ -206,8 +172,6 @@ fn oracle_unread_select_window_event_is_one_key_sequence_event() {
 
 #[test]
 fn oracle_execute_kbd_macro_select_window_affects_following_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((w1 (selected-window))
@@ -229,8 +193,6 @@ fn oracle_execute_kbd_macro_select_window_affects_following_key() {
 
 #[test]
 fn oracle_multibyte_keymap_strings_do_not_bind_meta_chords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((t ignore ignore recenter nil 1) (ignore forward-word forward-word eval-expression) (4 4 \"one two three\") (ignore backward-word backward-word backward-word))""#
     ]];
@@ -278,8 +240,6 @@ fn oracle_multibyte_keymap_strings_do_not_bind_meta_chords() {
 
 #[test]
 fn oracle_local_escape_command_shadows_global_meta_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((nil nil 1) (2 \"fone two three\") (forward-word forward-word backward-word) (self-insert-command nil))""#
     ]];
@@ -316,8 +276,6 @@ fn oracle_local_escape_command_shadows_global_meta_prefix() {
 
 #[test]
 fn oracle_meta_prefix_filter_can_enable_positioned_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (ignore t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((symbols-with-pos-enabled nil)
@@ -337,8 +295,6 @@ fn oracle_meta_prefix_filter_can_enable_positioned_symbols() {
 
 #[test]
 fn oracle_execute_kbd_macro_publishes_raw_event_before_menu_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (((ignore 32)) \" \" 32 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -368,8 +324,6 @@ fn oracle_execute_kbd_macro_publishes_raw_event_before_menu_filter() {
 
 #[test]
 fn oracle_insert_special_event_file_notify_uses_special_event_map_handler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (file-notify-handle-event (42 stopped \"/tmp/x\") nil nil nil)""#
     ]];
@@ -407,8 +361,6 @@ fn oracle_insert_special_event_file_notify_uses_special_event_map_handler() {
 
 #[test]
 fn oracle_prop_this_single_command_keys_vector_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(vectorp (this-single-command-keys))";
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(form, expect);
@@ -417,16 +369,12 @@ fn oracle_prop_this_single_command_keys_vector_type() {
 
 #[test]
 fn oracle_prop_this_command_keys_type_in_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     crate::common::assert_oracle_parity_expect("(this-command-keys)", expect);
 }
 
 #[test]
 fn oracle_prop_this_single_command_keys_empty_in_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(length (this-single-command-keys))";
     let expect = expect_test::expect![[r#""OK 0""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(form, expect);
@@ -439,8 +387,6 @@ fn oracle_prop_this_single_command_keys_empty_in_batch() {
 
 #[test]
 fn oracle_prop_run_with_idle_timer_returns_timer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (let ((timer (run-with-idle-timer 10 nil 'ignore)))
         (and (timerp timer) (prog1 t (cancel-timer timer)))))"#;
@@ -451,8 +397,6 @@ fn oracle_prop_run_with_idle_timer_returns_timer() {
 
 #[test]
 fn oracle_prop_cancel_timer_returns_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (let ((timer (run-with-idle-timer 10 nil 'ignore)))
         (cancel-timer timer)
@@ -464,8 +408,6 @@ fn oracle_prop_cancel_timer_returns_nil() {
 
 #[test]
 fn oracle_prop_timerp_on_idle_timer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (let ((timer (run-with-idle-timer 10 nil 'ignore)))
         (prog1 (timerp timer) (cancel-timer timer))))"#;
@@ -476,8 +418,6 @@ fn oracle_prop_timerp_on_idle_timer() {
 
 #[test]
 fn oracle_prop_run_with_timer_returns_timer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (let ((timer (run-with-timer 10 nil 'ignore)))
         (and (timerp timer) (prog1 t (cancel-timer timer)))))"#;
@@ -488,8 +428,6 @@ fn oracle_prop_run_with_timer_returns_timer() {
 
 #[test]
 fn oracle_unbounded_read_event_services_with_timeout_without_keyboard_input() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (timed-out t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((timer-fired nil))
@@ -507,8 +445,6 @@ fn oracle_unbounded_read_event_services_with_timeout_without_keyboard_input() {
 
 #[test]
 fn oracle_prop_key_description_single_space() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(key-description [32])"#;
     let expect = expect_test::expect![[r#""OK \"SPC\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(form, expect);
@@ -517,8 +453,6 @@ fn oracle_prop_key_description_single_space() {
 
 #[test]
 fn oracle_prop_key_description_prefix_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(key-description [32 104])"#;
     let expect = expect_test::expect![[r#""OK \"SPC h\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(form, expect);
@@ -527,8 +461,6 @@ fn oracle_prop_key_description_prefix_sequence() {
 
 #[test]
 fn oracle_prop_single_key_description() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(single-key-description 32)"#;
     let expect = expect_test::expect![[r#""OK \"SPC\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(form, expect);
@@ -537,8 +469,6 @@ fn oracle_prop_single_key_description() {
 
 #[test]
 fn oracle_prop_single_key_description_with_ctrl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(single-key-description ?\\C-x)"#;
     let expect = expect_test::expect![[r#""ERR (invalid-read-syntax \"?\" 1 27)""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
@@ -550,8 +480,6 @@ fn oracle_prop_single_key_description_with_ctrl() {
 
 #[test]
 fn oracle_prop_last_command_after_command_execute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (setq this-command 'cmd-a)
       (command-execute 'ignore)
@@ -563,8 +491,6 @@ fn oracle_prop_last_command_after_command_execute() {
 
 #[test]
 fn oracle_prop_real_last_command_var_exists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(boundp 'real-last-command)";
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(form, expect);
@@ -573,8 +499,6 @@ fn oracle_prop_real_last_command_var_exists() {
 
 #[test]
 fn oracle_interactive_e_preserves_unstripped_mouse_fallback_event() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((posn (list (selected-window) 1 '(0 . 0) 0))
       (results nil))
   (dolist (spec (list (list 'double-down-mouse-1 2)
@@ -627,8 +551,6 @@ fn oracle_interactive_e_preserves_unstripped_mouse_fallback_event() {
 
 #[test]
 fn oracle_read_event_inside_kbd_macro_updates_last_input_event() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((posn (list (selected-window) 1 '(0 . 0) 0))
       (results nil))
   ;; 1. Unbounded (read-event) inside execute-kbd-macro updates last-input-event
@@ -683,8 +605,6 @@ fn oracle_read_event_inside_kbd_macro_updates_last_input_event() {
 
 #[test]
 fn oracle_execute_kbd_macro_decodes_latin1_meta_and_preserves_raw_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (save-window-excursion
     (set-window-buffer (selected-window) (current-buffer))
@@ -712,8 +632,6 @@ fn oracle_execute_kbd_macro_decodes_latin1_meta_and_preserves_raw_bytes() {
 
 #[test]
 fn oracle_prop_key_description_multibyte_flag_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (mapcar (lambda (spec) (multibyte-string-p (key-description (kbd spec))))
           (list "C-x C-f" "M-x" "C-M-a" "TAB" "<tab>" "RET" "C-c a b" "" "<f1>" "C-<left>"))
@@ -726,8 +644,6 @@ fn oracle_prop_key_description_multibyte_flag_matches_gnu() {
 
 #[test]
 fn oracle_prop_text_char_description_shapes_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((c 28) (r 4194176))
   (list (append (text-char-description c) nil)
         (multibyte-string-p (text-char-description c))
@@ -745,8 +661,6 @@ fn oracle_prop_text_char_description_shapes_match_gnu() {
 /// in the selected window's buffer.
 #[test]
 fn oracle_nested_key_read_in_timer_does_not_leak_into_outer_key_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar oracle-nested-read-hit-count 0)
   (defvar oracle-nested-read-hit-buffers nil)
@@ -804,8 +718,6 @@ fn oracle_nested_key_read_in_timer_does_not_leak_into_outer_key_sequence() {
 /// published keys remain visible after the nested reader returns.
 #[test]
 fn oracle_nested_key_read_preserves_gnu_command_key_publication() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (setq unread-command-events nil)
   (let (inner inner-keys inner-raw inner-single)
@@ -836,8 +748,6 @@ fn oracle_nested_key_read_preserves_gnu_command_key_publication() {
 /// own `keybuf` accumulator was suspended and restored independently.
 #[test]
 fn oracle_nested_key_read_then_outer_command_publishes_gnu_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (setq unread-command-events nil)
   (let (after-inner outer-keys outer-raw
@@ -871,8 +781,6 @@ fn oracle_nested_key_read_then_outer_command_publishes_gnu_keys() {
 /// publication. The raw publication remains what the nested reader left.
 #[test]
 fn oracle_translation_callback_nested_read_replays_command_keys_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((map (make-sparse-keymap))
         (key-translation-map (make-sparse-keymap))
         (results nil))
@@ -908,8 +816,6 @@ fn oracle_translation_callback_nested_read_replays_command_keys_like_gnu() {
 /// read's key does not remain published.
 #[test]
 fn oracle_applied_unchanged_translation_replays_publication() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((key-translation-map (make-sparse-keymap))
         (map (make-sparse-keymap)))
   (define-key map "b" #'ignore)

@@ -1,10 +1,8 @@
 /// Batch 478: desktop, recentf, savehist, bookmark, winner, follow, hl-line.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx478_desktop_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'desktop)
@@ -16,7 +14,6 @@ fn div_cx478_desktop_basic() {
 
 #[test]
 fn div_cx478_recentf_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'recentf)
@@ -28,7 +25,6 @@ fn div_cx478_recentf_basic() {
 
 #[test]
 fn div_cx478_savehist_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'savehist)
@@ -40,7 +36,6 @@ fn div_cx478_savehist_basic() {
 
 #[test]
 fn div_cx478_bookmark_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'bookmark)
@@ -52,7 +47,6 @@ fn div_cx478_bookmark_basic() {
 
 #[test]
 fn div_cx478_winner_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'winner)
@@ -64,7 +58,6 @@ fn div_cx478_winner_basic() {
 
 #[test]
 fn div_cx478_follow_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'follow)
@@ -76,7 +69,6 @@ fn div_cx478_follow_basic() {
 
 #[test]
 fn div_cx478_hl_line_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'hl-line)
@@ -90,7 +82,6 @@ fn div_cx478_hl_line_basic() {
 
 #[test]
 fn div_cx478_whitespace_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'whitespace)
@@ -104,7 +95,6 @@ fn div_cx478_whitespace_basic() {
 
 #[test]
 fn div_cx478_tabs_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"tabs\")""#
     ]];
@@ -118,7 +108,6 @@ fn div_cx478_tabs_basic() {
 
 #[test]
 fn div_cx478_server_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'server)
@@ -130,7 +119,6 @@ fn div_cx478_server_basic() {
 
 #[test]
 fn div_cx478_emacsclient_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"emacsclient\")""#
     ]];
@@ -144,7 +132,6 @@ fn div_cx478_emacsclient_basic() {
 
 #[test]
 fn div_cx478_tramp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'tramp)
@@ -156,7 +143,6 @@ fn div_cx478_tramp_basic() {
 
 #[test]
 fn div_cx478_dbus_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK dbus""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (require 'dbus) (error (car e)))
@@ -167,7 +153,6 @@ fn div_cx478_dbus_basic() {
 
 #[test]
 fn div_cx478_makefile_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'make-mode)
@@ -179,7 +164,6 @@ fn div_cx478_makefile_basic() {
 
 #[test]
 fn div_cx478_imenu_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'imenu)

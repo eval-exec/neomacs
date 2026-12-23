@@ -5,11 +5,8 @@
 //! configuration save/restore.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_window_configuration_save_set_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b1 (get-buffer-create " *probe-wc-a*"))
       (b2 (get-buffer-create " *probe-wc-b*")))
@@ -37,7 +34,6 @@ fn div_v8_window_configuration_save_set_roundtrip() {
 
 #[test]
 fn div_v8_save_window_excursion_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-swe*")))
   (unwind-protect
@@ -59,7 +55,6 @@ fn div_v8_save_window_excursion_restore() {
 
 #[test]
 fn div_v8_window_state_get_put_parameter_survival() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-wsp*")))
   (unwind-protect

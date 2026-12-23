@@ -2,11 +2,9 @@
 //! `derived-mode` / `text-property-list` patterns.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx156_tabulated_list_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx156_tabulated_list_availability() {
 
 #[test]
 fn div_cx156_derived_mode_define() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -46,7 +43,6 @@ fn div_cx156_derived_mode_define() {
 
 #[test]
 fn div_cx156_derived_mode_inherits_syntax_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -68,7 +64,6 @@ fn div_cx156_derived_mode_inherits_syntax_table() {
 
 #[test]
 fn div_cx156_text_property_list_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function text-property-list)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -86,7 +81,6 @@ fn div_cx156_text_property_list_extraction() {
 
 #[test]
 fn div_cx156_add_text_properties_idempotent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((face bold) (face bold) (weight heavy face bold) t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -108,7 +102,6 @@ fn div_cx156_add_text_properties_idempotent() {
 
 #[test]
 fn div_cx156_set_text_property_single_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold bold italic italic nil 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -129,7 +122,6 @@ fn div_cx156_set_text_property_single_replace() {
 
 #[test]
 fn div_cx156_tabulated_list_format_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (t t (\"Name\" 30 t) (\"Value\" 10 nil :right-align t))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -150,7 +142,6 @@ fn div_cx156_tabulated_list_format_query() {
 
 #[test]
 fn div_cx156_derived_mode_with_abbrev_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -173,7 +164,6 @@ fn div_cx156_derived_mode_with_abbrev_table() {
 
 #[test]
 fn div_cx156_derived_mode_with_after_hook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t (:fired))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -196,7 +186,6 @@ fn div_cx156_derived_mode_with_after_hook() {
 
 #[test]
 fn div_cx156_text_property_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -7,12 +7,9 @@
 //! it involves lazy evaluation, syntax tables, and text properties.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_fontlock_insert_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // Insert into fontified buffer; markers/overlays track.
     crate::common::assert_oracle_parity_expect(
@@ -48,8 +45,6 @@ fn combo_fontlock_insert_marker_overlay_undo() {
 
 #[test]
 fn combo_fontlock_replace_keyword_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // Replace keyword; font-lock must re-fontify.
     crate::common::assert_oracle_parity_expect(
@@ -83,8 +78,6 @@ fn combo_fontlock_replace_keyword_marker_overlay_undo() {
 
 #[test]
 fn combo_fontlock_narrow_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // Narrow, edit, undo; font-lock state must survive.
     crate::common::assert_oracle_parity_expect(
@@ -119,8 +112,6 @@ fn combo_fontlock_narrow_marker_overlay_undo() {
 
 #[test]
 fn combo_fontlock_buffer_local_major_mode_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // Buffer-local major mode affects fontification.
     crate::common::assert_oracle_parity_expect(
@@ -156,8 +147,6 @@ fn combo_fontlock_buffer_local_major_mode_marker_overlay() {
 
 #[test]
 fn combo_fontlock_delete_region_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // Delete region in fontified buffer; undo restores.
     crate::common::assert_oracle_parity_expect(

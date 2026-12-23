@@ -4,8 +4,6 @@
 //! turtle graphics, metacircular evaluators, calculators with variables,
 //! and pattern-matching rule engines.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_mini_forth_interpreter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-forth
     (lambda (program)
@@ -107,8 +103,6 @@ fn oracle_prop_mini_forth_interpreter() {
 
 #[test]
 fn oracle_prop_mini_brainfuck() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-bf
     (lambda (code)
@@ -177,8 +171,6 @@ fn oracle_prop_mini_brainfuck() {
 
 #[test]
 fn oracle_prop_mini_logo_turtle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-turtle
     (lambda (commands)
@@ -247,8 +239,6 @@ fn oracle_prop_mini_logo_turtle() {
 
 #[test]
 fn oracle_prop_mini_lisp_metacircular() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-meval
     (lambda (expr env)
@@ -355,8 +345,6 @@ fn oracle_prop_mini_lisp_metacircular() {
 
 #[test]
 fn oracle_prop_mini_calculator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A calculator that processes statements: (set var expr), (expr), (print var)
     let form = r#"(progn
   (fset 'neovm--test-calc-eval
@@ -459,8 +447,6 @@ fn oracle_prop_mini_calculator() {
 
 #[test]
 fn oracle_prop_mini_pattern_rule_engine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pattern language: match expressions against patterns with guards
     // Patterns: 'any, (lit val), (var name), (cons p1 p2), (guard pat pred)
     let form = r#"(progn

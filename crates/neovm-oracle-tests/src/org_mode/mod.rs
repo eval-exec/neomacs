@@ -5,7 +5,6 @@
 //! timestamp, and Babel behavior surface at the Elisp boundary.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 mod advanced_scenarios;
 mod agenda_workflow;

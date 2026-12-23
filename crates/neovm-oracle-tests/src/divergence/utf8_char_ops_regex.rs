@@ -6,13 +6,11 @@
 //! (`[:alpha:]`, `\w`, `[a-z]`) over multibyte text.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- char-width (highest-yield divergence target) ---------------------------
 
 #[test]
 fn div_utf8_char_width_ascii_and_latin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 1 1 8 0 1 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -25,7 +23,6 @@ fn div_utf8_char_width_ascii_and_latin() {
 
 #[test]
 fn div_utf8_char_width_cjk_and_hangul() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 2 2 2 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -38,7 +35,6 @@ fn div_utf8_char_width_cjk_and_hangul() {
 
 #[test]
 fn div_utf8_char_width_emoji_and_supplementary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 2 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -51,7 +47,6 @@ fn div_utf8_char_width_emoji_and_supplementary() {
 
 #[test]
 fn div_utf8_char_width_combining_and_zero_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0 0 0 0 0 1)""#]];
     // Combining marks and zero-width characters must be width 0 in GNU.
     crate::common::assert_oracle_parity_expect(
@@ -69,7 +64,6 @@ fn div_utf8_char_width_combining_and_zero_width() {
 
 #[test]
 fn div_utf8_char_width_control_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 2 2 2 2 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -84,7 +78,6 @@ fn div_utf8_char_width_control_chars() {
 
 #[test]
 fn div_utf8_upcase_german_sharp_s() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"STRASSE\" 7 \"strasse\" \"GROSS\")""#]];
     // ß upcases to "SS" (two chars) in GNU; a likely divergence under simple
     // Unicode mapping.
@@ -100,7 +93,6 @@ fn div_utf8_upcase_german_sharp_s() {
 
 #[test]
 fn div_utf8_upcase_downcase_accented() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"CAFÉ\" \"café\" \"RÉSÜMÉ\" \"résumé\" \"Héllo Wörld\" \"Café Résumé\")""#
     ]];
@@ -117,7 +109,6 @@ fn div_utf8_upcase_downcase_accented() {
 
 #[test]
 fn div_utf8_char_upcase_downcase_single() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function char-upcase)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -130,7 +121,6 @@ fn div_utf8_char_upcase_downcase_single() {
 
 #[test]
 fn div_utf8_upcase_greek_and_cyrillic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"ΆΡΧΉ\" \"αρχη\" \"ПРИВЕТ\" \"привет\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -145,7 +135,6 @@ fn div_utf8_upcase_greek_and_cyrillic() {
 
 #[test]
 fn div_utf8_char_charset_classification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (ascii unicode-bmp unicode-bmp unicode-bmp unicode-bmp eight-bit)""#
     ]];
@@ -165,7 +154,6 @@ fn div_utf8_char_charset_classification() {
 
 #[test]
 fn div_utf8_charsetp_and_encoding_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function charset-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -183,7 +171,6 @@ fn div_utf8_charsetp_and_encoding_basics() {
 
 #[test]
 fn div_utf8_regex_ascii_class_vs_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -197,7 +184,6 @@ fn div_utf8_regex_ascii_class_vs_multibyte() {
 
 #[test]
 fn div_utf8_regex_posix_alpha_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -211,7 +197,6 @@ fn div_utf8_regex_posix_alpha_class() {
 
 #[test]
 fn div_utf8_regex_word_constituent_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 5)""#]];
     // \w word-constituent includes non-ASCII letters under multibyte syntax.
     crate::common::assert_oracle_parity_expect(
@@ -226,7 +211,6 @@ fn div_utf8_regex_word_constituent_class() {
 
 #[test]
 fn div_utf8_regex_match_multibyte_literal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 7 1 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -241,7 +225,6 @@ fn div_utf8_regex_match_multibyte_literal() {
 
 #[test]
 fn div_utf8_regexp_quote_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"a\\\\.b\\\\+é\\\\?c\" \"世界\" 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -255,7 +238,6 @@ fn div_utf8_regexp_quote_multibyte() {
 
 #[test]
 fn div_utf8_skip_chars_forward_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 8""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -270,7 +252,6 @@ fn div_utf8_skip_chars_forward_multibyte() {
 
 #[test]
 fn div_utf8_skip_chars_forward_nonascii_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 7""#]];
     crate::common::assert_oracle_parity_expect(
         r#"

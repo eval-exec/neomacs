@@ -4,8 +4,6 @@
 //! list partitioning by predicate, group-by operation, sliding window over list,
 //! and frequency histogram construction.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_linkedlist_rotation_advanced() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Rotate left and right with wrap-around, double-rotation for identity,
     // rotation of sublists, and rotation combined with reversal.
     let form = r#"(progn
@@ -72,8 +68,6 @@ fn oracle_prop_linkedlist_rotation_advanced() {
 
 #[test]
 fn oracle_prop_linkedlist_interleave_zip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Interleave elements from multiple lists, handling unequal lengths,
     // and deinterleave back.
     let form = r#"(progn
@@ -147,8 +141,6 @@ fn oracle_prop_linkedlist_interleave_zip() {
 
 #[test]
 fn oracle_prop_linkedlist_rle_advanced() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // RLE encode/decode, verify roundtrip, handle nested list elements,
     // compute compression ratio.
     let form = r#"(progn
@@ -216,8 +208,6 @@ fn oracle_prop_linkedlist_rle_advanced() {
 
 #[test]
 fn oracle_prop_linkedlist_partition_by_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Partition list into sublists based on a predicate, preserving order.
     // Also partition into N buckets by a classifier function.
     let form = r#"(progn
@@ -295,8 +285,6 @@ fn oracle_prop_linkedlist_partition_by_predicate() {
 
 #[test]
 fn oracle_prop_linkedlist_group_by() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Group elements by a key function using hash tables for O(n) grouping,
     // then sort groups by key for deterministic output.
     let form = r#"(progn
@@ -355,8 +343,6 @@ fn oracle_prop_linkedlist_group_by() {
 
 #[test]
 fn oracle_prop_linkedlist_sliding_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate all contiguous sublists of size K, compute moving average,
     // and find window with maximum sum.
     let form = r#"(progn
@@ -423,8 +409,6 @@ fn oracle_prop_linkedlist_sliding_window() {
 
 #[test]
 fn oracle_prop_linkedlist_frequency_histogram() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a frequency histogram, find top-k elements, compute mode and
     // unique count, and verify the histogram sums to the original length.
     let form = r#"(progn

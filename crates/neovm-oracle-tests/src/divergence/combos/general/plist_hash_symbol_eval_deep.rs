@@ -2,12 +2,9 @@
 //! Tests property list infrastructure across multiple collection types.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_plist_put_get_with_nonexistent_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (red large nil nil (color red size large) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -24,8 +21,6 @@ fn deficiency_plist_put_get_with_nonexistent_keys() {
 
 #[test]
 fn deficiency_plist_put_returns_new_list_not_mutated() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((a 99 b 2 c 3) (a 99 b 2 c 3) (a 99 b 2 c 3) 99 3 99)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -43,8 +38,6 @@ fn deficiency_plist_put_returns_new_list_not_mutated() {
 
 #[test]
 fn deficiency_hash_table_with_eql_test_and_float_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (one-half two-half three-int nil 3 nil 2 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -66,8 +59,6 @@ fn deficiency_hash_table_with_eql_test_and_float_keys() {
 
 #[test]
 fn deficiency_symbol_plist_cross_symbol_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (container (a b c) element sym1 (a b c) (type container items (a b c)) (type element parent sym1))""#
     ]];
@@ -92,8 +83,6 @@ fn deficiency_symbol_plist_cross_symbol_access() {
 
 #[test]
 fn deficiency_hash_table_iteration_with_maphash_and_collect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"key-0\" . 0) (\"key-1\" . 1) (\"key-2\" . 4) (\"key-3\" . 9) (\"key-4\" . 16)) 5 4 16)""#
     ]];
@@ -115,8 +104,6 @@ fn deficiency_hash_table_iteration_with_maphash_and_collect() {
 
 #[test]
 fn deficiency_nested_hash_table_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 20 nil 1 2 t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -138,8 +125,6 @@ fn deficiency_nested_hash_table_values() {
 
 #[test]
 fn deficiency_plist_to_hash_table_conversion_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\\\"Alice\\\" 30 \\\"NYC\\\" 95 \\\"Alice\\\" 30)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -163,8 +148,6 @@ fn deficiency_plist_to_hash_table_conversion_roundtrip() {
 
 #[test]
 fn deficiency_symbol_plist_with_lots_of_keys_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -185,8 +168,6 @@ fn deficiency_symbol_plist_with_lots_of_keys_stress() {
 
 #[test]
 fn deficiency_hash_table_clear_and_refill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 0 5 100 103 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -208,8 +189,6 @@ fn deficiency_hash_table_clear_and_refill() {
 
 #[test]
 fn deficiency_plist_member_vs_plist_get_for_nil_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 nil 3 nil nil (b nil c 3 d nil) (d nil) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

@@ -5,10 +5,9 @@
 //! org-timestamp from time and format roundtrip, org-list-make-
 //! subtree, and org-export to file with body-only.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo77_agenda_todo_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:org-agenda-todo-fbound t) (:todo-count 3) (:remaining-todo 0) (:now-done 4))""#
     ]];
@@ -27,7 +26,6 @@ fn combo77_agenda_todo_batch() {
 }
 #[test]
 fn combo77_agenda_redo_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:redo-fbound t :kill-fbound t :quit-fbound t :exit-fbound t)""#
     ]];
@@ -43,7 +41,6 @@ fn combo77_agenda_redo_cycle() {
 }
 #[test]
 fn combo77_babel_results_replace_raw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"**not org**\" (:buffer \"#+begin_src emacs-lisp :results replace raw\\n\\\"**not org**\\\"\\n#+end_src\\n\\n#+RESULTS:\\n**not org**\\n\"))""##
     ]];
@@ -60,7 +57,6 @@ fn combo77_babel_results_replace_raw() {
 }
 #[test]
 fn combo77_element_create_babel_call() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:type babel-call) (:call \"square\") (:inside-header '(:x . \"5\")) (:str-hash-call 0))""#
     ]];
@@ -79,7 +75,6 @@ fn combo77_element_create_babel_call() {
 }
 #[test]
 fn combo77_timestamp_from_string_to_format_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-timestamp-parser)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (let ((ts (org-timestamp-from-string "<2024-03-15 Fri 14:30>")))
@@ -96,7 +91,6 @@ fn combo77_timestamp_from_string_to_format_all() {
 }
 #[test]
 fn combo77_org_list_make_subtree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:make-subtree-fbound t) (:item-count-before 4) (:after \"* item 1\\n* item 2\\n** sub\\n* item 3\\n\") (:headline-count-after 4))""#
     ]];
@@ -116,7 +110,6 @@ fn combo77_org_list_make_subtree() {
 }
 #[test]
 fn combo77_export_to_file_body_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"(with-temp-buffer (org-mode) (require 'ox-html)
  (insert "* Test\nBody.\n")
@@ -130,7 +123,6 @@ fn combo77_export_to_file_body_only() {
 }
 #[test]
 fn combo77_org_face_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:face-at-point-fbound t) (:face-prop nil) (:body-face nil))""#
     ]];
@@ -148,7 +140,6 @@ fn combo77_org_face_at_point() {
 }
 #[test]
 fn combo77_org_set_effort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:set-effort-fbound t) (:effort \"2:30\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -164,7 +155,6 @@ fn combo77_org_set_effort() {
 }
 #[test]
 fn combo77_org_archive_to_archive_sibling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:archive-to-fbound t :archive-subtree-fbound t :archive-default-fbound t :archive-save-fbound t)""#
     ]];

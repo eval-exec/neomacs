@@ -6,12 +6,9 @@
 //! symbols when `symbols-with-pos-enabled` is non-nil.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_position_symbol_basic_accessors_and_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((sp (position-symbol 'neomacs--oracle-sympos 42))
        (sp2 (position-symbol sp 77))
@@ -38,8 +35,6 @@ fn oracle_position_symbol_basic_accessors_and_predicates() {
 
 #[test]
 fn oracle_position_symbol_type_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -64,8 +59,6 @@ fn oracle_position_symbol_type_errors() {
 
 #[test]
 fn oracle_position_symbol_accepts_negative_fixnum_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((neg (position-symbol 'neomacs--oracle-negative-pos -1))
        (copied (position-symbol neg (position-symbol 'other 9))))
@@ -84,8 +77,6 @@ fn oracle_position_symbol_accepts_negative_fixnum_positions() {
 
 #[test]
 fn oracle_symbol_with_pos_enabled_controls_symbolp_and_eq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((sp-a (position-symbol 'neomacs--oracle-sympos-eq 10))
       (sp-b (position-symbol 'neomacs--oracle-sympos-eq 20)))
@@ -106,8 +97,6 @@ fn oracle_symbol_with_pos_enabled_controls_symbolp_and_eq() {
 
 #[test]
 fn oracle_read_symbols_with_positions_records_source_offsets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((symbols-with-pos-enabled t))
   (let ((form (read "(alpha beta (gamma . delta))")))
@@ -166,8 +155,6 @@ const BYTE_COMPILED_EQ_SYMBOLP_FORM: &str = r#"
 
 #[test]
 fn oracle_byte_compiled_eq_and_symbolp_see_symbols_with_pos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t (1 (\"1000000000000 0100000000000 0010000000000 0001000000000 0000100000000 0000010000000 0000001000000 0000000100000 0000000010000 0000000001000 0000000000100 0000000000010 0000000000001\" \"0001111000000\")) (1 (\"1101000000000 1101000000000 0010100000000 1101000000000 0010100000000 0000010000000 0000001000000 0000000100000 0000000010000 0000000001000 0000000000100 0000000000010 0000000000001\" \"1111111000000\")))""#
     ]];
@@ -178,8 +165,6 @@ fn oracle_byte_compiled_eq_and_symbolp_see_symbols_with_pos() {
 /// function compiled at its first call.
 #[test]
 fn oracle_byte_compiled_eq_and_symbolp_see_symbols_with_pos_jit_threshold_1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t (1 (\"1000000000000 0100000000000 0010000000000 0001000000000 0000100000000 0000010000000 0000001000000 0000000100000 0000000010000 0000000001000 0000000000100 0000000000010 0000000000001\" \"0001111000000\")) (1 (\"1101000000000 1101000000000 0010100000000 1101000000000 0010100000000 0000010000000 0000001000000 0000000100000 0000000010000 0000000001000 0000000000100 0000000000010 0000000000001\" \"1111111000000\")))""#
     ]];

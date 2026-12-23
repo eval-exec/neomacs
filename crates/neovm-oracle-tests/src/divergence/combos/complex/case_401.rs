@@ -9,13 +9,11 @@
 //! bool-vector count/op.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// selective-display: ^L (page-break) used as display separator;
 /// column/line counting may differ from GNU.
 #[test]
 fn div_cx401_selective_display_column_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 3 3 17 \"aaa\\nbbb\\fccc\\fddd\\neee\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -38,7 +36,6 @@ fn div_cx401_selective_display_column_count() {
 /// test via string-width + format with padding.
 #[test]
 fn div_cx401_char_width_table_ignored_pad() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 1 \"   a\" \"  ab\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -59,7 +56,6 @@ fn div_cx401_char_width_table_ignored_pad() {
 /// differently or not at all.
 #[test]
 fn div_cx401_display_eval_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((eval (prog1 (format \"[%d]\" counter) (setq counter (1+ counter)))) 0)""#
     ]];
@@ -80,7 +76,6 @@ fn div_cx401_display_eval_property() {
 /// should inherit other properties from the category symbol's plist.
 #[test]
 fn div_cx401_overlay_category_inherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold highlight nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -102,7 +97,6 @@ fn div_cx401_overlay_category_inherit() {
 /// should account for display glyph widths.
 #[test]
 fn div_cx401_vertical_motion_display_glyph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 8 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -123,7 +117,6 @@ fn div_cx401_vertical_motion_display_glyph() {
 /// different pixel dimensions for text with display substitutions.
 #[test]
 fn div_cx401_window_text_pixel_size_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((0 . 0) 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -142,7 +135,6 @@ fn div_cx401_window_text_pixel_size_display() {
 /// buffer-local-variables with overlays and text properties active.
 #[test]
 fn div_cx401_buffer_local_vars_overlay_active() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((neo-cx401-local . 42) (buffer-file-name) 21)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -165,7 +157,6 @@ fn div_cx401_buffer_local_vars_overlay_active() {
 /// may produce different formatted command descriptions.
 #[test]
 fn div_cx401_substitute_command_keys_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"\\nUses keymap ‘map’, which is not currently defined.\\n\"""#
     ]];
@@ -184,7 +175,6 @@ fn div_cx401_substitute_command_keys_map() {
 /// wrong-number-of-arguments, invalid-function, etc.
 #[test]
 fn div_cx401_format_message_error_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 f car nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -210,7 +200,6 @@ fn div_cx401_format_message_error_deep() {
 /// differ from GNU's high-resolution time arithmetic.
 #[test]
 fn div_cx401_encode_time_float_seconds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1781634630.5 1781634630.0 0.5 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -229,7 +218,6 @@ fn div_cx401_encode_time_float_seconds() {
 /// compare by contents for hash lookup.
 #[test]
 fn div_cx401_hash_equal_vector_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 \"xyz\" \"de\" missing)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -250,7 +238,6 @@ fn div_cx401_hash_equal_vector_keys() {
 /// Neomacs doesn't recognize the eight-bit charset properly.
 #[test]
 fn div_cx401_decode_char_eight_bit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((4194176 128) (4194208 160) (4194248 200) (4194303 255))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -268,7 +255,6 @@ fn div_cx401_decode_char_eight_bit() {
 /// char-category-set may differ.
 #[test]
 fn div_cx401_category_table_char_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments char-category-set 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -289,7 +275,6 @@ fn div_cx401_category_table_char_set() {
 /// syntax-table text properties.
 #[test]
 fn div_cx401_parse_partial_sexp_comment_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((0 nil 1 nil nil nil 0 nil nil nil nil) (0 nil 10 nil nil nil 0 nil nil nil nil) (0 nil 18 nil nil nil 0 nil nil nil nil))""#
     ]];
@@ -313,7 +298,6 @@ fn div_cx401_parse_partial_sexp_comment_narrow() {
 /// may differ between Neomacs and GNU.
 #[test]
 fn div_cx401_event_basic_type_modifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((nil (meta control) t) (nil (control) t) (nil (meta) t) (mouse-1 (shift click) t) (nil (hyper) t) (nil (alt) t))""#
     ]];
@@ -332,7 +316,6 @@ fn div_cx401_event_basic_type_modifiers() {
 /// bool-vector count of set bits + op with different lengths.
 #[test]
 fn div_cx401_bool_vector_count_op() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-length-argument 5 5 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -355,7 +338,6 @@ fn div_cx401_bool_vector_count_op() {
 /// two buffers and verify marker/overlay attachment.
 #[test]
 fn div_cx401_buffer_swap_text_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments buffer-swap-text 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -384,7 +366,6 @@ fn div_cx401_buffer_swap_text_marker_overlay() {
 /// edge case with backreferences.
 #[test]
 fn div_cx401_replace_match_numeric_subexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"123\" \"456\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -405,7 +386,6 @@ fn div_cx401_replace_match_numeric_subexp() {
 /// regex search with case-folding over Greek text.
 #[test]
 fn div_cx401_looking_at_search_backward_casefold_greek() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil 17 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -429,7 +409,6 @@ fn div_cx401_looking_at_search_backward_casefold_greek() {
 /// edge case for line counting with page breaks.
 #[test]
 fn div_cx401_line_number_selective_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 3 3 \"ne1\\nline2\\fline3\\nline4\\flin\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -450,7 +429,6 @@ fn div_cx401_line_number_selective_narrow() {
 /// handle :space display spec differently in column accounting.
 #[test]
 fn div_cx401_display_space_spec_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (14 2 4 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -470,7 +448,6 @@ fn div_cx401_display_space_spec_column() {
 /// locale-sensitive comparison.
 #[test]
 fn div_cx401_string_collate_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"a\" \"ä\" \"o\" \"ö\" \"ß\" \"u\" \"ü\" \"z\") (\"a\" \"o\" \"u\" \"z\" \"ß\" \"ä\" \"ö\" \"ü\"))""#
     ]];

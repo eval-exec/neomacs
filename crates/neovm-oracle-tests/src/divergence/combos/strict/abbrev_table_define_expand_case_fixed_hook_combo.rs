@@ -4,11 +4,8 @@
 //! clear-abbrev-table / abbrev-table-p.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_abbrev_table_define_symbol_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((table (make-abbrev-table)))
   (define-abbrev table "ab" "about")
@@ -27,7 +24,6 @@ fn div_v8_abbrev_table_define_symbol_expansion() {
 
 #[test]
 fn div_v8_expand_abbrev_case_fixed_hook_invocation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((table (make-abbrev-table))
       (hook-fired nil))
@@ -56,7 +52,6 @@ fn div_v8_expand_abbrev_case_fixed_hook_invocation() {
 
 #[test]
 fn div_v8_clear_abbrev_table_count_and_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((table (make-abbrev-table)))
   (define-abbrev table "ab" "about" nil :count 5)

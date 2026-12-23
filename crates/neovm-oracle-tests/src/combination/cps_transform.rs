@@ -3,8 +3,6 @@
 //! trampolined CPS for stack safety, CPS-based exception handling,
 //! CPS-based coroutines, and a CPS-based interpreter for a small language.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cps_basic_arithmetic_and_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // CPS-transform arithmetic: instead of returning values directly,
     // pass results to continuation functions.
     // Direct: (+ (* 2 3) (* 4 5))
@@ -101,8 +97,6 @@ fn oracle_prop_cps_basic_arithmetic_and_let() {
 
 #[test]
 fn oracle_prop_cps_conditional_expressions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // CPS-transform conditional expressions:
     // (if test then else) becomes (test-k (lambda (b) (if b (then-k k) (else-k k))))
     let form = r#"(progn
@@ -212,8 +206,6 @@ fn oracle_prop_cps_conditional_expressions() {
 
 #[test]
 fn oracle_prop_cps_trampolined_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Trampoline: instead of directly calling continuations (which builds
     // stack), return thunks (zero-arg lambdas). The trampoline loop
     // bounces until it gets a non-function value.
@@ -321,8 +313,6 @@ fn oracle_prop_cps_trampolined_recursion() {
 
 #[test]
 fn oracle_prop_cps_exception_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Instead of a single continuation k, pass two: success-k and error-k.
     // Operations can signal errors via error-k instead of success-k.
     let form = r#"(progn
@@ -429,8 +419,6 @@ fn oracle_prop_cps_exception_handling() {
 
 #[test]
 fn oracle_prop_cps_coroutines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate coroutines by capturing continuations at yield points.
     // A coroutine is a state machine: each "yield" saves the remaining
     // computation as a continuation and returns the yielded value.
@@ -536,8 +524,6 @@ fn oracle_prop_cps_coroutines() {
 
 #[test]
 fn oracle_prop_cps_interpreter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A CPS interpreter for a small language with:
     // - numbers (self-evaluating)
     // - variables (lookup in environment)
@@ -654,8 +640,6 @@ fn oracle_prop_cps_interpreter() {
 
 #[test]
 fn oracle_prop_cps_higher_order_transforms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // CPS versions of map, filter, and fold that thread continuations
     // through list processing
     let form = r#"(progn

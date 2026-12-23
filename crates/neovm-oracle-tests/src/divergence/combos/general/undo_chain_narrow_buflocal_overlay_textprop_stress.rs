@@ -8,12 +8,9 @@
 //! restore narrowing state alongside buffer content.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_undo_chain_narrow_buflocal_overlay_textprop_regex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -124,8 +121,6 @@ fn combo_undo_chain_narrow_buflocal_overlay_textprop_regex() {
 
 #[test]
 fn combo_undo_chain_nested_narrow_evaporate_textprop_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -215,8 +210,6 @@ fn combo_undo_chain_nested_narrow_evaporate_textprop_marker() {
 
 #[test]
 fn combo_undo_chain_buflocal_undo_list_narrow_overlay_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -303,8 +296,6 @@ fn combo_undo_chain_buflocal_undo_list_narrow_overlay_priority() {
 
 #[test]
 fn combo_undo_chain_replace_match_narrow_marker_overlay_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -373,8 +364,6 @@ fn combo_undo_chain_replace_match_narrow_marker_overlay_textprop() {
 
 #[test]
 fn combo_undo_chain_save_restriction_narrow_buflocal_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

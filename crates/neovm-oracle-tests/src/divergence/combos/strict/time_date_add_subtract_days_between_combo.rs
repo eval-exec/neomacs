@@ -3,11 +3,8 @@
 //! time-to-seconds, and seconds-to-string.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_time_add_subtract_less_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'time-date)
 (list (time-add 0 1)
@@ -27,7 +24,6 @@ fn div_v8_time_add_subtract_less_equal() {
 
 #[test]
 fn div_v8_days_between_time_to_seconds_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'time-date)
 (list (days-between "2025-01-01" "2024-01-01")
@@ -44,7 +40,6 @@ fn div_v8_days_between_time_to_seconds_to_string() {
 
 #[test]
 fn div_v8_date_to_time_encode_decode_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'time-date)
 (let ((tz (getenv "TZ")))

@@ -3,11 +3,8 @@
 //! macros), and cl-symbol-macrolet (symbol macros).
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_flet_labels_local_recursive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-flet ((double (x) (* x 2)))
@@ -26,7 +23,6 @@ fn div_v8_cl_flet_labels_local_recursive() {
 
 #[test]
 fn div_v8_cl_macrolet_symbol_macrolet() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-macrolet ((when2 (c &rest body) `(if ,c (progn ,@body))))
@@ -45,7 +41,6 @@ fn div_v8_cl_macrolet_symbol_macrolet() {
 
 #[test]
 fn div_v8_cl_flet_shadowing_builtin_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-flet ((car (x) (cadr x)))

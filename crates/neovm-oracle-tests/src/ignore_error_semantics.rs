@@ -6,12 +6,9 @@
 //! empty body macroexpands to nil.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_ignore_error_macroexpansion_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (macroexpand '(ignore-error (end-of-file) (read "")))
@@ -27,8 +24,6 @@ fn oracle_ignore_error_macroexpansion_edges() {
 
 #[test]
 fn oracle_ignore_error_runtime_condition_matching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (ignore-error (end-of-file) (read ""))

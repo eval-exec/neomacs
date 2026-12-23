@@ -1,12 +1,9 @@
 //! Divergence tests: complex error recovery + resource cleanup scenarios.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_temp_buffer_cleanup_on_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((caught error) t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((buf-count-before (length (buffer-list)))
@@ -23,8 +20,6 @@ fn divergence_temp_buffer_cleanup_on_error() {
 
 #[test]
 fn divergence_unwind_protect_buffer_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"test error\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((temp-buf nil)
@@ -46,8 +41,6 @@ fn divergence_unwind_protect_buffer_cleanup() {
 
 #[test]
 fn divergence_nested_unwind_with_multiple_cleanups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (cleanup-1 cleanup-2 cleanup-3)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((log nil))
@@ -66,8 +59,6 @@ fn divergence_nested_unwind_with_multiple_cleanups() {
 
 #[test]
 fn divergence_condition_case_error_data_integrity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((wrong-type-argument 2 (listp 42)) nil (arith-error nil))""#
     ]];
@@ -88,8 +79,6 @@ fn divergence_condition_case_error_data_integrity() {
 
 #[test]
 fn divergence_save_excursion_restore_on_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 11 11)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -108,8 +97,6 @@ fn divergence_save_excursion_restore_on_error() {
 
 #[test]
 fn divergence_save_restriction_restore_on_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 7 3 7 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -129,8 +116,6 @@ fn divergence_save_restriction_restore_on_error() {
 
 #[test]
 fn divergence_marker_recovery_after_failed_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 \"ABCD123EFGHIJ\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -149,8 +134,6 @@ fn divergence_marker_recovery_after_failed_edit() {
 
 #[test]
 fn deficiency_error_message_formatting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"test hello 42\" \"Wrong type argument: listp, 42\" \"Args out of range: 10, 5\")""#
     ]];
@@ -171,8 +154,6 @@ fn deficiency_error_message_formatting() {
 
 #[test]
 fn divergence_signal_vs_error_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((generic (\"Invalid error symbol\" custom-error-signal-xxx)) (error-handler (\"generic\")))""#
     ]];
@@ -191,8 +172,6 @@ fn divergence_signal_vs_error_condition_case() {
 
 #[test]
 fn divergence_user_error_vs_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((user \"user mistake\") (error \"real error\"))""#]];
     crate::common::assert_oracle_parity_expect(
         "(list

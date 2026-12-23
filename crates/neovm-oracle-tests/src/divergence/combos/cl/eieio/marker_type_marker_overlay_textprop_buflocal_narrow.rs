@@ -3,12 +3,9 @@
 //! Tests marker insertion-type behavior under complex editing scenarios.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_mtype_advance_vs_stay_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -90,8 +87,6 @@ fn combo_eieio_mtype_advance_vs_stay_basic() {
 
 #[test]
 fn combo_eieio_mtype_narrow_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -174,8 +169,6 @@ fn combo_eieio_mtype_narrow_boundary() {
 
 #[test]
 fn combo_eieio_mtype_multiple_markers_edit_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -264,8 +257,6 @@ fn combo_eieio_mtype_multiple_markers_edit_chain() {
 
 #[test]
 fn combo_eieio_mtype_overlay_modification_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -347,8 +338,6 @@ fn combo_eieio_mtype_overlay_modification_hooks() {
 
 #[test]
 fn combo_eieio_mtype_buflocal_undo_with_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

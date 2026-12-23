@@ -4,14 +4,10 @@
 //! which iterates each argument symbol and calls `run_hook`.
 //! This is distinct from `run-hook-with-args` which passes explicit arguments.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_err_kind, assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_run_hooks_no_args_returns_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect("(run-hooks)", expect);
     assert_ok_eq("nil", &oracle, &neovm);
@@ -19,8 +15,6 @@ fn oracle_run_hooks_no_args_returns_nil() {
 
 #[test]
 fn oracle_run_hooks_nil_hook_variable_no_op() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -33,8 +27,6 @@ fn oracle_run_hooks_nil_hook_variable_no_op() {
 
 #[test]
 fn oracle_run_hooks_calls_function_value_hook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 1""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -51,8 +43,6 @@ fn oracle_run_hooks_calls_function_value_hook() {
 
 #[test]
 fn oracle_run_hooks_treats_raw_lambda_list_as_one_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil 1)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -72,8 +62,6 @@ fn oracle_run_hooks_treats_raw_lambda_list_as_one_function() {
 
 #[test]
 fn oracle_run_hooks_calls_list_of_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (42 99)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -93,8 +81,6 @@ fn oracle_run_hooks_calls_list_of_functions() {
 
 #[test]
 fn oracle_run_hooks_multiple_hooks_in_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (a b)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -114,8 +100,6 @@ fn oracle_run_hooks_multiple_hooks_in_order() {
 
 #[test]
 fn oracle_run_hooks_returns_nil_even_when_hook_returns_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -129,8 +113,6 @@ fn oracle_run_hooks_returns_nil_even_when_hook_returns_value() {
 
 #[test]
 fn oracle_run_hooks_symbolp_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument symbolp 42)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect("(run-hooks 42)", expect);
     assert_err_kind(&oracle, &neovm, "wrong-type-argument");

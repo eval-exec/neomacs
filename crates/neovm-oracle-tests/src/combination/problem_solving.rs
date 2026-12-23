@@ -4,8 +4,6 @@
 //! for 4x4), expression evaluator with variables and assignment, simple regex
 //! engine, countdown numbers game solver, and water jug problem (BFS).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_ps_maze_solver_bfs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // BFS on a 2D grid maze. 0=open, 1=wall. Find shortest path from
     // top-left to bottom-right.
     let form = r#"(progn
@@ -82,8 +78,6 @@ fn oracle_prop_ps_maze_solver_bfs() {
 
 #[test]
 fn oracle_prop_ps_sudoku_4x4_solver() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Solve a 4x4 Sudoku (values 1-4, 2x2 boxes)
     let form = r#"(progn
   (fset 'neovm--ps-sdk-copy-board
@@ -191,8 +185,6 @@ fn oracle_prop_ps_sudoku_4x4_solver() {
 
 #[test]
 fn oracle_prop_ps_expression_evaluator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A simple expression evaluator supporting +, -, *, /, let-bindings,
     // if-expressions, and variable references.
     let form = r#"(progn
@@ -298,8 +290,6 @@ fn oracle_prop_ps_expression_evaluator() {
 
 #[test]
 fn oracle_prop_ps_simple_regex_engine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A minimal regex engine supporting: literal chars, . (any char),
     // * (zero or more of preceding), and concatenation.
     let form = r#"(progn
@@ -397,8 +387,6 @@ fn oracle_prop_ps_simple_regex_engine() {
 
 #[test]
 fn oracle_prop_ps_countdown_solver() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Given a set of numbers and a target, find an arithmetic expression
     // using +, -, *, / that reaches the target. Each number used at most once.
     let form = r#"(progn
@@ -486,8 +474,6 @@ fn oracle_prop_ps_countdown_solver() {
 
 #[test]
 fn oracle_prop_ps_water_jug_bfs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Classic water jug problem: two jugs of capacity A and B,
     // find steps to measure exactly T liters.
     let form = r#"(progn
@@ -562,8 +548,6 @@ fn oracle_prop_ps_water_jug_bfs() {
 
 #[test]
 fn oracle_prop_ps_n_queens() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Solve N-Queens for small N and count solutions
     let form = r#"(progn
   (fset 'neovm--ps-nq-safe-p
@@ -642,8 +626,6 @@ fn oracle_prop_ps_n_queens() {
 
 #[test]
 fn oracle_prop_ps_tower_of_hanoi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ps-hanoi-solve
     (lambda (n from to aux)

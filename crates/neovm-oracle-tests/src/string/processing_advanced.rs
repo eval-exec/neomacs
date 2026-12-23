@@ -3,8 +3,6 @@
 //! template engine with nested variable resolution, CSV parser with quoted fields,
 //! longest common subsequence, and base64-like encoding/decoding.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_transformation_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pipeline: normalize whitespace -> lowercase -> remove punctuation ->
     // split into words -> sort -> deduplicate -> rejoin
     let form = r#"(progn
@@ -72,8 +68,6 @@ fn oracle_prop_string_transformation_pipeline() {
 
 #[test]
 fn oracle_prop_string_state_machine_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tokenizer for a mini expression language with states:
     // :start, :in-number, :in-ident, :in-string
     let form = r#"(progn
@@ -159,8 +153,6 @@ fn oracle_prop_string_state_machine_tokenizer() {
 
 #[test]
 fn oracle_prop_string_template_engine_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Template: "Hello {{name}}, your {{item}} costs {{price}}."
     // Supports nested resolution: a variable can reference another template
     // that itself contains variables (with max depth limit).
@@ -236,8 +228,6 @@ fn oracle_prop_string_template_engine_nested() {
 
 #[test]
 fn oracle_prop_string_csv_parser_quoted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full CSV parser: handles quoted fields, escaped quotes (""), commas inside quotes
     let form = r#"(progn
   (fset 'neovm--test-csv-parse-row
@@ -318,8 +308,6 @@ fn oracle_prop_string_csv_parser_quoted() {
 
 #[test]
 fn oracle_prop_string_longest_common_subsequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute LCS of two strings using dynamic programming (vector-based 2D table)
     let form = r#"(progn
   (fset 'neovm--test-lcs
@@ -378,8 +366,6 @@ fn oracle_prop_string_longest_common_subsequence() {
 
 #[test]
 fn oracle_prop_string_base16_encode_decode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Hex (base-16) encode/decode as a simpler but non-trivial codec test
     let form = r#"(progn
   (fset 'neovm--test-hex-encode
@@ -448,8 +434,6 @@ fn oracle_prop_string_base16_encode_decode() {
 
 #[test]
 fn oracle_prop_string_run_length_encoding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // RLE encode: "aaabbc" -> ((3 . ?a) (2 . ?b) (1 . ?c))
     // RLE decode back to string
     let form = r#"(progn

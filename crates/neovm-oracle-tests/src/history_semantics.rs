@@ -6,12 +6,9 @@
 //! the documented lexical-variable rejection behavior.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_add_to_history_empty_duplicate_and_keep_all_rules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((h nil)
       (history-delete-duplicates nil))
@@ -34,8 +31,6 @@ fn oracle_add_to_history_empty_duplicate_and_keep_all_rules() {
 
 #[test]
 fn oracle_add_to_history_delete_duplicates_and_truncation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((h '("old" "a" "mid" "a" "tail"))
       (history-delete-duplicates t))
@@ -54,8 +49,6 @@ fn oracle_add_to_history_delete_duplicates_and_truncation() {
 
 #[test]
 fn oracle_add_to_history_uses_symbol_property_and_dynamic_history_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((h nil)
       (history-length 2)
@@ -82,8 +75,6 @@ fn oracle_add_to_history_uses_symbol_property_and_dynamic_history_length() {
 
 #[test]
 fn oracle_add_to_history_requires_symbol_value_list_and_not_lexical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((h "not-a-list")
       (lexical-history nil))

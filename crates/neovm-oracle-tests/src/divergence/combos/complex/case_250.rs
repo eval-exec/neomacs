@@ -2,11 +2,9 @@
 //! major subsystem axes into 5 extreme integration stress tests.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx250_mega_milestone_all_subsystem_ultimate_1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function enc)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -82,7 +80,6 @@ fn div_cx250_mega_milestone_all_subsystem_ultimate_1() {
 
 #[test]
 fn div_cx250_mega_milestone_pcase_rx_syntax_advice_register_window_format_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -132,7 +129,6 @@ fn div_cx250_mega_milestone_pcase_rx_syntax_advice_register_window_format_time()
 
 #[test]
 fn div_cx250_mega_milestone_process_buflocal_coding_env_timer_weak_hash_textprop_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments puthash 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -2,7 +2,6 @@
 //! BOUND, NOERROR, COUNT parameters, match data verification,
 //! reverse log scanning, and opening delimiter matching.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,7 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_re_search_backward_basic_from_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "apple banana cherry date elderberry")
   (goto-char (point-max))
@@ -27,7 +25,6 @@ fn oracle_prop_re_search_backward_basic_from_end() {
 
 #[test]
 fn oracle_prop_re_search_backward_bound_param() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "item-001 item-002 item-003 item-004 item-005")
   (goto-char (point-max))
@@ -55,7 +52,6 @@ fn oracle_prop_re_search_backward_bound_param() {
 
 #[test]
 fn oracle_prop_re_search_backward_noerror_param() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "only plain text here no numbers")
   (goto-char (point-max))
@@ -76,7 +72,6 @@ fn oracle_prop_re_search_backward_noerror_param() {
 
 #[test]
 fn oracle_prop_re_search_backward_count_param() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "aaa-111 bbb-222 ccc-333 ddd-444 eee-555")
   (goto-char (point-max))
@@ -100,7 +95,6 @@ fn oracle_prop_re_search_backward_count_param() {
 
 #[test]
 fn oracle_prop_re_search_backward_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "name:Alice age:30 role:developer name:Bob age:25 role:tester")
   (goto-char (point-max))
@@ -132,7 +126,6 @@ fn oracle_prop_re_search_backward_match_data() {
 
 #[test]
 fn oracle_prop_re_search_backward_alternating_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "START alpha=1 beta=2 gamma=3 MIDDLE delta=4 epsilon=5 zeta=6 END")
   (goto-char (point-max))
@@ -164,7 +157,6 @@ fn oracle_prop_re_search_backward_alternating_patterns() {
 
 #[test]
 fn oracle_prop_re_search_backward_reverse_log_scan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-parse-log-backward
     (lambda (buf-content max-entries severity-filter)
@@ -219,7 +211,6 @@ fn oracle_prop_re_search_backward_reverse_log_scan() {
 
 #[test]
 fn oracle_prop_re_search_backward_find_opening_delimiter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-find-open-delim
     (lambda ()
@@ -272,7 +263,6 @@ fn oracle_prop_re_search_backward_find_opening_delimiter() {
 
 #[test]
 fn oracle_prop_re_search_backward_group_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "TODO(alice): fix login bug\nFIXME(bob): update docs\nTODO(carol): add tests\nHACK(dave): workaround for issue #42\nTODO(eve): refactor parser")
   (goto-char (point-max))

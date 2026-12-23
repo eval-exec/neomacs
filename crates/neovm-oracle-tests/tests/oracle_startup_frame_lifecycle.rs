@@ -6,7 +6,6 @@ use crate::common;
 
 #[test]
 fn batch_startup_retains_one_live_visible_terminal_frame() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let ((frame (selected-frame)))
   (list (and noninteractive t)
@@ -22,7 +21,6 @@ fn batch_startup_retains_one_live_visible_terminal_frame() {
 
 #[test]
 fn sole_terminal_frame_deletion_and_invisibility_match_gnu() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let ((frame (selected-frame)) (results nil))
   (dolist (operation '((delete-frame nil) (delete-frame t)
@@ -45,7 +43,6 @@ fn sole_terminal_frame_deletion_and_invisibility_match_gnu() {
 
 #[test]
 fn batch_frame_initialize_preserves_terminal_without_creation_hooks() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let* ((frame (selected-frame))
         (events nil)

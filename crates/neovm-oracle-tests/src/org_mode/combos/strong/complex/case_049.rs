@@ -5,7 +5,7 @@
 //! session with cross-block vars, dynamic block lifecycle,
 //! export environment mutability, and footnote normalize/edit cycles.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Build doc → set properties → mutate structure → remap → verify all
@@ -13,7 +13,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn combo49_property_mutate_remap_verify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (user-error \"State ‘WAIT’ not valid in this file\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -73,7 +72,6 @@ fn combo49_property_mutate_remap_verify() {
 
 #[test]
 fn combo49_clock_multi_entry_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:a-in t) (:a-out t) (:b-in t) (:b-out t) (:a-clock-count 3) (:b-clock-count 0) (:a-clock-sum 0) (:b-clock-sum 0) (:logbook-count 2))""#
     ]];
@@ -128,7 +126,6 @@ fn combo49_clock_multi_entry_cycle() {
 
 #[test]
 fn combo49_fold_parse_unfold_reparse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init-headlines 6) (:init-sections 4) (:overview-vis-headlines 2) (:after-showall-headlines 6) (:after-showall-sections 4) (:after-hide-a-headlines 6) (:after-show-a-headlines 6))""#
     ]];
@@ -169,7 +166,6 @@ fn combo49_fold_parse_unfold_reparse() {
 
 #[test]
 fn combo49_table_iterate_across_edits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not at a table\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -213,7 +209,6 @@ fn combo49_table_iterate_across_edits() {
 
 #[test]
 fn combo49_adopt_extract_cross_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-adopt-element)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -257,7 +252,6 @@ fn combo49_adopt_extract_cross_type() {
 
 #[test]
 fn combo49_babel_session_cross_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"ob-sh\")""#
     ]];
@@ -306,7 +300,6 @@ fn combo49_babel_session_cross_block() {
 
 #[test]
 fn combo49_capture_template_context() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:template-count 2) (:keys (\"t\" \"n\")) (:types (\"t\" \"n\")) (:descs (\"Todo\" \"Note\")))""#
     ]];
@@ -338,7 +331,6 @@ fn combo49_capture_template_context() {
 
 #[test]
 fn combo49_export_env_mutate_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:title1 (#(\"Alpha\" 0 5 (:parent (#(\"Alpha\" 0 5 (:parent #5))))))) (:author1 (#(\"Bob\" 0 3 (:parent (#(\"Bob\" 0 3 (:parent #5))))))) (:email1 \"bob@test\") (:date1 (#(\"2024-01-01\" 0 10 (:parent (#(\"2024-01-01\" 0 10 (:parent #5))))))) (:options nil) (:export-file nil) (:title2 nil) (:author2 (#(\"Bob\" 0 3 (:parent (#(\"Bob\" 0 3 (:parent #5))))))))""#
     ]];
@@ -382,7 +374,6 @@ fn combo49_export_env_mutate_chain() {
 
 #[test]
 fn combo49_footnote_create_delete_renumber() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-footnote-renumber-fn-n)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -424,7 +415,6 @@ fn combo49_footnote_create_delete_renumber() {
 
 #[test]
 fn combo49_element_secondary_p_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (wrong-type-argument listp [org-element-deferred org-element--headline-parse-title (t) t])""#
     ]];

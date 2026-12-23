@@ -8,12 +8,9 @@
 //! temporary bindings that must interact correctly with the edit pipeline.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_cl_letf_marker_overlay_textprop_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // cl-letf with function rebinding; markers/overlays track.
     crate::common::assert_oracle_parity_expect(
@@ -56,8 +53,6 @@ fn combo_cl_letf_marker_overlay_textprop_undo() {
 
 #[test]
 fn combo_cl_letf_buffer_local_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // cl-letf with buffer-local variable rebinding.
     crate::common::assert_oracle_parity_expect(
@@ -101,8 +96,6 @@ fn combo_cl_letf_buffer_local_marker_overlay_undo() {
 
 #[test]
 fn combo_cl_destructuring_bind_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // cl-destructuring-bind with edit inside.
     crate::common::assert_oracle_parity_expect(
@@ -148,8 +141,6 @@ fn combo_cl_destructuring_bind_marker_overlay_undo() {
 
 #[test]
 fn combo_cl_multiple_value_bind_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function values)""#]];
     // cl-multiple-value-bind with edit inside.
     crate::common::assert_oracle_parity_expect(
@@ -194,8 +185,6 @@ fn combo_cl_multiple_value_bind_marker_overlay_undo() {
 
 #[test]
 fn combo_cl_letf_nested_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // Nested cl-letf with edits.
     crate::common::assert_oracle_parity_expect(

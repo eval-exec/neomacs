@@ -3,11 +3,9 @@
 //! `pos-visible-in-window-p` queries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx181_window_start_end_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_cx181_window_start_end_query() {
 
 #[test]
 fn div_cx181_set_window_hscroll() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (50 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -48,7 +45,6 @@ fn div_cx181_set_window_hscroll() {
 
 #[test]
 fn div_cx181_recenter_top_bottom_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"‘recenter’ing a window that does not display current-buffer\")""#
     ]];
@@ -73,7 +69,6 @@ fn div_cx181_recenter_top_bottom_query() {
 
 #[test]
 fn div_cx181_pos_visible_in_window_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -93,7 +88,6 @@ fn div_cx181_pos_visible_in_window_p() {
 
 #[test]
 fn div_cx181_window_text_pixel_size_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function window-text-pixel-width)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -109,7 +103,6 @@ fn div_cx181_window_text_pixel_size_query() {
 
 #[test]
 fn div_cx181_window_vscroll() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -126,7 +119,6 @@ fn div_cx181_window_vscroll() {
 
 #[test]
 fn div_cx181_window_dedicated_p_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -144,7 +136,6 @@ fn div_cx181_window_dedicated_p_round_trip() {
 
 #[test]
 fn div_cx181_scroll_up_down_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable e)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -170,7 +161,6 @@ fn div_cx181_scroll_up_down_basic() {
 
 #[test]
 fn div_cx181_window_scroll_functions_hook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -195,7 +185,6 @@ fn div_cx181_window_scroll_functions_hook() {
 
 #[test]
 fn div_cx181_window_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

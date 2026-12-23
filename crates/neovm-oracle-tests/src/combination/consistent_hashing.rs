@@ -2,8 +2,6 @@
 //! hash ring with virtual nodes, node addition/removal, key-to-node mapping,
 //! load balancing measurement, virtual node distribution, ring visualization.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -130,8 +128,6 @@ fn hash_ring_cleanup() -> &'static str {
 
 #[test]
 fn oracle_prop_consistent_hash_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {prelude}
@@ -175,8 +171,6 @@ fn oracle_prop_consistent_hash_basics() {
 
 #[test]
 fn oracle_prop_consistent_hash_node_addition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {prelude}
@@ -221,8 +215,6 @@ fn oracle_prop_consistent_hash_node_addition() {
 
 #[test]
 fn oracle_prop_consistent_hash_node_removal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {prelude}
@@ -279,8 +271,6 @@ fn oracle_prop_consistent_hash_node_removal() {
 
 #[test]
 fn oracle_prop_consistent_hash_load_distribution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {prelude}
@@ -333,8 +323,6 @@ fn oracle_prop_consistent_hash_load_distribution() {
 
 #[test]
 fn oracle_prop_consistent_hash_vnode_impact() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {prelude}
@@ -378,8 +366,6 @@ fn oracle_prop_consistent_hash_vnode_impact() {
 
 #[test]
 fn oracle_prop_consistent_hash_full_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {prelude}

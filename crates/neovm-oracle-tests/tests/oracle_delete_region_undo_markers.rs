@@ -1,10 +1,8 @@
 //! `signal_before_change` keeps its change range in markers that show up in undo.
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn before_change_functions_range_markers_are_recorded_by_a_nested_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU's `delete-region-undo-markers-2` shape: the hook deletes over the
     // change range, so the PRESERVE_VALUE marker and the start/end markers
     // that `signal_before_change` makes each get an undo adjustment entry.
@@ -34,7 +32,6 @@ fn before_change_functions_range_markers_are_recorded_by_a_nested_delete() {
 
 #[test]
 fn before_change_hook_error_leaves_range_markers_chained() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // A hook that deletes over the range and then signals: GNU leaves the three markers chained
     // (insdel.c 2363-2368), so a caught error still sees `marker-buffer` non-nil.
     common::assert_oracle_parity_expect(
@@ -56,7 +53,6 @@ fn before_change_hook_error_leaves_range_markers_chained() {
 
 #[test]
 fn before_change_functions_receives_marker_positions_after_first_change_hook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU passes FETCH_START/FETCH_END to before-change-functions: first-change-hook inserted "ab"
     // at 1, so (2 5) arrives as (4 7).
     common::assert_oracle_parity_expect(
@@ -75,7 +71,6 @@ fn before_change_functions_receives_marker_positions_after_first_change_hook() {
 
 #[test]
 fn first_change_hook_alone_records_range_markers_in_an_unmodified_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Unmodified buffer, first-change-hook deletes over the range, before-change-functions nil or
     // set: the start/end markers are made on the first-change path.
     common::assert_oracle_parity_expect(
@@ -102,7 +97,6 @@ fn first_change_hook_alone_records_range_markers_in_an_unmodified_buffer() {
 
 #[test]
 fn before_change_functions_gets_nil_for_markers_of_a_buffer_first_change_hook_killed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // FETCH_START/FETCH_END are `Fmarker_position` of the start/end markers, so
     // when `first-change-hook` kills the buffer the hook gets nil, not the old
     // numbers; GNU then signals "Marker does not point anywhere".
@@ -124,7 +118,6 @@ fn before_change_functions_gets_nil_for_markers_of_a_buffer_first_change_hook_ki
 
 #[test]
 fn before_change_functions_gets_nil_for_an_end_marker_first_change_hook_detached() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // first-change-hook finds the end marker through its undo entry and detaches
     // it, so FETCH_END is nil while FETCH_START is still a position.
     common::assert_oracle_parity_expect(

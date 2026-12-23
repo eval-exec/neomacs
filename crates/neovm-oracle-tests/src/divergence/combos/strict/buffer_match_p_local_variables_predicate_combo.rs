@@ -3,11 +3,8 @@
 //! buffer-local-variables listing, and buffer-local-boundp.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_buffer_match_p_modes_visiting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b1 (get-buffer-create " *probe-bmp1*"))
       (b2 (get-buffer-create " *probe-bmp2*")))
@@ -29,7 +26,6 @@ fn div_v8_buffer_match_p_modes_visiting() {
 
 #[test]
 fn div_v8_buffer_local_variables_listing_boundp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-blv*")))
   (unwind-protect
@@ -51,7 +47,6 @@ fn div_v8_buffer_local_variables_listing_boundp() {
 
 #[test]
 fn div_v8_buffer_match_p_name_regexp_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b1 (get-buffer-create " *probe-name-a*"))
       (b2 (get-buffer-create "test-file.txt")))

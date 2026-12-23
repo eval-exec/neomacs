@@ -4,8 +4,6 @@
 //! and packages: hooks, alist manipulation, string formatting, property
 //! list configuration, etc.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_interactive_alist_assoc_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(let ((config '(("name" . "emacs")
                                    ("version" . "29")
                                    ("editor" . "best"))))
@@ -27,8 +23,6 @@ fn oracle_prop_interactive_alist_assoc_string() {
 
 #[test]
 fn oracle_prop_interactive_alist_add_to_front() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((al '((a . 1) (b . 2))))
                   (setq al (cons '(c . 3) al))
                   (mapcar 'car al))";
@@ -43,8 +37,6 @@ fn oracle_prop_interactive_alist_add_to_front() {
 
 #[test]
 fn oracle_prop_interactive_hook_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate running hooks (list of functions)
     let form = "(let ((log nil)
                       (hooks (list (lambda () (setq log (cons 'first log)))
@@ -70,8 +62,6 @@ fn oracle_prop_interactive_hook_pattern() {
 
 #[test]
 fn oracle_prop_interactive_format_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(let ((rows '((1 "Alice" 95)
                                  (2 "Bob" 87)
                                  (3 "Carol" 92))))
@@ -89,8 +79,6 @@ fn oracle_prop_interactive_format_table() {
 
 #[test]
 fn oracle_prop_interactive_list_processing_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Common pattern: filter + transform + collect
     let form = "(let ((data '(1 2 3 4 5 6 7 8 9 10))
                       (result nil))
@@ -105,8 +93,6 @@ fn oracle_prop_interactive_list_processing_pipeline() {
 
 #[test]
 fn oracle_prop_interactive_partition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Partition a list into two based on predicate
     let form = "(let ((yes nil) (no nil))
                   (dolist (x '(1 2 3 4 5 6 7 8 9 10))
@@ -125,8 +111,6 @@ fn oracle_prop_interactive_partition() {
 
 #[test]
 fn oracle_prop_interactive_stack_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Push/pop stack using cons/car/cdr
     let form = "(let ((stack nil))
                   (setq stack (cons 'a stack))
@@ -146,8 +130,6 @@ fn oracle_prop_interactive_stack_operations() {
 
 #[test]
 fn oracle_prop_interactive_multi_level_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((db '((alice . ((age . 30) (role . engineer)))
                              (bob . ((age . 25) (role . designer))))))
                   (let ((alice-data (cdr (assq 'alice db))))
@@ -164,8 +146,6 @@ fn oracle_prop_interactive_multi_level_alist() {
 
 #[test]
 fn oracle_prop_interactive_join_with_separator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(mapconcat 'symbol-name '(foo bar baz) "/")"####;
     let expect = expect_test::expect![[r#""OK \"foo/bar/baz\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(form, expect);
@@ -174,8 +154,6 @@ fn oracle_prop_interactive_join_with_separator() {
 
 #[test]
 fn oracle_prop_interactive_string_replace_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple character replacement using mapconcat + char-to-string
     let form = r####"(mapconcat (lambda (c)
                                 (if (= c ?-)
@@ -192,8 +170,6 @@ fn oracle_prop_interactive_string_replace_pattern() {
 
 #[test]
 fn oracle_prop_interactive_running_average() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((sum 0) (count 0))
                   (dolist (x '(10 20 30 40 50))
                     (setq sum (+ sum x)
@@ -206,8 +182,6 @@ fn oracle_prop_interactive_running_average() {
 
 #[test]
 fn oracle_prop_interactive_find_max_in_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((best nil))
                   (dolist (x '(3 1 4 1 5 9 2 6 5 3 5))
                     (when (or (null best) (> x best))
@@ -224,8 +198,6 @@ fn oracle_prop_interactive_find_max_in_list() {
 
 #[test]
 fn oracle_prop_interactive_cond_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(mapcar (lambda (x)
                           (cond
                             ((< x 0) 'negative)
@@ -244,8 +216,6 @@ fn oracle_prop_interactive_cond_dispatch() {
 
 #[test]
 fn oracle_prop_interactive_eval_simple_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tiny expression evaluator
     let form = "(progn
                   (fset 'neovm--test-my-eval

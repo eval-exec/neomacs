@@ -1,12 +1,9 @@
 //! Divergence tests: real-world editing scenario simulations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_json_like_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"name\" \"Alice\" \"scores\" \"active\") (\"name\" \"Alice\" \"scores\" \"active\") (\"scores\" \"active\") (\"active\") t)""#
     ]];
@@ -29,8 +26,6 @@ fn divergence_json_like_parsing() {
 
 #[test]
 fn divergence_csv_processing_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"name,age,city\" 3 (\"name\" \"age\" \"city\") t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -55,8 +50,6 @@ fn divergence_csv_processing_edit() {
 
 #[test]
 fn divergence_refactor_rename_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (2 \"function newName() { return newName.helper(); }\" t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -76,8 +69,6 @@ fn divergence_refactor_rename_in_buffer() {
 
 #[test]
 fn divergence_org_like_heading_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"* \" \"** \" \"* \") (1 2 1) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -97,8 +88,6 @@ fn divergence_org_like_heading_navigation() {
 
 #[test]
 fn duplication_code_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 1 t 5)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -121,8 +110,6 @@ fn duplication_code_detection() {
 
 #[test]
 fn divergence_template_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"Hello Alice, your order #12345 is shipped.\" t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -141,8 +128,6 @@ fn divergence_template_expansion() {
 
 #[test]
 fn divergence_log_analysis_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 1 2 t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -165,8 +150,6 @@ fn divergence_log_analysis_pattern() {
 
 #[test]
 fn divergence_extract_and_restructure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"John\" \"Doe\" \"30\" \"NYC\" 4 t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -187,8 +170,6 @@ fn divergence_extract_and_restructure() {
 
 #[test]
 fn divergence_whitespace_normalization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hello world \\n\\n foo bar \\n baz\" t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -206,8 +187,6 @@ fn divergence_whitespace_normalization() {
 
 #[test]
 fn divergence_code_comment_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"// line1\\n// line2\\n// line3\" \"// line1\\n// line2\\n// line3\" 0 nil)""#
     ]];

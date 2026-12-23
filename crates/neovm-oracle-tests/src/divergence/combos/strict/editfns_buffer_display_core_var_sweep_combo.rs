@@ -3,11 +3,8 @@
 //! Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_transient_mark_word_wrap_truncate_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'transient-mark-mode)
       (boundp 'inhibit-read-only)
@@ -29,7 +26,6 @@ fn div_v8_transient_mark_word_wrap_truncate_var_sweep() {
 
 #[test]
 fn div_v8_selective_display_paragraph_start_separate_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'selective-display)
       (boundp 'selective-display-ellipses)
@@ -51,7 +47,6 @@ fn div_v8_selective_display_paragraph_start_separate_var_sweep() {
 
 #[test]
 fn div_v8_mode_line_format_header_line_tab_line_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'mode-line-format)
       (boundp 'header-line-format)

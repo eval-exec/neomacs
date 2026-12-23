@@ -5,12 +5,10 @@
 //! `shell-command-switch`, optionally deleting the input region, and routing
 //! stdout/stderr through the same BUFFER contract as `call-process`.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_call_shell_region_delete_replaces_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "xabcY")
@@ -27,8 +25,6 @@ fn oracle_prop_gnu_call_shell_region_delete_replaces_region() {
 
 #[test]
 fn oracle_prop_gnu_call_shell_region_uses_dynamic_shell_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((shell-file-name "printf")
       (shell-command-switch "csr:%s"))
@@ -47,8 +43,6 @@ fn oracle_prop_gnu_call_shell_region_uses_dynamic_shell_bindings() {
 
 #[test]
 fn oracle_prop_gnu_call_shell_region_mixes_stderr_when_requested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abc")

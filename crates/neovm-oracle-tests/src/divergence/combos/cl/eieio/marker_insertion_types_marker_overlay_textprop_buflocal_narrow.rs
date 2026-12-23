@@ -2,12 +2,9 @@
 //! Tests marker insertion-type (t/nil) with EIEIO objects as tracked state, overlay edge behavior.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_marker_insertion_type_before_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -66,8 +63,6 @@ fn combo_eieio_marker_insertion_type_before_after() {
 
 #[test]
 fn combo_eieio_multi_marker_types_insert_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -136,8 +131,6 @@ fn combo_eieio_multi_marker_types_insert_delete() {
 
 #[test]
 fn combo_eieio_overlay_evaporate_with_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1-live)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -196,8 +189,6 @@ fn combo_eieio_overlay_evaporate_with_objects() {
 
 #[test]
 fn combo_eieio_marker_adjustment_set_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -262,8 +253,6 @@ fn combo_eieio_marker_adjustment_set_buffer() {
 
 #[test]
 fn combo_eieio_marker_overlay_textprop_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -1,12 +1,9 @@
 //! Divergence tests: advice, hooks, and buffer-local variables.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_advice_add_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -26,8 +23,6 @@ fn divergence_advice_add_remove() {
 
 #[test]
 fn divergence_advice_before() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((fn 42) (before 42))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((log nil))
@@ -42,8 +37,6 @@ fn divergence_advice_before() {
 
 #[test]
 fn divergence_advice_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((after 42) (fn 42))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((log nil))
@@ -58,8 +51,6 @@ fn divergence_advice_after() {
 
 #[test]
 fn divergence_run_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (second first)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((log nil))
@@ -74,8 +65,6 @@ fn divergence_run_hooks() {
 
 #[test]
 fn divergence_run_hook_with_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((got 42))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((log nil))
@@ -89,8 +78,6 @@ fn divergence_run_hook_with_args() {
 
 #[test]
 fn divergence_buffer_local_setq_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 20 10 20)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((buf1 (get-buffer-create " *test-bl1*"))
@@ -114,8 +101,6 @@ fn divergence_buffer_local_setq_local() {
 
 #[test]
 fn divergence_make_variable_buffer_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (100 200 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -138,8 +123,6 @@ fn divergence_make_variable_buffer_local() {
 
 #[test]
 fn divergence_kill_local_variable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 99""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -154,8 +137,6 @@ fn divergence_kill_local_variable() {
 
 #[test]
 fn divergence_default_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (50 100)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -2,11 +2,10 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn et_headline_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"Title\" \"TODO\" 65 (\"tag1\" \"tag2\") 1 1 35 31 35)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -30,7 +29,6 @@ fn et_headline_properties() {
 
 #[test]
 fn et_paragraph_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((nil 1 19) (nil 19 36))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -49,7 +47,6 @@ fn et_paragraph_properties() {
 
 #[test]
 fn et_planning_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((timestamp (:standard-properties [24 nil nil nil 36 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2026-01-15>\" :year-start 2026 :month-start 1 :day-start 15 :hour-start nil :minute-start nil :year-end 2026 :month-end 1 :day-end 15 :hour-end nil :minute-end nil)) nil nil)""#
     ]];
@@ -68,7 +65,6 @@ fn et_planning_properties() {
 
 #[test]
 fn et_timestamp_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (active-range 2026 1 15 10 0 2026 1 15 11 30 cumulate 1 week all 3 day)""#
     ]];
@@ -101,7 +97,6 @@ fn et_timestamp_properties() {
 
 #[test]
 fn et_link_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"https\" \"//example.com/path?q=1\" \"https://example.com/path?q=1\")""#
     ]];
@@ -120,7 +115,6 @@ fn et_link_properties() {
 
 #[test]
 fn et_keyword_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"TITLE\" \"My Title\") (\"AUTHOR\" \"Author\") (\"OPTIONS\" \"toc:nil\"))""#
     ]];
@@ -140,7 +134,6 @@ fn et_keyword_properties() {
 
 #[test]
 fn et_src_block_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"emacs-lisp\" \"my-block\" \"-n\" \":results value :exports both\" \"(+ x 1)\\n\")""#
     ]];
@@ -161,7 +154,6 @@ fn et_src_block_properties() {
 
 #[test]
 fn et_example_block_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"-n\" \"Some example\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -177,7 +169,6 @@ fn et_example_block_properties() {
 
 #[test]
 fn et_quote_block_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -192,7 +183,6 @@ fn et_quote_block_properties() {
 
 #[test]
 fn et_center_block_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -207,7 +197,6 @@ fn et_center_block_properties() {
 
 #[test]
 fn et_plain_list_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (unordered 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -223,7 +212,6 @@ fn et_plain_list_properties() {
 
 #[test]
 fn et_item_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"- \" on) (\"- \" nil) (\"- \" off))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -241,7 +229,6 @@ fn et_item_properties() {
 
 #[test]
 fn et_drawer_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"LOGBOOK\" 30 53))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -260,7 +247,6 @@ fn et_drawer_properties() {
 
 #[test]
 fn et_footnote_reference_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"1\" standard) (\"2\" standard))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -278,7 +264,6 @@ fn et_footnote_reference_properties() {
 
 #[test]
 fn et_footnote_definition_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"1\" 13 37))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -297,7 +282,6 @@ fn et_footnote_definition_properties() {
 
 #[test]
 fn et_radio_target_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"my target\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -313,7 +297,6 @@ fn et_radio_target_properties() {
 
 #[test]
 fn et_statistics_cookie_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"[2/3]\" 8))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -331,7 +314,6 @@ fn et_statistics_cookie_properties() {
 
 #[test]
 fn et_horizontal_rule_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (7)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -347,7 +329,6 @@ fn et_horizontal_rule_properties() {
 
 #[test]
 fn et_table_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"$3=$1+$2\") 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -363,7 +344,6 @@ fn et_table_properties() {
 
 #[test]
 fn et_table_row_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((standard 2) (rule 0) (standard 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -381,7 +361,6 @@ fn et_table_row_properties() {
 
 #[test]
 fn et_table_cell_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -397,7 +376,6 @@ fn et_table_cell_properties() {
 
 #[test]
 fn et_bold_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -412,7 +390,6 @@ fn et_bold_properties() {
 
 #[test]
 fn et_italic_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -427,7 +404,6 @@ fn et_italic_properties() {
 
 #[test]
 fn et_code_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -442,7 +418,6 @@ fn et_code_properties() {
 
 #[test]
 fn et_verbatim_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -457,7 +432,6 @@ fn et_verbatim_properties() {
 
 #[test]
 fn et_underline_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -472,7 +446,6 @@ fn et_underline_properties() {
 
 #[test]
 fn et_strikethrough_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -487,7 +460,6 @@ fn et_strikethrough_properties() {
 
 #[test]
 fn et_superscript_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -502,7 +474,6 @@ fn et_superscript_properties() {
 
 #[test]
 fn et_subscript_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -517,7 +488,6 @@ fn et_subscript_properties() {
 
 #[test]
 fn et_entity_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"alpha\" nil) (\"beta\" nil) (\"gamma\" nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -535,7 +505,6 @@ fn et_entity_properties() {
 
 #[test]
 fn et_latex_fragment_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"$E=mc^2$\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -550,7 +519,6 @@ fn et_latex_fragment_properties() {
 
 #[test]
 fn et_macro_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"greet\" \"{{{greet}}}\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -567,7 +535,6 @@ fn et_macro_properties() {
 
 #[test]
 fn et_export_snippet_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"html\" \"<b>bold</b>\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -583,7 +550,6 @@ fn et_export_snippet_properties() {
 
 #[test]
 fn et_export_block_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"HTML\" \"<b>bold</b>\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -599,7 +565,6 @@ fn et_export_block_properties() {
 
 #[test]
 fn et_call_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"my-func\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -615,7 +580,6 @@ fn et_call_properties() {
 
 #[test]
 fn test_clock_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((timestamp (:standard-properties [22 nil nil nil 61 1 nil nil nil nil nil nil nil nil nil nil nil nil] :type inactive-range :range-type daterange :raw-value \"[2026-01-10 10:00]--[2026-01-10 11:00]\" :year-start 2026 :month-start 1 :day-start 10 :hour-start 10 :minute-start 0 :year-end 2026 :month-end 1 :day-end 10 :hour-end 11 :minute-end 0)) \"1:00\")""#
     ]];
@@ -633,7 +597,6 @@ fn test_clock_properties() {
 
 #[test]
 fn et_comment_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"Comment line\\nAnother comment\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -649,7 +612,6 @@ fn et_comment_properties() {
 
 #[test]
 fn et_fixed_width_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"Fixed width\\nAnother line\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -665,7 +627,6 @@ fn et_fixed_width_properties() {
 
 #[test]
 fn et_diary_sexp_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"%%(diary-float 1 2 3)\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -680,7 +641,6 @@ fn et_diary_sexp_properties() {
 
 #[test]
 fn et_inlinetask_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -701,7 +661,6 @@ fn et_inlinetask_properties() {
 
 #[test]
 fn et_property_drawer_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 36)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -717,7 +676,6 @@ fn et_property_drawer_properties() {
 
 #[test]
 fn et_node_property_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"A\" \"1\") (\"B\" \"2\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

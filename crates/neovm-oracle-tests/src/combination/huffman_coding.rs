@@ -3,8 +3,6 @@
 //! code table generation, encoding, decoding, roundtrip verification,
 //! and compression ratio computation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_huffman_frequency_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count character frequencies in a string, return sorted alist of (char . count).
     let form = r#"(let ((build-freq
                          (lambda (text)
@@ -45,8 +41,6 @@ fn oracle_prop_huffman_frequency_table() {
 
 #[test]
 fn oracle_prop_huffman_priority_queue() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a simple priority queue as a sorted list.
     // Each entry is (weight . data). Insert maintains sort order.
     let form = r#"(let ((pq-insert
@@ -87,8 +81,6 @@ fn oracle_prop_huffman_priority_queue() {
 
 #[test]
 fn oracle_prop_huffman_tree_and_codes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build Huffman tree from frequencies, generate code table.
     // Tree: leaf = (weight char), internal = (weight left right).
     let form = r#"(let* ((text "abracadabra")
@@ -175,8 +167,6 @@ fn oracle_prop_huffman_tree_and_codes() {
 
 #[test]
 fn oracle_prop_huffman_encode_decode_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Complete Huffman pipeline: build tree, encode text to bits, decode back.
     let form = r#"(let ((huffman-roundtrip
                          (lambda (text)
@@ -265,8 +255,6 @@ fn oracle_prop_huffman_encode_decode_roundtrip() {
 
 #[test]
 fn oracle_prop_huffman_compression_ratio() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute compression ratios for different text patterns.
     // Compare Huffman encoding size vs fixed 8-bit encoding.
     let form = r#"(let ((compute-ratio
@@ -354,8 +342,6 @@ fn oracle_prop_huffman_compression_ratio() {
 
 #[test]
 fn oracle_prop_huffman_tree_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify structural properties of the Huffman tree:
     // 1. It's a full binary tree (every internal node has exactly 2 children)
     // 2. Sum of (freq * code-length) equals weighted path length

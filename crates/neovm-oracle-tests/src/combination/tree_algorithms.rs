@@ -4,8 +4,6 @@
 //! serialize/deserialize trees, tree map/fold, and trie (prefix tree)
 //! for string lookup.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_tree_bst_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // BST node: (value left right) or nil for empty.
     // Implements insert, lookup, in-order traversal, min, max, and delete.
     let form = r#"(progn
@@ -147,8 +143,6 @@ fn oracle_prop_tree_bst_operations() {
 
 #[test]
 fn oracle_prop_tree_height_balance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute tree height and check if a binary tree is height-balanced
     // (difference between left/right subtree heights <= 1 at every node).
     // Tree node: (value left right) or nil.
@@ -250,8 +244,6 @@ fn oracle_prop_tree_height_balance() {
 
 #[test]
 fn oracle_prop_tree_lca() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find lowest common ancestor in a binary tree (not necessarily BST).
     // Approach: for each node, check if target is in left/right subtree.
     // If targets are split across subtrees, current node is LCA.
@@ -344,8 +336,6 @@ fn oracle_prop_tree_lca() {
 
 #[test]
 fn oracle_prop_tree_serialize_deserialize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Serialize a tree to a flat list using preorder traversal with
     // sentinel nil markers for empty subtrees.
     // Deserialize reconstructs the tree from the flat list.
@@ -438,8 +428,6 @@ fn oracle_prop_tree_serialize_deserialize() {
 
 #[test]
 fn oracle_prop_tree_map_fold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement map (apply function to each node value) and fold
     // (reduce tree to a single value) for binary trees.
     // Also: filter (keep only nodes matching predicate, collect to list),
@@ -556,8 +544,6 @@ fn oracle_prop_tree_map_fold() {
 
 #[test]
 fn oracle_prop_tree_trie_string_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Trie using hash tables: each node is a hash table where keys are
     // characters and 'end marks terminal nodes.  Supports insert, search,
     // prefix search, autocomplete (collect all words with given prefix),
@@ -706,8 +692,6 @@ fn oracle_prop_tree_trie_string_lookup() {
 
 #[test]
 fn oracle_prop_tree_level_order_and_mirror() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Level-order (BFS) traversal of a binary tree, returning values
     // grouped by level.  Also mirror/invert a tree and verify properties.
     let form = r#"(progn

@@ -1,12 +1,9 @@
 //! Divergence tests: cl-defgeneric/cl-defmethod (EIEIO) and generic functions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_cl_defgeneric_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 \"HELLO\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'eieio)
@@ -24,8 +21,6 @@ fn divergence_cl_defgeneric_basic() {
 
 #[test]
 fn divergence_cl_defmethod_specializers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((integer 42) (float 3.14) (other \"hi\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'eieio)
@@ -46,8 +41,6 @@ fn divergence_cl_defmethod_specializers() {
 
 #[test]
 fn divergence_cl_defclass_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defclass)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'eieio)
@@ -65,8 +58,6 @@ fn divergence_cl_defclass_basic() {
 
 #[test]
 fn divergence_cl_defclass_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defclass)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'eieio)
@@ -85,8 +76,6 @@ fn divergence_cl_defclass_inheritance() {
 
 #[test]
 fn divergence_eieio_generic_call_next() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (zero nonzero)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'eieio)
@@ -101,8 +90,6 @@ fn divergence_eieio_generic_call_next() {
 
 #[test]
 fn divergence_eieio_slot_accessors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defclass)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'eieio)
@@ -119,8 +106,6 @@ fn divergence_eieio_slot_accessors() {
 
 #[test]
 fn divergence_eieio_class_allocated() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defclass)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'eieio)
@@ -137,8 +122,6 @@ fn divergence_eieio_class_allocated() {
 
 #[test]
 fn divergence_cl_print_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defclass)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'eieio)

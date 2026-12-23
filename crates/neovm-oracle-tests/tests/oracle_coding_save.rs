@@ -1,10 +1,8 @@
 //! GNU file-save parity for non-Unicode characters in legacy encodings.
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn shift_jis_save_preserves_charset_only_character_and_original_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let ((file (make-temp-file "cp932-save-" nil ".txt"))
                   (make-backup-files nil)

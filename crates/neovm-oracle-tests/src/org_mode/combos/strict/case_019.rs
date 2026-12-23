@@ -6,11 +6,9 @@
 //! with ob-ditaa/ob-plantuml/ob-dot availability.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn strict_org_version() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:version-fbound t :version-string t :org-version-var t :org-git-version nil)""#
     ]];
@@ -30,7 +28,6 @@ fn strict_org_version() {
 
 #[test]
 fn strict_org_key_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:mode-map-bound t :mode-map-length 38 :struct-mode-map-bound nil :struct++-mode-map-bound nil)""#
     ]];
@@ -49,7 +46,6 @@ fn strict_org_key_bindings() {
 
 #[test]
 fn strict_org_faces_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:level-1-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] :level-2-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] :todo-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] :done-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] :headline-done-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] :date-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] :link-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] :block-begin-line-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified])""#
     ]];
@@ -72,7 +68,6 @@ fn strict_org_faces_extraction() {
 
 #[test]
 fn strict_element_update_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:update-syntax-fbound nil :parse-buffer-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -88,7 +83,6 @@ fn strict_element_update_syntax() {
 
 #[test]
 fn strict_export_smart_quotes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:smart-quotes-fbound t :smart-quotes-val nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -104,7 +98,6 @@ fn strict_export_smart_quotes() {
 
 #[test]
 fn strict_capture_templates_contexts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:templates-contexts-fbound t :templates-bound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -120,7 +113,6 @@ fn strict_capture_templates_contexts() {
 
 #[test]
 fn strict_agenda_write() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:write-fbound t :filter-preset-fbound t :category-filter-fbound t :tag-filter-fbound t :effort-filter-fbound t)""#
     ]];
@@ -140,7 +132,6 @@ fn strict_agenda_write() {
 
 #[test]
 fn strict_clock_resolve() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:resolve-fbound t :resolve-clocks-fbound t :idle-time-fbound t)""#
     ]];
@@ -158,7 +149,6 @@ fn strict_clock_resolve() {
 
 #[test]
 fn strict_persist_load_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:load-all-fbound t :register-fbound t :read-fbound t :write-fbound t)""#
     ]];
@@ -177,7 +167,6 @@ fn strict_persist_load_all() {
 
 #[test]
 fn strict_babel_diagram_backends() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:ob-ditaa ob-ditaa :ob-plantuml ob-plantuml :ob-dot ob-dot :ob-gnuplot ob-gnuplot)""#
     ]];

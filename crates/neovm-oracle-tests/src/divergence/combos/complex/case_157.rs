@@ -2,11 +2,9 @@
 //! `notifications` / `notifications-notify` availability.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx157_erc_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx157_erc_availability() {
 
 #[test]
 fn div_cx157_rcirc_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -42,7 +39,6 @@ fn div_cx157_rcirc_availability() {
 
 #[test]
 fn div_cx157_notifications_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -59,7 +55,6 @@ fn div_cx157_notifications_availability() {
 
 #[test]
 fn div_cx157_tracking_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored file-missing)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -76,7 +71,6 @@ fn div_cx157_tracking_availability() {
 
 #[test]
 fn div_cx157_erc_fill_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -93,7 +87,6 @@ fn div_cx157_erc_fill_availability() {
 
 #[test]
 fn div_cx157_erc_track_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -110,7 +103,6 @@ fn div_cx157_erc_track_availability() {
 
 #[test]
 fn div_cx157_erc_autojoin_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -127,7 +119,6 @@ fn div_cx157_erc_autojoin_availability() {
 
 #[test]
 fn div_cx157_erc_log_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -144,7 +135,6 @@ fn div_cx157_erc_log_availability() {
 
 #[test]
 fn div_cx157_erc_sasl_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -159,7 +149,6 @@ fn div_cx157_erc_sasl_availability() {
 
 #[test]
 fn div_cx157_erc_services_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -176,7 +165,6 @@ fn div_cx157_erc_services_availability() {
 
 #[test]
 fn div_cx157_erc_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

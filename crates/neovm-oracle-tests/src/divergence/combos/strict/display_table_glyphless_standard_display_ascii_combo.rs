@@ -3,11 +3,8 @@
 //! glyphless-char-display, and standard-display-ascii.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_display_table_glyph_vector_aset_aref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((dt (make-display-table)))
   (aset dt ?a [?A ?B])
@@ -24,7 +21,6 @@ fn div_v8_display_table_glyph_vector_aset_aref() {
 
 #[test]
 fn div_v8_glyphless_char_display_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((saved glyphless-char-display))
   (unwind-protect
@@ -41,7 +37,6 @@ fn div_v8_glyphless_char_display_method() {
 
 #[test]
 fn div_v8_standard_display_ascii_current_display_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((saved standard-display-table))
   (unwind-protect

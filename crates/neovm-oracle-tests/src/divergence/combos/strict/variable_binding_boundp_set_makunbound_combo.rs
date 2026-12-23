@@ -3,11 +3,8 @@
 //! void-variable signal, fmakunbound, and void-function on call.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_variable_boundp_fboundp_symbol_value_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (defvar probe-vbind 'initial)
@@ -28,7 +25,6 @@ fn div_v8_variable_boundp_fboundp_symbol_value_set() {
 
 #[test]
 fn div_v8_makunbound_fmakunbound_void_signals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (defvar probe-vmu 'val)
@@ -52,7 +48,6 @@ fn div_v8_makunbound_fmakunbound_void_signals() {
 
 #[test]
 fn div_v8_default_value_local_kill_buffer_local_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (generate-new-buffer " *probe-dvc*")))
   (unwind-protect

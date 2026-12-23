@@ -2,12 +2,9 @@
 //! skip-chars/syntax) and char-table (range, parent, extra slots, map) parity.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn syntax_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (8 119 46)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -24,8 +21,6 @@ fn syntax_modify() {
 
 #[test]
 fn syntax_skip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 4 10 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -40,8 +35,6 @@ fn syntax_skip() {
 
 #[test]
 fn syntax_string_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil 16)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -55,8 +48,6 @@ fn syntax_string_class() {
 
 #[test]
 fn syntax_table_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (40 41 60 39 34 \"_\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -69,8 +60,6 @@ fn syntax_table_query() {
 
 #[test]
 fn chartable_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (aval default-val range-val range-val)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ct (make-char-table 'test 'default-val)))
@@ -83,8 +72,6 @@ fn chartable_basic() {
 
 #[test]
 fn chartable_extra_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (args-out-of-range #^[nil nil test nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] 0)""#
     ]];
@@ -98,8 +85,6 @@ fn chartable_extra_slots() {
 
 #[test]
 fn chartable_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((97 . 1) (98 . 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ct (make-char-table 'test)) (acc nil))
@@ -112,8 +97,6 @@ fn chartable_map() {
 
 #[test]
 fn chartable_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (from-parent t test)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((parent (make-char-table 'test)) (child (make-char-table 'test)))

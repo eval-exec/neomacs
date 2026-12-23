@@ -5,8 +5,6 @@
 //! Moore machine for sequence detection, and Mealy machine for protocol
 //! state transitions.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_fa_dfa_div_by_3() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // DFA states represent remainder mod 3 when reading binary left-to-right
     // State 0: remainder 0 (accepting), State 1: remainder 1, State 2: remainder 2
     // Transition: on bit b, new_state = (old_state * 2 + b) mod 3
@@ -94,8 +90,6 @@ fn oracle_prop_fa_dfa_div_by_3() {
 
 #[test]
 fn oracle_prop_fa_nfa_epsilon() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // NFA that accepts strings matching (a|b)*abb
     // States: 0(start), 1, 2, 3(accept)
     // Transitions stored in hash-table: (state . char) -> list-of-states
@@ -191,8 +185,6 @@ fn oracle_prop_fa_nfa_epsilon() {
 
 #[test]
 fn oracle_prop_fa_quoted_string_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--fa-parse-strings
     (lambda (input)
@@ -281,8 +273,6 @@ fn oracle_prop_fa_quoted_string_parser() {
 
 #[test]
 fn oracle_prop_fa_regex_to_nfa() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compile simple regex patterns into NFA and match strings
     // Supported: literal chars, concatenation, | (alternation), * (Kleene star)
     // Uses Thompson's construction with explicit state numbering
@@ -449,8 +439,6 @@ fn oracle_prop_fa_regex_to_nfa() {
 
 #[test]
 fn oracle_prop_fa_moore_sequence_detector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Moore machine: output depends only on current state
     // States: S0(start), S1(saw 1), S2(saw 10), S3(saw 101, output=1)
     // Overlapping detection: after detecting "101", stay ready for next
@@ -533,8 +521,6 @@ fn oracle_prop_fa_moore_sequence_detector() {
 
 #[test]
 fn oracle_prop_fa_mealy_protocol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple protocol: IDLE -> CONNECTING -> CONNECTED -> TRANSMITTING -> CONNECTED
     // Events: connect, connected, send, ack, disconnect, error, reset
     // Mealy: output (action) depends on state AND input
@@ -625,8 +611,6 @@ fn oracle_prop_fa_mealy_protocol() {
 
 #[test]
 fn oracle_prop_fa_dpda_nested_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // DPDA that validates and computes nesting depth of XML-like tags
     // Input: sequence of 'open and 'close symbols with tag names
     // Validates proper nesting and returns max depth

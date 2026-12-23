@@ -4,8 +4,6 @@
 //! edge cases (empty string, "0", negative numbers), float parsing,
 //! very large numbers, and roundtrip with `number-to-string`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_to_number_multi_base() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Base 10 (default)
   (string-to-number "0")
@@ -59,8 +55,6 @@ fn oracle_prop_string_to_number_multi_base() {
 
 #[test]
 fn oracle_string_to_number_base_validation_and_integer_radix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU data.c:Fstring_to_number checks STRING before BASE, rejects BASE
     // outside 2..16 with args-out-of-range, and parses non-decimal bases only
     // as integers even when the input contains decimal/exponent syntax.
@@ -99,8 +93,6 @@ fn oracle_string_to_number_base_validation_and_integer_radix() {
 
 #[test]
 fn oracle_prop_string_to_number_whitespace_and_garbage() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Leading whitespace is accepted
   (string-to-number "  42")
@@ -140,8 +132,6 @@ fn oracle_prop_string_to_number_whitespace_and_garbage() {
 
 #[test]
 fn oracle_prop_string_to_number_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Empty string
   (string-to-number "")
@@ -186,8 +176,6 @@ fn oracle_prop_string_to_number_edge_cases() {
 
 #[test]
 fn oracle_prop_string_to_number_floats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic floats
   (string-to-number "3.14")
@@ -226,8 +214,6 @@ fn oracle_prop_string_to_number_floats() {
 
 #[test]
 fn oracle_string_to_number_trailing_dot_large_integers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((nums (list (* most-negative-fixnum most-negative-fixnum)
                   (1- most-negative-fixnum)
@@ -256,8 +242,6 @@ fn oracle_string_to_number_trailing_dot_large_integers() {
 
 #[test]
 fn oracle_prop_string_to_number_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Integer roundtrips
   (string-to-number (number-to-string 0))
@@ -293,8 +277,6 @@ fn oracle_prop_string_to_number_roundtrip() {
 
 #[test]
 fn oracle_prop_string_to_number_in_pipelines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Arithmetic on parsed numbers
   (+ (string-to-number "10") (string-to-number "20"))
@@ -338,8 +320,6 @@ fn oracle_prop_string_to_number_in_pipelines() {
 
 #[test]
 fn oracle_prop_string_to_number_large_and_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Large positive integers
   (string-to-number "1000000000")

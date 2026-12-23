@@ -6,8 +6,6 @@
 //! DIV, EQ, GT, LT, CONS, CAR, CDR, AP (apply), RTN (return),
 //! SEL (conditional), JOIN, DUM, RAP (recursive apply), STOP.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -243,8 +241,6 @@ fn secd_machine_cleanup() -> &'static str {
 
 #[test]
 fn oracle_prop_secd2_basic_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -278,8 +274,6 @@ fn oracle_prop_secd2_basic_arithmetic() {
 
 #[test]
 fn oracle_prop_secd2_env_and_list_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -315,8 +309,6 @@ fn oracle_prop_secd2_env_and_list_ops() {
 
 #[test]
 fn oracle_prop_secd2_conditional() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -359,8 +351,6 @@ fn oracle_prop_secd2_conditional() {
 
 #[test]
 fn oracle_prop_secd2_function_application() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -401,8 +391,6 @@ fn oracle_prop_secd2_function_application() {
 
 #[test]
 fn oracle_prop_secd2_compile_and_run() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -437,8 +425,6 @@ fn oracle_prop_secd2_compile_and_run() {
 
 #[test]
 fn oracle_prop_secd2_factorial_iterative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement factorial iteratively using the SECD machine directly
     // (not through the compiler, since DUM/RAP isn't in the compiler).
     // Instead, compute factorial via a manual loop-like pattern:
@@ -498,8 +484,6 @@ fn oracle_prop_secd2_factorial_iterative() {
 
 #[test]
 fn oracle_prop_secd2_fibonacci_generated() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}

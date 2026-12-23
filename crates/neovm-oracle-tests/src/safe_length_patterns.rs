@@ -3,8 +3,6 @@
 //! cycle lengths, comparison with `length`, atoms, structural
 //! validation, and complex data structure safety checks.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_safe_length_patterns_proper_list_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test safe-length on proper lists from size 0 to 20,
     // verifying it matches length exactly each time.
     let form = r#"
@@ -38,8 +34,6 @@ fn oracle_prop_safe_length_patterns_proper_list_range() {
 
 #[test]
 fn oracle_prop_safe_length_patterns_dotted_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  ;; Simple dotted pair
@@ -71,8 +65,6 @@ fn oracle_prop_safe_length_patterns_dotted_lists() {
 
 #[test]
 fn oracle_prop_safe_length_patterns_circular_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fsafe_length walks with FOR_EACH_TAIL_SAFE.  Circular
     // structures return deterministic lengths for a given shape, not just
     // "some integer"; pin exact values to catch traversal-algorithm drift.
@@ -112,8 +104,6 @@ fn oracle_prop_safe_length_patterns_circular_various() {
 
 #[test]
 fn oracle_prop_safe_length_patterns_atoms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  ;; nil
@@ -150,8 +140,6 @@ fn oracle_prop_safe_length_patterns_atoms() {
 
 #[test]
 fn oracle_prop_safe_length_patterns_detect_circular() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use safe-length + proper-list-p to classify list structures
     // without hanging on circular lists.
     let form = r#"
@@ -215,8 +203,6 @@ fn oracle_prop_safe_length_patterns_detect_circular() {
 
 #[test]
 fn oracle_prop_safe_length_patterns_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a validator that uses safe-length to safely inspect
     // data structures of unknown shape.
     let form = r#"
@@ -304,8 +290,6 @@ fn oracle_prop_safe_length_patterns_validation() {
 
 #[test]
 fn oracle_prop_safe_length_patterns_tree_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use safe-length to safely compute tree sizes, bailing out on
     // circular or malformed structures.
     let form = r#"
@@ -362,8 +346,6 @@ fn oracle_prop_safe_length_patterns_tree_size() {
 
 #[test]
 fn oracle_prop_safe_length_patterns_mutation_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Track safe-length as we cons, append, nconc, and destructively
     // modify a list.
     let form = r#"

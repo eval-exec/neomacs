@@ -1,12 +1,9 @@
 //! Divergence tests: advice + EIEIO + keymap triple combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_advice_on_generic_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (150 50 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -28,8 +25,6 @@ fn divergence_advice_on_generic_method() {
 
 #[test]
 fn divergence_keymap_binding_eieio_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((closure ((obj . #s(test-km-obj-xxx \"World\"))) nil (test-km-greet-xxx obj)) t \"Hello, World\")""#
     ]];
@@ -51,8 +46,6 @@ fn divergence_keymap_binding_eieio_method() {
 
 #[test]
 fn divergence_advice_on_defun_creating_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (50 t t nil 70 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -79,8 +72,6 @@ fn divergence_advice_on_defun_creating_objects() {
 
 #[test]
 fn divergence_eieio_accessor_advice_setf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 99 99 (accessed accessed) nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -103,8 +94,6 @@ fn divergence_eieio_accessor_advice_setf() {
 
 #[test]
 fn divergence_method_inheritance_advice_child() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((advised parent) (advised child) t t nil child t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -132,8 +121,6 @@ fn divergence_method_inheritance_advice_child() {
 
 #[test]
 fn divergence_defclass_accessor_keymap_describe() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t test-desc-data-xxx t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -151,8 +138,6 @@ fn divergence_defclass_accessor_keymap_describe() {
 
 #[test]
 fn divergence_defgeneric_filter_args_advice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (20 t nil 30 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -176,8 +161,6 @@ fn divergence_defgeneric_filter_args_advice() {
 
 #[test]
 fn divergence_method_error_after_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 (2 3))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -202,8 +185,6 @@ fn divergence_method_error_after_check() {
 
 #[test]
 fn divergence_advice_on_make_instance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (99 t nil 99 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -229,8 +210,6 @@ fn divergence_advice_on_make_instance() {
 
 #[test]
 fn divergence_keymap_parent_chain_with_eieio() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((closure (t) nil 'parent-x) (closure (t) nil 'child-y) nil t t)""#
     ]];

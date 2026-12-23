@@ -1,11 +1,9 @@
 //! Oracle parity tests for GNU `subr.el` readability and function aliases.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_subr_function_alias_p_and_readablep_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el:function-alias-p walks symbol-function links until a
     // non-symbol definition, and readablep returns either prin1 syntax or nil
     // through print-unreadable-function.
@@ -49,8 +47,6 @@ fn oracle_prop_gnu_subr_function_alias_p_and_readablep_contracts() {
 
 #[test]
 fn oracle_prop_define_obsolete_function_alias_metadata_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU lisp/emacs-lisp/byte-run.el defines this macro as defalias plus
     // make-obsolete.  make-obsolete stores `(CURRENT nil WHEN)` in the
     // `byte-obsolete-info` property and rejects nil/t through a regular error,

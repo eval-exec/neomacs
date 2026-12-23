@@ -7,11 +7,9 @@
 //! with text properties, prin1-to-string of overlay before/after-strings.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx10_process_exit_via_signal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (signal 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -27,7 +25,6 @@ fn div_cx10_process_exit_via_signal() {
 
 #[test]
 fn div_cx10_process_contact_info() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_cx10_process_contact_info() {
 
 #[test]
 fn div_cx10_write_region_mustbenew_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"overwrite\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -60,7 +56,6 @@ fn div_cx10_write_region_mustbenew_nil() {
 
 #[test]
 fn div_cx10_coding_system_equal_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function coding-system-equal-type)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -74,7 +69,6 @@ fn div_cx10_coding_system_equal_type() {
 
 #[test]
 fn div_cx10_find_operation_coding_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((undecided) (undecided))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -87,7 +81,6 @@ fn div_cx10_find_operation_coding_system() {
 
 #[test]
 fn div_cx10_set_multibyte_overlay_narrow_undo_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Changes to be undone are outside visible portion of buffer\")""#
     ]];
@@ -113,7 +106,6 @@ fn div_cx10_set_multibyte_overlay_narrow_undo_chain() {
 
 #[test]
 fn div_cx10_encode_region_with_eol_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((99 97 102 4194243 4194217 13 10) (99 97 102 4194243 4194217 13))""#
     ]];
@@ -133,7 +125,6 @@ fn div_cx10_encode_region_with_eol_variants() {
 
 #[test]
 fn div_cx10_text_property_search_narrowed_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument prop-match (0 3))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +146,6 @@ fn div_cx10_text_property_search_narrowed_overlay() {
 
 #[test]
 fn div_cx10_copy_register_insert_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (wrong-type-argument integer-or-marker-p #<buffer  *neo-cx10-reg*>)""#
     ]];
@@ -174,7 +164,6 @@ fn div_cx10_copy_register_insert_roundtrip() {
 
 #[test]
 fn div_cx10_cl_coerce_multibyte_with_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-coerce)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -189,7 +178,6 @@ fn div_cx10_cl_coerce_multibyte_with_props() {
 
 #[test]
 fn div_cx10_prin1_overlay_before_after_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"#(\\\">>\\\" 0 2 (face bold))\" \"#(\\\"<<\\\" 0 2 (face italic))\" (face bold))""##
     ]];
@@ -210,7 +198,6 @@ fn div_cx10_prin1_overlay_before_after_strings() {
 
 #[test]
 fn div_cx10_coding_system_charset_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((unicode) (iso-8859-1) 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -224,7 +211,6 @@ fn div_cx10_coding_system_charset_list() {
 
 #[test]
 fn div_cx10_buffer_undo_list_markers_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -246,7 +232,6 @@ fn div_cx10_buffer_undo_list_markers_overlays() {
 
 #[test]
 fn div_cx10_decode_coding_string_with_offset_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"é€é😀\" 4 11)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -261,7 +246,6 @@ fn div_cx10_decode_coding_string_with_offset_limit() {
 
 #[test]
 fn div_cx10_process_filter_partial_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"chunk1chunk2chunk3\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -286,7 +270,6 @@ fn div_cx10_process_filter_partial_data() {
 
 #[test]
 fn div_cx10_set_process_filter_to_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"FILTER:data\\n\" \"nofilter\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -330,7 +313,6 @@ fn div_cx10_set_process_filter_to_nil() {
 
 #[test]
 fn div_cx10_encode_coding_string_empty_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\" \"\" 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -344,7 +326,6 @@ fn div_cx10_encode_coding_string_empty_string() {
 
 #[test]
 fn div_cx10_string_as_multibyte_vs_make_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((4194248 4194249 65) (4194248 4194249 65) 3 3 5 5)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -362,7 +343,6 @@ fn div_cx10_string_as_multibyte_vs_make_multibyte() {
 
 #[test]
 fn div_cx10_multiple_overlay_priority_char_property_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold italic italic bold bold)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -385,7 +365,6 @@ fn div_cx10_multiple_overlay_priority_char_property_chain() {
 
 #[test]
 fn div_cx10_format_mode_line_fragment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -11,12 +11,9 @@
 //!   `coding-category-raw-text` is `raw-text` (`lisp/international/mule-cmds.el:1857-1864`).
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_coding_category_variables_are_bound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (boundp 'coding-category-utf-8-auto)
   (boundp 'coding-category-raw-text)

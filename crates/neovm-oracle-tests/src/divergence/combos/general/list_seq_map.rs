@@ -1,12 +1,9 @@
 //! Divergence tests: list manipulation + sequence + map + assoc combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_dolist_accumulate_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 4 9 16 25)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -20,8 +17,6 @@ fn divergence_dolist_accumulate_modify() {
 
 #[test]
 fn divergence_mapcar_mapconcat_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((6 15 24) \"6-15-24\" t t 45 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -39,8 +34,6 @@ fn divergence_mapcar_mapconcat_nested() {
 
 #[test]
 fn divergence_assoc_rassq_delq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((b . 2) t (b . 2) t (c . 3) t 1 t 2 4 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -62,8 +55,6 @@ fn divergence_assoc_rassq_delq() {
 
 #[test]
 fn divergence_nreverse_safe_reverse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t (1 2 3 4 5) t (c b a) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -83,8 +74,6 @@ fn divergence_nreverse_safe_reverse() {
 
 #[test]
 fn divergence_sort_stable_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 . \"a\") (1 . \"d\") (2 . \"b\") (3 . \"c\") (3 . \"e\")) t t t t)""#
     ]];
@@ -104,8 +93,6 @@ fn divergence_sort_stable_predicate() {
 
 #[test]
 fn divergence_sequence_map_reduce() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((11 21 31 41 51) nil 150 t (30 40 50) nil t t 5 t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -127,8 +114,6 @@ fn divergence_sequence_map_reduce() {
 
 #[test]
 fn divergence_list_circular_shared_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t 99 99 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -147,8 +132,6 @@ fn divergence_list_circular_shared_structure() {
 
 #[test]
 fn divergence_plist_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (1 t 2 t nil t (:c 3 :d 4) (:a 1 :b 2 :c 3 :d 4) 4 t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -170,8 +153,6 @@ fn divergence_plist_operations() {
 
 #[test]
 fn divergence_push_pop_nthcdr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 2 1 nil t t t t (c d e) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -193,8 +174,6 @@ fn divergence_push_pop_nthcdr() {
 
 #[test]
 fn divergence_number_sequence_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((1 2 3 4 5 6 7 8 9 10) t t t 55 t (1 4 9 16 25 36 49 64 81 100) t (0 0.5 1.0) nil)""#
     ]];

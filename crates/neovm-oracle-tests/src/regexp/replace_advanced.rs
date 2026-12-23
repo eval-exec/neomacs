@@ -2,8 +2,6 @@
 //! `replace-match` with FIXEDCASE, LITERAL, START, SUBEXP, and
 //! function-as-replacement parameters.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_replace_regexp_fixedcase_nil_preserves_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // With FIXEDCASE=nil (default), Emacs tries to preserve the case
     // pattern of the matched text in the replacement.
     let form = r#"(list
@@ -28,8 +24,6 @@ fn oracle_prop_replace_regexp_fixedcase_nil_preserves_case() {
 
 #[test]
 fn oracle_prop_replace_regexp_fixedcase_t_exact_replacement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // With FIXEDCASE=t, the replacement is inserted exactly as given,
     // no case transformation.
     let form = r#"(list
@@ -46,8 +40,6 @@ fn oracle_prop_replace_regexp_fixedcase_t_exact_replacement() {
 
 #[test]
 fn oracle_prop_replace_regexp_literal_backslash_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // LITERAL=t means backslashes in replacement are not special.
     // LITERAL=nil means \& refers to whole match, \1 to group 1, etc.
     let form = r#"(list
@@ -71,8 +63,6 @@ fn oracle_prop_replace_regexp_literal_backslash_handling() {
 
 #[test]
 fn oracle_prop_replace_regexp_start_offset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // START param (6th arg) specifies character position to begin matching.
     // Characters before START are included in result unchanged.
     let form = r#"(list
@@ -95,8 +85,6 @@ fn oracle_prop_replace_regexp_start_offset() {
 
 #[test]
 fn oracle_prop_replace_regexp_function_replacement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When REP is a function, it receives the matched string and returns
     // the replacement string.
     let form = r#"(list
@@ -127,8 +115,6 @@ fn oracle_prop_replace_regexp_function_replacement() {
 
 #[test]
 fn oracle_prop_replace_match_all_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // replace-match on a string with SUBEXP: only replace the captured group
     let form = r#"(let ((s "prefix:VALUE:suffix"))
       (string-match "prefix:\\([A-Z]+\\):suffix" s)
@@ -153,8 +139,6 @@ fn oracle_prop_replace_match_all_params() {
 
 #[test]
 fn oracle_prop_regexp_multi_pass_transform_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Apply a chain of regexp transformations to normalize messy text:
     // 1. Collapse multiple spaces to single space
     // 2. Trim leading/trailing whitespace per line
@@ -185,8 +169,6 @@ fn oracle_prop_regexp_multi_pass_transform_pipeline() {
 
 #[test]
 fn oracle_prop_regexp_quote_in_search_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use regexp-quote to safely build patterns from user input containing
     // special regex characters, then use them in replace-regexp-in-string.
     let form = r#"(let ((needles '("foo.bar" "a*b" "[test]" "x+y" "a\\b" "(hi)"))

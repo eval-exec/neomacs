@@ -5,12 +5,10 @@
 //! the suffix that matched.  `subregexp-context-p` reuses the GNU regexp parser
 //! and interprets selected `invalid-regexp` messages as non-subregexp context.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_looking_back_match_data_and_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abc123abc")
@@ -34,8 +32,6 @@ fn oracle_prop_gnu_looking_back_match_data_and_limit() {
 
 #[test]
 fn oracle_prop_gnu_looking_back_greedy_extends_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "foofoo")
@@ -59,8 +55,6 @@ fn oracle_prop_gnu_looking_back_greedy_extends_match_data() {
 
 #[test]
 fn oracle_prop_gnu_subregexp_context_parser_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (subregexp-context-p "abc" 1)
@@ -82,8 +76,6 @@ fn oracle_prop_gnu_subregexp_context_parser_contracts() {
 
 #[test]
 fn oracle_prop_regex_flat_ascii_syntax_and_word_boundary_parity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Regression test for issue #1041:
     // - Shared flat ASCII syntax table across buffer/string regex searches
     //   under both Bare and Positioned symbol modes, with and without
@@ -161,8 +153,6 @@ fn oracle_prop_regex_flat_ascii_syntax_and_word_boundary_parity() {
 
 #[test]
 fn oracle_prop_regex_sees_in_place_syntax_entry_setcar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Mutating a syntax entry cons cell in place via `setcar` without touching
     // the char-table slots must be immediately visible to plain/propertized
     // `string-match`, `re-search-forward`, and `looking-at` under both Bare

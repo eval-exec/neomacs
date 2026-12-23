@@ -4,11 +4,9 @@
 //! bootstrap shadowed that initializer (#667).
 
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn read_file_name_completion_ignore_case_matches_gnus_platform_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(eq read-file-name-completion-ignore-case
                (if (memq system-type '(ms-dos windows-nt darwin cygwin)) t nil))"#,
@@ -21,7 +19,6 @@ fn read_file_name_completion_ignore_case_matches_gnus_platform_default() {
 /// fresh-runtime absence is covered by the native bootstrap regression.
 #[test]
 fn read_file_name_real_initializer_preserves_preferences_and_controls_completion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let* ((variable 'read-file-name-completion-ignore-case)
                   (directory (make-temp-file "neovm-completion-default-" t))

@@ -3,11 +3,8 @@
 //! and mode-line-format variable access.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_format_mode_line_eval_propertize_constructs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-current-buffer (get-buffer-create " *probe-fml*")
   (fundamental-mode)
@@ -25,7 +22,6 @@ fn div_v8_format_mode_line_eval_propertize_constructs() {
 
 #[test]
 fn div_v8_format_mode_line_width_truncation_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-current-buffer (get-buffer-create " *probe-fmlw*")
   (fundamental-mode)
@@ -44,7 +40,6 @@ fn div_v8_format_mode_line_width_truncation_combo() {
 
 #[test]
 fn div_v8_format_mode_line_face_text_property_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-current-buffer (get-buffer-create " *probe-fmlf*")
   (fundamental-mode)

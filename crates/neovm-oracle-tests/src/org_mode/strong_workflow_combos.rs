@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Workflow: GTD-style task management
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn strong_gtd_task_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((nil \"NEXT Process inbox\") (nil \"WAITING Delegate task\") (\"DONE\" \"Completed task\"))""#
     ]];
@@ -38,7 +37,6 @@ fn strong_gtd_task_workflow() {
 
 #[test]
 fn strong_project_planning_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"Project Alpha\" nil nil) (\"Design phase\" \"TODO\" \"<2026-02-01>\") (\"Implementation\" \"TODO\" \"<2026-03-01>\") (\"Testing\" \"TODO\" \"<2026-04-01>\"))""#
     ]];
@@ -66,7 +64,6 @@ fn strong_project_planning_workflow() {
 
 #[test]
 fn strong_meeting_notes_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 \"Meeting 2026-01-15\" nil) (2 \"Attendees\" nil) (2 \"Action items\" nil) (3 \"Alice: Prepare report\" \"TODO\") (3 \"Bob: Review code\" \"TODO\") (2 \"Notes\" nil))""#
     ]];
@@ -91,7 +88,6 @@ fn strong_meeting_notes_workflow() {
 
 #[test]
 fn strong_time_tracking_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"1:30\") (\"1:00\") (\"1:00\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -112,7 +108,6 @@ fn strong_time_tracking_workflow() {
 
 #[test]
 fn strong_habit_tracking_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"<2026-01-15 .+1d/2d>\" \"habit\" \".+1d/2d\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -133,7 +128,6 @@ fn strong_habit_tracking_workflow() {
 
 #[test]
 fn strong_contact_management_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"Alice Smith\" \"alice@example.com\" \"123-456\" \"work\") (\"Bob Jones\" \"bob@example.com\" \"789-012\" \"personal\"))""#
     ]];
@@ -162,7 +156,6 @@ fn strong_contact_management_workflow() {
 
 #[test]
 fn strong_reading_list_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"TO-READ Book A\" nil nil nil) (\"READING Book B\" nil \"50%\" nil) (\"FINISHED Book C\" nil nil \"5\"))""#
     ]];
@@ -192,7 +185,6 @@ fn strong_reading_list_workflow() {
 
 #[test]
 fn strong_bug_tracking_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"BUG Login fails\" nil \"high\" \"Alice\") (\"FIXING UI glitch\" nil \"low\" \"Bob\") (\"FIXED Memory leak\" nil \"medium\" \"Charlie\"))""#
     ]];
@@ -222,7 +214,6 @@ fn strong_bug_tracking_workflow() {
 
 #[test]
 fn strong_journal_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 \"2026-01-15\") (2 \"Morning\") (2 \"Afternoon\") (2 \"Evening\"))""#
     ]];
@@ -246,7 +237,6 @@ fn strong_journal_workflow() {
 
 #[test]
 fn strong_recipe_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 \"Pasta Carbonara\") (2 \"Ingredients\") (2 \"Steps\"))""#
     ]];
@@ -270,7 +260,6 @@ fn strong_recipe_workflow() {
 
 #[test]
 fn strong_workout_tracking_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 \"2026-01-15 Workout\") (2 \"Cardio\") (2 \"Strength\"))""#
     ]];
@@ -294,7 +283,6 @@ fn strong_workout_tracking_workflow() {
 
 #[test]
 fn strong_travel_planning_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 \"Trip to Paris\" nil) (2 \"Flights\" nil) (3 \"Book outbound\" \"TODO\") (3 \"Book return\" \"TODO\") (2 \"Hotels\" nil) (3 \"Book hotel\" \"TODO\") (2 \"Activities\" nil))""#
     ]];
@@ -319,7 +307,6 @@ fn strong_travel_planning_workflow() {
 
 #[test]
 fn strong_shopping_list_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"* Groceries\" \"* Groceries\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -344,7 +331,6 @@ fn strong_shopping_list_workflow() {
 
 #[test]
 fn strong_kanban_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((nil \"BACKLOG Feature A\") (\"TODO\" \"Feature B\") (nil \"IN-PROGRESS Feature C\") (\"DONE\" \"Feature D\") (nil \"BACKLOG Feature E\"))""#
     ]];
@@ -370,7 +356,6 @@ fn strong_kanban_workflow() {
 
 #[test]
 fn strong_daily_planner_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"2026-01-15 Wednesday\" nil) (\"Morning routine\" \"TODO\") (\"Team standup\" \"TODO\") (\"Code review\" \"TODO\") (\"End of day\" \"TODO\"))""#
     ]];
@@ -394,7 +379,6 @@ fn strong_daily_planner_workflow() {
 
 #[test]
 fn strong_inventory_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"Electronics\" \"20\" \"199\") (\"Laptop\" \"20\" \"199\") (\"Monitor\" \"20\" \"199\") (\"Furniture\" \"20\" \"199\") (\"Desk\" \"20\" \"199\"))""#
     ]];
@@ -419,7 +403,6 @@ fn strong_inventory_workflow() {
 
 #[test]
 fn strong_project_status_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 \"PLANNING Project A\" nil) (2 \"ACTIVE Module 1\" nil) (3 \"Task 1.1\" \"DONE\") (3 \"Task 1.2\" \"TODO\") (2 \"BLOCKED Module 2\" nil) (3 \"WAITING Task 2.1\" nil) (1 \"COMPLETE Project B\" nil))""#
     ]];
@@ -445,7 +428,6 @@ fn strong_project_status_workflow() {
 
 #[test]
 fn strong_expense_tracking_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -466,7 +448,6 @@ fn strong_expense_tracking_workflow() {
 
 #[test]
 fn strong_goal_tracking_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"Run marathon\" \"TODO\" nil) (\"Lose 10kg\" \"TODO\" nil) (\"Get promotion\" \"TODO\" nil) (\"Learn Rust\" \"TODO\" nil))""#
     ]];
@@ -492,7 +473,6 @@ fn strong_goal_tracking_workflow() {
 
 #[test]
 fn strong_release_planning_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"Release v2.0\" nil \"8d\") (\"Feature A\" \"TODO\" \"8d\") (\"Feature B\" \"TODO\" \"8d\") (\"Bugfix 1\" \"DONE\" \"8d\") (\"Feature C\" \"TODO\" \"8d\"))""#
     ]];
@@ -517,7 +497,6 @@ fn strong_release_planning_workflow() {
 
 #[test]
 fn strong_book_notes_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 \"Deep Work by Cal Newport\") (2 \"Chapter 1: Deep Work is Valuable\") (2 \"Chapter 2: Deep Work is Rare\") (2 \"Chapter 3: Deep Work is Meaningful\") (2 \"Action Items\") (3 \"Block 2 hours daily for deep work\") (3 \"Turn off notifications\"))""#
     ]];
@@ -541,7 +520,6 @@ fn strong_book_notes_workflow() {
 
 #[test]
 fn strong_event_planning_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"Annual Conference 2026\" nil nil nil) (\"Book venue\" \"TODO\" nil nil) (\"Invite speakers\" \"TODO\" nil nil) (\"Arrange catering\" \"TODO\" nil nil) (\"Set date\" \"DONE\" nil nil))""#
     ]];
@@ -567,7 +545,6 @@ fn strong_event_planning_workflow() {
 
 #[test]
 fn strong_learning_log_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"Rust Programming\" nil) (\"Ownership and Borrowing\" \"TODO\") (\"Variables and Types\" \"DONE\") (\"Error Handling\" \"TODO\") (\"Emacs Lisp\" nil) (\"Basic Functions\" \"DONE\") (\"Macros\" \"TODO\"))""#
     ]];
@@ -591,7 +568,6 @@ fn strong_learning_log_workflow() {
 
 #[test]
 fn strong_health_tracking_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"2026-01-15 Health Log\" nil nil \"7.5\") (\"Weight\" nil nil \"7.5\") (\"Blood Pressure\" nil nil \"7.5\") (\"Exercise\" nil nil \"7.5\") (\"Sleep\" nil nil \"7.5\"))""#
     ]];
@@ -617,7 +593,6 @@ fn strong_health_tracking_workflow() {
 
 #[test]
 fn strong_subscription_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"Subscriptions\" \"49.99\" \"2026-03-01\" \"cancelled\") (\"Netflix\" \"49.99\" \"2026-03-01\" \"cancelled\") (\"Spotify\" \"49.99\" \"2026-03-01\" \"cancelled\") (\"Gym\" \"49.99\" \"2026-03-01\" \"cancelled\"))""#
     ]];
@@ -643,7 +618,6 @@ fn strong_subscription_workflow() {
 
 #[test]
 fn strong_plant_watering_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"Plants\" nil \"Kitchen\") (\"Water fern\" \"TODO\" \"Kitchen\") (\"Water cactus\" \"TODO\" \"Kitchen\") (\"Water orchid\" \"TODO\" \"Kitchen\"))""#
     ]];
@@ -668,7 +642,6 @@ fn strong_plant_watering_workflow() {
 
 #[test]
 fn strong_car_maintenance_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"Car Maintenance 2026\" nil nil nil) (\"Oil change\" \"DONE\" nil nil) (\"Tire rotation\" \"TODO\" nil nil) (\"Brake inspection\" \"TODO\" nil nil))""#
     ]];

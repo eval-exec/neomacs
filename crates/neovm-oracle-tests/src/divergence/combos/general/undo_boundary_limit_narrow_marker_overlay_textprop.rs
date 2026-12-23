@@ -8,12 +8,9 @@
 //! and position tracking across edits.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_undo_boundary_chain_marker_overlay_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // Multiple undo boundaries with markers/overlays/text-properties.
     crate::common::assert_oracle_parity_expect(
@@ -78,8 +75,6 @@ fn combo_undo_boundary_chain_marker_overlay_textprop() {
 
 #[test]
 fn combo_undo_narrow_marker_overlay_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // Undo in narrowed buffer; markers/overlays must track.
     crate::common::assert_oracle_parity_expect(
@@ -135,8 +130,6 @@ fn combo_undo_narrow_marker_overlay_textprop() {
 
 #[test]
 fn combo_undo_buffer_local_undo_list_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((#(\"HELLO-BEAUTIFUL--WORLD\" 0 5 (word hello) 17 22 (word world)) 6 17 1 23 hello nil (nil (6 . 17) 12 nil (nil word nil 7 . 12) (nil word nil 1 . 6) (1 . 12) (t . 0))) (#(\"HELLO-BEAUTIFUL--WORLD\" 0 5 (word hello) 17 22 (word world)) 6 17 1 23 hello nil))""#
     ]];
@@ -180,8 +173,6 @@ fn combo_undo_buffer_local_undo_list_marker_overlay() {
 
 #[test]
 fn combo_undo_limit_marker_overlay_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // undo-limit affects undo behavior; markers/overlays must track.
     crate::common::assert_oracle_parity_expect(
@@ -226,8 +217,6 @@ fn combo_undo_limit_marker_overlay_textprop() {
 
 #[test]
 fn combo_undo_auto_save_marker_overlay_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // undo-auto markers with save-excursion; markers/overlays track.
     crate::common::assert_oracle_parity_expect(

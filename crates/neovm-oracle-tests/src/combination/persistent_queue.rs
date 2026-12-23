@@ -4,8 +4,6 @@
 //! dequeue, peek, batch operations, priority queue via sorted insertion,
 //! and circular buffer simulation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_persistent_queue_basic_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Queue representation: (front . rear)
   ;; front is a list for dequeue (head), rear is a reversed list for enqueue (tail)
@@ -125,8 +121,6 @@ fn oracle_prop_persistent_queue_basic_ops() {
 
 #[test]
 fn oracle_prop_persistent_queue_batch_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--pq-make (lambda () (cons nil nil)))
   (fset 'neovm--pq-empty-p
@@ -252,8 +246,6 @@ fn oracle_prop_persistent_queue_batch_ops() {
 
 #[test]
 fn oracle_prop_persistent_queue_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Priority queue: sorted list where lowest priority number = highest priority
   ;; Elements are (priority . value)
@@ -380,8 +372,6 @@ fn oracle_prop_persistent_queue_priority() {
 
 #[test]
 fn oracle_prop_persistent_queue_circular_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Circular buffer: queue with a max capacity.
   ;; When full, adding drops the oldest element.
@@ -513,8 +503,6 @@ fn oracle_prop_persistent_queue_circular_buffer() {
 
 #[test]
 fn oracle_prop_persistent_queue_bfs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Queue primitives (inline for this test)
   (fset 'neovm--bq-make (lambda () (cons nil nil)))
@@ -627,8 +615,6 @@ fn oracle_prop_persistent_queue_bfs() {
 
 #[test]
 fn oracle_prop_persistent_queue_deque() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Deque: (front . rear) where both front and rear can be pushed/popped
   (fset 'neovm--dq-make (lambda () (cons nil nil)))

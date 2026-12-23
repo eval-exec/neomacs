@@ -3,8 +3,6 @@
 //! `fround`, `ftruncate`, `isnan`, `frexp`, `ldexp`, `copysign`, `logb`,
 //! special values (infinity, NaN, negative zero), and arithmetic edge cases.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_float_coercion_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 0.0""#]];
     // Integer to float
     crate::common::assert_oracle_parity_expect("(float 0)", expect);
@@ -50,8 +46,6 @@ fn oracle_prop_float_coercion_comprehensive() {
 
 #[test]
 fn oracle_prop_truncate_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 2""#]];
     // Single argument: toward zero
     crate::common::assert_oracle_parity_expect("(truncate 2.7)", expect);
@@ -97,8 +91,6 @@ fn oracle_prop_truncate_comprehensive() {
 
 #[test]
 fn oracle_prop_floor_ceiling_round_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 2""#]];
     // floor: toward negative infinity
     crate::common::assert_oracle_parity_expect("(floor 2.7)", expect);
@@ -164,8 +156,6 @@ fn oracle_prop_floor_ceiling_round_comprehensive() {
 
 #[test]
 fn oracle_prop_ffloor_fceiling_fround_ftruncate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 2.0""#]];
     // ffloor
     crate::common::assert_oracle_parity_expect("(ffloor 2.7)", expect);
@@ -213,8 +203,6 @@ fn oracle_prop_ffloor_fceiling_fround_ftruncate() {
 
 #[test]
 fn oracle_prop_isnan_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect("(isnan 0.0e+NaN)", expect);
     let expect = expect_test::expect![[r#""OK nil""#]];
@@ -239,8 +227,6 @@ fn oracle_prop_isnan_comprehensive() {
 
 #[test]
 fn oracle_prop_frexp_ldexp_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0.5 . 1)""#]];
     // frexp returns (significand . exponent) where 0.5 <= |sig| < 1.0
     crate::common::assert_oracle_parity_expect("(frexp 1.0)", expect);
@@ -285,8 +271,6 @@ fn oracle_prop_frexp_ldexp_comprehensive() {
 
 #[test]
 fn oracle_prop_copysign_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK -1.0""#]];
     crate::common::assert_oracle_parity_expect("(copysign 1.0 -1.0)", expect);
     let expect = expect_test::expect![[r#""OK 1.0""#]];
@@ -313,8 +297,6 @@ fn oracle_prop_copysign_comprehensive() {
 
 #[test]
 fn oracle_prop_logb_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect("(logb 1.0)", expect);
     let expect = expect_test::expect![[r#""OK 1""#]];
@@ -341,8 +323,6 @@ fn oracle_prop_logb_comprehensive() {
 
 #[test]
 fn oracle_prop_float_special_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 1.0e+INF""#]];
     // Infinity arithmetic
     crate::common::assert_oracle_parity_expect("(+ 1.0e+INF 1.0)", expect);
@@ -416,8 +396,6 @@ fn oracle_prop_float_special_values() {
 
 #[test]
 fn oracle_prop_float_comparison_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     // NaN comparisons: NaN is not equal to anything, not even itself
     crate::common::assert_oracle_parity_expect("(= 0.0e+NaN 0.0e+NaN)", expect);
@@ -470,8 +448,6 @@ fn oracle_prop_float_comparison_edge_cases() {
 
 #[test]
 fn oracle_nan_compared_with_a_non_number_signals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((nan (/ 0.0 0.0)))
                     (list (condition-case e (= nan nil) (error e))
                           (condition-case e (< nan nil) (error e))
@@ -496,8 +472,6 @@ fn oracle_nan_compared_with_a_non_number_signals() {
 
 #[test]
 fn oracle_nan_compared_with_a_number_or_marker_is_false() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Every relation is false against a fixnum, a bignum or a marker, on
     // either side; only `/=` passes.
     let form = r#"(let ((nan (/ 0.0 0.0)))
@@ -515,8 +489,6 @@ fn oracle_nan_compared_with_a_number_or_marker_is_false() {
 
 #[test]
 fn oracle_nan_max_min_with_a_float_stay_nan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The NaN's sign bit is host hardware, so the result is classified.
     let form = r#"(let ((nan (/ 0.0 0.0)))
                     (list (isnan (max nan 0.0))
@@ -532,8 +504,6 @@ fn oracle_nan_max_min_with_a_float_stay_nan() {
 
 #[test]
 fn oracle_prop_float_chained_rounding_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 5""#]];
     // Combine rounding modes in expressions
     crate::common::assert_oracle_parity_expect("(+ (floor 2.7) (ceiling 2.3))", expect);
@@ -572,8 +542,6 @@ fn oracle_prop_float_chained_rounding_arithmetic() {
 
 #[test]
 fn oracle_prop_float_two_arg_division_remainder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Emacs (floor x y) returns quotient; remainder via mod/% semantics
     // Verify quotient * divisor + remainder == dividend
     let form = r#"(let* ((a 17) (b 5)

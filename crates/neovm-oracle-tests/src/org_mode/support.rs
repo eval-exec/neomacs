@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_pcomplete_case_command_at_point_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"TODO\" \"todo\" \"DONE\" \"done\" \"WAIT\" \"wait\") (\"file-option\" . \"STARTUP\") \"file-option/startup\")""#
     ]];
@@ -29,8 +26,6 @@ fn org_pcomplete_case_command_at_point_combo() {
 
 #[test]
 fn org_ctags_lookup_replace_tag_table_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"XbrXcXdXbrX\" (\"topic.org\" 1 1) (\"Alpha\" \"Beta\"))""#
     ]];
@@ -65,8 +60,6 @@ fn org_ctags_lookup_replace_tag_table_combo() {
 
 #[test]
 fn org_ctags_point_append_narrow_decline_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function org-ctags-new-topic-template)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -115,8 +108,6 @@ fn org_ctags_point_append_narrow_decline_combo() {
 
 #[test]
 fn org_ctags_enable_create_visit_interactive_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (nil (\"org-ctags-find-tag\" \"org-ctags-visit-buffer-or-file\" \"org-ctags-append-topic\" \"org-ctags-fail-silently\") org-ctags-find-tag-at-point (\"Alpha\" \"Beta Tag\" \"Fresh Topic\") (\"main.org\" 3 33) nil (\"Alpha\") \"ctags --langdef=orgmode --langmap=orgmode:.org --regex-orgmode=/\\\\<\\\\<\\\\(\\\\[\\\\^\\\\<\\\\>\\\\]\\\\+\\\\)\\\\>\\\\>/\\\\\\\\1/d\\\\,definition/ -f <root>/TAGS -e -R <root>/*\" 54 \"Existing.org\" (\"Created.org\" \"* <<Created>>\\nCreated body for Created.\\n\\n\") nil nil)""#
     ]];
@@ -233,8 +224,6 @@ fn org_ctags_enable_create_visit_interactive_combo() {
 
 #[test]
 fn org_crypt_detect_encrypted_entry_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((51 109) nil \"-----BEGIN PGP MESSAGE-----\\nabc\\n-----END PGP MESSAGE-----\\n\")""#
     ]];
@@ -268,8 +257,6 @@ fn org_crypt_detect_encrypted_entry_combo() {
 
 #[test]
 fn org_macs_plist_string_visibility_time_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((b 2 5) (c) (a 1 3 4)) (a c e) (:a 1 :b override :drop 9 :c nil :d 4) (:a 1 :b override :d 4) ((:alpha 1) (:beta two) (:gamma nil)) ((\"[inside]\" \"inside\" \"[inside]\" \"[inside]\") (\"\\\"quoted\\\"\" \"\\\"quoted\\\"\" \"quoted\" \"\\\"quoted\\\"\") (\"short\" \"short\" \"short\" \"short\") (\"long words break here\" \"long words break here\" \"long words break here\" \"long...\")) \"a   bb  c\" \"a\\n b\\nc\" ((\"one two\" \"three\" \"four five\") (\"one two three\" \"four five\")) \"alpha\\n  beta\\ngamma\\n\" \"NR/N//TM\" \"alpha   |%a-beta|nil|alpha\" (italic highlight \"help\" italic) (\"aaBBcc\" nil \"aaBBcc\" nil) (t t nil 43 51) ((active (0 45 13 27 5 2026 nil -1 nil) (0 45 13 27 5 2026 nil -1 nil)) (range (0 45 13 27 5 2026 nil -1 nil) (0 45 13 27 5 2026 nil -1 nil))) (t t nil t nil 0))""#
     ]];
@@ -377,8 +364,6 @@ fn org_macs_plist_string_visibility_time_combo() {
 
 #[test]
 fn org_mks_nested_special_navigation_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"b\" \"Beta direct\" beta) (\"ab\" \"Alpha two\" alpha-two) (error \"no more keys\") \"!\" (\"aa\" \"Alpha one\" alpha-one :payload 1) (\"b\" \"Beta direct\" beta) (user-error \"Abort\") (14) (\"*Org Select*\" \"*Org Select*\" \"*Org Select*\" \"*Org Select*\" \"*Org Select*\" \"*Org Select*\" \"*Org Select*\") 10 (\"\" \"\" \"\" \"\" \"\" \"Invalid key: `\t'\" \"\" \"\" \"Invalid key: `z'\" \"\" \"\" \"\") nil nil)""#
     ]];

@@ -3,11 +3,8 @@
 //! / next-frame iteration.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_window_tree_split_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-wt*")))
   (unwind-protect
@@ -32,7 +29,6 @@ fn div_v8_window_tree_split_structure() {
 
 #[test]
 fn div_v8_window_child_parent_siblings_behavioral() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-wcp*")))
   (unwind-protect
@@ -55,7 +51,6 @@ fn div_v8_window_child_parent_siblings_behavioral() {
 
 #[test]
 fn div_v8_frame_list_next_frame_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((f (selected-frame)))
   (list (consp (frame-list))

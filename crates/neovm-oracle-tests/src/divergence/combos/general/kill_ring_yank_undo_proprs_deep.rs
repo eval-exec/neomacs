@@ -2,12 +2,9 @@
 //! Tests kill/yank cycle with property preservation and undo.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_kill_yank_preserves_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -30,8 +27,6 @@ fn deficiency_kill_yank_preserves_properties() {
 
 #[test]
 fn deficiency_kill_yank_undo_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -61,8 +56,6 @@ fn deficiency_kill_yank_undo_cycle() {
 
 #[test]
 fn deficiency_kill_append_multiple_yanks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -81,8 +74,6 @@ fn deficiency_kill_append_multiple_yanks() {
 
 #[test]
 fn deficiency_kill_line_yank_with_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -106,8 +97,6 @@ fn deficiency_kill_line_yank_with_properties() {
 
 #[test]
 fn deficiency_kill_region_rectangle_yank() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -128,8 +117,6 @@ fn deficiency_kill_region_rectangle_yank() {
 
 #[test]
 fn deficiency_kill_yank_across_buffers_with_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -153,8 +140,6 @@ fn deficiency_kill_yank_across_buffers_with_markers() {
 
 #[test]
 fn deficiency_kill_ring_max_and_nth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -176,8 +161,6 @@ fn deficiency_kill_ring_max_and_nth() {
 
 #[test]
 fn deficiency_yank_pop_after_double_yank() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     crate::common::assert_oracle_parity(
         "(progn\n\
          (let ((buf (generate-new-buffer \"ypo\")))\n\
@@ -197,8 +180,6 @@ fn deficiency_yank_pop_after_double_yank() {
 
 #[test]
 fn deficiency_kill_sentence_with_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 35 42)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -220,8 +201,6 @@ fn deficiency_kill_sentence_with_properties() {
 
 #[test]
 fn deficiency_kill_word_multiple_with_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

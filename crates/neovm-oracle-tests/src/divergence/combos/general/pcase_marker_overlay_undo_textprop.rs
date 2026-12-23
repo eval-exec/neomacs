@@ -7,12 +7,9 @@
 //! because it involves complex macro expansion and pattern matching.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_pcase_let_marker_overlay_textprop_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // pcase-let with edit inside; markers/overlays track.
     crate::common::assert_oracle_parity_expect(
@@ -57,8 +54,6 @@ fn combo_pcase_let_marker_overlay_textprop_undo() {
 
 #[test]
 fn combo_pcase_match_marker_overlay_textprop_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // pcase match with edit inside; markers/overlays track.
     crate::common::assert_oracle_parity_expect(
@@ -101,8 +96,6 @@ fn combo_pcase_match_marker_overlay_textprop_undo() {
 
 #[test]
 fn combo_pcase_dolist_marker_overlay_textprop_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // pcase-dolist with edit inside; markers/overlays track.
     crate::common::assert_oracle_parity_expect(
@@ -148,8 +141,6 @@ fn combo_pcase_dolist_marker_overlay_textprop_undo() {
 
 #[test]
 fn combo_pcase_exhaustive_marker_overlay_textprop_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // pcase-exhaustive with edit inside; markers/overlays track.
     crate::common::assert_oracle_parity_expect(
@@ -197,8 +188,6 @@ fn combo_pcase_exhaustive_marker_overlay_textprop_undo() {
 
 #[test]
 fn combo_pcase_lambda_marker_overlay_textprop_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // pcase in lambda with edit inside; markers/overlays track.
     crate::common::assert_oracle_parity_expect(

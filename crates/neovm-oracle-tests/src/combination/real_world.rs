@@ -5,8 +5,6 @@
 //! text indentation engine,
 //! and undo system with reverse application.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_rw_configuration_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-config-store nil "Alist of config values.")
   (defvar neovm--test-config-defaults nil "Alist of config defaults.")
@@ -117,8 +113,6 @@ fn oracle_prop_rw_configuration_system() {
 
 #[test]
 fn oracle_prop_rw_ring_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Ring buffer: (vector data head tail count capacity)
   (fset 'neovm--test-ring-create
@@ -217,8 +211,6 @@ fn oracle_prop_rw_ring_buffer() {
 
 #[test]
 fn oracle_prop_rw_event_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-event-handlers (make-hash-table) "Event handler registry.")
   (defvar neovm--test-event-log nil "Event dispatch log.")
@@ -301,8 +293,6 @@ fn oracle_prop_rw_event_system() {
 
 #[test]
 fn oracle_prop_rw_indentation_engine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   ;; Insert poorly indented code
   (insert "begin\n")
@@ -361,8 +351,6 @@ fn oracle_prop_rw_indentation_engine() {
 
 #[test]
 fn oracle_prop_rw_undo_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-undo-doc nil "The document state (list of chars as strings).")
   (defvar neovm--test-undo-stack nil "Stack of undo records.")
@@ -509,8 +497,6 @@ fn oracle_prop_rw_undo_system() {
 
 #[test]
 fn oracle_prop_rw_task_scheduler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-sched-queue nil "Priority queue as sorted alist.")
   (defvar neovm--test-sched-time 0 "Current virtual time.")

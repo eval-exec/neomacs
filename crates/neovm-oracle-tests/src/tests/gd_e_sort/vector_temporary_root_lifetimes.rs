@@ -8,7 +8,6 @@ use super::*;
 // point let a stale comparator-argument word keep it alive on some GNU builds.
 #[test]
 fn oracle_sort_vector_temporary_root_lifetimes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((out nil))
       (dolist (keyed '(nil t))
         (let ((v (vector (cons 3 nil) (cons 2 nil) (cons 1 nil) (cons 5 nil) (cons 4 nil)))

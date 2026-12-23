@@ -4,8 +4,6 @@
 //! (suffix removal), word frequency analysis, and sentence similarity
 //! (Jaccard index on token sets).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_nlp_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Tokenize a string into a list of lowercase words, splitting on
   ;; non-alphabetic characters and discarding empty tokens.
@@ -64,8 +60,6 @@ fn oracle_prop_nlp_tokenizer() {
 
 #[test]
 fn oracle_prop_nlp_ngrams() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Generate all n-grams (as lists of n consecutive elements) from a list.
   (fset 'neovm--nlp-ngrams (lambda (tokens n)
@@ -124,8 +118,6 @@ fn oracle_prop_nlp_ngrams() {
 
 #[test]
 fn oracle_prop_nlp_bag_of_words_and_frequency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Simple tokenizer (split on space, lowercase).
   (fset 'neovm--nlp-bow-tokenize (lambda (text)
@@ -205,8 +197,6 @@ fn oracle_prop_nlp_bag_of_words_and_frequency() {
 
 #[test]
 fn oracle_prop_nlp_levenshtein() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Classic DP Levenshtein distance using a 2D vector (vector of vectors).
   (fset 'neovm--nlp-levenshtein (lambda (s1 s2)
@@ -273,8 +263,6 @@ fn oracle_prop_nlp_levenshtein() {
 
 #[test]
 fn oracle_prop_nlp_lcs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Compute LCS length and the actual subsequence string using DP.
   (fset 'neovm--nlp-lcs (lambda (s1 s2)
@@ -339,8 +327,6 @@ fn oracle_prop_nlp_lcs() {
 
 #[test]
 fn oracle_prop_nlp_stemmer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; A simple English stemmer that strips common suffixes.
   ;; Rules applied in order; first match wins.
@@ -410,8 +396,6 @@ fn oracle_prop_nlp_stemmer() {
 
 #[test]
 fn oracle_prop_nlp_jaccard_similarity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Simple word tokenizer (split on space, lowercase).
   (fset 'neovm--nlp-jac-tokenize (lambda (text)

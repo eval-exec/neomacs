@@ -6,12 +6,9 @@
 //! and the loader diagnostic.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_treesit_missing_grammar_names_the_library() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The library path depends on `user-emacs-directory`, so the form checks
     // that the first diagnostic names the grammar library rather than pinning
     // an absolute path.

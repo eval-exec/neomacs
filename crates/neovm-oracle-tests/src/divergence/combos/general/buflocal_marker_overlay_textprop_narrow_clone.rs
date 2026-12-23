@@ -2,12 +2,9 @@
 //! Tests all 6 subsystems in different order.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_buflocal_marker_overlay_textprop_narrow_clone() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -55,8 +52,6 @@ fn combo_buflocal_marker_overlay_textprop_narrow_clone() {
 
 #[test]
 fn combo_buflocal_marker_overlay_textprop_clone_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -105,8 +100,6 @@ fn combo_buflocal_marker_overlay_textprop_clone_replace() {
 
 #[test]
 fn combo_buflocal_marker_overlay_textprop_setf_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -154,8 +147,6 @@ fn combo_buflocal_marker_overlay_textprop_setf_undo() {
 
 #[test]
 fn combo_buflocal_marker_overlay_textprop_multi_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -208,8 +199,6 @@ fn combo_buflocal_marker_overlay_textprop_multi_overlay_undo() {
 
 #[test]
 fn combo_buflocal_marker_overlay_textprop_textprop_replace_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

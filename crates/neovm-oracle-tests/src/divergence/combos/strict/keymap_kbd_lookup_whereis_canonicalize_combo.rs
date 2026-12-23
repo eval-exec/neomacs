@@ -4,11 +4,8 @@
 //! maps lookup order, and keymap-prompt / keymap-canonicalize.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_keymap_define_lookup_kbd_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((map (make-sparse-keymap)))
   (define-key map (kbd "C-c C-a") 'cmd-a)
@@ -33,7 +30,6 @@ fn div_v8_keymap_define_lookup_kbd_vector() {
 
 #[test]
 fn div_v8_whereis_internal_key_binding_active_maps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((map (make-sparse-keymap)))
   (define-key map (kbd "C-c C-a") 'probe-whereis)
@@ -58,7 +54,6 @@ fn div_v8_whereis_internal_key_binding_active_maps() {
 
 #[test]
 fn div_v8_keymap_prefix_text_parent_keymap_canonicalize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((parent (make-sparse-keymap))
        (child (make-keymap)))

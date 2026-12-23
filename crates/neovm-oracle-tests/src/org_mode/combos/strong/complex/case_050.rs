@@ -4,7 +4,7 @@
 //!
 //! These target areas where index divergence or behavioral gaps may surface.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Multi-backend export with complex content (html/latex/ascii/md/texinfo)
@@ -12,7 +12,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn combo50_multi_backend_export_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:html-has-table 646) (:html-has-bold 386) (:html-has-italic 399) (:html-has-link 499) (:html-has-ul 120) (:latex-has-section 0) (:latex-has-textbf 56) (:latex-has-tabular 315) (:latex-has-href 142) (:ascii-has-heading 2) (:ascii-has-bullet 123) (:md-success t) (:md-has-heading nil) (:md-has-bold nil))""#
     ]];
@@ -66,7 +65,6 @@ fn combo50_multi_backend_export_pipeline() {
 
 #[test]
 fn combo50_multibuffer_parse_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((r '()))
@@ -113,7 +111,6 @@ fn combo50_multibuffer_parse_consistency() {
 
 #[test]
 fn combo50_org_id_create_goto_link() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"‘org-id-get’ expects a file-visiting buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -156,7 +153,6 @@ fn combo50_org_id_create_goto_link() {
 
 #[test]
 fn combo50_citation_activate_export() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:citation-count 2) (:ref-count 3) (:c1-refs (\"doe2024\" \"smith2023\")) (:c2-style nil) (:oc-basic-loaded t))""#
     ]];
@@ -204,7 +200,6 @@ fn combo50_citation_activate_export() {
 
 #[test]
 fn combo50_sort_entries_with_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Nothing to sort\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -240,7 +235,6 @@ fn combo50_sort_entries_with_properties() {
 
 #[test]
 fn combo50_org_lint_basic_checks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:lint-result-type cons) (:lint-report-count 3) (:lint-error \"Wrong type argument: listp, 2\") (:org-lint-fboundp t))""#
     ]];
@@ -274,7 +268,6 @@ fn combo50_org_lint_basic_checks() {
 
 #[test]
 fn combo50_element_at_point_vs_context_edits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:h-at headline) (:h-ctx headline) (:bold-at paragraph) (:bold-ctx bold) (:after-del-at paragraph) (:after-del-ctx paragraph) (:table-at table-row) (:table-ctx table-cell))""#
     ]];
@@ -315,7 +308,6 @@ fn combo50_element_at_point_vs_context_edits() {
 
 #[test]
 fn combo50_table_recalc_relative_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p \"sum\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -362,7 +354,6 @@ fn combo50_table_recalc_relative_range() {
 
 #[test]
 fn combo50_element_map_info_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:all-types 14) (:list-types 8) (:no-recurse 14) (:first-match-type table) (:with-affiliated 1) (:tbl-caption (((#(\"Captioned\" 0 9 (:parent (#(\"Captioned\" 0 9 (:parent #7))))))))) (:tbl-name \"my-table\"))""#
     ]];
@@ -400,7 +391,6 @@ fn combo50_element_map_info_variants() {
 
 #[test]
 fn combo50_structure_template_completion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:keys (\"a\" \"e\" \"q\" \"s\" \"E\")) (:vals (\"export ascii\" \"example\" \"quote\" \"src\" \"export html\")) (:before-completion \"<s\") (:completion-error t) (:after-completion \"<s\") (:q-template \"<q\"))""#
     ]];

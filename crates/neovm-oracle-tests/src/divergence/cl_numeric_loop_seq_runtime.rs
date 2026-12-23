@@ -6,12 +6,9 @@
 //! divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn cn_cl_floor_round_twoarg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((3 1) (4 -1) (3 1) (4 -1) (2 0.5) (8 -0.5) 1 -1)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -24,8 +21,6 @@ fn cn_cl_floor_round_twoarg() {
 
 #[test]
 fn cn_cl_gcd_lcm_etc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (12 12 4 -1 0 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -36,8 +31,6 @@ fn cn_cl_gcd_lcm_etc() {
 
 #[test]
 fn cn_cl_loop_being_hash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((a b c) 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -51,8 +44,6 @@ fn cn_cl_loop_being_hash() {
 
 #[test]
 fn cn_cl_loop_for_then() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 2 4 8 16) ((0 . 97) (1 . 98) (2 . 99)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -64,8 +55,6 @@ fn cn_cl_loop_for_then() {
 
 #[test]
 fn cn_cl_loop_minmax_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 1 2 t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -81,8 +70,6 @@ fn cn_cl_loop_minmax_count() {
 
 #[test]
 fn cn_cl_loop_nconc_append() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 1 2 2 3 3) (1 2 3 4))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -94,8 +81,6 @@ fn cn_cl_loop_nconc_append() {
 
 #[test]
 fn cn_cl_parse_integer_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (42 255 0 -7)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -107,8 +92,6 @@ fn cn_cl_parse_integer_edge() {
 
 #[test]
 fn cn_cl_values_floor_bind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -119,8 +102,6 @@ fn cn_cl_values_floor_bind() {
 
 #[test]
 fn cn_seq_advanced_2() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-evenp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'seq)
@@ -135,8 +116,6 @@ fn cn_seq_advanced_2() {
 
 #[test]
 fn cn_seq_split_partition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-oddp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'seq)
@@ -150,8 +129,6 @@ fn cn_seq_split_partition() {
 
 #[test]
 fn divergence_cl_floor_single_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((7 0.5) (4 -0.7999999999999998) (-3 -0.7000000000000002) (7 0))""#
     ]];

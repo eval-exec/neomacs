@@ -2,12 +2,9 @@
 //! Tests text property inheritance on insert operations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_textprop_sticky_insert_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -46,8 +43,6 @@ fn combo_textprop_sticky_insert_marker_overlay() {
 
 #[test]
 fn combo_textprop_sticky_narrow_insert_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -83,8 +78,6 @@ fn combo_textprop_sticky_narrow_insert_undo() {
 
 #[test]
 fn combo_textprop_sticky_clone_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -121,8 +114,6 @@ fn combo_textprop_sticky_clone_insert() {
 
 #[test]
 fn combo_textprop_sticky_multi_insert_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -165,8 +156,6 @@ fn combo_textprop_sticky_multi_insert_overlay() {
 
 #[test]
 fn combo_textprop_insert_undo_marker_overlay_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

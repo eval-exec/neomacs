@@ -6,12 +6,9 @@
 //! before it measures their columns (`indent.c:1405-1416`).
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_compute_motion_skips_invisible_characters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "abcd")
   (put-text-property 2 3 'invisible t)

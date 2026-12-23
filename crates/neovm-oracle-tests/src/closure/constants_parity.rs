@@ -7,12 +7,9 @@
 //! vector (`src/alloc.c:3587-3604`) and execution still reads that copy.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_bytecode_constants_aset_is_seen_by_funcall() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((v (vector 42))
        (f (make-byte-code 0 (unibyte-string 192 135) v 1))
        (proto (make-byte-code 257 "\211\300\\\207" [V0] 3))

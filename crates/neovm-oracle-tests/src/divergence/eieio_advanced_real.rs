@@ -1,12 +1,9 @@
 //! Divergence tests: real EIEIO advanced behavioral differences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_eieio_class_allocated_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -27,8 +24,6 @@ fn divergence_eieio_class_allocated_slots() {
 
 #[test]
 fn divergence_eieio_slot_boundp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil 42)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -45,8 +40,6 @@ fn divergence_eieio_slot_boundp() {
 
 #[test]
 fn divergence_eieio_make_instance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 4)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -62,8 +55,6 @@ fn divergence_eieio_make_instance() {
 
 #[test]
 fn divergence_eieio_no_applicable_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (cl-no-applicable-method)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -79,8 +70,6 @@ fn divergence_eieio_no_applicable_method() {
 
 #[test]
 fn divergence_eieio_clone() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 1 2 nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -100,8 +89,6 @@ fn divergence_eieio_clone() {
 
 #[test]
 fn divergence_eieio_object_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 3)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -116,8 +103,6 @@ fn divergence_eieio_object_print() {
 
 #[test]
 fn divergence_cl_defmethod_before_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (11 (before primary after) 11)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -142,8 +127,6 @@ fn divergence_cl_defmethod_before_after() {
 
 #[test]
 fn divergence_eieio_initform_evaluation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 3 3)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -162,8 +145,6 @@ fn divergence_eieio_initform_evaluation() {
 
 #[test]
 fn divergence_cl_defgeneric_docstring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"A documented generic function.\\n\\n(fn X)\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -179,8 +160,6 @@ fn divergence_cl_defgeneric_docstring() {
 
 #[test]
 fn divergence_eieio_multiple_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 12 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn

@@ -5,7 +5,6 @@
 //! GNU src/dired.c:186-213, 297-371, 790-791 consumes the complete host stream.
 //! Expected transcripts must be generated with UPDATE_EXPECT=1 from GNU 31.1.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_oracle_parity_expect, oracle_sandbox::OracleSandbox};
 use std::ffi::{CStr, CString};
 use std::os::unix::ffi::OsStrExt;
@@ -35,7 +34,6 @@ fn raw_names(path: &std::path::Path) -> Vec<String> {
 
 #[test]
 fn oracle_dired_stream_order_count_and_completions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let dir = OracleSandbox::create_fixture_tempdir().unwrap();
     for name in ["z", "a", "c", "B", "@", "0"] {
         std::fs::write(dir.path().join(name), b"").unwrap();

@@ -3,11 +3,9 @@
 //! `cl-defmethod` with `&context` (specializers).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx87_eieio_generic_method_dispatch_parent_then_child() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:base :derived neo-cx87-base neo-cx87-derived)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -32,7 +30,6 @@ fn div_cx87_eieio_generic_method_dispatch_parent_then_child() {
 
 #[test]
 fn div_cx87_eieio_generic_method_redefinition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:first :second)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -54,7 +51,6 @@ fn div_cx87_eieio_generic_method_redefinition() {
 
 #[test]
 fn div_cx87_eieio_no_applicable_method_handler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:other-error cl-no-applicable-method)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -76,7 +72,6 @@ fn div_cx87_eieio_no_applicable_method_handler() {
 
 #[test]
 fn div_cx87_eieio_slot_unbound_method_handler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t unbound)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -96,7 +91,6 @@ fn div_cx87_eieio_slot_unbound_method_handler() {
 
 #[test]
 fn div_cx87_cl_defstruct_with_read_only_and_named() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -115,7 +109,6 @@ fn div_cx87_cl_defstruct_with_read_only_and_named() {
 
 #[test]
 fn div_cx87_cl_defstruct_conc_name_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -134,7 +127,6 @@ fn div_cx87_cl_defstruct_conc_name_prefix() {
 
 #[test]
 fn div_cx87_cl_defstruct_constructor_and_copier() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -157,7 +149,6 @@ fn div_cx87_cl_defstruct_constructor_and_copier() {
 
 #[test]
 fn div_cx87_eieio_make_instance_with_keyword_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 1 1 2 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -181,7 +172,6 @@ fn div_cx87_eieio_make_instance_with_keyword_args() {
 
 #[test]
 fn div_cx87_eieio_class_parents_and_children() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (nil (#s(eieio--class neo-cx87-root nil (#s(eieio--class eieio-default-superclass \"Default parent class for classes with no specified parent class.\\nIts slots are automatically adopted by classes with no specified parents.\" (#s(built-in-class record \"Abstract type of objects with slots.\" (#s(built-in-class atom \"Abstract supertype of anything but cons cells.\" (#s(built-in-class t \"Abstract supertype of everything.\" nil nil nil nil)) nil nil nil)) nil nil nil)) [] #s(hash-table test eq) (neo-cx87-root) nil [] [] #s(#4) (:custom-groups nil :documentation \"Default parent class for classes with no specified parent class.\\nIts slots are automatically adopted by classes with no specified parents.\" :abstract t))) [] #s(hash-table test eq) (neo-cx87-mid) nil [] [] #s(#2) (:custom-groups nil))) (#s(eieio--class neo-cx87-mid nil (#s(eieio--class neo-cx87-root nil (#s(eieio--class eieio-default-superclass \"Default parent class for classes with no specified parent class.\\nIts slots are automatically adopted by classes with no specified parents.\" (#s(built-in-class record \"Abstract type of objects with slots.\" (#s(built-in-class atom \"Abstract supertype of anything but cons cells.\" (#s(built-in-class t \"Abstract supertype of everything.\" nil nil nil nil)) nil nil nil)) nil nil nil)) [] #s(hash-table test eq) (neo-cx87-root) nil [] [] #s(#6) (:custom-groups nil :documentation \"Default parent class for classes with no specified parent class.\\nIts slots are automatically adopted by classes with no specified parents.\" :abstract t))) [] #s(hash-table test eq) (neo-cx87-mid) nil [] [] #s(#4) (:custom-groups nil))) [] #s(hash-table test eq) (neo-cx87-leaf) nil [] [] #s(#2) (:custom-groups nil))) (neo-cx87-mid) nil)""#
     ]];
@@ -206,7 +196,6 @@ fn div_cx87_eieio_class_parents_and_children() {
 
 #[test]
 fn div_cx87_eieio_class_p_object_p_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -229,7 +218,6 @@ fn div_cx87_eieio_class_p_object_p_predicates() {
 
 #[test]
 fn div_cx87_eieio_with_cl_print_object_and_circle_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"#s(neo-cx87-pc (a b c))\" \"#s(neo-cx87-pc (a b c))\" \"#s(neo-cx87-pc (a b c))\" \"#s(neo-cx87-pc (a b c))\")""##
     ]];
@@ -258,7 +246,6 @@ fn div_cx87_eieio_with_cl_print_object_and_circle_mega() {
 
 #[test]
 fn div_cx87_eieio_method_combination_plus_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -280,7 +267,6 @@ fn div_cx87_eieio_method_combination_plus_dispatch() {
 
 #[test]
 fn div_cx87_eieio_dispatch_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored cl-no-primary-method)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

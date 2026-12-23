@@ -1,12 +1,9 @@
 //! Divergence tests: keymap + command + mode interaction combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_keymap_inheritance_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (grandparent-cmd parent-cmd parent-only-cmd child-cmd nil t t)""#
     ]];
@@ -34,8 +31,6 @@ fn divergence_keymap_inheritance_chain() {
 
 #[test]
 fn divergence_remapped_commands() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((map (make-sparse-keymap)))
@@ -50,8 +45,6 @@ fn divergence_remapped_commands() {
 
 #[test]
 fn divergence_minor_mode_keymap_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (cmd-from-map1 cmd-from-map2 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((map1 (make-sparse-keymap))
@@ -72,8 +65,6 @@ fn divergence_minor_mode_keymap_priority() {
 
 #[test]
 fn divergence_active_keymaps_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-every)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((maps (current-active-maps)))
@@ -86,8 +77,6 @@ fn divergence_active_keymaps_lookup() {
 
 #[test]
 fn divergence_keymap_prompt_and_binding_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 . cmd-c) cmd-a cmd-c 5 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((map (make-sparse-keymap "Test Menu")))
@@ -105,8 +94,6 @@ fn divergence_keymap_prompt_and_binding_access() {
 
 #[test]
 fn divergence_command_loop_with_defun() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t (interactive nil) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -123,8 +110,6 @@ fn divergence_command_loop_with_defun() {
 
 #[test]
 fn divergence_describe_bindings_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((keymap (113 . save-buffers-kill-terminal) (115 . save-buffer) (120 . exchange-point-and-mark)) t exchange-point-and-mark t nil t)""#
     ]];
@@ -146,8 +131,6 @@ fn divergence_describe_bindings_check() {
 
 #[test]
 fn divergence_key_translation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function events-to-keys)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((events (listify-key-sequence "\C-x\C-f")))
@@ -163,8 +146,6 @@ fn divergence_key_translation() {
 
 #[test]
 fn divergence_accessed_keymaps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (cmd-a cmd-b t 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((map (make-keymap)))
@@ -180,8 +161,6 @@ fn divergence_accessed_keymaps() {
 
 #[test]
 fn divergence_substitute_key_definitions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (new-cmd-xxx new-cmd-xxx other-cmd t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((map (make-sparse-keymap)))

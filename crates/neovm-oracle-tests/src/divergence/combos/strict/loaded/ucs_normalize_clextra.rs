@@ -7,11 +7,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_h7_ucs_normalize_nfc_nfd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"é\" \"é\" \"e\u{301}\" 2 \"ö\" \"o\u{308}\")""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK ("é" "é" "é" 2 "ö" "ö")
@@ -35,7 +33,6 @@ fn div_h7_ucs_normalize_nfc_nfd() {
 
 #[test]
 fn div_h7_ucs_normalize_nfkc_compat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"fi\" \"ffi\" \"1⁄2\" \"°C\" \"(株)\")""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK ("fi" "ffi" "1⁄2" "°C" "(株)")
@@ -58,7 +55,6 @@ fn div_h7_ucs_normalize_nfkc_compat() {
 
 #[test]
 fn div_h7_ucs_normalize_canonical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"ﾊﾞ\" \"カ\u{3099}\" 2)""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK ("ﾊﾞ" "ガ" 2)
@@ -78,7 +74,6 @@ fn div_h7_ucs_normalize_canonical() {
 
 #[test]
 fn div_h7_cl_extra_floor_ceiling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 1.7000000000000002) (2 -0.7999999999999998) (2 0.5) (4 -0.5) (2 1) (2 1))""#
     ]];
@@ -98,7 +93,6 @@ fn div_h7_cl_extra_floor_ceiling() {
 
 #[test]
 fn div_h7_ucs_normalize_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 \"é\" t \"À\")""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK (2 "é" t "À")

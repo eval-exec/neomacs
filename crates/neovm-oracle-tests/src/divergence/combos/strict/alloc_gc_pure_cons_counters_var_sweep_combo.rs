@@ -3,11 +3,8 @@
 //! missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cons_cells_floats_vectors_consed_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'cons-cells-consed)
       (boundp 'floats-consed)
@@ -28,7 +25,6 @@ fn div_v8_cons_cells_floats_vectors_consed_var_sweep() {
 
 #[test]
 fn div_v8_gc_threshold_percentage_messages_pure_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'gc-cons-threshold)
       (boundp 'gc-cons-percentage)
@@ -49,7 +45,6 @@ fn div_v8_gc_threshold_percentage_messages_pure_var_sweep() {
 
 #[test]
 fn div_v8_misc_alloc_pure_marker_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'mark)
       (boundp 'mark-marker)

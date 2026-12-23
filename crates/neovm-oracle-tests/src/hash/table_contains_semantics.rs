@@ -3,12 +3,10 @@
 //! GNU implements this helper with a private sentinel around `gethash`, so it
 //! observes key presence independently of whether the stored value is nil.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_hash_table_contains_p_distinguishes_nil_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((eq-table (make-hash-table :test 'eq))
       (equal-table (make-hash-table :test 'equal))
@@ -41,8 +39,6 @@ fn oracle_prop_gnu_hash_table_contains_p_distinguishes_nil_values() {
 
 #[test]
 fn oracle_prop_gnu_hash_table_contains_p_argument_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (mapcar
  (lambda (thunk)

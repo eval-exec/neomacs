@@ -4,8 +4,6 @@
 //! save-restriction + widen patterns, narrowing in multiple buffers,
 //! and buffer-size in narrowed region.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_narrow_widen_triple_nested_progressive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop")
   (let ((results nil))
@@ -67,8 +63,6 @@ fn oracle_prop_narrow_widen_triple_nested_progressive() {
 
 #[test]
 fn oracle_prop_narrow_widen_markers_across_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
   (let ((m1 (copy-marker 5))
@@ -127,8 +121,6 @@ fn oracle_prop_narrow_widen_markers_across_operations() {
 
 #[test]
 fn oracle_prop_narrow_widen_search_confinement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "cat dog cat fish cat bird cat mouse cat snake")
   (let ((results nil))
@@ -178,8 +170,6 @@ fn oracle_prop_narrow_widen_search_confinement() {
 
 #[test]
 fn oracle_prop_narrow_widen_point_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "Line-1\nLine-2\nLine-3\nLine-4\nLine-5\nLine-6\nLine-7\n")
   (let ((results nil))
@@ -239,8 +229,6 @@ fn oracle_prop_narrow_widen_point_operations() {
 
 #[test]
 fn oracle_prop_narrow_widen_save_restriction_widen_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "Alpha Beta Gamma Delta Epsilon Zeta Eta Theta")
   (let ((results nil))
@@ -287,8 +275,6 @@ fn oracle_prop_narrow_widen_save_restriction_widen_pattern() {
 
 #[test]
 fn oracle_prop_narrow_widen_multiple_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((buf-a (generate-new-buffer " *test-narrow-a*"))
       (buf-b (generate-new-buffer " *test-narrow-b*"))
       (results nil))
@@ -355,8 +341,6 @@ fn oracle_prop_narrow_widen_multiple_buffers() {
 
 #[test]
 fn oracle_prop_narrow_widen_buffer_size_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "The quick brown fox jumps over the lazy dog and runs away fast")
   (let ((results nil)
@@ -422,8 +406,6 @@ fn oracle_prop_narrow_widen_buffer_size_tracking() {
 
 #[test]
 fn oracle_prop_narrow_widen_search_replace_cycles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "foo=1;bar=2;baz=3;qux=4;foo=5;bar=6;baz=7;qux=8")
   (let ((results nil))

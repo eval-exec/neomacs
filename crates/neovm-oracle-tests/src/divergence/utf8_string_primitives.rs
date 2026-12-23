@@ -7,11 +7,9 @@
 //! promotion in `concat`/`store-substring` are the likeliest divergence points.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_utf8_str_length_vs_string_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (8 16 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -24,7 +22,6 @@ fn div_utf8_str_length_vs_string_bytes() {
 
 #[test]
 fn div_utf8_str_length_bytes_latin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -37,7 +34,6 @@ fn div_utf8_str_length_bytes_latin() {
 
 #[test]
 fn div_utf8_aref_multibyte_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (104 233 108 111)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -50,7 +46,6 @@ fn div_utf8_aref_multibyte_chars() {
 
 #[test]
 fn div_utf8_aset_high_codepoint_growth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Attempt to store non-byte value into unibyte string\")""#
     ]];
@@ -66,7 +61,6 @@ fn div_utf8_aset_high_codepoint_growth() {
 
 #[test]
 fn div_utf8_substring_multibyte_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"aé\" \"ébç\" \"bçd\" \"bçd\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -79,7 +73,6 @@ fn div_utf8_substring_multibyte_boundaries() {
 
 #[test]
 fn div_utf8_concat_unibyte_and_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function unibyte-string-p)""#]];
     // Concatenating a unibyte-with-raw-bytes and a multibyte string must
     // promote the raw bytes to eight-bit characters.
@@ -95,7 +88,6 @@ fn div_utf8_concat_unibyte_and_multibyte() {
 
 #[test]
 fn div_utf8_concat_two_unibyte_stays_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function unibyte-string-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -109,7 +101,6 @@ fn div_utf8_concat_two_unibyte_stays_unibyte() {
 
 #[test]
 fn div_utf8_split_string_multibyte_sep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"a\" \"bçd\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -121,7 +112,6 @@ fn div_utf8_split_string_multibyte_sep() {
 
 #[test]
 fn div_utf8_char_to_string_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"é\" 1 2 1 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -137,7 +127,6 @@ fn div_utf8_char_to_string_bytes() {
 
 #[test]
 fn div_utf8_format_percent_c_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"é\" \"あ\" \"😀\" 1 1 1 2 3 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -154,7 +143,6 @@ fn div_utf8_format_percent_c_multibyte() {
 
 #[test]
 fn div_utf8_format_percent_s_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"café\" \"café4\" \"\\\"café\\\"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -167,7 +155,6 @@ fn div_utf8_format_percent_s_multibyte() {
 
 #[test]
 fn div_utf8_mapconcat_char_codes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"a-é-b\" \"61,E9,7A\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -180,7 +167,6 @@ fn div_utf8_mapconcat_char_codes() {
 
 #[test]
 fn div_utf8_store_substring_byte_indexed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Attempt to store non-byte value into unibyte string\")""#
     ]];
@@ -197,7 +183,6 @@ fn div_utf8_store_substring_byte_indexed() {
 
 #[test]
 fn div_utf8_store_substring_raw_byte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Attempt to store non-byte value into unibyte string\")""#
     ]];
@@ -213,7 +198,6 @@ fn div_utf8_store_substring_raw_byte() {
 
 #[test]
 fn div_utf8_empty_string_multibyte_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function unibyte-string-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -228,7 +212,6 @@ fn div_utf8_empty_string_multibyte_flag() {
 
 #[test]
 fn div_utf8_string_equal_after_decode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"

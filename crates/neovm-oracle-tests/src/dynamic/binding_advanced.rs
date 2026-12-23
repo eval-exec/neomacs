@@ -4,8 +4,6 @@
 //! unwinding on error, interaction with closures, condition-case,
 //! unwind-protect, and aspect-oriented / context-system patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_dynamic_vs_lexical_scoping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A defvar'd variable is dynamically scoped: a function sees the caller's binding.
     // A non-defvar'd variable is lexically scoped: a function sees the defining scope.
     let form = "(progn
@@ -43,8 +39,6 @@ fn oracle_prop_dynamic_vs_lexical_scoping() {
 
 #[test]
 fn oracle_prop_dynamic_deeply_nested_same_var() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Push 5 nested bindings, read at each level, then verify unwinding
     let form = "(progn
                   (defvar neovm--test-nest-v 0)
@@ -82,8 +76,6 @@ fn oracle_prop_dynamic_deeply_nested_same_var() {
 
 #[test]
 fn oracle_prop_dynamic_unwind_on_error_cascade() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Nested dynamic bindings with error at different depths;
     // verify each level restores correctly
     let form = "(progn
@@ -128,8 +120,6 @@ fn oracle_prop_dynamic_unwind_on_error_cascade() {
 
 #[test]
 fn oracle_prop_dynamic_closure_capture_vs_dynamic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A closure captures lexical vars at definition time, but dynamic vars
     // are looked up at call time. Test with a factory that creates closures.
     let form = "(progn
@@ -163,8 +153,6 @@ fn oracle_prop_dynamic_closure_capture_vs_dynamic() {
 
 #[test]
 fn oracle_prop_dynamic_environment_context_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a logging context system using dynamic binding stack:
     // each 'with-context' pushes a tag onto a dynamic context list
     let form = "(progn
@@ -208,8 +196,6 @@ fn oracle_prop_dynamic_environment_context_system() {
 
 #[test]
 fn oracle_prop_dynamic_aspect_oriented_tracing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use dynamic binding to implement a simple function-call tracing aspect:
     // a trace log is dynamically bound, and wrapper functions append to it
     let form = "(progn
@@ -245,8 +231,6 @@ fn oracle_prop_dynamic_aspect_oriented_tracing() {
 
 #[test]
 fn oracle_prop_dynamic_condition_case_unwind_protect_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that dynamic bindings, condition-case, and unwind-protect
     // all interact correctly during complex non-local exits
     let form = "(progn
@@ -297,8 +281,6 @@ fn oracle_prop_dynamic_condition_case_unwind_protect_interaction() {
 
 #[test]
 fn oracle_prop_dynamic_binding_catch_throw_unwind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that dynamic bindings are properly restored when
     // throw crosses multiple let boundaries
     let form = "(progn

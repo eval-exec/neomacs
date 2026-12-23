@@ -1,8 +1,6 @@
 //! Oracle parity tests for `aref`, `aset`, `fillarray` on vectors,
 //! strings, and bool-vectors.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,8 +9,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_aref_vector_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((v [10 20 30 40 50]))
                     (list (aref v 0) (aref v 2) (aref v 4)))"#;
     let expect = expect_test::expect![r#""OK (10 30 50)""#];
@@ -21,8 +17,6 @@ fn oracle_prop_aref_vector_basic() {
 
 #[test]
 fn oracle_prop_aref_vector_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Nested vectors: matrix access
     let form = r#"(let ((m (vector (vector 1 2 3)
                                   (vector 4 5 6)
@@ -38,8 +32,6 @@ fn oracle_prop_aref_vector_nested() {
 
 #[test]
 fn oracle_prop_aref_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // aref on string returns character code
     let form = r#"(let ((s "Hello"))
                     (list (aref s 0) (aref s 1) (aref s 4)
@@ -51,8 +43,6 @@ fn oracle_prop_aref_string() {
 
 #[test]
 fn oracle_prop_aref_string_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multibyte string: aref returns character (not byte)
     let form = r#"(let ((s "café"))
                     (list (length s)
@@ -69,8 +59,6 @@ fn oracle_prop_aref_string_multibyte() {
 
 #[test]
 fn oracle_prop_aset_vector_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((v (vector 1 2 3 4 5)))
                     (aset v 0 99)
                     (aset v 2 77)
@@ -83,8 +71,6 @@ fn oracle_prop_aset_vector_basic() {
 
 #[test]
 fn oracle_prop_aset_vector_mixed_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Vectors can hold mixed types
     let form = r#"(let ((v (make-vector 5 nil)))
                     (aset v 0 42)
@@ -100,8 +86,6 @@ fn oracle_prop_aset_vector_mixed_types() {
 
 #[test]
 fn oracle_prop_aset_return_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // aset returns the value that was stored
     let form = r#"(let ((v (vector 0 0 0)))
                     (list (aset v 0 'alpha)
@@ -114,8 +98,6 @@ fn oracle_prop_aset_return_value() {
 
 #[test]
 fn oracle_prop_aset_checks_index_before_array_type_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU data.c:Faset starts with CHECK_FIXNUM (idx), then checks ARRAY.
     // When both ARRAY and IDX are invalid, the observable signal must be the
     // index type error, not the array type error.
@@ -126,8 +108,6 @@ fn oracle_prop_aset_checks_index_before_array_type_like_gnu() {
 
 #[test]
 fn oracle_aref_aset_record_and_bool_vector_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU data.c:Faref supports records and bool-vectors.  GNU data.c:Faset
     // also has an explicit RECORDP branch and stores truth values in
     // bool-vectors while still returning the original NEWELT object.
@@ -163,8 +143,6 @@ fn oracle_aref_aset_record_and_bool_vector_boundaries() {
 
 #[test]
 fn oracle_aref_aset_byte_code_and_validation_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/data.c:Faref accepts byte-code objects through CLOSUREP, but
     // Faset first checks IDX and then CHECK_ARRAY, so byte-code objects are
     // not mutable arrays and an invalid index type wins over array type.
@@ -201,8 +179,6 @@ fn oracle_aref_aset_byte_code_and_validation_order() {
 
 #[test]
 fn oracle_prop_aset_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s (copy-sequence "hello")))
                     (aset s 0 ?H)
                     (aset s 4 ?O)
@@ -213,8 +189,6 @@ fn oracle_prop_aset_string() {
 
 #[test]
 fn oracle_prop_aset_string_build_alphabet() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build an alphabet string with aset
     let form = r#"(let ((s (make-string 26 ?_)))
                     (let ((i 0))
@@ -232,8 +206,6 @@ fn oracle_prop_aset_string_build_alphabet() {
 
 #[test]
 fn oracle_prop_fillarray_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((v (vector 1 2 3 4 5)))
                     (fillarray v 0)
                     (list v (aref v 0) (aref v 4)))"#;
@@ -243,8 +215,6 @@ fn oracle_prop_fillarray_vector() {
 
 #[test]
 fn oracle_prop_fillarray_vector_with_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((v (make-vector 4 nil)))
                     (fillarray v 'x)
                     v)"#;
@@ -254,8 +224,6 @@ fn oracle_prop_fillarray_vector_with_symbol() {
 
 #[test]
 fn oracle_prop_fillarray_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((s (make-string 10 ?a)))
                     (fillarray s ?z)
                     s)"#;
@@ -265,8 +233,6 @@ fn oracle_prop_fillarray_string() {
 
 #[test]
 fn oracle_prop_fillarray_returns_array() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // fillarray returns the modified array itself
     let form = r#"(let ((v (vector 1 2 3)))
                     (eq v (fillarray v 0)))"#;
@@ -280,8 +246,6 @@ fn oracle_prop_fillarray_returns_array() {
 
 #[test]
 fn oracle_prop_aref_aset_matrix_transpose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Transpose a 3x3 matrix
     let form = r#"(let ((m (vector (vector 1 2 3)
                                    (vector 4 5 6)
@@ -306,8 +270,6 @@ fn oracle_prop_aref_aset_matrix_transpose() {
 
 #[test]
 fn oracle_prop_aref_aset_matrix_multiply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiply two 2x2 matrices
     let form = r#"(let ((a (vector (vector 1 2)
                                    (vector 3 4)))
@@ -338,8 +300,6 @@ fn oracle_prop_aref_aset_matrix_multiply() {
 
 #[test]
 fn oracle_prop_aref_aset_histogram() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count character frequencies in a string using a vector
     let form = r#"(let ((s "hello world")
                         (freq (make-vector 256 0)))
@@ -362,8 +322,6 @@ fn oracle_prop_aref_aset_histogram() {
 
 #[test]
 fn oracle_prop_aref_aset_bubble_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Bubble sort a vector using aref/aset
     let form = r#"(let ((v (vector 5 3 8 1 9 2 7 4 6)))
                     (let ((n (length v)) (swapped t))
@@ -389,8 +347,6 @@ fn oracle_prop_aref_aset_bubble_sort() {
 
 #[test]
 fn oracle_prop_aref_aset_ring_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Ring buffer with wrap-around
     let form = r#"(let ((buf (make-vector 4 nil))
                         (head 0) (tail 0) (count 0)

@@ -3,11 +3,8 @@
 //! forward-page, and paragraph-start/sentence-end boundary detection.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_forward_backward_paragraph_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "First paragraph.\n\nSecond paragraph.\n\nThird paragraph.\n")
@@ -23,7 +20,6 @@ fn div_v8_forward_backward_paragraph_boundaries() {
 
 #[test]
 fn div_v8_forward_backward_sentence_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "First sentence. Second sentence! Third one? End.\n")
@@ -40,7 +36,6 @@ fn div_v8_forward_backward_sentence_boundaries() {
 
 #[test]
 fn div_v8_page_delimiter_forward_page() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "Page one content.\n\nPage two content.\n")

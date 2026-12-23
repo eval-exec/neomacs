@@ -3,8 +3,6 @@
 //! transpose, determinant (2x2, 3x3), identity matrix, scalar multiplication,
 //! trace, row operations, and row echelon form.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_matrix_math_addition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-mm-add
     (lambda (a b)
@@ -78,8 +74,6 @@ fn oracle_prop_matrix_math_addition() {
 
 #[test]
 fn oracle_prop_matrix_math_multiplication() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-mm-transpose
     (lambda (mat)
@@ -168,8 +162,6 @@ fn oracle_prop_matrix_math_multiplication() {
 
 #[test]
 fn oracle_prop_matrix_math_transpose_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-mm-tr
     (lambda (mat)
@@ -244,8 +236,6 @@ fn oracle_prop_matrix_math_transpose_properties() {
 
 #[test]
 fn oracle_prop_matrix_math_determinant() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-mm-det2
     (lambda (m)
@@ -300,8 +290,6 @@ fn oracle_prop_matrix_math_determinant() {
 
 #[test]
 fn oracle_prop_matrix_math_identity_and_scalar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-mm-ident
     (lambda (n)
@@ -365,8 +353,6 @@ fn oracle_prop_matrix_math_identity_and_scalar() {
 
 #[test]
 fn oracle_prop_matrix_math_trace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-mm-trace
     (lambda (mat)
@@ -431,8 +417,6 @@ fn oracle_prop_matrix_math_trace() {
 
 #[test]
 fn oracle_prop_matrix_math_row_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Deep copy matrix
   (fset 'neovm--test-mm-copy
@@ -505,8 +489,6 @@ fn oracle_prop_matrix_math_row_operations() {
 
 #[test]
 fn oracle_prop_matrix_math_row_echelon_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-mm-ref-get
     (lambda (mat r c) (nth c (nth r mat))))

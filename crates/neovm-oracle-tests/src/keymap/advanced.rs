@@ -5,8 +5,6 @@
 //! copy-keymap independence, key binding shadowing, multi-level hierarchy
 //! with prefix keys, and keymapp predicate on various objects.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_define_key_does_not_publish_definition_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Fdefine_key stores the definition object. The only names it
     // interns are the event symbols apply_modifiers derives (keyboard.c:
     // 7800-7830), not anything reachable from DEF. Neomacs walks DEF to
@@ -40,8 +36,6 @@ fn oracle_prop_define_key_does_not_publish_definition_symbols() {
 
 #[test]
 fn oracle_prop_event_convert_list_publishes_the_derived_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Fevent_convert_list derives the event name in apply_modifiers,
     // which interns it (keyboard.c:7800-7830). The symbol must be a member
     // whether or not the caller hands it to define-key; the define-key
@@ -60,8 +54,6 @@ fn oracle_prop_event_convert_list_publishes_the_derived_symbol() {
 
 #[test]
 fn oracle_prop_loaded_file_define_key_with_derived_event_is_a_member() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The census item: a loaded package that define-keys a Rust-produced
     // event symbol must leave that symbol a member, without define-key
     // walking the stored definition (#590).
@@ -86,8 +78,6 @@ fn oracle_prop_loaded_file_define_key_with_derived_event_is_a_member() {
 
 #[test]
 fn oracle_prop_keymap_make_vs_sparse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full keymap has a char-table, sparse keymap does not
     let form = "(let ((full (make-keymap))
                       (sparse (make-sparse-keymap)))
@@ -115,8 +105,6 @@ fn oracle_prop_keymap_make_vs_sparse() {
 
 #[test]
 fn oracle_prop_define_key_various_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Single char, vector key, multi-char string key
     let form = r#"(let ((m (make-sparse-keymap)))
                     ;; Single char via vector
@@ -145,8 +133,6 @@ fn oracle_prop_define_key_various_sequences() {
 
 #[test]
 fn oracle_prop_lookup_key_return_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // lookup-key returns: bound command, keymap (prefix), integer (too-long), nil (unbound)
     let form = r#"(let ((m (make-sparse-keymap)))
                     (define-key m (kbd "C-x C-f") 'find-file-cmd)
@@ -176,8 +162,6 @@ fn oracle_prop_lookup_key_return_types() {
 
 #[test]
 fn oracle_prop_keymap_parent_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three-level parent chain: grandparent -> parent -> child
     let form = "(let ((grandparent (make-sparse-keymap))
                       (parent (make-sparse-keymap))
@@ -214,8 +198,6 @@ fn oracle_prop_keymap_parent_chain() {
 
 #[test]
 fn oracle_prop_copy_keymap_independence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Copy a keymap, then modify original and verify copy is independent
     let form = "(let ((orig (make-sparse-keymap)))
                   (define-key orig [?a] 'cmd-a)
@@ -253,8 +235,6 @@ fn oracle_prop_copy_keymap_independence() {
 
 #[test]
 fn oracle_prop_keymap_shadowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that child bindings shadow parent, and removing child binding reveals parent
     let form = "(let ((parent (make-sparse-keymap))
                       (child (make-sparse-keymap)))
@@ -291,8 +271,6 @@ fn oracle_prop_keymap_shadowing() {
 
 #[test]
 fn oracle_prop_keymap_prefix_hierarchy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a complex prefix key structure like Emacs C-x and C-c maps
     let form = r#"(let ((root (make-sparse-keymap))
                         (cx-map (make-sparse-keymap))
@@ -336,8 +314,6 @@ fn oracle_prop_keymap_prefix_hierarchy() {
 
 #[test]
 fn oracle_prop_keymapp_various_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // keymapp should return t only for actual keymaps
     let form = r#"(list
                     (keymapp (make-keymap))

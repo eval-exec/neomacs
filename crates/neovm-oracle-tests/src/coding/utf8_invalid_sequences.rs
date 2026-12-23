@@ -8,12 +8,9 @@
 //!   per raw byte (`invalid_code:`, `coding.c:1414-1418`, `BYTE8_TO_CHAR`).
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_utf8_decode_rejects_surrogate_overlong_and_cesu8() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (append (decode-coding-string (unibyte-string #xed #xa0 #x80) 'utf-8) nil)
   (append (decode-coding-string (unibyte-string #xe0 #x80 #xaf) 'utf-8) nil)

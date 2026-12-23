@@ -1,15 +1,11 @@
 //! Oracle parity tests for `take`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_take_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 20 30)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect("(take 3 '(10 20 30 40 50))", expect);
     assert_ok_eq("(10 20 30)", &o, &n);
@@ -42,8 +38,6 @@ proptest! {
         c in -50_000i64..50_000i64,
         d in -50_000i64..50_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(take {} (list {} {} {} {}))", count, a, b, c, d);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
         assert_eq!(neovm, oracle, "take parity failed for: {form}");

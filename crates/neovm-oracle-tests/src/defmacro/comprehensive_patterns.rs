@@ -4,8 +4,6 @@
 //! macros with gensym for hygiene, macroexpand vs macroexpand-all,
 //! macros generating defun, destructuring, declare forms, compiler macros.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_defmacro_comp_rest_vs_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // &rest and &body are identical in Elisp defmacro; test both forms
     // with multiple body expressions and verify evaluation order.
     let form = r#"(progn
@@ -61,8 +57,6 @@ fn oracle_prop_defmacro_comp_rest_vs_body() {
 
 #[test]
 fn oracle_prop_defmacro_comp_optional_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macro with multiple &optional params, some supplied, some defaulted.
     let form = r#"(progn
   (defmacro neovm--dcp-make-alist (key val &optional default-key default-val)
@@ -96,8 +90,6 @@ fn oracle_prop_defmacro_comp_optional_complex() {
 
 #[test]
 fn oracle_prop_defmacro_comp_backquote_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Complex backquote patterns: nested backquotes, ,@ splicing,
     // conditional inclusion, and computed unquotes.
     let form = r#"(progn
@@ -148,8 +140,6 @@ fn oracle_prop_defmacro_comp_backquote_nested() {
 
 #[test]
 fn oracle_prop_defmacro_comp_nested_definitions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A macro-defining macro: creates a family of accessor macros.
     let form = r#"(progn
   ;; Macro that defines a getter macro for a plist key
@@ -183,8 +173,6 @@ fn oracle_prop_defmacro_comp_nested_definitions() {
 
 #[test]
 fn oracle_prop_defmacro_comp_chain_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macro A expands to a call to macro B, which expands to a call to
     // macro C. Test that the full expansion chain works.
     let form = r#"(progn
@@ -214,8 +202,6 @@ fn oracle_prop_defmacro_comp_chain_expansion() {
 
 #[test]
 fn oracle_prop_defmacro_comp_recursive_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Recursive macro that builds a nested let chain from a list of pairs.
     // Terminates when the list is empty.
     let form = r#"(progn
@@ -249,8 +235,6 @@ fn oracle_prop_defmacro_comp_recursive_expansion() {
 
 #[test]
 fn oracle_prop_defmacro_comp_gensym_hygiene() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macros that use make-symbol to prevent variable capture.
     // Test that expansion doesn't interfere with user variables.
     let form = r#"(progn
@@ -296,8 +280,6 @@ fn oracle_prop_defmacro_comp_gensym_hygiene() {
 
 #[test]
 fn oracle_prop_defmacro_comp_expand_vs_expand1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test the difference between macroexpand-1 and macroexpand.
     let form = r#"(progn
   (defmacro neovm--dcp-outer (x)
@@ -331,8 +313,6 @@ fn oracle_prop_defmacro_comp_expand_vs_expand1() {
 
 #[test]
 fn oracle_prop_defmacro_comp_generate_defun() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A macro that generates multiple defun forms from a spec.
     let form = r#"(progn
   ;; Define an arithmetic operator function
@@ -372,8 +352,6 @@ fn oracle_prop_defmacro_comp_generate_defun() {
 
 #[test]
 fn oracle_prop_defmacro_comp_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Elisp defmacro supports destructuring in its arglist.
     let form = r#"(progn
   ;; Destructuring: (x y) extracts from a list argument form
@@ -415,8 +393,6 @@ fn oracle_prop_defmacro_comp_destructuring() {
 
 #[test]
 fn oracle_prop_defmacro_comp_pattern_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pattern matching: match a value against literal patterns.
     let form = r#"(progn
   (defmacro neovm--dcp-match (expr &rest clauses)
@@ -469,8 +445,6 @@ fn oracle_prop_defmacro_comp_pattern_match() {
 
 #[test]
 fn oracle_prop_defmacro_comp_anaphoric() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Anaphoric macros bind the test result to `it`.
     let form = r#"(progn
   (defmacro neovm--dcp-aif (test then &optional else)
@@ -520,8 +494,6 @@ fn oracle_prop_defmacro_comp_anaphoric() {
 
 #[test]
 fn oracle_prop_defmacro_comp_loop_constructs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macros for for-range, while-let, do-while.
     let form = r#"(progn
   ;; for-range: iterate var from start below end
@@ -574,8 +546,6 @@ fn oracle_prop_defmacro_comp_loop_constructs() {
 
 #[test]
 fn oracle_prop_defmacro_comp_declare_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that declare forms don't affect macro behavior,
     // and that doc strings are preserved.
     let form = r#"(progn
@@ -609,8 +579,6 @@ fn oracle_prop_defmacro_comp_declare_forms() {
 
 #[test]
 fn oracle_prop_defmacro_comp_struct_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A macro that defines a constructor and accessors for a simple record
     // implemented as a plist.
     let form = r#"(progn
@@ -667,8 +635,6 @@ fn oracle_prop_defmacro_comp_struct_macro() {
 
 #[test]
 fn oracle_prop_defmacro_comp_load_file_with_declare() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Write a temp file, load it, and check that defmacro defined the macro
     let form = r#"(let ((tmpfile (make-temp-file "neovm-test-" nil ".el")))
   (unwind-protect

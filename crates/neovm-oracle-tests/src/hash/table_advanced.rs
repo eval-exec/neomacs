@@ -5,8 +5,6 @@
 //! memoization of recursive functions, copy-hash-table independence,
 //! symbol vs string key semantics, and trie (prefix tree) implementation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_hash_table_creation_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify hash-table-test, hash-table-size roundtrip
     let form = "(let ((h1 (make-hash-table :test 'eq :size 100))
                       (h2 (make-hash-table :test 'equal :size 10))
@@ -42,8 +38,6 @@ fn oracle_prop_hash_table_creation_params() {
 
 #[test]
 fn oracle_prop_hash_table_count_cycles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insert, delete, re-insert, overwrite — track count precisely
     let form = "(let ((h (make-hash-table :test 'eq)))
                   (let ((counts nil))
@@ -80,8 +74,6 @@ fn oracle_prop_hash_table_count_cycles() {
 
 #[test]
 fn oracle_prop_maphash_cross_modification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a reversed mapping and a filtered copy via maphash
     let form = "(let ((src (make-hash-table :test 'eq))
                       (reversed (make-hash-table :test 'eq))
@@ -129,8 +121,6 @@ fn oracle_prop_maphash_cross_modification() {
 
 #[test]
 fn oracle_prop_hash_table_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((set-a (make-hash-table :test 'eq))
                       (set-b (make-hash-table :test 'eq)))
                   ;; Populate sets
@@ -187,8 +177,6 @@ fn oracle_prop_hash_table_set_operations() {
 
 #[test]
 fn oracle_prop_hash_table_memoization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Memoized Catalan number computation
     let form = "(progn
   (fset 'neovm--test-catalan
@@ -227,8 +215,6 @@ fn oracle_prop_hash_table_memoization() {
 
 #[test]
 fn oracle_prop_copy_hash_table_deep_independence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Copy a hash table, then modify both independently
     let form = "(let ((orig (make-hash-table :test 'equal)))
                   ;; Populate with various key types
@@ -271,8 +257,6 @@ fn oracle_prop_copy_hash_table_deep_independence() {
 
 #[test]
 fn oracle_prop_hash_table_eq_vs_equal_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Demonstrate that eq test treats each string literal as different object,
     // while equal test treats string content as same key
     let form = r#"(let ((h-eq (make-hash-table :test 'eq))
@@ -314,8 +298,6 @@ fn oracle_prop_hash_table_eq_vs_equal_keys() {
 
 #[test]
 fn oracle_prop_hash_table_trie() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a trie from words, then query prefixes and full words
     let form = r#"(progn
   (fset 'neovm--trie-insert

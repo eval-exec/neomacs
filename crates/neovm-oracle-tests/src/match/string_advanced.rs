@@ -5,8 +5,6 @@
 //! accessing different groups, optional groups that may not participate,
 //! and complex structured text parsing (dates, URLs, key=value pairs).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_match_string_numbered_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Match a date pattern with 3 capture groups, verify all group indices
     // including group 0 (whole match), group 1, 2, 3
     let form = r#"(progn
@@ -47,8 +43,6 @@ fn oracle_prop_match_string_numbered_groups() {
 
 #[test]
 fn oracle_prop_match_string_string_match_vs_buffer_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare match-string results when using string-match on a string
     // vs re-search-forward in a temp buffer with the same content
     let form = r#"(progn
@@ -93,8 +87,6 @@ fn oracle_prop_match_string_string_match_vs_buffer_search() {
 
 #[test]
 fn oracle_prop_match_string_consecutive_matches() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Perform multiple string-match calls sequentially on the same string,
     // each time advancing the start position, collecting different group data
     let form = r#"(progn
@@ -132,8 +124,6 @@ fn oracle_prop_match_string_consecutive_matches() {
 
 #[test]
 fn oracle_prop_match_string_optional_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use \\? to make groups optional; match-string returns nil for
     // groups that did not participate in the match
     let form = r#"(progn
@@ -162,8 +152,6 @@ fn oracle_prop_match_string_optional_groups() {
 
 #[test]
 fn oracle_prop_match_string_parse_dates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse dates in multiple formats and normalize them
     let form = r#"(progn
   (fset 'neovm--test-parse-date
@@ -208,8 +196,6 @@ fn oracle_prop_match_string_parse_dates() {
 
 #[test]
 fn oracle_prop_match_string_parse_config_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse configuration file lines of the form:
     //   key = "quoted value"
     //   key = bare_value
@@ -259,8 +245,6 @@ fn oracle_prop_match_string_parse_config_lines() {
 
 #[test]
 fn oracle_prop_match_string_url_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse URLs into scheme, host, optional port, and path components
     let form = r#"(progn
   (fset 'neovm--test-parse-url
@@ -301,8 +285,6 @@ fn oracle_prop_match_string_url_parser() {
 
 #[test]
 fn oracle_prop_match_string_nested_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Nested parenthetical groups: group numbering follows opening-paren order
     let form = r#"(progn
   (let ((results nil))

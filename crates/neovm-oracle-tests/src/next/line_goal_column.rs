@@ -7,12 +7,9 @@
 //! line, clamping only while the target line is shorter.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_next_line_preserves_column_across_equal_width_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdef\nuvwxyz\n123456\n")
@@ -38,8 +35,6 @@ fn oracle_prop_next_line_preserves_column_across_equal_width_lines() {
 
 #[test]
 fn oracle_prop_next_line_restores_temporary_goal_after_short_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdef\nxy\n1234567\n")
@@ -65,8 +60,6 @@ fn oracle_prop_next_line_restores_temporary_goal_after_short_line() {
 
 #[test]
 fn oracle_prop_previous_line_uses_existing_goal_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "wide-line\nxy\nabcdefg\n")
@@ -93,8 +86,6 @@ fn oracle_prop_previous_line_uses_existing_goal_column() {
 
 #[test]
 fn oracle_prop_next_line_honors_explicit_goal_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdef\nuvwxyz\n123456\n")

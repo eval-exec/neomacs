@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_t0_window_config_roundtrip_markers_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (let ((b1 (get-buffer-create " *probe-wc-a*"))
@@ -43,7 +41,6 @@ fn div_t0_window_config_roundtrip_markers_point() {
 
 #[test]
 fn div_t0_indirect_buffer_narrow_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (let* ((base (get-buffer-create " *probe-ind-base*"))
@@ -74,7 +71,6 @@ fn div_t0_indirect_buffer_narrow_markers() {
 
 #[test]
 fn div_t0_field_motion_text_property_fields() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (with-temp-buffer
@@ -96,7 +92,6 @@ fn div_t0_field_motion_text_property_fields() {
 
 #[test]
 fn div_t0_save_excursion_restriction_deep_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (with-temp-buffer
@@ -119,7 +114,6 @@ fn div_t0_save_excursion_restriction_deep_nesting() {
 
 #[test]
 fn div_t0_window_dedicated_persist_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (let ((b (get-buffer-create " *probe-ded*")))

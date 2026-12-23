@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo78_agenda_holidays_and_diary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:include-diary-fbound t :include-holidays-fbound nil :diary-file-fbound t)""#
     ]];
@@ -16,7 +15,6 @@ fn combo78_agenda_holidays_and_diary() {
 }
 #[test]
 fn combo78_babel_ob_haskell_awk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:ob-haskell ob-haskell :ob-awk ob-awk :ob-clojure ob-clojure :ob-groovy ob-groovy :ob-lua ob-lua)""#
     ]];
@@ -33,7 +31,6 @@ fn combo78_babel_ob_haskell_awk() {
 }
 #[test]
 fn combo78_element_interp_babel_call_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument characterp quote)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-element)
@@ -48,7 +45,6 @@ fn combo78_element_interp_babel_call_roundtrip() {
 }
 #[test]
 fn combo78_org_column_view_compute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:columns-fbound t) (:compute-fbound t) (:get-format-fbound t))""#
     ]];
@@ -65,7 +61,6 @@ fn combo78_org_column_view_compute() {
 }
 #[test]
 fn combo78_org_reveal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:after-reveal-invis nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (insert "* A\n** B\n*** C\nBody.\n")
@@ -80,7 +75,6 @@ fn combo78_org_reveal() {
 }
 #[test]
 fn combo78_agenda_log_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:log-mode-fbound t :clockreport-mode-fbound t :follow-mode-fbound t :sticky-fbound t)""#
     ]];
@@ -96,7 +90,6 @@ fn combo78_agenda_log_mode() {
 }
 #[test]
 fn combo78_org_edit_special() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:edit-special-fbound t :ctrl-c-ctrl-c-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (list
@@ -108,7 +101,6 @@ fn combo78_org_edit_special() {
 }
 #[test]
 fn combo78_org_babel_tangle_body_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"(with-temp-buffer (org-mode) (require 'ob-tangle)
  (let ((tmpfile (make-temp-file "tangle-" nil ".el")))
@@ -122,7 +114,6 @@ fn combo78_org_babel_tangle_body_only() {
 }
 #[test]
 fn combo78_agenda_prepare_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:prepare-buffers-fbound t :finalize-fbound t :new-builder-fbound nil)""#
     ]];
@@ -137,7 +128,6 @@ fn combo78_agenda_prepare_buffers() {
 }
 #[test]
 fn combo78_org_src_edit_exit_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:edit-src-fbound t) (:lang-fbound t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-src)

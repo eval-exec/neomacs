@@ -8,7 +8,6 @@
 //! expectations so they hold in snapshot mode too.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[cfg(all(test, unix))]
 mod count_nil;
@@ -32,7 +31,6 @@ macro_rules! diredt {
     ($name:ident, $body:expr) => {
         #[test]
         fn $name() {
-            return_if_neovm_enable_oracle_proptest_not_set!();
             crate::common::assert_oracle_parity($body);
         }
     };
@@ -214,8 +212,6 @@ diredt!(
 
 #[test]
 fn div_dired_sort_mode_line_labels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"-ahl -v --group-directories-first\" \"Dired -ahl -v --group-directories-first\") (\"-ahlv --group-directories-first\" \"Dired by name\") (\"-l -a\" \"Dired -l -a\") (\"-la\" \"Dired by name\") (\"-al\" \"Dired by name\") (\"-l\" \"Dired -l\") (\"-l -a -h\" \"Dired -l -a -h\") (\"-lS\" \"Dired -lS\") (\"-l -S\" \"Dired -l -S\") (\"-lt\" \"Dired by date\") (\"-ltr\" \"Dired by date\") (\"-t\" \"Dired by date\") (\"-rt\" \"Dired by date\") (\"--sort=name -l\" \"Dired --sort=name -l\") (\"-ahl \\\"x y\\\"\" \"Dired by name\") (\"-l \\\"a b\\\" -h\" \"Dired -l \\\"a b\\\" -h\"))""#
     ]];
@@ -252,8 +248,6 @@ fn div_dired_sort_mode_line_labels() {
 
 #[test]
 fn div_dired_sort_by_name_regexp_two_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((t t nil nil nil nil nil) (t t t nil nil) (t t nil nil nil) (t t t t t))""#
     ]];

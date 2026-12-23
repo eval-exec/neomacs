@@ -1,12 +1,9 @@
 //! Divergence tests: EIEIO inheritance + method combo + buffer + marker.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_eieio_hierarchy_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function child-of-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -42,8 +39,6 @@ fn divergence_eieio_hierarchy_dispatch() {
 
 #[test]
 fn divergence_eieio_slots_accessors_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (beta t 8 t (d a b c) t t t t 1 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -78,8 +73,6 @@ fn divergence_eieio_slots_accessors_modify() {
 
 #[test]
 fn divergence_eieio_with_buffer_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (1 t #(\"Hello World\" 0 11 (owner #s(test-ebo-xxx #<killed buffer> #<marker (moves after insertion) in no buffer>))) t #s(test-ebo-xxx #<killed buffer> #<marker (moves after insertion) in no buffer>) t)""#
     ]];
@@ -117,8 +110,6 @@ fn divergence_eieio_with_buffer_operations() {
 
 #[test]
 fn divergence_eieio_method_before_after_around() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((around-enter before (primary 42) after around-exit) t t t t t t)""#
     ]];
@@ -154,8 +145,6 @@ fn divergence_eieio_method_before_after_around() {
 
 #[test]
 fn divergence_eieio_make_instance_with_initargs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (wrong-type-argument eieio--class #s(built-in-class string nil (#s(built-in-class array \"Abstract supertype of arrays.\" (#s(built-in-class sequence \"Abstract supertype of sequences.\" (#s(built-in-class t \"Abstract supertype of everything.\" nil nil nil nil)) nil nil nil) #s(built-in-class atom \"Abstract supertype of anything but cons cells.\" (#s(built-in-class t \"Abstract supertype of everything.\" nil nil nil nil)) nil nil nil)) nil nil nil)) nil nil nil) class)""#
     ]];
@@ -192,8 +181,6 @@ fn divergence_eieio_make_instance_with_initargs() {
 
 #[test]
 fn divergence_eieio_polymorphic_collection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function every)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -229,8 +216,6 @@ fn divergence_eieio_polymorphic_collection() {
 
 #[test]
 fn divergence_eieio_slot_type_checking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"test\" t nil t 3.14 t (1 2 3) t got-error \"test\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -260,8 +245,6 @@ fn divergence_eieio_slot_type_checking() {
 
 #[test]
 fn divergence_eieio_with_closure_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((a b c d e) t t (a b c d e) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -286,8 +269,6 @@ fn divergence_eieio_with_closure_capture() {
 
 #[test]
 fn divergence_eieio_shared_and_class_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 t t t first t second t third t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -316,8 +297,6 @@ fn divergence_eieio_shared_and_class_slots() {
 
 #[test]
 fn divergence_eieio_composition_with_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

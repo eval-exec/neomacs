@@ -3,11 +3,9 @@
 //! `with-output-to-temp-buffer`, and `pp` indentation.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx70_format_specifiers_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Format string ends in middle of format specifier\")""#
     ]];
@@ -43,7 +41,6 @@ fn div_cx70_format_specifiers_matrix() {
 
 #[test]
 fn div_cx70_format_positional_arguments_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Not enough arguments for format string\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -60,7 +57,6 @@ fn div_cx70_format_positional_arguments_mixed() {
 
 #[test]
 fn div_cx70_print_S_with_various_data_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"42\" \"\\\"hello\\\"\" \"(1 2 3)\" \"[1 2 3]\" \"symbol\" \"65\" \"3.14\" \"#s(hash-table test equal)\" #(\"XXX\" 1 2 (face bold)) #^[nil nil syntax-table #^^[3 0 nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil :word nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] #^^[1 0 #^^[2 0 #^^[3 0 nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil :word nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil])""##
     ]];
@@ -88,7 +84,6 @@ fn div_cx70_print_S_with_various_data_types() {
 
 #[test]
 fn div_cx70_prin1_vs_princ_no_escape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function princ-to-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -106,7 +101,6 @@ fn div_cx70_prin1_vs_princ_no_escape() {
 
 #[test]
 fn div_cx70_print_circle_shared_and_circular() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"(1 . #1=(2 3 . #1#))\" \"#:g0\" \"(1 2 3 ...)\" \"((...))\")""##
     ]];
@@ -126,7 +120,6 @@ fn div_cx70_print_circle_shared_and_circular() {
 
 #[test]
 fn div_cx70_read_from_string_position_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((1 2 3) 7) (symbol 6) (\"string\" 8) (123 3) (nil 3) ([1 2 3] 7) (#s(hash-table test eq data (a 1 b 2)) 45) ((1 2 3) 7) ((1 2 . 3) 9) (:err . end-of-file) (:err . invalid-read-syntax))""#
     ]];
@@ -155,7 +148,6 @@ fn div_cx70_read_from_string_position_tracking() {
 
 #[test]
 fn div_cx70_read_from_string_with_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (café 19990 (\"a α b\") [α β γ] hello世界)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -175,7 +167,6 @@ fn div_cx70_read_from_string_with_multibyte() {
 
 #[test]
 fn div_cx70_with_output_to_temp_buffer_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"line 1\\nline 2\\n(1 2 3)\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -195,7 +186,6 @@ fn div_cx70_with_output_to_temp_buffer_capture() {
 
 #[test]
 fn div_cx70_pp_indentation_of_nested_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"(:config (:option-a \\\"value\\\" :option-b (:nested-a 1 :nested-b 2))\\n\t :option-c (1 2 3))\\n\" 3)""#
     ]];
@@ -214,7 +204,6 @@ fn div_cx70_pp_indentation_of_nested_structures() {
 
 #[test]
 fn div_cx70_format_message_vs_message_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"plain text\" \"with ‘quotes’ here\" \"value: 42\" \"val1 ‘a’ val2 ‘b’\" \"with `quotes' here\")""#
     ]];
@@ -233,7 +222,6 @@ fn div_cx70_format_message_vs_message_format() {
 
 #[test]
 fn div_cx70_number_to_string_with_base_via_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"42\" \"-42\" \"3.14\" \"ff\" \"0xff\" \"100\" \"0100\" \"1010\" \"-1\" \"000ff\")""#
     ]];
@@ -257,7 +245,6 @@ fn div_cx70_number_to_string_with_base_via_format() {
 
 #[test]
 fn div_cx70_print_with_special_floats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"1.0e+INF\" \"-1.0e+INF\" \"-0.0e+NaN\" \"inf\" \"inf\")""#
     ]];
@@ -276,7 +263,6 @@ fn div_cx70_print_with_special_floats() {
 
 #[test]
 fn div_cx70_print_read_roundtrip_with_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"#(\\\"hello world\\\" 0 11 (face bold))\" #(\"hello world\" 0 11 (face bold)) bold bold t)""##
     ]];

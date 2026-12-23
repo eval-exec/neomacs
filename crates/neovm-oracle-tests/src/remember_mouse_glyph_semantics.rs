@@ -4,12 +4,9 @@
 //! and checks X/Y are fixnums before returning glyph extents.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_remember_mouse_glyph_validates_frame_and_coordinates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err

@@ -3,7 +3,6 @@ use crate::common;
 
 #[test]
 fn encoded_file_character_boundaries_match_live_gnu() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     // A .el source file may go through coding conversion instead of FileBytes.
     // The compiled fixture has a GNU-recognized header and contains source
     // forms, so both editors exercise the public raw-file load boundary.
@@ -22,7 +21,6 @@ fn encoded_file_character_boundaries_match_live_gnu() {
 
 #[test]
 fn supplied_name_delete_stops_at_declared_count_matches_live_gnu() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     // This payload is fully initialized. GNU's logical SCHARS limit leaves
     // the physical z outside the declared name untouched by deletion.
     common::assert_oracle_parity_expect(

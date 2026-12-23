@@ -4,11 +4,8 @@
 //! difference/xor/subsetp) over pairs.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_bool_vector_make_aset_aref_length_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((bv (make-bool-vector 8 nil)))
   (aset bv 0 t)
@@ -32,7 +29,6 @@ fn div_v8_bool_vector_make_aset_aref_length_count() {
 
 #[test]
 fn div_v8_bool_vector_bitwise_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((a (bool-vector t nil t nil t nil t nil))
       (b (bool-vector nil nil t t nil nil t t)))
@@ -54,7 +50,6 @@ fn div_v8_bool_vector_bitwise_set_operations() {
 
 #[test]
 fn div_v8_bool_vector_resize_fill_map_over() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((bv (make-bool-vector 5 t)))
   (list (bool-vector-count bv)

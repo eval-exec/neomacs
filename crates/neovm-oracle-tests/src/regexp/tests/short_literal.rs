@@ -1,7 +1,5 @@
 //! GNU-refreshed bounded folded literal search parity.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 const MODES: &[&[(&str, &str)]] = &[
     &[("NEOVM_REGEX_SHORT_LITERAL", "off")],
     &[("NEOVM_REGEX_SHORT_LITERAL", "on")],
@@ -9,7 +7,6 @@ const MODES: &[&[(&str, &str)]] = &[
 
 #[test]
 fn oracle_cl2_short_literal_short_forward_matches_and_failures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"(with-temp-buffer
   (insert "Жq жQ жжЖQ жж")
   (let ((case-fold-search t) (out nil))
@@ -28,7 +25,6 @@ fn oracle_cl2_short_literal_short_forward_matches_and_failures() {
 
 #[test]
 fn oracle_cl2_short_literal_standard_sigma_mu_and_width_equivalents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"(with-temp-buffer
   (insert "Σq σQ ςq µq μQ Μq ıq İq ſq Kq")
   (let ((case-fold-search t))
@@ -47,7 +43,6 @@ fn oracle_cl2_short_literal_standard_sigma_mu_and_width_equivalents() {
 
 #[test]
 fn oracle_cl2_short_literal_bounds_markers_narrowing_and_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"(with-temp-buffer
   (insert "aЖq bжQ cЖq")
   (let ((case-fold-search t) (bound (copy-marker 7)) (out nil))
@@ -66,7 +61,6 @@ fn oracle_cl2_short_literal_bounds_markers_narrowing_and_match_data() {
 
 #[test]
 fn oracle_cl2_short_literal_forward_and_backward_count_stop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"(with-temp-buffer
   (insert "Жq жQ Жq")
   (let ((case-fold-search t) (out nil))
@@ -87,7 +81,6 @@ fn oracle_cl2_short_literal_forward_and_backward_count_stop() {
 
 #[test]
 fn oracle_cl2_short_literal_noerror_variants_and_zero_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"(with-temp-buffer
   (insert "жжж")
   (let ((case-fold-search t) (out nil))
@@ -109,7 +102,6 @@ fn oracle_cl2_short_literal_noerror_variants_and_zero_count() {
 
 #[test]
 fn oracle_cl2_short_literal_inhibit_match_data_and_register_padding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"(with-temp-buffer
   (insert "aЖq bжQ")
   (let ((case-fold-search t))
@@ -128,7 +120,6 @@ fn oracle_cl2_short_literal_inhibit_match_data_and_register_padding() {
 
 #[test]
 fn oracle_cl2_short_literal_plain_and_posix_trivial_literals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"(with-temp-buffer
   (insert "жЖq жQ")
   (let ((case-fold-search t))
@@ -143,7 +134,6 @@ fn oracle_cl2_short_literal_plain_and_posix_trivial_literals() {
 
 #[test]
 fn oracle_cl2_short_literal_escaped_literals_and_unsupported_shapes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"(with-temp-buffer
   (insert "Ж.q ж*q Жq жжQ")
   (let ((case-fold-search t))
@@ -160,7 +150,6 @@ fn oracle_cl2_short_literal_escaped_literals_and_unsupported_shapes() {
 
 #[test]
 fn oracle_cl2_short_literal_raw_bytes_multibyte_pattern_and_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"(with-temp-buffer
   (let* ((raw (string-make-multibyte (unibyte-string #xe9)))
          (pat (concat raw "q")) (case-fold-search t))
@@ -176,7 +165,6 @@ fn oracle_cl2_short_literal_raw_bytes_multibyte_pattern_and_buffer() {
 
 #[test]
 fn oracle_cl2_short_literal_unibyte_pattern_multibyte_buffer_corner() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"(with-temp-buffer
   (let* ((u (unibyte-string #xe9 ?q))
          (r (string-make-multibyte u))
@@ -194,7 +182,6 @@ fn oracle_cl2_short_literal_unibyte_pattern_multibyte_buffer_corner() {
 
 #[test]
 fn oracle_cl2_short_literal_unibyte_buffer_pattern_mixes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"(with-temp-buffer
   (set-buffer-multibyte nil)
   (insert (unibyte-string #xe9 ?Q ?\s #xe9 ?q ?\s ?a ?Q))
@@ -214,7 +201,6 @@ fn oracle_cl2_short_literal_unibyte_buffer_pattern_mixes() {
 
 #[test]
 fn oracle_cl2_short_literal_mutable_pattern_between_searches() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"(with-temp-buffer
   (insert "Жq Жr")
   (let ((pat (copy-sequence "жq")) (case-fold-search t))
@@ -231,7 +217,6 @@ fn oracle_cl2_short_literal_mutable_pattern_between_searches() {
 
 #[test]
 fn oracle_cl2_short_literal_search_spaces_regexp_fallback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"(with-temp-buffer
   (insert "Ж q Ж   Q")
   (let ((case-fold-search t) (search-spaces-regexp "[ ]+"))
@@ -246,7 +231,6 @@ fn oracle_cl2_short_literal_search_spaces_regexp_fallback() {
 
 #[test]
 fn oracle_cl2_short_literal_custom_case_table_cross_width_equivalence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"(let ((table (copy-case-table (standard-case-table))))
   (set-case-syntax-pair #x212a ?k table)
   (set-case-syntax-pair ?ж ?a table)
@@ -268,7 +252,6 @@ fn oracle_cl2_short_literal_custom_case_table_cross_width_equivalence() {
 
 #[test]
 fn oracle_cl2_short_literal_custom_case_table_non_ascii_canonical_literal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Both custom equivalents occupy two bytes and canonicalize to Cyrillic
     // ж, so the sealed whole literal qualifies for the short-search path.
     let form = r####"(let ((table (copy-case-table (standard-case-table))))
@@ -291,7 +274,6 @@ fn oracle_cl2_short_literal_custom_case_table_non_ascii_canonical_literal() {
 
 #[test]
 fn oracle_cl2_short_literal_case_table_replacement_between_searches() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r####"(with-temp-buffer
   (insert "Kq kQ")
   (let ((case-fold-search t) (table (copy-case-table (standard-case-table))))

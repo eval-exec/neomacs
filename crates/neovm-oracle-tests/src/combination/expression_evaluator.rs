@@ -5,8 +5,6 @@
 //! conditional expressions, function definitions and calls -- a mini
 //! calculator language evaluated entirely in Elisp.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_expr_eval_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tokenize an expression string into a list of tokens.
     // Tokens are: (num . N), (id . "name"), (op . "+"), (lparen), (rparen), etc.
     let form = r#"(progn
@@ -94,8 +90,6 @@ fn oracle_prop_expr_eval_tokenizer() {
 
 #[test]
 fn oracle_prop_expr_eval_arithmetic_precedence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Recursive descent parser + evaluator for arithmetic with proper
     // operator precedence: *, / bind tighter than +, -. Parentheses override.
     let form = r#"(progn
@@ -224,8 +218,6 @@ fn oracle_prop_expr_eval_arithmetic_precedence() {
 
 #[test]
 fn oracle_prop_expr_eval_variables_and_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Evaluate expressions with variable references and let bindings.
     // Uses an environment (alist) to store variable bindings.
     let form = r#"(progn
@@ -331,8 +323,6 @@ fn oracle_prop_expr_eval_variables_and_let() {
 
 #[test]
 fn oracle_prop_expr_eval_comparisons_and_booleans() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extend the evaluator with comparison (<, >, <=, >=, ==, !=),
     // boolean operations (and, or, not), and if-then-else.
     let form = r#"(progn
@@ -446,8 +436,6 @@ fn oracle_prop_expr_eval_comparisons_and_booleans() {
 
 #[test]
 fn oracle_prop_expr_eval_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Add user-defined functions to the evaluator:
     // (defun name (params...) body) stores in environment.
     // (call name args...) invokes the function.
@@ -577,8 +565,6 @@ fn oracle_prop_expr_eval_functions() {
 
 #[test]
 fn oracle_prop_expr_eval_full_calculator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full test of the calculator language: define multiple functions,
     // use them together, test edge cases.
     let form = r#"(progn
@@ -729,8 +715,6 @@ fn oracle_prop_expr_eval_full_calculator() {
 
 #[test]
 fn oracle_prop_expr_eval_error_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extend evaluator with runtime type checking and error results.
     // Operations that could fail return (ok . value) or (err . message).
     let form = r#"(progn

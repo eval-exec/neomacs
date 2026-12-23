@@ -4,11 +4,8 @@
 //! values. process-list filtering too.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_process_attributes_keys_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((buf (generate-new-buffer " *probe-attr*"))
        (proc (make-process :name "probe-attr"
@@ -33,7 +30,6 @@ fn div_v8_process_attributes_keys_shape() {
 
 #[test]
 fn div_v8_process_list_filter_live_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((buf (generate-new-buffer " *probe-plist*"))
        (proc (make-process :name "probe-plist"
@@ -58,7 +54,6 @@ fn div_v8_process_list_filter_live_query() {
 
 #[test]
 fn div_v8_process_status_type_mark_tty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((buf (generate-new-buffer " *probe-pstat*"))
        (proc (make-process :name "probe-pstat"

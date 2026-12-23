@@ -1,7 +1,6 @@
 //! Exa-strict combo tests for org-mode extreme edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Exa: org-element with all org-get-outline-path combinations
@@ -9,7 +8,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn exa_all_get_outline_path_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (nil (\"H\") (\"H\") (\"H\") (\"Org\") (\"H\") (\"H\" \"S\") (\"H\") (\"This\" \"is\"))""#
     ]];
@@ -45,7 +43,6 @@ fn exa_all_get_outline_path_combinations() {
 
 #[test]
 fn exa_all_format_outline_path_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"one/two/three\" 0 3 (face org-level-1) 4 7 (face org-level-2) 8 13 (face org-level-3)) \"\" \"\" \">>\" #(\"one/tw o/three\" 0 3 (face org-level-1) 4 8 (face org-level-2) 9 14 (face org-level-3)) #(\">>|one|two|three\" 3 6 (face org-level-1) 7 10 (face org-level-2) 11 16 (face org-level-3)) #(\"one/two/..\" 0 3 (face org-level-1) 4 7 (face org-level-2)) #(\"on\" 0 2 (face org-level-1)))""#
     ]];
@@ -77,7 +74,6 @@ fn exa_all_format_outline_path_combinations() {
 
 #[test]
 fn exa_all_end_of_meta_data_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -115,7 +111,6 @@ fn exa_all_end_of_meta_data_combinations() {
 
 #[test]
 fn exa_all_end_of_subtree_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -153,7 +148,6 @@ fn exa_all_end_of_subtree_combinations() {
 
 #[test]
 fn exa_all_forward_element_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -186,7 +180,6 @@ fn exa_all_forward_element_combinations() {
 
 #[test]
 fn exa_all_backward_element_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -223,7 +216,6 @@ fn exa_all_backward_element_combinations() {
 
 #[test]
 fn exa_all_up_element_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -260,7 +252,6 @@ fn exa_all_up_element_combinations() {
 
 #[test]
 fn exa_all_down_element_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -289,7 +280,6 @@ fn exa_all_down_element_combinations() {
 
 #[test]
 fn exa_all_next_previous_visible_heading_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -322,7 +312,6 @@ fn exa_all_next_previous_visible_heading_combinations() {
 
 #[test]
 fn exa_all_forward_heading_same_level_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -351,7 +340,6 @@ fn exa_all_forward_heading_same_level_combinations() {
 
 #[test]
 fn exa_all_move_subtree_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-move-subtree)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -378,7 +366,6 @@ fn exa_all_move_subtree_combinations() {
 
 #[test]
 fn exa_all_promote_demote_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* Heading\" \"** Heading\" \"* H1\\n** S1\\n** S2\" \"** H1\\n*** S1\\n*** S2\")""#
     ]];
@@ -409,7 +396,6 @@ fn exa_all_promote_demote_combinations() {
 
 #[test]
 fn exa_all_toggle_heading_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"* Item\" \"Heading\" \"* Item\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -435,7 +421,6 @@ fn exa_all_toggle_heading_combinations() {
 
 #[test]
 fn exa_all_get_valid_level_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 3 4 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -455,7 +440,6 @@ fn exa_all_get_valid_level_combinations() {
 
 #[test]
 fn exa_all_at_planning_p_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -480,7 +464,6 @@ fn exa_all_at_planning_p_combinations() {
 
 #[test]
 fn exa_all_match_sparse_tree_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"A\" \"B\" \"C\" \"D\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -507,7 +490,6 @@ fn exa_all_match_sparse_tree_combinations() {
 
 #[test]
 fn exa_all_toggle_tag_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* Heading                                                              :test:\" \"* Heading\")""#
     ]];
@@ -532,7 +514,6 @@ fn exa_all_toggle_tag_combinations() {
 
 #[test]
 fn exa_all_todo_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"* TODO Heading\" 0 14 (org-todo-head \"TODO\")) #(\"* DONE Heading\" 0 14 (org-todo-head \"TODO\")) #(\"* Heading\" 0 9 (org-todo-head \"TODO\")))""#
     ]];
@@ -561,7 +542,6 @@ fn exa_all_todo_combinations() {
 
 #[test]
 fn exa_all_set_tags_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* Heading                                                              :tag1:\" \"* Heading                                                               :new:\" \"* Heading                                                               :a:b:\" \"* Heading\")""#
     ]];
@@ -592,7 +572,6 @@ fn exa_all_set_tags_combinations() {
 
 #[test]
 fn exa_all_get_repeat_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"+1w\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -615,7 +594,6 @@ fn exa_all_get_repeat_combinations() {
 
 #[test]
 fn exa_all_timestamp_has_time_p_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 1) 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -638,7 +616,6 @@ fn exa_all_timestamp_has_time_p_combinations() {
 
 #[test]
 fn exa_all_at_timestamp_p_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bracket bracket nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -664,7 +641,6 @@ fn exa_all_at_timestamp_p_combinations() {
 
 #[test]
 fn exa_all_get_category_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"Work\" \"???\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

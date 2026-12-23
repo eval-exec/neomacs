@@ -1,13 +1,11 @@
 //! Ported upstream ERT tests from org-mode's test-org.el (9.7.11) - batch 2.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ── Editing: org-edit-headline ───────────────────────────────────────
 
 #[test]
 fn upstream_org_edit_headline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* B\" \"* \" \"* A\" \"* TODO B\" \"* [#A] B\" \"* TODO [#A] B\" \"* B :tag:\")""#
     ]];
@@ -52,7 +50,6 @@ fn upstream_org_edit_headline() {
 
 #[test]
 fn upstream_org_insert_heading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* \" \"* P\" \"* \\n* H\" \"** H\\nP\\n** \" \"\\n* \\n\\n* H1\" \"* \\n* \")""#
     ]];
@@ -93,7 +90,6 @@ fn upstream_org_insert_heading() {
 
 #[test]
 fn upstream_org_kill_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\" \"ab\" \"\\n123\" \"* A :tag:\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -126,7 +122,6 @@ fn upstream_org_kill_line() {
 
 #[test]
 fn upstream_org_sort_entries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\n* abc\\n* def\\n* xyz\\n\" \"\\n* xyz\\n* def\\n* abc\\n\" \"\\n* 1\\n* 2\\n* 10\\n\" \"\\n* [#A] h2\\n* [#B] h3\\n* [#C] h1\\n\" \"\\n* [#C] h1\\n* [#B] h3\\n* [#A] h2\\n\")""#
     ]];
@@ -168,7 +163,6 @@ fn upstream_org_sort_entries() {
 
 #[test]
 fn upstream_org_toggle_heading_extended() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"* Item\" \"Heading\" \"* Item\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -195,7 +189,6 @@ fn upstream_org_toggle_heading_extended() {
 
 #[test]
 fn upstream_org_set_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\":PROPERTIES:\\n:TEST: t\\n:END:\\n\" \"* H\\n:PROPERTIES:\\n:TEST: t\\n:END:\\n\")""#
     ]];
@@ -224,7 +217,6 @@ fn upstream_org_set_property() {
 
 #[test]
 fn upstream_org_delete_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"\" \":PROPERTIES:\\n:TEST1: t\\n:END:\" \"* H\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -255,7 +247,6 @@ fn upstream_org_delete_property() {
 
 #[test]
 fn upstream_org_entry_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"1\" \"1\" \"1\" \"1 2 3\" \"\" nil \"1\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -310,7 +301,6 @@ fn upstream_org_entry_get() {
 
 #[test]
 fn upstream_org_entry_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"* TODO H\" 0 8 (org-todo-head \"TODO\")) #(\"* H\" 0 3 (org-todo-head nil)) \"* [#A] H\" \"* H\\n:PROPERTIES:\\n:A:        2\\n:END:\" \"* H\\n:PROPERTIES:\\n:A:        1\\n:END:\\n\")""#
     ]];
@@ -357,7 +347,6 @@ fn upstream_org_entry_put() {
 
 #[test]
 fn upstream_org_timestamp_from_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2023 2023)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -382,7 +371,6 @@ fn upstream_org_timestamp_from_string() {
 
 #[test]
 fn upstream_org_timestamp_to_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"-001-11-30\" \"-001-11-30 00:00\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -402,7 +390,6 @@ fn upstream_org_timestamp_to_time() {
 
 #[test]
 fn upstream_org_deadline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* H\\nDEADLINE: <2012-03-29 Thu>\" \"* H\\nDEADLINE: <2014-03-04 Tue>\" \"* H\\nDEADLINE: <2012-03-29 Thu +2y>\" \"* H\\n\")""#
     ]];
@@ -440,7 +427,6 @@ fn upstream_org_deadline() {
 
 #[test]
 fn upstream_org_schedule() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* H\\nSCHEDULED: <2012-03-29 Thu>\" \"* H\\nSCHEDULED: <2014-03-04 Tue>\" \"* H\\nSCHEDULED: <2012-03-29 Thu +2y>\" \"* H\\n\")""#
     ]];
@@ -478,7 +464,6 @@ fn upstream_org_schedule() {
 
 #[test]
 fn upstream_org_mark_element() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((t t) (t t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -505,7 +490,6 @@ fn upstream_org_mark_element() {
 
 #[test]
 fn upstream_org_mark_subtree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((12 32) (1 32))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -534,7 +518,6 @@ fn upstream_org_mark_subtree() {
 
 #[test]
 fn upstream_org_collect_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (((\"TITLE\" \"My Title\") (\"AUTHOR\" \"Me\")) nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -560,7 +543,6 @@ fn upstream_org_collect_keywords() {
 
 #[test]
 fn upstream_org_refile_get_targets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"H1\" \"H2\" \"H4\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -581,7 +563,6 @@ fn upstream_org_refile_get_targets() {
 
 #[test]
 fn upstream_org_todo_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"* TODO Heading\" 0 14 (org-todo-head \"TODO\")) #(\"* DONE Heading\" 0 14 (org-todo-head \"TODO\")) #(\"* Heading\" 0 9 (org-todo-head \"TODO\")))""#
     ]];
@@ -611,7 +592,6 @@ fn upstream_org_todo_cycle() {
 
 #[test]
 fn upstream_org_set_tags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* Heading                                                              :tag1:\" \"* Heading                                                               :new:\" \"* Heading                                                               :a:b:\" \"* Heading\")""#
     ]];
@@ -648,7 +628,6 @@ fn upstream_org_set_tags() {
 
 #[test]
 fn upstream_org_clock_table_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK #<killed buffer>""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -668,7 +647,6 @@ fn upstream_org_clock_table_basic() {
 
 #[test]
 fn upstream_org_footnote_action() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"Text[fn:1]\\n\\n* Footnotes\\n\\n[fn:1] \\n\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -696,7 +674,6 @@ fn upstream_org_footnote_action() {
 
 #[test]
 fn upstream_org_list_struct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 5""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -715,7 +692,6 @@ fn upstream_org_list_struct() {
 
 #[test]
 fn upstream_org_toggle_checkbox() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"- item\" \"- [ ] item\" \"- [ ] item\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -742,7 +718,6 @@ fn upstream_org_toggle_checkbox() {
 
 #[test]
 fn upstream_org_cycle_list_bullet() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"+ item\" \"1. item\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

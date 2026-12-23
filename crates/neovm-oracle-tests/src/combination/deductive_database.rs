@@ -3,8 +3,6 @@
 //! inference, stratified negation, recursive rules (transitive closure),
 //! magic sets optimization, query evaluation with variable binding.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_deductive_db_fact_assertion_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Database: list of (relation . args) tuples
   (fset 'neovm--ddb-make-db (lambda () nil))
@@ -112,8 +108,6 @@ fn oracle_prop_deductive_db_fact_assertion_query() {
 
 #[test]
 fn oracle_prop_deductive_db_rules_forward_chaining() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (fset 'neovm--ddb2-var-p
@@ -234,8 +228,6 @@ fn oracle_prop_deductive_db_rules_forward_chaining() {
 
 #[test]
 fn oracle_prop_deductive_db_recursive_transitive_closure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (fset 'neovm--ddb3-var-p
@@ -357,8 +349,6 @@ fn oracle_prop_deductive_db_recursive_transitive_closure() {
 
 #[test]
 fn oracle_prop_deductive_db_stratified_negation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ddb4-var-p
     (lambda (x) (and (symbolp x) (string-prefix-p "?" (symbol-name x)))))
@@ -485,8 +475,6 @@ fn oracle_prop_deductive_db_stratified_negation() {
 
 #[test]
 fn oracle_prop_deductive_db_magic_sets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Magic sets: restrict evaluation to facts relevant to a specific query
     // by propagating "magic" seed facts top-down before bottom-up evaluation.
     let form = r#"(progn
@@ -603,8 +591,6 @@ fn oracle_prop_deductive_db_magic_sets() {
 
 #[test]
 fn oracle_prop_deductive_db_complex_query_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ddb6-var-p
     (lambda (x) (and (symbolp x) (string-prefix-p "?" (symbol-name x)))))
@@ -739,8 +725,6 @@ fn oracle_prop_deductive_db_complex_query_bindings() {
 
 #[test]
 fn oracle_prop_deductive_db_aggregation_grouping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ddb7-var-p
     (lambda (x) (and (symbolp x) (string-prefix-p "?" (symbol-name x)))))

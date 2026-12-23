@@ -3,8 +3,6 @@
 //! suffix counting, pattern matching with wildcards, and longest common
 //! substring of two strings.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_suffix_trie_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a suffix trie as nested alists.
     // Each node: ((char . child-node) ...) with a special key 'end marking a suffix end.
     let form = r#"(progn
@@ -112,8 +108,6 @@ fn oracle_prop_suffix_trie_construction() {
 
 #[test]
 fn oracle_prop_suffix_trie_substring_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--st2-insert
     (lambda (root suffix)
@@ -189,8 +183,6 @@ fn oracle_prop_suffix_trie_substring_search() {
 
 #[test]
 fn oracle_prop_suffix_trie_longest_repeated() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--st3-insert
     (lambda (root suffix)
@@ -286,8 +278,6 @@ fn oracle_prop_suffix_trie_longest_repeated() {
 
 #[test]
 fn oracle_prop_suffix_trie_suffix_counting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--st4-insert
     (lambda (root suffix)
@@ -378,8 +368,6 @@ fn oracle_prop_suffix_trie_suffix_counting() {
 
 #[test]
 fn oracle_prop_suffix_trie_wildcard_matching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--st5-insert
     (lambda (root suffix)
@@ -484,8 +472,6 @@ fn oracle_prop_suffix_trie_wildcard_matching() {
 
 #[test]
 fn oracle_prop_suffix_trie_longest_common_substring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build trie of first string's suffixes, then for each suffix of second
     // string, find how far we can traverse in the trie.
     let form = r#"(progn

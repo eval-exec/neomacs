@@ -3,11 +3,8 @@
 //! cl-get with inheritance, and cl-remprop cleanup.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_getf_default_nested_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (let ((p '(a 1 b (c 2 d 3) e 4)))
@@ -23,7 +20,6 @@ fn div_v8_cl_getf_default_nested_plist() {
 
 #[test]
 fn div_v8_cl_get_symbol_plist_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (setplist 'probe-gsp '(a 1 b 2))
@@ -39,7 +35,6 @@ fn div_v8_cl_get_symbol_plist_inheritance() {
 
 #[test]
 fn div_v8_cl_remprop_getf_setf_in_place() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (let ((p (copy-list '(a 1 b 2 c 3))))

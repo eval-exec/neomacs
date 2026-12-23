@@ -3,11 +3,8 @@
 //! window-p, and window-end update with NO-UPDATE flag.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_recenter_screen_rows_preserve_point_with_box_drawing_hidden_and_wrapped_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Batch frames exercise the character-unit fallback. GUI pixel-budget
     // placement is tested separately; these exact starts protect display-row
     // traversal, including skipped invisible rows and continuation columns.
@@ -54,7 +51,6 @@ fn div_recenter_screen_rows_preserve_point_with_box_drawing_hidden_and_wrapped_t
 
 #[test]
 fn div_v8_window_start_set_recenter_dynamics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-scroll*")))
   (unwind-protect
@@ -81,7 +77,6 @@ fn div_v8_window_start_set_recenter_dynamics() {
 
 #[test]
 fn div_v8_pos_visible_in_window_p_window_end_update() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-vis*")))
   (unwind-protect

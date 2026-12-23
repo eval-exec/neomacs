@@ -1,12 +1,9 @@
 //! Divergence tests: rx macro, regex-builder, and complex pattern matching.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_rx_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -19,8 +16,6 @@ fn divergence_rx_basic() {
 
 #[test]
 fn divergence_rx_group() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"12.34\" \"12\" \"34\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -34,8 +29,6 @@ fn divergence_rx_group() {
 
 #[test]
 fn divergence_rx_char_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 \"123\" 0 \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -49,8 +42,6 @@ fn divergence_rx_char_classes() {
 
 #[test]
 fn divergence_rx_alternation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 \"bar\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -62,8 +53,6 @@ fn divergence_rx_alternation() {
 
 #[test]
 fn divergence_rx_repeat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 \"123\" 0 \"abcde\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -77,8 +66,6 @@ fn divergence_rx_repeat() {
 
 #[test]
 fn divergence_rx_unicode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 \"ü\" 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

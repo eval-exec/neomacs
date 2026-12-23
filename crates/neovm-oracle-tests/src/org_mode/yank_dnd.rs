@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_yank_image_attach_and_directory_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"* Task                                                               :ATTACH:\\n:PROPERTIES:\\n:ID: yank-image-id\\n:END:\\n[[attachment:fixed-image.png][fixed-image.png]]\" \"data/ya/nk-image-id\" t \"PNGDATA\" \"* Task                                                               :ATTACH:\\n:PROPERTIES:\\n:ID: yank-image-id\\n:END:\\n[[attachment:fixed-image.png][fixed-image.png]]\\n[[file:images/fixed-image.jpeg]]\" t \"JPEGDATA\")""#
     ]];
@@ -66,8 +63,6 @@ fn org_yank_image_attach_and_directory_combo() {
 
 #[test]
 fn org_copied_files_dnd_file_link_and_attach_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"* Task\\n:PROPERTIES:\\n:ID: dnd-id\\n:END:\\n[[<root>/a.txt]] [[<root>/b.txt]] \" \"* Task                                                               :ATTACH:\\n:PROPERTIES:\\n:ID: dnd-id\\n:END:\\n[[<root>/a.txt]] [[<root>/b.txt]] \\n[[attachment:a.txt]]\" \"data/dn/d-id\" (\"a.txt\") \"A\\n\")""#
     ]];
@@ -128,8 +123,6 @@ fn org_copied_files_dnd_file_link_and_attach_combo() {
 
 #[test]
 fn org_xds_direct_save_attach_and_file_link_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -182,8 +175,6 @@ fn org_xds_direct_save_attach_and_file_link_combo() {
 
 #[test]
 fn org_yank_adjusted_folded_subtree_visibility_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"** TODO Child\\nChild body\\n*** Grand\\nGrand body\\n\" \"* Target\\n** Existing\\nExisting body\\n\\n** TODO Child\\nChild body\\n*** Grand\\nGrand body\\n* Source\\n** TODO Child\\nChild body\\n*** Grand\\nGrand body\\n\" ((\"Target\" 1 nil nil) (\"Existing\" 2 nil nil) (\"Child body\" 2 nil nil) (\"Grand\" 3 nil nil) (\"Grand body\" 3 nil nil) (\"Source\" 1 nil nil)) nil ((1 nil \"Target\") (2 nil \"Existing\") (2 \"TODO\" \"Child\") (3 nil \"Grand\") (1 nil \"Source\") (2 \"TODO\" \"Child\") (3 nil \"Grand\")) \"* Target\\n** Existing\\nExisting body\\n\\n** TODO Child\\nChild body\\n*** Grand\\nGrand body\\n* Source\\n** TODO Child\\nChild body\\n*** Grand\\nGrand body\\n\")""#
     ]];
@@ -253,8 +244,6 @@ fn org_yank_adjusted_folded_subtree_visibility_combo() {
 
 #[test]
 fn org_dnd_ask_private_image_xds_matrix_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"What to do with file?\" ((97 \"attach\" attach) (111 \"open\" open) (102 \"insert file: link\" file-link)) file-link) (\"What to do with dropped file?\" ((97 \"attach\" attach) (111 \"open\" open) (102 \"insert file: link\" file-link)) attach) (\"What to do with dropped file?\" ((97 \"attach\" attach) (111 \"open\" open) (102 \"insert file: link\" file-link)) attach)) nil (\"File `file://<root>/plain.txt' is not readable, skipping\" \"File `file://<root>/missing.txt' is not readable, skipping\" \"File \\\"plain.txt\\\" is now an attachment\") \"* Task                                                               :ATTACH:\\n:PROPERTIES:\\n:ID: ask-dnd-id\\n:END:\\n\\n[[<root>/plain.txt]]|\\n[[file:images/image.png]]\\n[[attachment:plain.txt]]\\n[[attachment:xds.txt]]\\n[[attachment:open.txt]]\" \"data/as/k-dnd-id\" (\"open.txt\" \"plain.txt\" \"xds.txt\") (\"image.png\") nil \"PNG\\n\" \"PLAIN\\n\")""#
     ]];

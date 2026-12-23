@@ -33,14 +33,10 @@
 //!    is void and the map below signals `void-variable
 //!    x-gtk-use-system-tooltips` before it can return.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// All seven platform names GNU binds here, in one shot: value, the `special`
 /// bit the declaration carries, the default, and buffer-locality.
 #[test]
 fn oracle_cus_start_platform_names_gnu_binds_here_carry_gnus_declaration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (mapcar (lambda (s)
           (list s (boundp s) (symbol-value s) (special-variable-p s)
@@ -96,8 +92,6 @@ fn oracle_cus_start_platform_names_gnu_binds_here_carry_gnus_declaration() {
 /// makes all five of these dynamic.
 #[test]
 fn oracle_platform_names_bind_dynamically_under_let_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (mapcar (lambda (s)
           (cons s (eval `(let ((,s 'probe-marker)) (symbol-value ',s)) t)))
@@ -116,8 +110,6 @@ fn oracle_platform_names_bind_dynamically_under_let_like_gnu() {
 /// arm does (`src/data.c:1485-1487`).
 #[test]
 fn oracle_x_gtk_use_system_tooltips_is_an_alias_onto_the_defvar_bool() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list (indirect-variable 'x-gtk-use-system-tooltips)
       (eq (symbol-value 'x-gtk-use-system-tooltips) use-system-tooltips)
@@ -141,8 +133,6 @@ fn oracle_x_gtk_use_system_tooltips_is_an_alias_onto_the_defvar_bool() {
 /// a variable that does not exist.
 #[test]
 fn oracle_platform_names_no_build_declares_have_no_documentation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (mapcar (lambda (s)
           (list s (boundp s)
@@ -175,8 +165,6 @@ fn oracle_platform_names_no_build_declares_have_no_documentation() {
 /// not about.
 #[test]
 fn oracle_x_platform_defaults_have_gnus_types_not_just_gnus_printed_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list (and (listp x-bitmap-file-path)
            (> (length x-bitmap-file-path) 0)

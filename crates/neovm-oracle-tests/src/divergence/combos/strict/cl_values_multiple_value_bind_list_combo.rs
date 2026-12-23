@@ -3,11 +3,8 @@
 //! cl-multiple-value-setq, and cl-nth-value.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_values_multiple_value_bind_setq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-values 1 2 3)
@@ -24,7 +21,6 @@ fn div_v8_cl_values_multiple_value_bind_setq() {
 
 #[test]
 fn div_v8_cl_values_from_function_apply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (cl-defun probe-vals (a b) (cl-values a b (* a b)))
@@ -38,7 +34,6 @@ fn div_v8_cl_values_from_function_apply() {
 
 #[test]
 fn div_v8_cl_values_zero_single_extra() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-values)

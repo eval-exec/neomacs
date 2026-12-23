@@ -5,8 +5,6 @@
 //! and numeric attributes, pruning (reduced error), tree serialization,
 //! and cross-validation accuracy.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_decision_tree_entropy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute Shannon entropy for label distributions.
     // Test pure sets (entropy=0), maximally impure (entropy=1 for binary),
     // and multi-class distributions.
@@ -72,8 +68,6 @@ fn oracle_prop_decision_tree_entropy() {
 
 #[test]
 fn oracle_prop_decision_tree_info_gain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute information gain for splitting a dataset on each attribute.
     // Select the attribute with highest gain.
     let form = r#"
@@ -171,8 +165,6 @@ fn oracle_prop_decision_tree_info_gain() {
 
 #[test]
 fn oracle_prop_decision_tree_id3_build() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a complete ID3 decision tree and classify new instances.
     let form = r#"
 (progn
@@ -328,8 +320,6 @@ fn oracle_prop_decision_tree_id3_build() {
 
 #[test]
 fn oracle_prop_decision_tree_numeric_threshold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // For numeric attributes, find the best threshold for binary split.
     let form = r#"
 (progn
@@ -409,8 +399,6 @@ fn oracle_prop_decision_tree_numeric_threshold() {
 
 #[test]
 fn oracle_prop_decision_tree_serialization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Serialize a hand-built tree to a string representation and back.
     let form = r#"
 (progn
@@ -481,8 +469,6 @@ fn oracle_prop_decision_tree_serialization() {
 
 #[test]
 fn oracle_prop_decision_tree_pruning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement reduced-error pruning: replace subtrees with leaves
     // when accuracy on validation set does not decrease.
     let form = r#"
@@ -595,8 +581,6 @@ fn oracle_prop_decision_tree_pruning() {
 
 #[test]
 fn oracle_prop_decision_tree_cross_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement k-fold cross-validation for a simple decision stump
     // (single-level tree) and verify accuracy computation.
     let form = r#"

@@ -1,12 +1,9 @@
 //! Divergence tests: complex regex engine stress combinations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_nested_backrefs_multiline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"abc\" \"def\" \"abc\" \"ghi\") 4 t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -25,8 +22,6 @@ fn divergence_nested_backrefs_multiline() {
 
 #[test]
 fn divergence_regex_alternation_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (0 \"2024-01-15\" 20 \"john\" 43 \"10.0.0.1\" 30 \"login\")""#
     ]];
@@ -46,8 +41,6 @@ fn divergence_regex_alternation_complex() {
 
 #[test]
 fn divergence_regex_greedy_vs_lazy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (0 \"bold1</b> text <b>bold2\" 0 \"bold1\" \"[bold1] text [bold2]\")""#
     ]];
@@ -65,8 +58,6 @@ fn divergence_regex_greedy_vs_lazy() {
 
 #[test]
 fn divergence_regex_with_escaped_special() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((text \"price: $19.99 (tax: $3.80) total: $23.79\"))
@@ -86,8 +77,6 @@ fn divergence_regex_with_escaped_special() {
 
 #[test]
 fn divergence_regex_word_constituents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (nil nil nil nil \"foo_bar baz-quux hello.world a1b2c3\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -104,8 +93,6 @@ fn divergence_regex_word_constituents() {
 
 #[test]
 fn divergence_regex_syntax_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((text \"abc ABC 123 !@# \\t\\n\"))
@@ -121,8 +108,6 @@ fn divergence_regex_syntax_classes() {
 
 #[test]
 fn divergence_regex_repeated_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 \"a\" \"a\" 0 \"a1b2c3d4e5\" \"e5\" \"5\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((text \"a1b2c3d4e5\"))
@@ -139,8 +124,6 @@ fn divergence_regex_repeated_groups() {
 
 #[test]
 fn divergence_regex_case_fold_multi_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"Hello HELLO hello HeLLo\" \"World WORLD world World\" \"HELLO HELLO HELLO HELLO\" \"<HELLO> <HELLO> <HELLO> <HELLO>\")""#
     ]];
@@ -158,8 +141,6 @@ fn divergence_regex_case_fold_multi_replace() {
 
 #[test]
 fn divergence_regex_multiline_dot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil 0 12 \"line1 | line2 | line3\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((text \"line1\\nline2\\nline3\"))
@@ -173,8 +154,6 @@ fn divergence_regex_multiline_dot() {
 
 #[test]
 fn divergence_regex_save_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"1\" \"2\" 5 11)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn

@@ -4,12 +4,9 @@
 //! title-case capitalize, Turkish-i, word-at-point CJK, backward-word.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn backward_word_motion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (9 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -22,8 +19,6 @@ fn backward_word_motion() {
 
 #[test]
 fn char_motion_combining() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 3 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -37,8 +32,6 @@ fn char_motion_combining() {
 
 #[test]
 fn count_words_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -51,8 +44,6 @@ fn count_words_mixed() {
 
 #[test]
 fn downcase_turkish_i() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"i\" \"I\" 105 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (downcase "I") (upcase "i") (downcase ?I) (char-equal ?i ?I))"##,
@@ -62,8 +53,6 @@ fn downcase_turkish_i() {
 
 #[test]
 fn forward_sentence_unicode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (23 33)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -76,8 +65,6 @@ fn forward_sentence_unicode() {
 
 #[test]
 fn forward_word_cjk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 10 16)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -90,8 +77,6 @@ fn forward_word_cjk() {
 
 #[test]
 fn forward_word_mixed_punct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 8 12 16)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -104,8 +89,6 @@ fn forward_word_mixed_punct() {
 
 #[test]
 fn special_case_upcase() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"SS\" \"FI\" \"i\u{307}\" \"FF\" \"ǅ\" 497)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (upcase "ß") (upcase "ﬁ") (downcase "İ") (upcase "ﬀ")
@@ -116,8 +99,6 @@ fn special_case_upcase() {
 
 #[test]
 fn title_case_capitalize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"Hello World Foo\" \"The-Quick Brown\" \"Flower\" \"123abc Def\")""#
     ]];
@@ -130,8 +111,6 @@ fn title_case_capitalize() {
 
 #[test]
 fn word_at_point_cjk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"日本語\" \"日本語\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

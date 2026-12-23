@@ -1,11 +1,9 @@
 //! Complex combo batch 53 — continued MEGA combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx53_subword_kill_word_chain_undo_marker_overlay_narrow_full_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -40,7 +38,6 @@ fn div_cx53_subword_kill_word_chain_undo_marker_overlay_narrow_full_mega() {
 
 #[test]
 fn div_cx53_superword_forward_backward_kill_undo_marker_overlay_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -73,7 +70,6 @@ fn div_cx53_superword_forward_backward_kill_undo_marker_overlay_narrow_mega() {
 
 #[test]
 fn div_cx53_process_output_buffer_decode_encode_hash_narrow_overlay_undo_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -109,7 +105,6 @@ fn div_cx53_process_output_buffer_decode_encode_hash_narrow_overlay_undo_mega() 
 
 #[test]
 fn div_cx53_cl_defmethod_eql_dispatch_with_advice_error_recovery_call_next_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"boom\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -134,7 +129,6 @@ fn div_cx53_cl_defmethod_eql_dispatch_with_advice_error_recovery_call_next_mega(
 
 #[test]
 fn div_cx53_json_dom_xml_chain_deeply_nested_multibyte_hash_secure_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (2 (\"café\" \"世界\") (\"1\" \"2\") (\"café\" \"世界\") \"6f3305007d09ab873aace1a2920c0ff71b4459ddd7a47ab7b1aaf01a149d3dc3\")""#
     ]];
@@ -166,7 +160,6 @@ fn div_cx53_json_dom_xml_chain_deeply_nested_multibyte_hash_secure_mega() {
 #[test]
 fn div_cx53_window_config_register_buffer_split_merge_marker_overlay_narrow_dedicated_hscroll_vscroll_full_mega()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable buffer-markers)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -205,7 +198,6 @@ fn div_cx53_window_config_register_buffer_split_merge_marker_overlay_narrow_dedi
 #[test]
 fn div_cx53_undo_redo_marker_overlay_textprop_display_evaporate_narrow_env_exitcode_coding_timer_mega()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -243,7 +235,6 @@ fn div_cx53_undo_redo_marker_overlay_textprop_display_evaporate_narrow_env_exitc
 
 #[test]
 fn div_cx53_read_eval_backquote_destructuring_splice_lexical_macro_multibyte_hash_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"café\" \"世界\" \"😀\") (1 2 3) 3 \"48a328beb08ef104a096dec8db9e7eaa\")""#
     ]];
@@ -267,7 +258,6 @@ fn div_cx53_read_eval_backquote_destructuring_splice_lexical_macro_multibyte_has
 
 #[test]
 fn div_cx53_print_circle_gensym_struct_vector_propertized_escape_all_length_level_full_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -296,7 +286,6 @@ fn div_cx53_print_circle_gensym_struct_vector_propertized_escape_all_length_leve
 
 #[test]
 fn div_cx53_subword_forward_backward_cycle_superword_default_comparison_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 6 15)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -323,7 +312,6 @@ fn div_cx53_subword_forward_backward_cycle_superword_default_comparison_mega() {
 
 #[test]
 fn div_cx53_coding_priority_utf8_utf16_big5_position_category_combined_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-position)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -344,7 +332,6 @@ fn div_cx53_coding_priority_utf8_utf16_big5_position_category_combined_mega() {
 #[test]
 fn div_cx53_set_buffer_multibyte_overlay_marker_textprop_display_evaporate_undo_narrow_widen_full_chain_mega()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Changing multibyteness in a narrowed buffer\")""#]];
     crate::common::assert_oracle_parity_expect(

@@ -3,11 +3,8 @@
 //! is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_init_startup_lifecycle_hook_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'before-init-hook)
       (boundp 'after-init-hook)
@@ -28,7 +25,6 @@ fn div_v8_init_startup_lifecycle_hook_var_sweep() {
 
 #[test]
 fn div_v8_buffer_change_post_command_hook_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'before-change-functions)
       (boundp 'after-change-functions)
@@ -49,7 +45,6 @@ fn div_v8_buffer_change_post_command_hook_var_sweep() {
 
 #[test]
 fn div_v8_mark_special_event_hook_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'activate-mark-hook)
       (boundp 'deactivate-mark-hook)

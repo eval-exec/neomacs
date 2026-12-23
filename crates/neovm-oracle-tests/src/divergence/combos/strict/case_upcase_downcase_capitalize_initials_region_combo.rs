@@ -3,11 +3,8 @@
 //! (accented latin), and case-region variants.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_case_upcase_downcase_capitalize_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (upcase "hello world")
       (downcase "HELLO WORLD")
@@ -26,7 +23,6 @@ fn div_v8_case_upcase_downcase_capitalize_string() {
 
 #[test]
 fn div_v8_case_region_upcase_downcase_capitalize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (with-temp-buffer
         (insert "hello world")
@@ -53,7 +49,6 @@ fn div_v8_case_region_upcase_downcase_capitalize() {
 
 #[test]
 fn div_v8_case_multibyte_accented_and_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (upcase "héllo wörld")
       (downcase "HÉLLO WÖRLD")

@@ -4,20 +4,15 @@
 //! behavior that may differ between neomacs and GNU Emacs.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_string_match_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(r#"(string-match "ā" "xāy")"#, expect);
 }
 
 #[test]
 fn divergence_string_match_capture_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 5 1 3 3 5 \"abcd\" \"ab\" \"cd\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -34,8 +29,6 @@ fn divergence_string_match_capture_groups() {
 
 #[test]
 fn divergence_string_match_zero_width_assertion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 4""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(string-match "\\<hello\\>" "say hello world")"#,
@@ -45,8 +38,6 @@ fn divergence_string_match_zero_width_assertion() {
 
 #[test]
 fn divergence_replace_match_backreferences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (search-failed \"\\\\<\\\\(\\\\w+\\\\)\\\\> \\\\1\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -62,8 +53,6 @@ fn divergence_replace_match_backreferences() {
 
 #[test]
 fn divergence_string_match_case_fold_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((case-fold-search t))
@@ -76,8 +65,6 @@ fn divergence_string_match_case_fold_search() {
 
 #[test]
 fn divergence_regexp_quote_special_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK \"a\\\\.b\\\\*c\\\\+d\\\\?e\\\\[f]g{h}i(j)j|k\\\\^l\\\\$m\\\\\\\\n\\\\\\\\o\"""#
     ]];
@@ -89,8 +76,6 @@ fn divergence_regexp_quote_special_chars() {
 
 #[test]
 fn divergence_string_replace_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"bXbcXd\"""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(replace-regexp-in-string "a+" "X" "baaabcaaaaad")"#,
@@ -100,8 +85,6 @@ fn divergence_string_replace_all() {
 
 #[test]
 fn divergence_string_replace_with_backreference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"world hello bar foo\"""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(replace-regexp-in-string
@@ -112,8 +95,6 @@ fn divergence_string_replace_with_backreference() {
 
 #[test]
 fn divergence_re_search_forward_multiline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (search-failed \"line1.*line3\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -127,8 +108,6 @@ fn divergence_re_search_forward_multiline() {
 
 #[test]
 fn divergence_string_match_shy_group() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 5 3 5 \"cd\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -142,8 +121,6 @@ fn divergence_string_match_shy_group() {
 
 #[test]
 fn divergence_string_match_nested_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 4 1 4 2 3 \"abc\" \"abc\" \"b\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -160,8 +137,6 @@ fn divergence_string_match_nested_groups() {
 
 #[test]
 fn divergence_skip_chars_forward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 4""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -175,8 +150,6 @@ fn divergence_skip_chars_forward() {
 
 #[test]
 fn divergence_skip_chars_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 7""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -190,8 +163,6 @@ fn divergence_skip_chars_backward() {
 
 #[test]
 fn divergence_string_multibyte_length_vs_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 5 \"ābcd\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((s "ābcd"))
@@ -204,8 +175,6 @@ fn divergence_string_multibyte_length_vs_bytes() {
 
 #[test]
 fn divergence_string_equal_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((s1 "café")
@@ -217,8 +186,6 @@ fn divergence_string_equal_multibyte() {
 
 #[test]
 fn divergence_substring_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"ābc\" \"c中d\" \"中def\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((s "ābc中def"))

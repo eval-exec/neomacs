@@ -1,8 +1,6 @@
 //! Oracle parity tests for `skip-chars-forward`, `skip-chars-backward`,
 //! and `skip-syntax-forward`, `skip-syntax-backward`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,8 +9,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_skip_chars_forward_alpha() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "abcdef 12345")
                     (goto-char (point-min))
@@ -25,8 +21,6 @@ fn oracle_prop_skip_chars_forward_alpha() {
 
 #[test]
 fn oracle_prop_skip_chars_forward_digits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "12345abc")
                     (goto-char (point-min))
@@ -38,8 +32,6 @@ fn oracle_prop_skip_chars_forward_digits() {
 
 #[test]
 fn oracle_prop_skip_chars_forward_complement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // ^negates the character set
     let form = r#"(with-temp-buffer
                     (insert "hello world!")
@@ -53,8 +45,6 @@ fn oracle_prop_skip_chars_forward_complement() {
 
 #[test]
 fn oracle_prop_skip_chars_forward_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // LIM parameter bounds the skip
     let form = r#"(with-temp-buffer
                     (insert "aaaaaabbbbbbb")
@@ -67,8 +57,6 @@ fn oracle_prop_skip_chars_forward_limit() {
 
 #[test]
 fn oracle_prop_skip_chars_forward_mixed_charset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple ranges and individual chars
     let form = r#"(with-temp-buffer
                     (insert "abc123XYZ_-!@#")
@@ -82,8 +70,6 @@ fn oracle_prop_skip_chars_forward_mixed_charset() {
 
 #[test]
 fn oracle_prop_skip_chars_forward_no_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Nothing to skip — returns 0
     let form = r#"(with-temp-buffer
                     (insert "!@#$%")
@@ -100,8 +86,6 @@ fn oracle_prop_skip_chars_forward_no_match() {
 
 #[test]
 fn oracle_prop_skip_chars_backward_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world")
                     (goto-char (point-max))
@@ -114,8 +98,6 @@ fn oracle_prop_skip_chars_backward_basic() {
 
 #[test]
 fn oracle_prop_skip_chars_backward_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "aaa bbb ccc")
                     (goto-char (point-max))
@@ -128,8 +110,6 @@ fn oracle_prop_skip_chars_backward_limit() {
 
 #[test]
 fn oracle_prop_skip_chars_backward_complement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world!")
                     (goto-char (point-max))
@@ -145,8 +125,6 @@ fn oracle_prop_skip_chars_backward_complement() {
 
 #[test]
 fn oracle_prop_skip_syntax_forward_word() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // "w" = word constituent
     let form = r#"(with-temp-buffer
                     (insert "hello world")
@@ -160,8 +138,6 @@ fn oracle_prop_skip_syntax_forward_word() {
 
 #[test]
 fn oracle_prop_skip_syntax_forward_whitespace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // " " = whitespace
     let form = r#"(with-temp-buffer
                     (insert "   \t\t  hello")
@@ -174,8 +150,6 @@ fn oracle_prop_skip_syntax_forward_whitespace() {
 
 #[test]
 fn oracle_prop_skip_syntax_forward_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world")
                     (goto-char (point-min))
@@ -187,8 +161,6 @@ fn oracle_prop_skip_syntax_forward_limit() {
 
 #[test]
 fn oracle_prop_skip_syntax_backward_word() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world")
                     (goto-char (point-max))
@@ -205,8 +177,6 @@ fn oracle_prop_skip_syntax_backward_word() {
 
 #[test]
 fn oracle_prop_skip_chars_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple tokenizer: split into words, numbers, and punctuation
     let form = r#"(with-temp-buffer
                     (insert "foo = 42 + bar * 3;")
@@ -253,8 +223,6 @@ fn oracle_prop_skip_chars_tokenizer() {
 
 #[test]
 fn oracle_prop_skip_chars_word_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract all words and their positions
     let form = r#"(with-temp-buffer
                     (insert "the quick brown fox jumps over the lazy dog")
@@ -282,8 +250,6 @@ fn oracle_prop_skip_chars_word_boundaries() {
 
 #[test]
 fn oracle_prop_skip_chars_csv_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse CSV with quoted fields
     let form = r#"(with-temp-buffer
                     (insert "name,age,city\nAlice,30,Boston\nBob,25,\"New York\"")
@@ -334,8 +300,6 @@ fn oracle_prop_skip_chars_csv_parser() {
 
 #[test]
 fn oracle_prop_skip_syntax_extract_identifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract all word-syntax tokens from a code-like string
     let form = r#"(with-temp-buffer
                     (insert "(defun calculate (x y) (+ (* x x) (* y y)))")

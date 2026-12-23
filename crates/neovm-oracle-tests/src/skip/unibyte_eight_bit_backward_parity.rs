@@ -8,12 +8,9 @@
 //! uses that same set (`syntax.c:1628-1634`).
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_skip_chars_backward_maps_eight_bit_onto_unibyte_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (set-buffer-multibyte nil)
   (insert (unibyte-string 65 200 201))

@@ -3,11 +3,9 @@
 //! save/restore, frame-parameter round-trip, display-pixel-dimensions query.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx335_indirect_buffer_shares_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"shared text content\" \"shared text content\" t t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -29,7 +27,6 @@ fn div_cx335_indirect_buffer_shares_text() {
 
 #[test]
 fn div_cx335_buffer_list_reorder_bury_unbury() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-position)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -48,7 +45,6 @@ fn div_cx335_buffer_list_reorder_bury_unbury() {
 
 #[test]
 fn div_cx335_window_configuration_save_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 1 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -66,7 +62,6 @@ fn div_cx335_window_configuration_save_restore() {
 
 #[test]
 fn div_cx335_frame_parameter_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil \"value-1\" \"value-2\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -85,7 +80,6 @@ fn div_cx335_frame_parameter_round_trip() {
 
 #[test]
 fn div_cx335_display_info_full_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t nil \"F1\" dark)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -104,7 +98,6 @@ fn div_cx335_display_info_full_query() {
 
 #[test]
 fn div_cx335_save_window_excursion_restores() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -122,7 +115,6 @@ fn div_cx335_save_window_excursion_restores() {
 
 #[test]
 fn div_cx335_window_parameter_set_get_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:val1 42 \"string\" t (neo-cx335-wp2 . 42) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -145,7 +137,6 @@ fn div_cx335_window_parameter_set_get_round_trip() {
 
 #[test]
 fn div_cx335_generate_new_buffer_name_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"neo-cx335-buf<3>\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -162,7 +153,6 @@ fn div_cx335_generate_new_buffer_name_query() {
 
 #[test]
 fn div_cx335_buffer_modified_p_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -182,7 +172,6 @@ fn div_cx335_buffer_modified_p_round_trip() {
 
 #[test]
 fn div_cx335_buffer_window_frame_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

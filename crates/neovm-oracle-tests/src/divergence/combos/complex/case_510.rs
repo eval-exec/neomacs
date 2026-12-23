@@ -1,10 +1,8 @@
 /// Batch 510: character operation edge cases — zero-width, combining, SMP, surrogates.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx510_char_width_zero() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (char-width #x0300) (char-width #x200B) (char-width #x200D))
@@ -15,7 +13,6 @@ fn div_cx510_char_width_zero() {
 
 #[test]
 fn div_cx510_char_width_wide() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (char-width #x11000) (char-width #x1F600) (char-width #x2A600))
@@ -26,7 +23,6 @@ fn div_cx510_char_width_wide() {
 
 #[test]
 fn div_cx510_char_bytes_extreme() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (12 15 13)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s "a cafe \U0001F600 end"))
@@ -38,7 +34,6 @@ fn div_cx510_char_bytes_extreme() {
 
 #[test]
 fn div_cx510_string_width_smp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 9 15)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s "abc\U0001F600\U0001F601\U0001F602"))
@@ -50,7 +45,6 @@ fn div_cx510_string_width_smp() {
 
 #[test]
 fn div_cx510_string_width_zero_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 3 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s "a\u0301e\u0300o\u0302"))
@@ -62,7 +56,6 @@ fn div_cx510_string_width_zero_width() {
 
 #[test]
 fn div_cx510_char_direction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (L R AN)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (get-char-code-property ?c 'bidi-class)
@@ -75,7 +68,6 @@ fn div_cx510_char_direction() {
 
 #[test]
 fn div_cx510_char_mirrored() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (get-char-code-property ?\( 'mirror)
@@ -88,7 +80,6 @@ fn div_cx510_char_mirrored() {
 
 #[test]
 fn div_cx510_char_numeric() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 0 0.14285714285714285)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (get-char-code-property ?5 'numeric-value)
@@ -101,7 +92,6 @@ fn div_cx510_char_numeric() {
 
 #[test]
 fn div_cx510_char_combining_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 230)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (get-char-code-property ?a 'canonical-combining-class)
@@ -113,7 +103,6 @@ fn div_cx510_char_combining_class() {
 
 #[test]
 fn div_cx510_char_decomposition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((65 768) (101 769))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (get-char-code-property #xC0 'decomposition)
@@ -125,7 +114,6 @@ fn div_cx510_char_decomposition() {
 
 #[test]
 fn div_cx510_char_uppercase_lowercase() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (65 97 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (get-char-code-property ?a 'uppercase)
@@ -138,7 +126,6 @@ fn div_cx510_char_uppercase_lowercase() {
 
 #[test]
 fn div_cx510_char_titlecase() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (65 453)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (get-char-code-property ?a 'titlecase)
@@ -150,7 +137,6 @@ fn div_cx510_char_titlecase() {
 
 #[test]
 fn div_cx510_string_to_unibyte_surrogate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"abc\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -163,7 +149,6 @@ fn div_cx510_string_to_unibyte_surrogate() {
 
 #[test]
 fn div_cx510_string_as_multibyte_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 4 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s (string-as-multibyte (string-as-unibyte "cafe"))))
@@ -175,7 +160,6 @@ fn div_cx510_string_as_multibyte_deep() {
 
 #[test]
 fn div_cx510_make_string_zero_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\" \"hello\" 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (make-string 0 ?x) (string ?h ?e ?l ?l ?o) (length ""))

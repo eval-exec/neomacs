@@ -7,12 +7,9 @@
 //! it; improper lists and atoms remain single elements.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_md5_list_object_splices_error_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (condition-case e (md5 '(a b)) (error e))
   (condition-case e (secure-hash 'sha256 '(a b)) (error e))

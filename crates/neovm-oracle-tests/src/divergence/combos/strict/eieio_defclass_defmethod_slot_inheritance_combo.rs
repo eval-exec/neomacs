@@ -4,11 +4,8 @@
 //! primary + :before + :after method combination with a call-order log.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_eieio_defclass_slots_inheritance_accessors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'eieio)
 (require 'cl-generic)
@@ -41,7 +38,6 @@ fn div_v8_eieio_defclass_slots_inheritance_accessors() {
 
 #[test]
 fn div_v8_eieio_defmethod_before_after_combination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'eieio)
 (require 'cl-generic)
@@ -62,7 +58,6 @@ fn div_v8_eieio_defmethod_before_after_combination() {
 
 #[test]
 fn div_v8_eieio_slot_default_initarg_type_cl_includes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'eieio)
 (defclass probe-box ()

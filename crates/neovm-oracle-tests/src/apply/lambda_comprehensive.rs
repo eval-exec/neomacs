@@ -5,8 +5,6 @@
 //! self-referencing lambda via funcall, lambda with &optional and &rest,
 //! `function` vs `quote` for lambdas, applying to empty args, apply with many arguments.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_apply_lambda_spread_args_multi_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK (10 20 30 40 50 60)""#];
     // apply with 4 prefix args plus a tail list
     crate::common::assert_oracle_parity_expect(
@@ -32,8 +28,6 @@ fn oracle_prop_apply_lambda_spread_args_multi_prefix() {
 
 #[test]
 fn oracle_prop_apply_lambda_funcall_vs_apply_equivalence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((fn (lambda (a b c) (+ (* a b) c))))
   (list
    (funcall fn 3 4 5)
@@ -52,8 +46,6 @@ fn oracle_prop_apply_lambda_funcall_vs_apply_equivalence() {
 
 #[test]
 fn oracle_prop_apply_lambda_complex_arglist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
   ;; All optional omitted
   (push (funcall (lambda (a &optional b c &rest xs) (list a b c xs)) 1) results)
@@ -80,8 +72,6 @@ fn oracle_prop_apply_lambda_complex_arglist() {
 
 #[test]
 fn oracle_prop_apply_lambda_higher_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; mapcar with lambda
   (mapcar (lambda (x) (* x x)) '(1 2 3 4 5))
@@ -112,8 +102,6 @@ fn oracle_prop_apply_lambda_higher_order() {
 
 #[test]
 fn oracle_prop_apply_lambda_as_data_in_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((ops (list (cons 'add (lambda (a b) (+ a b)))
                       (cons 'sub (lambda (a b) (- a b)))
                       (cons 'mul (lambda (a b) (* a b)))
@@ -141,8 +129,6 @@ fn oracle_prop_apply_lambda_as_data_in_alist() {
 
 #[test]
 fn oracle_prop_apply_lambda_in_hash_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((dispatch (make-hash-table :test 'eq)))
   (puthash 'double (lambda (x) (* 2 x)) dispatch)
   (puthash 'negate (lambda (x) (- x)) dispatch)
@@ -174,8 +160,6 @@ fn oracle_prop_apply_lambda_in_hash_table() {
 
 #[test]
 fn oracle_prop_apply_lambda_self_referencing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-self-ref-factorial
     (lambda (n)
@@ -209,8 +193,6 @@ fn oracle_prop_apply_lambda_self_referencing() {
 
 #[test]
 fn oracle_prop_apply_lambda_function_vs_quote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; #'(lambda ...) — proper closure / function object
   (funcall #'(lambda (x) (* x x)) 7)
@@ -237,8 +219,6 @@ fn oracle_prop_apply_lambda_function_vs_quote() {
 
 #[test]
 fn oracle_prop_apply_lambda_empty_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; apply with nil tail, no prefix
   (apply '+ nil)
@@ -265,8 +245,6 @@ fn oracle_prop_apply_lambda_empty_args() {
 
 #[test]
 fn oracle_prop_apply_lambda_many_arguments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; apply '+ with a long list
   (apply '+ (number-sequence 1 100))
@@ -293,8 +271,6 @@ fn oracle_prop_apply_lambda_many_arguments() {
 
 #[test]
 fn oracle_prop_apply_lambda_closure_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((counter 0)
         (inc (lambda () (setq counter (1+ counter)) counter))
         (get (lambda () counter)))
@@ -321,8 +297,6 @@ fn oracle_prop_apply_lambda_closure_mutation() {
 
 #[test]
 fn oracle_prop_apply_lambda_returning_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((make-multiplier (lambda (factor)
                              (lambda (x) (* factor x))))
         (times3 (funcall make-multiplier 3))

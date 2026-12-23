@@ -1,8 +1,6 @@
 //! Oracle parity tests for mixed Elisp design patterns:
 //! observer, strategy, builder, memoization, decorator, pipeline.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,8 +9,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_pattern_observer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An observable value with a list of watchers. Setting the value
     // notifies all watchers, which accumulate a log.
     let form = r#"(let ((watchers nil)
@@ -68,8 +64,6 @@ fn oracle_prop_pattern_observer() {
 
 #[test]
 fn oracle_prop_pattern_strategy_sort_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use different comparison strategies to sort and filter data.
     let form = r#"(let ((data '(5 3 8 1 9 2 7 4 6 10)))
   ;; Strategy 1: sort ascending, filter evens
@@ -102,8 +96,6 @@ fn oracle_prop_pattern_strategy_sort_filter() {
 
 #[test]
 fn oracle_prop_pattern_builder_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a list incrementally using a head sentinel and a tail pointer.
     // Mimics a "builder" pattern for efficient append.
     let form = r#"(let* ((sentinel (list 'head))
@@ -144,8 +136,6 @@ fn oracle_prop_pattern_builder_list() {
 
 #[test]
 fn oracle_prop_pattern_memoized_fibonacci() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Memoized Fibonacci with a closure over the cache.
     // Also counts cache hits vs misses.
     let form = r#"(progn
@@ -190,8 +180,6 @@ fn oracle_prop_pattern_memoized_fibonacci() {
 
 #[test]
 fn oracle_prop_pattern_decorator_wrapping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build decorators as higher-order functions that wrap a base function.
     // Stack multiple decorators: logging, argument validation, result caching.
     let form = r#"(let ((call-log nil))
@@ -243,8 +231,6 @@ fn oracle_prop_pattern_decorator_wrapping() {
 
 #[test]
 fn oracle_prop_pattern_pipeline_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a data processing pipeline as a list of functions.
     // Apply them in sequence, collecting intermediate results.
     let form = r#"(let* ((pipeline
@@ -292,8 +278,6 @@ fn oracle_prop_pattern_pipeline_composition() {
 
 #[test]
 fn oracle_prop_pattern_topological_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
   (fset 'neovm--test-topo-visit
     (lambda (node graph visited result)
@@ -322,8 +306,6 @@ fn oracle_prop_pattern_topological_sort() {
 
 #[test]
 fn oracle_prop_pattern_lazy_filtered_generator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a lazy sequence that generates Fizzbuzz values, take first N.
     let form = r#"(let* ((make-counter
           (lambda (start)
@@ -376,8 +358,6 @@ fn oracle_prop_pattern_lazy_filtered_generator() {
 
 #[test]
 fn oracle_prop_pattern_command_with_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((state 0)
                       (undo-stack nil))
                   (let ((execute

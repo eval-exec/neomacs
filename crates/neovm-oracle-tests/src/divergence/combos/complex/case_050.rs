@@ -1,11 +1,9 @@
 //! Complex combo batch 50 (MILESTONE) — 50th combo batch. ~1000 total combo tests.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx50_superword_kill_word_undo_marker_overlay_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -33,7 +31,6 @@ fn div_cx50_superword_kill_word_undo_marker_overlay_narrow_mega() {
 
 #[test]
 fn div_cx50_subword_upcase_backward_undo_textprop_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -61,7 +58,6 @@ fn div_cx50_subword_upcase_backward_undo_textprop_narrow_mega() {
 
 #[test]
 fn div_cx50_process_output_buffer_overlay_narrow_textprop_undo_evaporate_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -92,7 +88,6 @@ fn div_cx50_process_output_buffer_overlay_narrow_textprop_undo_evaporate_mega() 
 
 #[test]
 fn div_cx50_json_dom_xml_roundtrip_multibyte_hash_deep_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"café\" \"世界\" \"😀\") \"{\\\"items\\\":[\\\"café\\\",\\\"世界\\\",\\\"😀\\\"]}\" [\"café\" \"世界\" \"😀\"] nil \"6cd84efbf2885b026fa87bfc8165381ec269a2e0048a47177e7cfeebc1427557\" 27)""#
     ]];
@@ -118,7 +113,6 @@ fn div_cx50_json_dom_xml_roundtrip_multibyte_hash_deep_mega() {
 
 #[test]
 fn div_cx50_coding_env_process_sentinel_timer_undo_window_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:t \"val\" 6 \"dfda11df060666bcc681d3c5086b4000b9153dda2f5d7918811e9bb571b88135\" 23)""#
     ]];
@@ -149,7 +143,6 @@ fn div_cx50_coding_env_process_sentinel_timer_undo_window_mega() {
 
 #[test]
 fn div_cx50_print_circle_gensym_struct_vector_propertized_escape_all_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -174,7 +167,6 @@ fn div_cx50_print_circle_gensym_struct_vector_propertized_escape_all_mega() {
 
 #[test]
 fn div_cx50_set_buffer_multibyte_narrow_overlay_marker_textprop_display_evaporate_undo_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Changing multibyteness in a narrowed buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -210,7 +202,6 @@ fn div_cx50_set_buffer_multibyte_narrow_overlay_marker_textprop_display_evaporat
 
 #[test]
 fn div_cx50_cl_defmethod_full_hierarchy_advice_error_recover_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:ok :recovered (:advice :around :before :base :sub-after :advice :around :before :base :caught))""#
     ]];
@@ -238,7 +229,6 @@ fn div_cx50_cl_defmethod_full_hierarchy_advice_error_recover_mega() {
 
 #[test]
 fn div_cx50_regex_casefold_multibyte_replace_match_data_cyrillic_greek_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"XXXXXX test\" \"YYYYYY data\" (0 3) (0 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -254,7 +244,6 @@ fn div_cx50_regex_casefold_multibyte_replace_match_data_cyrillic_greek_mega() {
 
 #[test]
 fn div_cx50_weak_hash_all_weakness_types_gc_eviction_comparison_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -271,7 +260,6 @@ fn div_cx50_weak_hash_all_weakness_types_gc_eviction_comparison_mega() {
 
 #[test]
 fn div_cx50_window_config_register_buffer_point_marker_overlay_dedicated_split_hscroll_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable buffer-markers)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -304,7 +292,6 @@ fn div_cx50_window_config_register_buffer_point_marker_overlay_dedicated_split_h
 
 #[test]
 fn div_cx50_subword_capitalize_backward_word_then_forward_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"pre camelCaseVar rest\" 22)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -325,7 +312,6 @@ fn div_cx50_subword_capitalize_backward_word_then_forward_marker() {
 
 #[test]
 fn div_cx50_process_send_region_narrowed_filter_hash_env_exitcode_coding_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"v\" 3 \"cbeb94463beb5c5564e54bdb8f537fca\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -355,7 +341,6 @@ fn div_cx50_process_send_region_narrowed_filter_hash_env_exitcode_coding_mega() 
 
 #[test]
 fn div_cx50_read_eval_backquote_destructuring_lexical_macro_multibyte_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (((\"café\" \"世界\" \"😀\")) (1 2 3 end) (:items 3))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -372,7 +357,6 @@ fn div_cx50_read_eval_backquote_destructuring_lexical_macro_multibyte_mega() {
 
 #[test]
 fn div_cx50_coding_priority_list_exact_after_prefer_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (20 20 20)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -389,7 +373,6 @@ fn div_cx50_coding_priority_list_exact_after_prefer_sequence() {
 
 #[test]
 fn div_cx50_overlay_modification_hooks_insert_delete_before_after_evaporate_undo_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -422,7 +405,6 @@ fn div_cx50_overlay_modification_hooks_insert_delete_before_after_evaporate_undo
 
 #[test]
 fn div_cx50_superword_upcase_word_multiple_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"SNAKE_CASE_VAR CAMELCASE rest\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -441,7 +423,6 @@ fn div_cx50_superword_upcase_word_multiple_backward() {
 
 #[test]
 fn div_cx50_cl_coerce_cycle_multibyte_propertized_hash_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-coerce)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -4,12 +4,9 @@
 //!   including priority resolution, face merging, and undo behavior.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_tp_face_vs_overlay_face_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -91,8 +88,6 @@ fn combo_eieio_tp_face_vs_overlay_face_priority() {
 
 #[test]
 fn combo_eieio_tp_face_overlay_multi_region_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -184,8 +179,6 @@ fn combo_eieio_tp_face_overlay_multi_region_undo() {
 
 #[test]
 fn combo_eieio_tp_face_narrow_overlay_intersect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -267,8 +260,6 @@ fn combo_eieio_tp_face_narrow_overlay_intersect() {
 
 #[test]
 fn combo_eieio_tp_face_sticky_nonsticky_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -346,8 +337,6 @@ fn combo_eieio_tp_face_sticky_nonsticky_props() {
 
 #[test]
 fn combo_eieio_tp_face_property_search_next_prev() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

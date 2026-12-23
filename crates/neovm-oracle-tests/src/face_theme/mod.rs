@@ -4,12 +4,9 @@
 //! divergences in fontification, theming, font-lock, and face rendering.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn ft_complex_org_faces_state_transitions_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((((\"Alpha\" (org-headline-todo org-level-1) nil org-level-1) (\"Beta\" (org-headline-done org-level-2) nil org-level-2)) ((\"TODO\" (org-todo org-level-1)) (\"DONE\" (org-done org-level-2))) ((\":work:\" (org-headline-todo org-tag org-level-1) nil) (\":home:\" (org-headline-done org-tag org-level-2) nil)) ((\"SCHEDULED\" org-special-keyword) (\"CLOSED\" org-special-keyword) (\"<2026-05-28 Wed>\" (org-date)) (\"[2026-05-27 Tue\" (org-date))) ((\":PROPERTIES:\" org-drawer) (\":Effort:\" org-special-keyword) (\":Owner:\" org-special-keyword) (\":END:\" org-drawer)) ((\":LOGBOOK:\" org-drawer) (\"CLOCK\" org-special-keyword)) ((body-alpha-face nil nil) (body-beta-face nil nil))) (((\"Alpha\" (org-headline-todo org-level-1) nil org-level-1) (\"Beta\" (org-headline-done org-level-2) nil org-level-2)) ((\"TODO\" (org-todo org-level-1)) (\"DONE\" (org-done org-level-2))) ((\":work:\" (org-headline-todo org-tag org-level-1) nil) (\":home:\" (org-headline-done org-tag org-level-2) nil)) ((\"SCHEDULED\" org-special-keyword) (\"CLOSED\" org-special-keyword) (\"<2026-05-28 Wed>\" (org-date)) (\"[2026-05-27 Tue\" (org-date))) ((\":PROPERTIES:\" org-drawer) (\":Effort:\" org-special-keyword) (\":Owner:\" org-special-keyword) (\":END:\" org-drawer)) ((\":LOGBOOK:\" org-drawer) (\"CLOCK\" org-special-keyword)) ((body-alpha-face nil nil) (body-beta-face nil nil))) (((\"Alpha\" (org-headline-todo org-level-1) nil org-level-1) (\"Beta\" (org-headline-done org-level-2) nil org-level-2)) ((\"TODO\" (org-todo org-level-1)) (\"DONE\" (org-done org-level-2))) ((\":work:\" (org-headline-todo org-tag org-level-1) nil) (\":home:\" (org-headline-done org-tag org-level-2) nil)) ((\"SCHEDULED\" org-special-keyword) (\"CLOSED\" org-special-keyword) (\"<2026-05-28 Wed>\" (org-date)) (\"[2026-05-27 Tue\" (org-date))) ((\":PROPERTIES:\" org-drawer) (\":Effort:\" org-special-keyword) (\":Owner:\" org-special-keyword) (\":END:\" org-drawer)) ((\":LOGBOOK:\" org-drawer) (\"CLOCK\" org-special-keyword)) ((body-alpha-face nil nil) (body-beta-face nil nil))) (((\"Alpha\" (org-headline-todo org-level-1) nil org-level-1) (\"Beta\" (org-headline-done org-level-2) nil org-level-2)) ((\"TODO\" (org-todo org-level-1)) (\"DONE\" (org-done org-level-2))) ((\":work:\" (org-headline-todo org-tag org-level-1) nil) (\":home:\" (org-headline-done org-tag org-level-2) nil)) ((\"SCHEDULED\" org-special-keyword) (\"CLOSED\" org-special-keyword) (\"<2026-05-28 Wed>\" (org-date)) (\"[2026-05-27 Tue\" (org-date))) ((\":PROPERTIES:\" org-drawer) (\":Effort:\" org-special-keyword) (\":Owner:\" org-special-keyword) (\":END:\" org-drawer)) ((\":LOGBOOK:\" org-drawer) (\"CLOCK\" org-special-keyword)) ((body-alpha-face nil nil) (body-beta-face nil nil))))""#
     ]];
@@ -128,8 +125,6 @@ fn ft_complex_org_faces_state_transitions_deep() {
 
 #[test]
 fn ft_complex_face_overlay_textprop_interaction_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -180,8 +175,6 @@ fn ft_complex_face_overlay_textprop_interaction_deep() {
 
 #[test]
 fn ft_complex_font_lock_refontify_after_edits_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"TODO\" (org-todo org-level-1) nil nil) (\"DONE\" (org-done org-level-2) nil nil) (\":PROPERTIES:\" org-drawer nil nil) (\":END:\" org-drawer nil nil)) ((\"TODO\" (org-todo org-level-1) nil nil) (\"DONE\" (org-done org-level-2) nil nil) (\":PROPERTIES:\" org-drawer nil nil) (\":END:\" org-drawer nil nil)) ((\"TODO\" (org-todo org-level-1) nil nil) (\"DONE\" (org-done org-level-2) nil nil) (\":PROPERTIES:\" org-drawer nil nil) (\":END:\" org-drawer nil nil)) ((\"TODO\" (org-todo org-level-1) nil nil) (\"DONE\" (org-done org-level-2) nil nil) (\":PROPERTIES:\" not-found nil nil) (\":END:\" not-found nil nil)))""#
     ]];
@@ -246,8 +239,6 @@ fn ft_complex_font_lock_refontify_after_edits_deep() {
 
 #[test]
 fn ft_complex_face_inheritance_chain_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"Root\" 1 org-level-1 nil (\"root\") \"Alice\" \"main\" nil nil) (\"Branch-A\" 2 org-level-2 nil (\"fe\" \"perf\") \"Alice\" \"main\" nil \"3h\") (\"Leaf-A1\" 3 org-level-3 nil nil \"Alice\" \"main\" nil nil) (\"Leaf-A2\" 3 org-level-3 nil nil \"Alice\" \"main\" nil nil) (\"Branch-B\" 2 org-level-2 nil (\"be\") \"Alice\" \"main\" nil \"5h\") (\"Leaf-B1\" 3 org-level-3 nil nil \"Alice\" \"main\" nil nil) (\"Other\" 1 org-level-1 nil (\"other\") nil \"???\" nil nil) (\"Sub-Other\" 2 org-level-2 nil nil nil \"???\" nil nil))""#
     ]];
@@ -295,8 +286,6 @@ fn ft_complex_face_inheritance_chain_deep() {
 
 #[test]
 fn ft_complex_face_with_display_properties_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"display\")""#
     ]];
@@ -341,8 +330,6 @@ fn ft_complex_face_with_display_properties_deep() {
 
 #[test]
 fn ft_complex_face_indirect_buffer_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -412,8 +399,6 @@ fn ft_complex_face_indirect_buffer_propagation() {
 
 #[test]
 fn ft_complex_face_remove_add_text_properties_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 (underline italic bold) nil (face (underline italic bold))) (5 (underline italic bold) nil (face (underline italic bold))) (8 (italic bold) nil (face (italic bold))) (11 nil bold-italic (font-lock-face bold-italic)) (15 nil bold-italic (font-lock-face bold-italic)) (20 nil bold-italic (font-lock-face bold-italic))) ((1 nil nil nil) (5 nil nil nil) (8 (italic bold) nil (face (italic bold))) (11 nil bold-italic (font-lock-face bold-italic)) (15 nil bold-italic (font-lock-face bold-italic)) (20 nil bold-italic (font-lock-face bold-italic))) ((1 (:foreground \"green\" :weight bold) nil (face (:foreground \"green\" :weight bold))) (5 (:foreground \"green\" :weight bold) nil (face (:foreground \"green\" :weight bold))) (8 (italic bold) nil (face (italic bold))) (11 nil bold-italic (font-lock-face bold-italic)) (15 nil bold-italic (font-lock-face bold-italic)) (20 nil bold-italic (font-lock-face bold-italic))) ((1 (:foreground \"green\" :weight bold) nil (face (:foreground \"green\" :weight bold))) (5 (:foreground \"green\" :weight bold) nil (face (:foreground \"green\" :weight bold))) (8 (italic bold) nil (face (italic bold))) (11 (:foreground \"red\" :slant italic) nil (face (:foreground \"red\" :slant italic))) (15 (:foreground \"red\" :slant italic) nil (face (:foreground \"red\" :slant italic))) (20 (:foreground \"red\" :slant italic) nil (face (:foreground \"red\" :slant italic)))))""#
     ]];
@@ -451,8 +436,6 @@ fn ft_complex_face_remove_add_text_properties_deep() {
 
 #[test]
 fn ft_complex_org_face_global_cycle_edit_cycle_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"A\" org-level-1 nil nil 1) (\"A1\" org-level-2 nil nil 2) (\"A2\" org-level-2 nil nil 2) (\"B\" nil nil nil 1) (\"B1\" org-level-2 nil nil 2)) ((\"A\" org-level-1 nil nil 1) (\"A1\" org-level-2 nil 2 2) (\"A2\" org-level-2 nil 2 2) (\"B\" nil nil 2 1) (\"B1\" org-level-2 nil 2 2)) ((\"A\" org-level-1 nil nil 1) (\"A1\" org-level-2 nil 2 2) (\"A2\" org-level-2 nil 2 2) (\"B\" nil nil nil 2) (\"B1\" org-level-2 nil 2 2)) ((\"A\" org-level-1 nil nil 1) (\"A1\" org-level-2 nil nil 2) (\"A2\" org-level-2 nil nil 2) (\"B\" nil nil 2 2) (\"B1\" org-level-2 nil nil 2)) ((\"A\" org-level-1 nil nil 1) (\"A1\" org-level-2 nil nil 2) (\"A2\" org-level-2 nil nil 2) (\"B\" nil nil nil 2) (\"B1\" org-level-2 nil nil 2)) ((\"A\" org-level-1 nil nil 1) (\"A1\" org-level-2 nil nil 2) (\"A2\" org-level-2 nil nil 2) (\"B\" nil nil nil 2) (\"B1\" org-level-2 nil nil 2)))""#
     ]];
@@ -516,8 +499,6 @@ fn ft_complex_org_face_global_cycle_edit_cycle_deep() {
 
 #[test]
 fn ft_complex_face_overlay_stack_priority_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -573,8 +554,6 @@ fn ft_complex_face_overlay_stack_priority_deep() {
 
 #[test]
 fn ft_complex_org_face_property_drawer_hide_show() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\":PROPERTIES:\" org-drawer nil) (\":Effort:\" org-special-keyword nil) (\":Owner:\" org-special-keyword nil) (\":CUSTOM_ID:\" org-special-keyword nil) (\":END:\" org-drawer nil) (\":LOGBOOK:\" org-drawer nil) (\"CLOCK\" org-special-keyword nil)) ((\":PROPERTIES:\" org-drawer nil) (\":Effort:\" org-special-keyword 2) (\":Owner:\" org-special-keyword 2) (\":CUSTOM_ID:\" org-special-keyword 2) (\":END:\" org-drawer 2) (\":LOGBOOK:\" org-drawer nil) (\"CLOCK\" org-special-keyword 2)) ((\":PROPERTIES:\" org-drawer nil) (\":Effort:\" org-special-keyword nil) (\":Owner:\" org-special-keyword nil) (\":CUSTOM_ID:\" org-special-keyword nil) (\":END:\" org-drawer nil) (\":LOGBOOK:\" org-drawer nil) (\"CLOCK\" org-special-keyword nil)) ((\":PROPERTIES:\" org-drawer 2) (\":Effort:\" org-special-keyword 2) (\":Owner:\" org-special-keyword 2) (\":CUSTOM_ID:\" org-special-keyword 2) (\":END:\" org-drawer 2) (\":LOGBOOK:\" org-drawer 2) (\"CLOCK\" org-special-keyword 2)) ((\":PROPERTIES:\" org-drawer nil) (\":Effort:\" org-special-keyword nil) (\":Owner:\" org-special-keyword nil) (\":CUSTOM_ID:\" org-special-keyword nil) (\":END:\" org-drawer nil) (\":LOGBOOK:\" org-drawer nil) (\"CLOCK\" org-special-keyword nil)))""#
     ]];
@@ -631,8 +610,6 @@ fn ft_complex_org_face_property_drawer_hide_show() {
 
 #[test]
 fn ft_complex_face_sticky_text_properties_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 bold t nil) (8 italic nil nil) (10 italic nil nil) (17 underline nil nil) (18 underline nil nil) (26 (:foreground \"red\") t nil) (30 (:foreground \"red\") t nil) (35 nil nil nil)) ((1 bold) (5 bold) (8 nil) (12 nil) (15 nil) (18 italic) (25 underline) (30 underline) (35 (:foreground \"red\"))) ((17 italic) (25 underline) (30 nil) (32 underline) (38 (:foreground \"red\"))))""#
     ]];
@@ -683,8 +660,6 @@ fn ft_complex_face_sticky_text_properties_deep() {
 
 #[test]
 fn ft_complex_face_font_lock_with_overlays_and_edits_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"TODO\" (org-todo org-level-1) (:background \"yellow\")) (\"DONE\" (org-done org-level-2) (org-done org-level-2)) (\"Body alpha\" nil nil) (\"Body beta\" nil nil)) ((\"TODO\" (org-todo org-level-1) (:background \"yellow\")) (\"DONE\" (org-done org-level-2) (org-done org-level-2)) (\"Body alpha\" nil nil) (\"Body beta\" nil nil)) ((\"TODO\" (org-todo org-level-1) (org-todo org-level-1)) (\"DONE\" (org-done org-level-2) (org-done org-level-2)) (\"Body alpha\" nil nil) (\"Body beta\" nil nil)) ((\"TODO\" (org-todo org-level-1) (org-todo org-level-1)) (\"DONE\" (org-done org-level-2) (org-done org-level-2)) (\"Body alpha\" nil nil) (\"Body beta\" nil nil)))""#
     ]];
@@ -746,8 +721,6 @@ fn ft_complex_face_font_lock_with_overlays_and_edits_deep() {
 
 #[test]
 fn ft_complex_face_color_value_comparison_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (((\"red\" (65535 0 0) t) (\"green\" (0 65535 0) t) (\"blue\" (0 0 65535) t) (\"black\" (0 0 0) t) (\"white\" (65535 65535 65535) t) (\"#FF0000\" (65535 0 0) t) (\"#00FF00\" (0 65535 0) t) (\"#0000FF\" (0 0 65535) t)) (t nil t t no-darkp no-darkp2 (0.0 1.0 1.0)) (no-values-frame (0.0 0.0 0.0) (1.0 1.0 1.0) (1.0 0.0 1.0)))""##
     ]];
@@ -782,8 +755,6 @@ fn ft_complex_face_color_value_comparison_deep() {
 
 #[test]
 fn ft_complex_org_face_link_custom_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"HTTPS\" org-link highlight \"LINK: https://example.com\" (:uri \"https://example.com\") nil nil t org-link) (\"FILE\" org-link highlight \"LINK: file:test.org\" (:uri \"file:test.org\") nil nil t org-link) (\"ID\" org-link highlight \"LINK: id:abc123\" (:uri \"id:abc123\") nil nil t org-link) (\"MAIL\" org-link highlight \"LINK: mailto:a@b.com\" (:uri \"mailto:a@b.com\") nil nil t org-link) (\"INTERNAL\" org-link highlight \"LINK: *internal\" (:uri \"*internal\") nil nil t org-link) (\"FTP\" org-link highlight \"LINK: ftp://server/file\" (:uri \"ftp://server/file\") nil nil t org-link))""#
     ]];
@@ -818,8 +789,6 @@ fn ft_complex_org_face_link_custom_faces_deep() {
 
 #[test]
 fn ft_complex_face_property_change_intervals_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 (:foreground \"red\")) (5 (:foreground \"red\")) (6 (:foreground \"green\")) (10 (:foreground \"green\")) (11 (:foreground \"blue\")) (15 (:foreground \"blue\")) (16 (:foreground \"orange\")) (20 (:foreground \"orange\")) (21 (:foreground \"purple\")) (25 (:foreground \"purple\")) (26 (:foreground \"brown\")) (30 (:foreground \"brown\"))) ((1 6) (6 11) (11 16) (16 21) (21 26) (26 nil)) ((5 nil) (10 6) (15 11) (20 16) (25 21) (30 26)) ((1 (:foreground \"red\")) (5 (:foreground \"red\")) (10 (:foreground \"green\")) (14 (:foreground \"orange\")) (18 (:foreground \"purple\")) (22 (:foreground \"brown\")) (26 nil)))""#
     ]];
@@ -859,8 +828,6 @@ fn ft_complex_face_property_change_intervals_deep() {
 
 #[test]
 fn ft_complex_face_composition_property_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 bold nil nil) (5 bold nil nil) (9 italic nil nil) (12 italic nil nil) (14 underline nil nil) (20 underline nil nil)) ((1 bold ((13 67 79 77 80 79 83 69 68))) (5 bold ((13 67 79 77 80 79 83 69 68))) (9 italic ((13 67 79 77 80 79 83 69 68))) (12 italic ((13 67 79 77 80 79 83 69 68))) (14 underline nil) (20 underline nil)) ((1 bold nil) (5 bold nil) (9 italic nil) (12 italic nil) (14 underline nil) (20 underline nil)))""#
     ]];
@@ -903,8 +870,6 @@ fn ft_complex_face_composition_property_interaction() {
 
 #[test]
 fn ft_complex_face_after_narrow_widen_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"TODO\" (org-todo org-level-1) nil) (\"DONE\" (org-done org-level-2) nil) (\"Body A\" nil nil) (\"Body B\" nil nil) (\"Body C\" nil nil)) ((\"TODO\" (org-todo org-level-1) nil) (\"DONE\" (org-done org-level-2) nil) (\"Body A\" nil nil) (\"Body B\" nil nil) (\"Body C\" not-found nil)) ((\"TODO\" (org-todo org-level-1) nil) (\"DONE\" (org-done org-level-2) nil) (\"Body A\" nil nil) (\"Body B\" nil nil) (\"Body C\" nil nil)) ((\"TODO\" (org-todo org-level-1) nil) (\"DONE\" not-found nil) (\"Body A\" not-found nil) (\"Body B\" not-found nil) (\"Body C\" nil nil)) ((\"TODO\" (org-todo org-level-1) nil) (\"DONE\" (org-done org-level-2) nil) (\"Body A\" nil nil) (\"Body B\" nil nil) (\"Body C\" nil nil)))""#
     ]];
@@ -959,8 +924,6 @@ fn ft_complex_face_after_narrow_widen_deep() {
 
 #[test]
 fn ft_complex_face_with_org_indent_mode_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"Alpha\" org-level-1 nil #(\"* \" 0 2 (face org-indent)) \"\" nil) (\"Beta\" (org-headline-done org-level-2) nil #(\"*** \" 0 1 (face org-indent) 1 4 (face org-indent)) #(\"*\" 0 1 (face org-indent)) nil) (\"Gamma\" org-level-3 nil #(\"***** \" 0 2 (face org-indent) 2 6 (face org-indent)) #(\"**\" 0 2 (face org-indent)) nil) (\"Body alpha\" nil nil #(\"  \" 0 2 (face org-indent)) #(\"  \" 0 2 (face org-indent)) nil) (\"Body beta\" nil nil #(\"    \" 0 4 (face org-indent)) #(\"    \" 0 4 (face org-indent)) nil) (\"Body gamma\" nil nil #(\"      \" 0 6 (face org-indent)) #(\"      \" 0 6 (face org-indent)) nil))""#
     ]];
@@ -1001,8 +964,6 @@ fn ft_complex_face_with_org_indent_mode_deep() {
 
 #[test]
 fn ft_strict_face_remap_buffer_face_mode_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((((1 bold nil) (5 bold nil) (8 italic nil) (12 italic nil) (17 nil nil)) nil) (((1 bold nil) (5 bold nil) (8 italic nil) (12 italic nil) (17 nil nil)) ((default (:height 1.2 :weight bold) default))) (((1 bold nil) (5 bold nil) (8 italic nil) (12 italic nil) (17 nil nil)) ((italic (:underline t) italic) (default (:height 1.2 :weight bold) default))) (((1 bold nil) (5 bold nil) (8 italic nil) (12 italic nil) (17 nil nil)) ((italic (:underline t) italic) (default (:height 1.2 :weight bold) default))))""#
     ]];
@@ -1043,8 +1004,6 @@ fn ft_strict_face_remap_buffer_face_mode_deep() {
 
 #[test]
 fn ft_strict_font_lock_add_keywords_custom_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"IMPORTANT\" (font-lock-warning-face) nil nil) (\"WARNING\" ((:foreground \"red\" :weight bold)) nil nil) (\"NOTE\" ((:foreground \"blue\" :slant italic)) nil nil) (\"message\" nil nil nil) (\"highlighted\" nil nil nil)) ((\"IMPORTANT\" (font-lock-warning-face)) (\"CRITICAL\" nil) (\"INFO\" nil)))""#
     ]];
@@ -1094,8 +1053,6 @@ fn ft_strict_font_lock_add_keywords_custom_deep() {
 
 #[test]
 fn ft_strict_face_cache_invalidation_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 bold t t) (6 italic t t) (13 underline t t) (23 (:foreground \"red\") t t) (30 (:foreground \"red\") t t)) ((1 bold (next-face-at 6 italic)) (5 bold (next-face-at 6 italic)) (6 italic (next-face-at 13 underline)) (8 italic (next-face-at 13 underline)) (13 underline (next-face-at 23 (:foreground \"red\"))) (18 underline (next-face-at 23 (:foreground \"red\"))) (23 (:foreground \"red\") (next-face-at 36 nil)) (28 (:foreground \"red\") (next-face-at 36 nil)) (35 (:foreground \"red\") (next-face-at 36 nil))) ((1 2) (6 2) (13 2) (23 2) (30 2)))""#
     ]];
@@ -1137,8 +1094,6 @@ fn ft_strict_face_cache_invalidation_deep() {
 
 #[test]
 fn ft_strict_org_emphasis_list_modify_render_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments mapcar 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1183,8 +1138,6 @@ fn ft_strict_org_emphasis_list_modify_render_deep() {
 
 #[test]
 fn ft_strict_face_text_scale_adjust_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((((1 bold nil) (5 bold nil) (7 italic nil) (10 italic nil) (14 (:foreground \"blue\") nil) (18 (:foreground \"blue\") nil) (22 (:foreground \"blue\") nil)) 1) (((1 bold nil) (5 bold nil) (7 italic nil) (10 italic nil) (14 (:foreground \"blue\") nil) (18 (:foreground \"blue\") nil) (22 (:foreground \"blue\") nil)) 1) (((1 bold nil) (5 bold nil) (7 italic nil) (10 italic nil) (14 (:foreground \"blue\") nil) (18 (:foreground \"blue\") nil) (22 (:foreground \"blue\") nil)) 1))""#
     ]];
@@ -1218,8 +1171,6 @@ fn ft_strict_face_text_scale_adjust_deep() {
 
 #[test]
 fn ft_strict_face_clone_buffer_face_propagation_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1271,8 +1222,6 @@ fn ft_strict_face_clone_buffer_face_propagation_deep() {
 
 #[test]
 fn ft_strict_face_multiple_overlay_faces_at_point_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1334,8 +1283,6 @@ fn ft_strict_face_multiple_overlay_faces_at_point_deep() {
 
 #[test]
 fn ft_strict_face_glyphless_char_display_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((1 nil nil nil) (2 nil nil nil) (3 nil nil nil))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -1369,8 +1316,6 @@ fn ft_strict_face_glyphless_char_display_deep() {
 
 #[test]
 fn ft_strict_org_face_hide_show_refile_combo_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"Project\" org-level-1 (org-headline-todo org-level-1) nil 1) (\"Task-A\" org-level-2 (org-headline-done org-level-2) nil 2) (\"Task-B\" org-level-2 (org-headline-todo org-level-2) nil 2) (\"Task-C\" org-level-2 org-level-2 nil 2)) ((\"Project\" org-level-1 (org-headline-todo org-level-1) nil 1) (\"Task-A\" org-level-2 (org-headline-done org-level-2) 2 2) (\"Task-B\" org-level-2 (org-headline-todo org-level-2) 2 2) (\"Task-C\" org-level-2 org-level-2 2 2)) ((\"Project\" org-level-1 (org-headline-todo org-level-1) nil 1) (\"Task-A\" org-level-2 (org-headline-done org-level-2) 2 2) (\"Task-B\" org-level-2 (org-headline-todo org-level-2) 2 2) (\"Task-C\" org-level-2 org-level-2 2 2)) ((\"Project\" org-level-1 (org-headline-todo org-level-1) nil 1) (\"Task-A\" org-level-2 (org-headline-done org-level-2) nil 2) (\"Task-B\" org-level-2 (org-headline-todo org-level-2) nil 2) (\"Task-C\" org-level-2 org-level-2 nil 2)) ((\"Project\" org-level-1 (org-headline-todo org-level-1) nil 1) (\"Task-A\" org-level-2 (org-headline-done org-level-2) nil 2) (\"Task-B\" org-level-2 (org-headline-done org-level-2) nil 2) (\"Task-C\" org-level-2 org-level-2 nil 2)) ((\"Project\" org-level-1 (org-headline-todo org-level-1) nil 1) (\"Task-A\" org-level-2 (org-headline-done org-level-2) 2 2) (\"Task-B\" org-level-2 (org-headline-done org-level-2) 2 2) (\"Task-C\" org-level-2 org-level-2 2 2)) ((\"Project\" org-level-1 (org-headline-todo org-level-1) nil 1) (\"Task-A\" org-level-2 (org-headline-done org-level-2) nil 2) (\"Task-B\" org-level-2 (org-headline-done org-level-2) nil 2) (\"Task-C\" org-level-2 org-level-2 nil 2)))""#
     ]];
@@ -1436,8 +1381,6 @@ fn ft_strict_org_face_hide_show_refile_combo_deep() {
 
 #[test]
 fn ft_strict_face_custom_theme_load_unload_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((custom-available-themes t (adwaita deeper-blue dichromacy leuven-dark leuven light-blue manoj-dark misterioso modus-operandi-deuteranopia modus-operandi modus-operandi-tinted modus-operandi-tritanopia modus-vivendi-deuteranopia modus-vivendi modus-vivendi-tinted modus-vivendi-tritanopia newcomers-presets tango-dark tango tsdh-dark tsdh-light wheatgrass whiteboard wombat)) (load-theme-ok normal normal) (face-spec t t t t) (final-attrs \"default\" \"default\" normal 1 normal normal nil nil nil nil nil \"unspecified-fg\" \"unspecified-bg\" nil nil))""#
     ]];
@@ -1493,8 +1436,6 @@ fn ft_strict_face_custom_theme_load_unload_deep() {
 
 #[test]
 fn ft_strict_face_with_special_text_properties_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 bold t nil nil nil nil nil) (5 bold t nil nil nil nil nil) (9 italic nil t nil nil nil nil) (12 italic nil t nil nil nil nil) (15 underline nil nil t nil nil nil) (20 underline nil nil t nil nil nil) (24 (:foreground \"red\") nil nil nil test-field nil nil) (28 (:foreground \"red\") nil nil nil test-field nil nil) (33 (:background \"yellow\") nil nil nil nil test-cat nil) (37 (:background \"yellow\") nil nil nil nil test-cat nil)) ((1 (:slant italic) nil) (5 (:slant italic) nil)) ((15 underline nil) (20 underline nil)))""#
     ]];
@@ -1549,8 +1490,6 @@ fn ft_strict_face_with_special_text_properties_deep() {
 
 #[test]
 fn ft_extreme_face_property_interval_split_merge_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 bold) (3 bold) (5 italic) (7 italic) (9 underline) (12 underline)) ((1 bold) (3 bold) (5 nil) (7 italic) (9 italic) (12 underline)) ((1 bold) (3 bold) (5 nil) (7 italic) (9 underline) (12 underline)) ((1 bold) (3 bold) (5 nil) (7 nil) (9 italic) (12 underline)))""#
     ]];
@@ -1585,8 +1524,6 @@ fn ft_extreme_face_property_interval_split_merge_deep() {
 
 #[test]
 fn ft_extreme_face_substring_and_copy_properties_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((substring-props ((1 bold) (3 bold) (5 italic))) (no-props \"ABCDE\") ((1 bold) (4 italic) (7 underline)) (buffer-string 10))""#
     ]];
@@ -1627,8 +1564,6 @@ fn ft_extreme_face_substring_and_copy_properties_deep() {
 
 #[test]
 fn ft_extreme_face_multibyte_text_properties_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 945 bold 1) (3 947 bold 1) (5 949 italic 1) (7 951 italic 1) (9 953 underline 1) (11 955 underline 1) (13 957 underline 1)) (prop-changes 5 9 5) ((1 bold) (3 bold) (5 nil) (7 italic) (9 italic) (11 underline)))""#
     ]];
@@ -1667,8 +1602,6 @@ fn ft_extreme_face_multibyte_text_properties_deep() {
 
 #[test]
 fn ft_extreme_face_font_lock_remove_keywords_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"IMPORTANT\" font-lock-warning-face) (\"CRITICAL\" (:foreground \"red\" :weight bold)) (\"WARNING\" nil)) ((\"IMPORTANT\" nil) (\"CRITICAL\" (:foreground \"red\" :weight bold)) (\"WARNING\" nil)) ((\"IMPORTANT\" nil) (\"CRITICAL\" (:foreground \"red\" :weight bold)) (\"WARNING\" (:foreground \"orange\" :slant italic))))""#
     ]];
@@ -1720,8 +1653,6 @@ fn ft_extreme_face_font_lock_remove_keywords_deep() {
 
 #[test]
 fn ft_extreme_face_kill_yank_face_propagation_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (double-yank ((\"TODO\" (org-todo org-level-1)) (\"Body\" nil)))""#
     ]];
@@ -1769,8 +1700,6 @@ fn ft_extreme_face_kill_yank_face_propagation_deep() {
 
 #[test]
 fn ft_extreme_face_org_headline_level_colors_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"Level-1\" 1 org-level-1 \"unspecified-fg\") (\"Level-2\" 2 org-level-2 \"unspecified-fg\") (\"Level-3\" 3 org-level-3 \"unspecified-fg\") (\"Level-4\" 4 org-level-4 \"unspecified-fg\") (\"Level-5\" 5 org-level-5 \"unspecified-fg\")) ((1 org-level-1 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified t]) (2 org-level-2 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified t]) (3 org-level-3 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified t]) (4 org-level-4 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified t]) (5 org-level-5 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified t]) (6 org-level-6 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified t]) (7 org-level-7 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified t]) (8 org-level-8 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified t])))""#
     ]];
@@ -1811,8 +1740,6 @@ fn ft_extreme_face_org_headline_level_colors_deep() {
 
 #[test]
 fn ft_extreme_face_buffer_swap_text_property_transfer_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 org-level-1) (5 (org-todo org-level-1)) (10 org-level-1) (15 org-level-1)) ((1 bold) (5 bold) (10 italic) (15 underline)) ((1 bold) (5 bold) (10 italic) (15 underline)) ((1 org-level-1) (5 (org-todo org-level-1)) (10 org-level-1) (15 org-level-1)))""#
     ]];
@@ -1856,8 +1783,6 @@ fn ft_extreme_face_buffer_swap_text_property_transfer_deep() {
 
 #[test]
 fn ft_extreme_face_org_table_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"Name\" org-table nil) (\"|------\" org-table nil) (\"| A |\" org-table nil) (\"| B |\" org-table nil))""#
     ]];
@@ -1887,8 +1812,6 @@ fn ft_extreme_face_org_table_face_deep() {
 
 #[test]
 fn ft_extreme_face_add_face_text_property_multiple_calls_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 ((:height 1.2) (:weight bold) (:foreground \"blue\")) nil) (5 ((:height 1.2) (:weight bold) (:foreground \"blue\")) nil) (10 ((:height 1.2) (:slant italic) (:weight bold) (:foreground \"blue\")) nil) (12 ((:height 1.2) (:slant italic) (:weight bold) (:foreground \"blue\")) nil) (15 ((:height 1.2) (:slant italic) (:foreground \"blue\")) nil) (18 ((:height 1.2) (:slant italic) (:foreground \"blue\")) nil) (20 ((:height 1.2) (:underline t) (:slant italic) (:foreground \"blue\")) nil) (22 ((:height 1.2) (:underline t) (:slant italic) (:foreground \"blue\")) nil) (25 ((:height 1.2) (:underline t) (:foreground \"blue\")) nil) (28 ((:height 1.2) (:underline t) (:foreground \"blue\")) nil)) ((1 (:foreground \"red\" :background \"yellow\")) (5 (:foreground \"red\" :background \"yellow\")) (10 (:foreground \"red\" :background \"yellow\")) (15 ((:height 1.2) (:slant italic) (:foreground \"blue\"))) (20 ((:height 1.2) (:underline t) (:slant italic) (:foreground \"blue\"))) (25 ((:height 1.2) (:underline t) (:foreground \"blue\")))) ((1 (:foreground \"green\" :weight bold :slant italic)) (10 (:foreground \"green\" :weight bold :slant italic)) (20 (:foreground \"green\" :weight bold :slant italic)) (25 (:foreground \"green\" :weight bold :slant italic))))""#
     ]];
@@ -1933,8 +1856,6 @@ fn ft_extreme_face_add_face_text_property_multiple_calls_deep() {
 
 #[test]
 fn ft_extreme_org_face_cycle_edit_show_hide_repeat_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"Root\" org-level-1 (org-headline-todo org-level-1) nil 1 (\"root\")) (\"Leaf-A\" org-level-2 (org-headline-done org-level-2) nil 2 (\"fe\")) (\"Leaf-B\" org-level-2 (org-headline-todo org-level-2) nil 2 (\"be\")) (\"Leaf-C\" org-level-2 org-level-2 nil 2 (\"ops\"))) ((\"Root\" org-level-1 (org-headline-todo org-level-1) nil 1 (\"root\")) (\"Leaf-A\" org-level-2 (org-headline-done org-level-2) 2 2 (\"fe\")) (\"Leaf-B\" org-level-2 (org-headline-todo org-level-2) 2 2 (\"be\")) (\"Leaf-C\" org-level-2 org-level-2 2 2 (\"ops\"))) ((\"Root\" org-level-1 (org-headline-todo org-level-1) nil 1 (\"root\")) (\"Leaf-A\" org-level-2 (org-headline-done org-level-2) 2 2 (\"fe\")) (\"Leaf-B\" org-level-2 (org-headline-todo org-level-2) 2 2 (\"be\")) (\"Leaf-C\" org-level-2 org-level-2 2 2 (\"ops\"))) ((\"Root\" org-level-1 (org-headline-todo org-level-1) nil 1 (\"root\")) (\"Leaf-A\" org-level-2 (org-headline-done org-level-2) 2 2 (\"fe\")) (\"Leaf-B\" org-level-2 (org-headline-todo org-level-2) 2 2 (\"be\")) (\"Leaf-C\" org-level-2 org-level-2 2 2 (\"ops\"))) ((\"Root\" org-level-1 (org-headline-todo org-level-1) nil 1 (\"root\")) (\"Leaf-A\" org-level-2 (org-headline-done org-level-2) 2 2 (\"fe\")) (\"Leaf-B\" org-level-2 (org-headline-todo org-level-2) 2 2 (\"be\")) (\"Leaf-C\" org-level-2 org-level-2 2 2 (\"ops\"))) ((\"Root\" org-level-1 (org-headline-todo org-level-1) nil 1 (\"root\")) (\"Leaf-A\" org-level-2 (org-headline-done org-level-2) nil 2 (\"fe\")) (\"Leaf-B\" org-level-2 (org-headline-todo org-level-2) nil 2 (\"be\")) (\"Leaf-C\" org-level-2 org-level-2 nil 2 (\"ops\"))) ((\"Root\" org-level-1 (org-headline-todo org-level-1) nil 1 (\"root\")) (\"Leaf-A\" org-level-2 (org-headline-done org-level-2) 2 2 (\"fe\")) (\"Leaf-B\" org-level-2 (org-headline-todo org-level-2) 2 2 (\"be\")) (\"Leaf-C\" org-level-2 org-level-2 2 2 (\"ops\"))) ((\"Root\" org-level-1 (org-headline-todo org-level-1) nil 1 (\"root\")) (\"Leaf-A\" org-level-2 (org-headline-done org-level-2) nil 2 (\"fe\")) (\"Leaf-B\" org-level-2 (org-headline-todo org-level-2) nil 2 (\"be\")) (\"Leaf-C\" org-level-2 org-level-2 nil 2 (\"ops\"))))""#
     ]];
@@ -2009,8 +1930,6 @@ fn ft_extreme_org_face_cycle_edit_show_hide_repeat_deep() {
 
 #[test]
 fn ft_yotta_face_with_undo_and_redo_properties_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (user-error \"No undo information in this buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -2047,8 +1966,6 @@ fn ft_yotta_face_with_undo_and_redo_properties_deep() {
 
 #[test]
 fn ft_yotta_face_empty_and_single_char_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (empty nil single bold two-chars ((1 bold) (2 italic)) property-boundaries (2 nil) no-boundary nil)""#
     ]];
@@ -2078,8 +1995,6 @@ fn ft_yotta_face_empty_and_single_char_faces_deep() {
 
 #[test]
 fn ft_yotta_face_very_long_text_property_chain_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 (:foreground \"red\" :weight bold)) (5 (:foreground \"red\" :weight bold)) (10 (:foreground \"brown\" :weight bold)) (20 (:foreground \"brown\" :weight bold)) (30 (:foreground \"brown\" :weight bold)) (50 (:foreground \"brown\" :weight bold)) (75 (:foreground \"red\" :weight bold)) (95 (:foreground \"red\" :weight bold))) (intervals 20) ((1 6) (6 11) (11 16) (25 26) (50 51)))""#
     ]];
@@ -2108,8 +2023,6 @@ fn ft_yotta_face_very_long_text_property_chain_deep() {
 
 #[test]
 fn ft_yotta_face_property_copy_via_buffer_substring_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (source-faces ((\"TODO\" (org-todo org-level-1) nil) (\"DONE\" not-found nil) (\"Copy-source\" org-level-1 nil) (\"Body content\" nil nil)) target-faces ((\"TODO\" (org-todo org-level-1) nil) (\"DONE\" not-found nil) (\"Copy-source\" org-level-1 nil) (\"Body content\" nil nil)))""#
     ]];
@@ -2157,8 +2070,6 @@ fn ft_yotta_face_property_copy_via_buffer_substring_deep() {
 
 #[test]
 fn ft_yotta_face_with_eieio_object_text_properties_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (with-eieio ((1 bold (:name \"test-obj\" :value 42) nil) (3 bold (:name \"test-obj\" :value 42) nil) (5 (org-todo org-level-1) nil nil)) eieio-props (eieio-object (:name \"test-obj\" :value 42) face bold))""#
     ]];
@@ -2195,8 +2106,6 @@ fn ft_yotta_face_with_eieio_object_text_properties_deep() {
 
 #[test]
 fn ft_yotta_face_with_buffer_local_variable_affects_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((todo-face (org-todo org-level-1) todo-line-face org-level-1) (todo-face (org-todo org-level-1) todo-line-face org-level-1) (todo-face (org-todo org-level-1) todo-line-face org-level-1) (todo-face (org-todo org-level-1) todo-line-face org-level-1) (todo-face (org-todo org-level-1) todo-line-face org-level-1))""#
     ]];
@@ -2245,8 +2154,6 @@ fn ft_yotta_face_with_buffer_local_variable_affects_face_deep() {
 
 #[test]
 fn ft_zeta_face_lazy_font_lock_deferred_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-fontify ((\"TODO\" nil nil nil) (\"DONE\" nil nil nil) (\"Body lazy\" nil nil nil) (\"Body more\" nil nil nil)) after-fontify ((\"TODO\" (org-todo org-level-1)) (\"DONE\" (org-done org-level-2)) (\"Body lazy\" nil) (\"Body more\" nil)) (jit-lock-mode nil) (font-lock-mode nil))""#
     ]];
@@ -2289,8 +2196,6 @@ fn ft_zeta_face_lazy_font_lock_deferred_deep() {
 
 #[test]
 fn ft_zeta_face_org_set_delete_property_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"TODO\" (org-todo org-level-1)) (\":PROPERTIES:\" not-found) (\":Effort:\" not-found) (\":END:\" not-found)) ((\"TODO\" (org-todo org-level-1)) (\":PROPERTIES:\" org-drawer) (\":Effort:\" org-special-keyword) (\":END:\" org-drawer)) ((\"TODO\" (org-todo org-level-1)) (\":PROPERTIES:\" org-drawer) (\":Effort:\" org-special-keyword) (\":END:\" org-drawer)) ((\"TODO\" (org-todo org-level-1)) (\":PROPERTIES:\" org-drawer) (\":Effort:\" not-found) (\":END:\" org-drawer)))""#
     ]];
@@ -2331,8 +2236,6 @@ fn ft_zeta_face_org_set_delete_property_faces_deep() {
 
 #[test]
 fn ft_zeta_face_display_graphic_conditional_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 30)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -2355,8 +2258,6 @@ fn ft_zeta_face_display_graphic_conditional_deep() {
 
 #[test]
 fn ft_zeta_face_multi_buffer_faces_consistent_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((0 (\"TODO\" (org-todo org-level-1)) (\"Body\" nil)) (1 (\"TODO\" (org-todo org-level-1)) (\"Body\" nil)) (2 (\"TODO\" (org-todo org-level-1)) (\"Body\" nil)))""#
     ]];
@@ -2390,8 +2291,6 @@ fn ft_zeta_face_multi_buffer_faces_consistent_deep() {
 
 #[test]
 fn ft_zeta_face_link_appear_hide_show_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"TODO\" (org-todo org-level-1) nil nil) (\"DONE\" (org-done org-level-2) nil nil) (\"click me\" (org-link org-level-1) highlight nil) (\"file here\" (org-headline-done org-link org-level-2) highlight nil) (\"italic\" (italic) nil nil) (\"bold\" (bold) nil nil)) ((\"TODO\" (org-todo org-level-1) nil nil) (\"DONE\" (org-done org-level-2) nil nil) (\"click me\" (org-link org-level-1) highlight nil) (\"file here\" (org-headline-done org-link org-level-2) highlight nil) (\"italic\" (italic) nil nil) (\"bold\" (bold) nil nil)) ((\"TODO\" (org-todo org-level-1) nil nil) (\"DONE\" (org-done org-level-2) nil nil) (\"click me\" (org-link org-level-1) highlight nil) (\"file here\" (org-headline-done org-link org-level-2) highlight nil) (\"italic\" (italic) nil nil) (\"bold\" (bold) nil nil)) ((\"TODO\" (org-todo org-level-1) nil nil) (\"DONE\" (org-done org-level-2) nil nil) (\"click me\" (org-link org-level-1) highlight nil) (\"file here\" (org-headline-done org-link org-level-2) highlight nil) (\"italic\" (italic) nil nil) (\"bold\" (bold) nil nil)) ((\"TODO\" (org-todo org-level-1) nil nil) (\"DONE\" (org-done org-level-2) nil nil) (\"click me\" (org-link org-level-1) highlight nil) (\"file here\" (org-headline-done org-link org-level-2) highlight nil) (\"italic\" (italic) nil nil) (\"bold\" (bold) nil nil)))""#
     ]];
@@ -2437,8 +2336,6 @@ fn ft_zeta_face_link_appear_hide_show_deep() {
 
 #[test]
 fn ft_hunt_overlay_face_evaporate_empty_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-edit ((1 (:background \"yellow\") 1) (5 (:background \"yellow\") 1) (8 (:background \"yellow\") 1) (15 (:foreground \"red\" :weight bold) 1) (20 (:foreground \"red\" :weight bold) 1) (24 (:foreground \"red\" :weight bold) 1) (30 (:foreground \"blue\") 0)) after-delete ((1 (:foreground \"blue\") 0) (5 (:foreground \"blue\") 0) (10 (:foreground \"red\" :weight bold) 1) (15 (:foreground \"red\" :weight bold) 1) (20 (:foreground \"blue\") 0)) after-insert ((1 (:foreground \"blue\") 0) (10 (:foreground \"red\" :weight bold) 1) (15 (:foreground \"red\" :weight bold) 1) (20 (:foreground \"red\" :weight bold) 1) (25 (:foreground \"red\" :weight bold) 1)))""#
     ]];
@@ -2470,8 +2367,6 @@ fn ft_hunt_overlay_face_evaporate_empty_deep() {
 
 #[test]
 fn ft_hunt_font_lock_mode_toggle_face_persistence_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"TODO\" (org-todo org-level-1)) (\"DONE\" (org-done org-level-2)) (\"Body font test\" nil) (\"Body done\" nil)) ((\"TODO\" nil) (\"DONE\" nil) (\"Body font test\" nil) (\"Body done\" nil)) ((\"TODO\" (org-todo org-level-1)) (\"DONE\" (org-done org-level-2)) (\"Body font test\" nil) (\"Body done\" nil)) ((\"TODO\" (org-todo org-level-1)) (\"DONE\" (org-done org-level-2)) (\"Body font test\" nil) (\"Body done\" nil)) org-level-1)""#
     ]];
@@ -2523,8 +2418,6 @@ fn ft_hunt_font_lock_mode_toggle_face_persistence_deep() {
 
 #[test]
 fn ft_hunt_org_face_after_priority_change_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 1) 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -2575,8 +2468,6 @@ fn ft_hunt_org_face_after_priority_change_deep() {
 
 #[test]
 fn ft_hunt_face_after_kill_line_property_shift_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 bold) (5 bold) (8 italic) (30 underline) (35 underline) (45 (:foreground \"red\")) (50 (:foreground \"red\"))) ((1 underline) (5 underline) (8 underline) (30 nil) (35 nil) (45 nil) (50 nil)) ((1 underline) (5 underline) (8 nil) (30 nil) (35 nil) (45 nil) (50 nil)) ((1 underline) (5 underline) (8 nil) (30 nil) (35 nil) (45 nil) (50 nil)))""#
     ]];
@@ -2613,8 +2504,6 @@ fn ft_hunt_face_after_kill_line_property_shift_deep() {
 
 #[test]
 fn ft_hunt_org_face_todo_cycle_face_change_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (user-error \"Before first headline at position 1 in buffer  *temp*\")""#
     ]];
@@ -2671,8 +2560,6 @@ fn ft_hunt_org_face_todo_cycle_face_change_deep() {
 
 #[test]
 fn ft_hunt_face_after_replace_string_property_update_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (search-failed \"CCCCC\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -2707,8 +2594,6 @@ fn ft_hunt_face_after_replace_string_property_update_deep() {
 
 #[test]
 fn ft_hunt_face_multiple_textprop_stack_order_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (with-font-lock-face ((1 bold italic) (5 bold italic) (11 (:foreground \"blue\") underline) (15 (:foreground \"blue\") underline) (22 (:background \"gray\") nil) (28 (:background \"gray\") nil)) after-remove-lock-face ((1 bold nil) (5 bold nil) (11 (:foreground \"blue\") nil) (15 (:foreground \"blue\") nil) (22 (:background \"gray\") nil) (28 (:background \"gray\") nil)) after-re-add ((1 bold (:slant italic :weight bold)) (5 bold (:slant italic :weight bold)) (15 (:foreground \"blue\") (:slant italic :weight bold)) (22 (:background \"gray\") (:slant italic :weight bold)) (28 (:background \"gray\") (:slant italic :weight bold))))""#
     ]];
@@ -2746,8 +2631,6 @@ fn ft_hunt_face_multiple_textprop_stack_order_deep() {
 
 #[test]
 fn ft_hunt_org_face_with_scheduled_deadline_combo_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"SCHEDULED\" org-special-keyword nil) (\"DEADLINE\" org-special-keyword nil) (\"CLOSED\" org-special-keyword nil) (\"<2026-05-28 Wed>\" (org-date) nil) (\"<2026-06-01 Mon>\" (org-date) nil) (\"[2026-05-27 Tue\" (org-date) nil))""#
     ]];
@@ -2784,8 +2667,6 @@ fn ft_hunt_org_face_with_scheduled_deadline_combo_deep() {
 
 #[test]
 fn ft_hunt_face_with_face_filters_from_overlays_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (with-filtered ((1 (:filtered (:window t) (:foreground \"blue\")) bold) (10 (:filtered (:window t) (:foreground \"blue\")) bold) (20 (:filtered (:window t) (:foreground \"blue\")) italic) (30 (:filtered (:window t) (:foreground \"blue\")) underline)) after-overlay-removal ((1 bold) (10 bold) (20 italic) (30 underline)) after-simple-overlay ((1 bold) (5 (:inverse-video t)) (15 (:inverse-video t)) (25 (:inverse-video t)) (35 underline)))""#
     ]];
@@ -2816,8 +2697,6 @@ fn ft_hunt_face_with_face_filters_from_overlays_deep() {
 
 #[test]
 fn ft_hunt_org_face_multiple_cycle_edit_cycle_edit_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"Cycle-Test\" org-level-1 nil 1 (\"test\")) (\"Sub-A\" org-level-2 nil 2 (\"fe\")) (\"Sub-B\" org-level-2 nil 2 (\"be\"))) ((\"Cycle-Test\" org-level-1 nil 1 (\"test\")) (\"Sub-A\" org-level-2 2 2 (\"fe\")) (\"Sub-B\" org-level-2 2 2 (\"be\"))) ((\"Cycle-Test\" org-level-1 nil 1 (\"test\")) (\"Sub-A\" org-level-2 2 2 (\"fe\")) (\"Sub-B\" org-level-2 2 2 (\"be\"))) ((\"Cycle-Test\" org-level-1 nil 1 (\"test\")) (\"Sub-A\" org-level-2 nil 2 (\"fe\")) (\"Sub-B\" org-level-2 nil 2 (\"be\"))) ((\"Cycle-Test\" org-level-1 nil 1 (\"test\")) (\"Sub-A\" org-level-2 nil 2 (\"fe\")) (\"Sub-B\" org-level-2 nil 2 (\"be\"))) ((\"Cycle-Test\" org-level-1 nil 1 (\"test\")) (\"Sub-A\" org-level-2 2 2 (\"fe\")) (\"Sub-B\" org-level-2 2 2 (\"be\"))) ((\"Cycle-Test\" org-level-1 nil 1 (\"test\")) (\"Sub-A\" org-level-2 nil 2 (\"fe\")) (\"Sub-B\" org-level-2 nil 2 (\"be\"))))""#
     ]];
@@ -2893,8 +2772,6 @@ fn ft_hunt_org_face_multiple_cycle_edit_cycle_edit_deep() {
 
 #[test]
 fn ft_probe_face_read_only_buffer_ops_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 bold) (5 bold) (10 italic) (15 italic) (20 underline) (25 underline)) ((1 bold t) (5 bold t) (10 italic t) (15 italic t) (20 underline t) (25 underline t)) ((1 bold) (5 bold) (10 (:foreground \"red\" :weight bold)) (15 (:foreground \"red\" :weight bold)) (20 underline) (25 underline)))""#
     ]];
@@ -2921,8 +2798,6 @@ fn ft_probe_face_read_only_buffer_ops_deep() {
 
 #[test]
 fn ft_probe_face_text_property_at_eob_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (at-eob nil at-1-before-eob (face bold) face-at-eob nil face-at-before bold (after-append ((23 bold) (24 nil) (25 nil) (33 nil))))""#
     ]];
@@ -2950,8 +2825,6 @@ fn ft_probe_face_text_property_at_eob_deep() {
 
 #[test]
 fn ft_probe_face_with_invisible_text_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (with-invisible ((1 bold nil nil) (5 bold nil nil) (9 italic t t) (12 italic t t) (15 underline nil nil) (20 underline nil nil)) after-remove-invisible ((1 bold nil) (5 bold nil) (9 italic nil) (12 italic nil) (15 underline nil) (20 underline nil)) after-re-add-invisible ((1 bold nil) (5 bold nil) (9 (:foreground \"red\") t) (12 (:foreground \"red\") t) (15 underline nil) (20 underline nil)))""#
     ]];
@@ -2980,8 +2853,6 @@ fn ft_probe_face_with_invisible_text_deep() {
 
 #[test]
 fn ft_probe_face_char_property_vs_text_property_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 24 34)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -3017,8 +2888,6 @@ fn ft_probe_face_char_property_vs_text_property_deep() {
 
 #[test]
 fn ft_probe_face_with_field_text_property_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((9 nil) (12 nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -3049,8 +2918,6 @@ fn ft_probe_face_with_field_text_property_deep() {
 
 #[test]
 fn ft_probe_org_face_after_insert_subtree_and_refontify_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"Root\" org-level-1 nil) (\"T1\" org-level-2 nil) (\"T2\" not-found nil) (\"T3\" not-found nil)) ((\"Root\" org-level-1 nil) (\"T1\" org-level-2 nil) (\"T2\" org-level-2 nil) (\"T3\" org-level-2 nil)) ((\"Root\" org-level-1 nil) (\"T1\" org-level-2 2) (\"T2\" org-level-2 2) (\"T3\" org-level-2 2)))""#
     ]];
@@ -3098,8 +2965,6 @@ fn ft_probe_org_face_after_insert_subtree_and_refontify_deep() {
 
 #[test]
 fn ft_probe_face_with_overlay_before_after_string_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 35)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -3130,8 +2995,6 @@ fn ft_probe_face_with_overlay_before_after_string_deep() {
 
 #[test]
 fn ft_probe_face_with_text_property_not_all_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-all ((1 bold) (3 bold) (5 italic) (8 underline) (10 underline)) my-prop-gaps ((1 \"all\") (3 \"all\") (5 nil) (6 nil) (8 \"all\") (10 \"all\")) next-prop-change ((1 4) (5 7) (8 nil)) text-props (my-prop \"all\" face bold) text-props-with-gap (face italic))""#
     ]];
@@ -3157,8 +3020,6 @@ fn ft_probe_face_with_text_property_not_all_deep() {
 
 #[test]
 fn ft_probe_org_face_with_org_adapt_indentation_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"Indent test\" org-level-1 nil nil nil) (\"Sub indent\" (org-headline-done org-level-2) nil nil nil) (\"Body here\" nil nil nil nil) (\"Body sub here\" nil nil nil nil))""#
     ]];
@@ -3192,8 +3053,6 @@ fn ft_probe_org_face_with_org_adapt_indentation_deep() {
 
 #[test]
 fn ft_probe_face_with_rear_nonsticky_custom_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial ((1 bold nil nil) (5 bold nil nil) (8 italic (face) nil) (12 italic (face) nil) (16 underline nil t) (20 underline nil t) (25 underline nil t)) after-insert-at-rear-nonsticky ((1 bold) (5 bold) (8 italic) (12 italic) (16 nil) (19 underline) (22 underline) (25 underline)) after-insert-at-front-sticky ((1 bold) (3 bold) (5 nil) (8 bold) (12 italic) (16 italic) (19 nil) (22 underline) (25 underline)))""#
     ]];
@@ -3224,8 +3083,6 @@ fn ft_probe_face_with_rear_nonsticky_custom_deep() {
 
 #[test]
 fn ft_surface_font_lock_after_narrow_widen_cycle_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"A\" org-level-1 nil) (\"B\" nil nil) (\"C\" org-level-1 nil)) ((\"A\" org-level-1 nil) (\"B\" nil nil) (\"C\" not-found nil)) ((\"A\" not-found nil) (\"B\" nil 2) (\"C\" org-level-1 nil)) ((\"A\" org-level-1 nil) (\"B\" nil nil) (\"C\" org-level-1 nil)) ((\"A\" org-level-1 nil) (\"B\" nil 2) (\"C\" org-level-1 nil)))""#
     ]];
@@ -3285,8 +3142,6 @@ fn ft_surface_font_lock_after_narrow_widen_cycle_combo() {
 
 #[test]
 fn ft_surface_org_face_set_delete_set_property_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"TODO\" (org-todo org-level-1) nil nil nil) (\":PROPERTIES:\" not-found nil nil nil) (\":Effort:\" not-found nil nil nil) (\":END:\" not-found nil nil nil)) ((\"TODO\" (org-todo org-level-1) \"2h\" nil nil) (\":PROPERTIES:\" org-drawer \"2h\" nil nil) (\":Effort:\" org-special-keyword \"2h\" nil nil) (\":END:\" org-drawer \"2h\" nil nil)) ((\"TODO\" (org-todo org-level-1) nil nil nil) (\":PROPERTIES:\" not-found nil nil nil) (\":Effort:\" not-found nil nil nil) (\":END:\" not-found nil nil nil)) ((\"TODO\" (org-todo org-level-1) nil \"active\" \"Alice\") (\":PROPERTIES:\" org-drawer nil \"active\" \"Alice\") (\":Effort:\" not-found nil nil nil) (\":END:\" org-drawer nil \"active\" \"Alice\")) ((\"TODO\" (org-todo org-level-1) nil \"active\" \"Alice\") (\":PROPERTIES:\" org-drawer nil \"active\" \"Alice\") (\":Effort:\" not-found nil nil nil) (\":END:\" org-drawer nil \"active\" \"Alice\")) ((\"TODO\" (org-todo org-level-1) nil \"active\" \"Alice\") (\":PROPERTIES:\" org-drawer nil \"active\" \"Alice\") (\":Effort:\" not-found nil nil nil) (\":END:\" org-drawer nil \"active\" \"Alice\")))""#
     ]];
@@ -3338,8 +3193,6 @@ fn ft_surface_org_face_set_delete_set_property_combo() {
 
 #[test]
 fn ft_surface_face_overlay_create_delete_recreate_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 50)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -3372,8 +3225,6 @@ fn ft_surface_face_overlay_create_delete_recreate_deep() {
 
 #[test]
 fn ft_surface_face_after_fold_cycle_edit_show_property_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"Root\" org-level-1 nil 1 (\"root\" \"wip\")) (\"Leaf1\" org-level-2 nil 2 (\"fe\")) (\"Leaf2\" org-level-2 nil 2 (\"be\"))) ((\"Root\" org-level-1 nil 1 (\"root\" \"wip\")) (\"Leaf1\" org-level-2 nil 2 (\"fe\")) (\"Leaf2\" org-level-2 nil 2 (\"be\"))) ((\"Root\" org-level-1 nil 1 (\"root\" \"wip\")) (\"Leaf1\" org-level-2 nil 2 (\"fe\")) (\"Leaf2\" org-level-2 nil 2 (\"be\"))) ((\"Root\" org-level-1 nil 1 (\"root\" \"wip\")) (\"Leaf1\" org-level-2 nil 2 (\"fe\")) (\"Leaf2\" org-level-2 nil 2 (\"be\"))) ((\"Root\" org-level-1 nil 1 (\"root\" \"wip\")) (\"Leaf1\" org-level-2 2 2 (\"fe\")) (\"Leaf2\" org-level-2 2 2 (\"be\"))))""#
     ]];
@@ -3445,8 +3296,6 @@ fn ft_surface_face_after_fold_cycle_edit_show_property_combo() {
 
 #[test]
 fn ft_surface_face_text_property_with_property_list_remove_add() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 43)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -3475,8 +3324,6 @@ fn ft_surface_face_text_property_with_property_list_remove_add() {
 
 #[test]
 fn ft_surface_org_face_with_global_cycle_two_levels_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"L1-A\" org-level-1 nil 1 nil) (\"L2-A\" org-level-2 nil 2 nil) (\"L2-B\" org-level-2 nil 2 nil) (\"L1-B\" org-level-1 nil 1 nil) (\"L2-C\" org-level-2 nil 2 nil) (\"L2-D\" org-level-2 nil 2 nil)) ((\"L1-A\" org-level-1 nil 1 nil) (\"L2-A\" org-level-2 2 2 nil) (\"L2-B\" org-level-2 2 2 nil) (\"L1-B\" org-level-1 nil 1 nil) (\"L2-C\" org-level-2 2 2 nil) (\"L2-D\" org-level-2 2 2 nil)) ((\"L1-A\" org-level-1 nil 1 nil) (\"L2-A\" org-level-2 nil 2 nil) (\"L2-B\" org-level-2 nil 2 nil) (\"L1-B\" org-level-1 nil 1 nil) (\"L2-C\" org-level-2 nil 2 nil) (\"L2-D\" org-level-2 nil 2 nil)) ((\"L1-A\" org-level-1 nil 1 nil) (\"L2-A\" org-level-2 nil 2 nil) (\"L2-B\" org-level-2 nil 2 nil) (\"L1-B\" org-level-1 nil 1 nil) (\"L2-C\" org-level-2 nil 2 nil) (\"L2-D\" org-level-2 nil 2 nil)) ((\"L1-A\" org-level-1 nil 1 nil) (\"L2-A\" org-level-2 2 2 nil) (\"L2-B\" org-level-2 2 2 nil) (\"L1-B\" org-level-1 nil 1 nil) (\"L2-C\" org-level-2 nil 2 nil) (\"L2-D\" org-level-2 nil 2 nil)))""#
     ]];
@@ -3534,8 +3381,6 @@ fn ft_surface_org_face_with_global_cycle_two_levels_deep() {
 
 #[test]
 fn ft_delve_overlay_textprop_face_combo_delete_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 bold bold) (4 (:foreground \"green\") bold) (8 (:foreground \"green\") italic) (12 (:foreground \"green\") underline) (16 (:foreground \"red\") (:foreground \"red\")) (20 (:background \"cyan\") (:foreground \"red\")) (24 (:background \"cyan\") (:background \"yellow\")) (28 (:slant italic :weight bold) (:slant italic :weight bold))) ((1 bold bold) (4 (:foreground \"green\") bold) (8 underline underline) (12 (:background \"cyan\") (:foreground \"red\")) (16 (:background \"cyan\") (:background \"yellow\")) (20 (:background \"cyan\") (:slant italic :weight bold)) (24 (:slant italic :weight bold) (:slant italic :weight bold)) (28 out-of-range)) ((1 bold bold) (4 (:foreground \"green\") bold) (8 underline underline) (12 out-of-range) (16 out-of-range) (20 out-of-range) (24 out-of-range) (28 out-of-range)))""#
     ]];
@@ -3574,8 +3419,6 @@ fn ft_delve_overlay_textprop_face_combo_delete_region() {
 
 #[test]
 fn ft_delve_org_face_hide_all_edit_unhide_double_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function org-fold-hide-all)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -3618,8 +3461,6 @@ fn ft_delve_org_face_hide_all_edit_unhide_double_cycle() {
 
 #[test]
 fn ft_delve_face_interval_tree_property_walk_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (next-face-changes ((3 italic) (6 underline) (10 (:foreground \"red\")) (15 (:background \"yellow\"))) previous-face-changes ((15 (:background \"yellow\")) (10 (:foreground \"red\")) (6 underline) (3 italic)) text-property-any 1 text-property-not-all 1 interval-count 5)""#
     ]];
@@ -3659,8 +3500,6 @@ fn ft_delve_face_interval_tree_property_walk_deep() {
 
 #[test]
 fn ft_delve_face_put_text_property_over_existing_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 italic) (3 italic) (5 underline) (8 underline) (10 underline) (12 underline) (15 bold) (20 (:foreground \"red\")) (25 (:background \"yellow\" :weight bold)) (30 (:background \"yellow\" :weight bold)) (35 (:background \"yellow\" :weight bold))) ((20 (:foreground \"red\")) (25 nil) (30 nil) (35 nil)) ((1 (:slant italic)) (10 (:slant italic)) (20 (:slant italic)) (30 (:slant italic))))""#
     ]];
@@ -3689,8 +3528,6 @@ fn ft_delve_face_put_text_property_over_existing_face() {
 
 #[test]
 fn ft_delve_org_face_with_archive_tag_property_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"Active\" (org-headline-todo org-level-1) org-level-1) (\"old task\" (org-archived org-headline-done org-level-1) org-level-1) (\":ARCHIVE:\" (org-archived org-headline-done org-tag org-level-1) org-level-1) (\"ARCHIVE_TIME\" org-special-keyword org-special-keyword))""#
     ]];
@@ -3723,8 +3560,6 @@ fn ft_delve_org_face_with_archive_tag_property_deep() {
 
 #[test]
 fn ft_delve_face_after_buffer_erase_and_refill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"TODO\" (org-todo org-level-1)) (\"DONE\" not-found) (\"Body first\" nil)) ((\"TODO\" not-found) (\"Body first\" not-found)) ((\"TODO\" not-found) (\"DONE\" (org-done org-level-1)) (\"Body first\" not-found) (\"Body second\" nil)))""#
     ]];
@@ -3770,8 +3605,6 @@ fn ft_delve_face_after_buffer_erase_and_refill() {
 
 #[test]
 fn ft_delve_face_with_same_property_different_values_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 19 31)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -3797,8 +3630,6 @@ fn ft_delve_face_with_same_property_different_values_deep() {
 
 #[test]
 fn ft_delve_org_face_double_global_cycle_with_edits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"P\" org-level-1 nil) (\"S1\" org-level-2 nil) (\"S2\" org-level-2 nil)) ((\"P\" org-level-1 nil) (\"S1\" org-level-2 2) (\"S2\" org-level-2 2)) ((\"P\" org-level-1 nil) (\"S1\" org-level-2 nil) (\"S2\" org-level-2 nil)) ((\"P\" org-level-1 nil) (\"S1\" org-level-2 nil) (\"S2\" org-level-2 nil)) ((\"P\" org-level-1 nil) (\"S1\" org-level-2 2) (\"S2\" org-level-2 2)))""#
     ]];
@@ -3846,8 +3677,6 @@ fn ft_delve_org_face_double_global_cycle_with_edits() {
 
 #[test]
 fn ft_pure_face_copy_face_and_compare_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (my-test-face-exists [face unspecified unspecified unspecified unspecified bold unspecified t unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] my-test-face-2-exists [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] face-equal-test t face-bold-p (bold extra-bold ultra-bold) face-italic-p (italic oblique) face-id-default 0 face-id-bold 1 face-differs-default nil face-differs-italic nil set-ok face-underline-after-set t)""#
     ]];
@@ -3881,8 +3710,6 @@ fn ft_pure_face_copy_face_and_compare_deep() {
 
 #[test]
 fn ft_pure_face_all_atts_get_set_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (family \"default\" foundry \"default\" width normal height 1 weight normal slant normal underline nil overline nil strike nil box nil inverse nil fg \"unspecified-fg\" bg \"unspecified-bg\" stipple nil inherit nil font no-font distant-fg no-distant (normal normal))""#
     ]];
@@ -3919,8 +3746,6 @@ fn ft_pure_face_all_atts_get_set_deep() {
 
 #[test]
 fn ft_pure_font_family_list_and_info_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-family-list-fbound t first-10-families (count 0 sample nil) find-font not-found font-info no-font-info fontp-default-font no-fontp font-slant-table no-slant-table font-width-table no-width-table font-weight-table no-weight-table)""#
     ]];
@@ -3951,8 +3776,6 @@ fn ft_pure_font_family_list_and_info_deep() {
 
 #[test]
 fn ft_pure_custom_theme_set_get_enable_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (custom-theme-set-faces-fbound t custom-theme-face-value-fbound nil enable-theme-fbound t disable-theme-fbound t load-theme-fbound t theme-list (adwaita deeper-blue dichromacy leuven-dark leuven light-blue manoj-dark misterioso modus-operandi-deuteranopia modus-operandi modus-operandi-tinted modus-operandi-tritanopia modus-vivendi-deuteranopia modus-vivendi modus-vivendi-tinted modus-vivendi-tritanopia newcomers-presets tango-dark tango tsdh-dark tsdh-light wheatgrass whiteboard wombat) custom-known-themes (user changed) face-attr-default-weight normal no-face-value nil)""#
     ]];
@@ -3982,8 +3805,6 @@ fn ft_pure_custom_theme_set_get_enable_deep() {
 
 #[test]
 fn ft_pure_font_lock_defaults_and_keywords_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-defaults-fbound nil font-lock-set-defaults-fbound t font-lock-add-keywords-fbound t font-lock-remove-keywords-fbound t font-lock-update-fbound t font-lock-flush-fbound t font-lock-ensure-fbound t add-remove-ok font-lock-keywords-case-fold nil font-lock-syntactic-face-function no-func)""#
     ]];
@@ -4014,8 +3835,6 @@ fn ft_pure_font_lock_defaults_and_keywords_deep() {
 
 #[test]
 fn ft_pure_jit_lock_functions_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (jit-lock-mode-fbound t jit-lock-register-fbound t jit-lock-unregister-fbound t jit-lock-function-fbound t nil 1500 nil 0.5 jit-lock-functions 0)""#
     ]];
@@ -4040,8 +3859,6 @@ fn ft_pure_jit_lock_functions_deep() {
 
 #[test]
 fn ft_pure_face_remap_advanced_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-remap-add-relative t face-remap-remove-relative t face-remap-set-base t face-remap-reset-base t text-scale-set t text-scale-increase t text-scale-decrease t buffer-face-mode t variable-pitch-mode t remap-ok face-remapping-alist ((default (:weight bold) default)) default-text-scale 0)""#
     ]];
@@ -4072,8 +3889,6 @@ fn ft_pure_face_remap_advanced_deep() {
 
 #[test]
 fn ft_pure_color_api_functions_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (color-name-to-rgb t color-rgb-to-hex t color-values t color-defined-p t color-dark-p t color-light-name-p nil color-complement t color-gradient t color-hsl-to-rgb t color-rgb-to-hsl t (1.0 0.0 0.0) (0 0 0) no-values-frame no-darkp (0.0 1.0 1.0) ((0.25 0.25 0.25) (0.5 0.5 0.5) (0.75 0.75 0.75)))""#
     ]];
@@ -4103,8 +3918,6 @@ fn ft_pure_color_api_functions_deep() {
 
 #[test]
 fn ft_pure_face_list_and_basic_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-list-fbound t first-10-faces (tooltip eldoc-highlight-function-argument elisp-shorthand-font-lock-face vc-ignored-state vc-edited-state vc-missing-state vc-removed-state vc-conflict-state vc-locally-added-state vc-locked-state) facep-default [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] facep-bold [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] facep-italic [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] facep-bold-italic [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] facep-underline [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] facep-non-existent nil make-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] internal-lisp-face-p ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) face-nontrivial-faces 187)""#
     ]];
@@ -4138,8 +3951,6 @@ fn ft_pure_face_list_and_basic_properties() {
 
 #[test]
 fn ft_pure_frame_face_parameters_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (frame-parameter-face \"tty\" face-attribute-frame \"default\" face-attribute-frame-fg \"unspecified-fg\" face-attribute-frame-bg \"unspecified-bg\" font-attribute-from-frame unspecified display-graphic-p nil display-color-p nil display-grayscale-p nil display-planes 3 display-color-cells 0 display-mm-height nil display-mm-width nil display-pixel-height 25 display-pixel-width 80)""#
     ]];
@@ -4176,8 +3987,6 @@ fn ft_pure_frame_face_parameters_deep() {
 
 #[test]
 fn ft_pure_set_face_attribute_nil_frame_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-face-attribute-nil-frame ok set-face-underline-nil-frame ok face-underline-p-nil-frame nil face-bold-p-nil-frame nil face-italic-p-nil-frame nil face-font-nil-frame nil face-foreground-nil-frame \"unspecified-fg\" face-background-nil-frame \"unspecified-bg\")""#
     ]];
@@ -4226,8 +4035,6 @@ fn ft_pure_set_face_attribute_nil_frame_deep() {
 
 #[test]
 fn ft_pure_set_face_attribute_with_frame_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-face-attr-with-frame ok face-attr-weight normal face-bold-p-with-frame nil face-font-with-frame nil face-foreground-with-frame \"unspecified-fg\" internal-set-ok)""#
     ]];
@@ -4268,8 +4075,6 @@ fn ft_pure_set_face_attribute_with_frame_deep() {
 
 #[test]
 fn ft_pure_face_font_spec_create_query_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-spec-fbound t font-xlfd-name-fbound t query-font-fbound t list-fonts-fbound t find-font-fbound t (font-spec-created t font-get-family Monospace font-get-size 12 font-get-weight bold) (list-fonts-count 0 first-font-p nil) \"-*-Monospace-*-*-*-*-*-*-*-*-*-*-*-*\" no-query-font)""#
     ]];
@@ -4305,8 +4110,6 @@ fn ft_pure_face_font_spec_create_query_deep() {
 
 #[test]
 fn ft_pure_face_set_foreground_background_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-fg ok set-bg ok get-fg \"red\" get-bg \"yellow\" set-fg-named ok set-bg-named ok get-fg-after \"blue\" get-bg-after \"white\")""#
     ]];
@@ -4354,8 +4157,6 @@ fn ft_pure_face_set_foreground_background_deep() {
 
 #[test]
 fn ft_pure_set_face_font_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-face-font-string ok set-face-font-spec ok get-face-font nil set-face-font-bold ok get-face-font-after nil)""#
     ]];
@@ -4388,8 +4189,6 @@ fn ft_pure_set_face_font_deep() {
 
 #[test]
 fn ft_pure_set_face_underline_over_line_strike_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-underline-on ok check-underline t set-underline-off ok check-underline-off nil set-underline-color ok get-underline-color (:color \"red\" :style wave) set-overline ok set-strike-through ok get-overline t get-strike t)""#
     ]];
@@ -4439,8 +4238,6 @@ fn ft_pure_set_face_underline_over_line_strike_deep() {
 
 #[test]
 fn ft_pure_face_inverse_video_and_box_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-inverse-video ok get-inverse-video t set-inverse-video-off ok set-box ok get-box (:line-width 2 :color \"red\") set-box-simple ok get-box-simple 1 set-box-off ok)""#
     ]];
@@ -4488,8 +4285,6 @@ fn ft_pure_face_inverse_video_and_box_deep() {
 
 #[test]
 fn ft_pure_face_width_height_slant_weight_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-weight-bold ok get-weight bold set-weight-light ok get-weight-light light set-slant-italic ok get-slant-italic italic set-slant-oblique ok get-slant-oblique oblique set-width-condensed ok get-width condensed set-height ok get-height 120 set-height-float ok get-height-float 1)""#
     ]];
@@ -4540,8 +4335,6 @@ fn ft_pure_face_width_height_slant_weight_deep() {
 
 #[test]
 fn ft_pure_face_stipple_and_inherit_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-inherit ok get-inherit bold set-inherit-multiple ok get-inherit-multi (bold italic) set-inherit-none ok stipple nil distant-fg no)""#
     ]];
@@ -4573,8 +4366,6 @@ fn ft_pure_face_stipple_and_inherit_deep() {
 
 #[test]
 fn ft_pure_merge_faces_and_face_filter_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (merge-faces-fbound nil no-merge-faces nil face-spec-choose (:weight bold) face-attribute-relative-p t face-spec-match-p nil face-filters no-func)""#
     ]];
@@ -4604,8 +4395,6 @@ fn ft_pure_merge_faces_and_face_filter_deep() {
 
 #[test]
 fn ft_pure_fontset_and_charset_operations_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-fontset-font-fbound t fontset-plain-fbound t new-fontset-fbound t set-face-font-fbound t internal-char-font-fbound t no-fontset nil no-fontset-info 1 85)""#
     ]];
@@ -4644,8 +4433,6 @@ fn ft_pure_fontset_and_charset_operations_deep() {
 
 #[test]
 fn ft_pure_variable_font_properties_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (describe-font-fbound t font-face-attributes-fbound t clear-face-cache-fbound t nil nil nil not-a-font no-xlfd-name)""#
     ]];
@@ -4689,8 +4476,6 @@ fn ft_pure_variable_font_properties_deep() {
 
 #[test]
 fn ft_pure_face_readable_x_resources_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-set-after-frame-default-fbound t x-get-resource-fbound t nil no-x-resource no-x-resource not-useful not-useful static-gray nil t)""#
     ]];
@@ -4731,8 +4516,6 @@ fn ft_pure_face_readable_x_resources_deep() {
 
 #[test]
 fn ft_pure_face_documentation_and_error_handling_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-documentation-fbound t \"Basic default face.\" \"Basic bold face.\" error-invalid-face (caught-error error) error-invalid-face-fg (caught-error error) error-invalid-face-bg (caught-error error) error-invalid-face-font (caught-error error) error-set-attribute-invalid-face (caught-error error))""#
     ]];
@@ -4772,8 +4555,6 @@ fn ft_pure_face_documentation_and_error_handling_deep() {
 
 #[test]
 fn ft_pure_face_convenience_functions_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (internal-find-face-fbound nil face-equal-fbound t face-differs-from-default-p-fbound t face-nontrivial-faces-fbound nil t nil nil nil no-internal-find-face no-func no-func2)""#
     ]];
@@ -4815,8 +4596,6 @@ fn ft_pure_face_convenience_functions_deep() {
 
 #[test]
 fn ft_pure_face_buffer_face_mode_interactions_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial-face bold buffer-face-mode-fbound t variable-pitch-mode-fbound t turn-on-buffer-face ok turn-on-variable-pitch ok turn-off-buffer-face ok turn-off-variable-pitch ok face-remap-set-base ok face-remap-reset ok)""#
     ]];
@@ -4872,8 +4651,6 @@ fn ft_pure_face_buffer_face_mode_interactions_deep() {
 
 #[test]
 fn ft_pure_face_with_derived_mode_font_lock_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-defaults-bound t no-font-lock-defaults-func ((\"\\\\<FOO\\\\>\" . font-lock-warning-face)) jit-lock-mode t nil no-value-in-mode nil)""#
     ]];
@@ -4919,8 +4696,6 @@ fn ft_pure_face_with_derived_mode_font_lock_deep() {
 
 #[test]
 fn ft_pure_face_invisible_intangible_display_text_props_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (invisible-region ((1 bold t t) (5 bold t t) (11 italic nil nil)) intangible-region ((11 italic t) (15 italic t) (20 italic t)) display-region ((23 underline \"[[replaced]]\") (30 underline \"[[replaced]]\") (38 underline \"[[replaced]]\")) text-properties-full ((invisible t face bold) (intangible t face italic) (display \"[[replaced]]\" face underline)) after-remove-invisible ((1 bold nil) (5 bold nil) (11 italic nil)) after-remove-intangible ((11 nil) (15 nil) (20 nil)))""#
     ]];
@@ -4953,8 +4728,6 @@ fn ft_pure_face_invisible_intangible_display_text_props_deep() {
 
 #[test]
 fn ft_pure_face_conditional_face_with_eval_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (custom-declare-face-fbound t face-spec-set-fbound t face-spec-choose-fbound t (:weight bold) ((:family . \"default\") (:foundry . \"default\") (:width . normal) (:height . 1) (:weight . normal) (:slant . normal) (:underline) (:overline) (:extend) (:strike-through) (:box) (:inverse-video) (:foreground . \"unspecified-fg\") (:background . \"unspecified-bg\") (:stipple) (:inherit)) (count 16 has-weight nil) nil nil)""#
     ]];
@@ -4993,8 +4766,6 @@ fn ft_pure_face_conditional_face_with_eval_deep() {
 
 #[test]
 fn ft_pure_font_lock_fontify_buffer_region_syntactically_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-after-fontify ((\"comment\" font-lock-comment-face nil) (\"int\" font-lock-type-face nil) (\"x\" font-lock-variable-name-face nil) (\"42\" nil nil) (\"line\" font-lock-comment-face nil)) font-lock-fontify-region ok font-lock-fontify-syntactically no-fontify-syn font-lock-fontify-keywords ok font-lock-unfontify ok after-unfontify ((\"comment\" nil nil) (\"int\" nil nil) (\"x\" nil nil)))""#
     ]];
@@ -5044,8 +4815,6 @@ fn ft_pure_font_lock_fontify_buffer_region_syntactically_deep() {
 
 #[test]
 fn ft_pure_font_lock_syntactic_keyword_table_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-syntactic-keywords-fbound nil font-lock-syntax-table-fbound nil font-lock-keywords-alist-fbound nil font-lock-remove-keywords-fbound t font-lock-add-keywords-multiple add-multiple-ok font-lock-remove-keywords-one remove-one-ok font-lock-remove-keywords-rest remove-rest-ok nil no-bos-func)""#
     ]];
@@ -5093,8 +4862,6 @@ fn ft_pure_font_lock_syntactic_keyword_table_deep() {
 
 #[test]
 fn ft_pure_face_set_face_attribute_interactive_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-face-attribute-fbound t modify-face-fbound t customize-face-fbound t my-interactive-face modify-face modify-ok face-foreground-after-modify \"blue\" face-background-after-modify \"yellow\" set-face-attribute-multiple set-multi-ok face-fg-after-multi \"green\" face-bg-after-multi \"black\" reset-to-default reset-ok)""#
     ]];
@@ -5141,8 +4908,6 @@ fn ft_pure_face_set_face_attribute_interactive_deep() {
 
 #[test]
 fn ft_pure_face_aliases_and_obsolete_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-alias-fbound nil define-obsolete-face-alias-fbound t no-face-alias no-modeline-alias no-mode-line-alias check-region-face no-region-func check-secondary-selection no-sec-sel check-highlight [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-trailing-whitespace [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-fringe [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-cursor [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-scroll-bar [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-tool-bar [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-menu [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-border [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-mouse [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-fixed-pitch [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-variable-pitch [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-shadow [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-link [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-link-visited [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-error [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-warning [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-success [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-match [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-isearch [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] check-lazy-highlight [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified])""#
     ]];
@@ -5258,8 +5023,6 @@ fn ft_pure_face_aliases_and_obsolete_faces_deep() {
 
 #[test]
 fn ft_pure_face_font_lock_keywords_many_overlapping_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-keywords ((\"KEYWORD1\" font-lock-warning-face) (\"KEYWORD2\" (:foreground \"red\" :weight bold)) (\"KEYWORD3\" (:foreground \"blue\" :underline t))) duplicate-keyword ((9 font-lock-warning-face) (49 font-lock-warning-face)) non-keyword (and-face nil plus-face nil))""#
     ]];
@@ -5300,8 +5063,6 @@ fn ft_pure_face_font_lock_keywords_many_overlapping_deep() {
 
 #[test]
 fn ft_pure_face_after_buffer_substring_with_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 22 36)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -5333,8 +5094,6 @@ fn ft_pure_face_after_buffer_substring_with_faces_deep() {
 
 #[test]
 fn ft_pure_set_face_attribute_underline_style_variants_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (underline-line ok underline-line-get (:style line) underline-wave ok underline-wave-get (:style wave) underline-double ok underline-double-get (:style double-line) underline-dot ok underline-dot-get (:style dots) underline-dash no underline-dash-get (:style dots) underline-color ok underline-color-get (:color \"red\" :style wave) underline-off ok)""#
     ]];
@@ -5361,8 +5120,6 @@ fn ft_pure_set_face_attribute_underline_style_variants_deep() {
 
 #[test]
 fn ft_pure_face_merged_via_add_face_text_property_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (merged-faces ((1 ((:weight bold) (:slant italic) (:underline t))) (5 ((:weight bold) (:slant italic) (:underline t))) (10 ((:weight bold) (:slant italic) (:underline t))) (15 ((:foreground \"red\") (:slant italic) (:underline t))) (20 ((:foreground \"red\") (:slant italic) (:underline t))) (25 ((:foreground \"red\") (:slant italic) (:underline t))) (30 ((:foreground \"red\") (:slant italic) (:underline t)))) facep-merged ((1 nil) (15 nil)) after-remove-underline ((1 (:weight bold :slant italic :foreground \"blue\")) (15 (:weight bold :slant italic :foreground \"blue\"))) with-append ((1 ((:weight bold :slant italic :foreground \"blue\") (:underline t))) (15 ((:weight bold :slant italic :foreground \"blue\") (:underline t))) (30 ((:weight bold :slant italic :foreground \"blue\") (:underline t)))))""#
     ]];
@@ -5393,8 +5150,6 @@ fn ft_pure_face_merged_via_add_face_text_property_deep() {
 
 #[test]
 fn ft_pure_face_make_face_and_set_all_attrs_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-exists-after-make [face :ignore-defface :ignore-defface :ignore-defface :ignore-defface :ignore-defface :ignore-defface :ignore-defface :ignore-defface :ignore-defface :ignore-defface unspecified :ignore-defface :ignore-defface :ignore-defface unspecified unspecified unspecified unspecified unspecified] set-family ok set-foundry ok set-width ok set-height ok set-weight ok set-slant ok set-underline ok set-overline ok set-strike ok set-box ok set-inverse ok set-fg ok set-bg ok get-family \"Monospace\" get-weight bold get-slant italic get-underline t get-box 1 get-fg \"red\" get-bg \"yellow\" unset-all ok)""#
     ]];
@@ -5437,8 +5192,6 @@ fn ft_pure_face_make_face_and_set_all_attrs_deep() {
 
 #[test]
 fn ft_deep_face_with_overlay_window_property_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -5462,8 +5215,6 @@ fn ft_deep_face_with_overlay_window_property_deep() {
 
 #[test]
 fn ft_deep_face_font_lock_with_c_mode_syntax_colors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"int\" font-lock-type-face nil nil) (\"main\" font-lock-function-name-face nil nil) (\"x\" font-lock-variable-name-face nil nil) (\"42\" nil nil nil) (\"printf\" nil nil nil) (\"return\" font-lock-keyword-face nil nil))""#
     ]];
@@ -5487,8 +5238,6 @@ fn ft_deep_face_font_lock_with_c_mode_syntax_colors() {
 
 #[test]
 fn ft_deep_face_font_lock_with_emacs_lisp_mode_colors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"defun\" font-lock-keyword-face nil) (\"my-func\" font-lock-function-name-face nil) (\"Docstring\" font-lock-doc-face nil) (\"let\" font-lock-keyword-face nil) (\"+\" nil nil))""#
     ]];
@@ -5512,8 +5261,6 @@ fn ft_deep_face_font_lock_with_emacs_lisp_mode_colors() {
 
 #[test]
 fn ft_deep_face_font_lock_with_python_mode_colors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (python-error t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -5538,8 +5285,6 @@ fn ft_deep_face_font_lock_with_python_mode_colors() {
 
 #[test]
 fn ft_deep_font_lock_ruby_mode_colors_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"def\" font-lock-keyword-face) (\"my_method\" font-lock-function-name-face) (\"end\" font-lock-keyword-face))""#
     ]];
@@ -5566,8 +5311,6 @@ fn ft_deep_font_lock_ruby_mode_colors_deep() {
 
 #[test]
 fn ft_deep_font_lock_cpp_mode_colors_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"include\" font-lock-preprocessor-face) (\"int\" font-lock-type-face) (\"main\" font-lock-function-name-face) (\"return\" font-lock-keyword-face))""#
     ]];
@@ -5594,8 +5337,6 @@ fn ft_deep_font_lock_cpp_mode_colors_deep() {
 
 #[test]
 fn ft_deep_face_font_lock_with_js_mode_colors_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (js-error t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -5620,8 +5361,6 @@ fn ft_deep_face_font_lock_with_js_mode_colors_deep() {
 
 #[test]
 fn ft_deep_face_font_lock_markdown_mode_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (md-error nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -5646,8 +5385,6 @@ fn ft_deep_face_font_lock_markdown_mode_deep() {
 
 #[test]
 fn ft_deep_face_font_lock_rust_mode_colors_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (rust-error nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -5672,8 +5409,6 @@ fn ft_deep_face_font_lock_rust_mode_colors_deep() {
 
 #[test]
 fn ft_deep_face_multiple_windows_same_buffer_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-in-original ((1 bold) (10 bold) (20 italic) (30 underline)) buffer-name \" *temp*\")""#
     ]];
@@ -5694,8 +5429,6 @@ fn ft_deep_face_multiple_windows_same_buffer_faces_deep() {
 
 #[test]
 fn ft_deep_face_with_minibuffer_text_properties_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (minibuffer-prompt-face ((1 minibuffer-prompt nil) (5 minibuffer-prompt nil) (10 minibuffer-prompt nil)) normal-text ((15 (:foreground \"gray\")) (20 (:foreground \"gray\")) (30 (:foreground \"gray\"))) minibuffer-prompt-facep [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] completions-common-part-facep [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] completions-first-difference-facep [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified])""#
     ]];
@@ -5717,8 +5450,6 @@ fn ft_deep_face_with_minibuffer_text_properties_deep() {
 
 #[test]
 fn ft_hard_face_defface_custom_spec_set_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (defface-fbound t custom-declare-face-fbound t [face unspecified unspecified unspecified unspecified :ignore-defface unspecified unspecified unspecified :ignore-defface unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] face-spec-after no-spec face-attr-weight bold face-attr-fg \"blue\" reset-ok)""#
     ]];
@@ -5745,8 +5476,6 @@ fn ft_hard_face_defface_custom_spec_set_deep() {
 
 #[test]
 fn ft_hard_face_spec_set_with_display_conditions_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-spec-set-fbound t no-condition-set face-spec-choose-with-display no-choose face-spec-match-p no-match-p display-graphic-check nil display-color-check nil 0)""#
     ]];
@@ -5784,8 +5513,6 @@ fn ft_hard_face_spec_set_with_display_conditions_deep() {
 
 #[test]
 fn ft_hard_face_with_custom_theme_load_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (load-theme-fbound t enable-theme-fbound t disable-theme-fbound t custom-enabled-themes-fbound t 0 face-attr-before normal set-user-theme-ok face-attr-after bold)""#
     ]];
@@ -5814,8 +5541,6 @@ fn ft_hard_face_with_custom_theme_load_deep() {
 
 #[test]
 fn ft_hard_face_set_face_attribute_foreground_background_rgb_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (set-fg-hex ok get-fg-hex \"#FF0000\" set-fg-name ok get-fg-name \"DarkGreen\" set-bg-hex ok get-bg-hex \"#FFFF00\" set-fg-rgb ok set-bg-rgb ok get-fg-rgb \"#00FF00\" get-bg-rgb \"#0000FF\")""##
     ]];
@@ -5839,8 +5564,6 @@ fn ft_hard_face_set_face_attribute_foreground_background_rgb_deep() {
 
 #[test]
 fn ft_hard_face_multiple_displays_face_attr_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (display-list-fbound nil no-display-list framep-selected t face-attr-on-terminal \"default\" face-attr-defaults \"default\" x-display-list nil default-font-on-frame nil face-attr-multiple-frames (\"default\" \"default\" \"default\"))""#
     ]];
@@ -5867,8 +5590,6 @@ fn ft_hard_face_multiple_displays_face_attr_deep() {
 
 #[test]
 fn ft_hard_face_add_text_properties_vs_put_text_property_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (put-only ((1 bold) (3 bold)) add-text-props ((5 italic val1 val2) (10 italic val1 val2)) add-face-text-props ((15 ((:weight bold) (:foreground \"red\"))) (20 ((:weight bold) (:foreground \"red\")))) put-override ((25 (:foreground \"blue\")) (30 (:foreground \"blue\"))) all-text-properties ((face bold) (key2 val2 key1 val1 face italic) (face ((:weight bold) (:foreground \"red\"))) (face (:foreground \"blue\"))))""#
     ]];
@@ -5894,8 +5615,6 @@ fn ft_hard_face_add_text_properties_vs_put_text_property_deep() {
 
 #[test]
 fn ft_hard_face_with_nested_invisible_and_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-visible ((1 bold nil) (5 bold nil)) face-invisible ((10 italic t) (15 italic t)) face-displayed ((20 underline \"REPLACED\") (25 underline \"REPLACED\")) face-both ((30 (:foreground \"red\" :weight bold) t \"HIDDEN\") (35 (:foreground \"red\" :weight bold) t \"HIDDEN\") (40 (:foreground \"red\" :weight bold) t \"HIDDEN\")) char-prop-visible ((1 bold) (10 italic) (20 underline) (30 (:foreground \"red\" :weight bold))))""#
     ]];
@@ -5924,8 +5643,6 @@ fn ft_hard_face_with_nested_invisible_and_display() {
 
 #[test]
 fn ft_brute_face_wrap_line_prefix_with_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 45)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -5947,8 +5664,6 @@ fn ft_brute_face_wrap_line_prefix_with_face_deep() {
 
 #[test]
 fn ft_brute_face_overlay_with_category_property_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -5972,8 +5687,6 @@ fn ft_brute_face_overlay_with_category_property_deep() {
 
 #[test]
 fn ft_brute_face_with_modification_hooks_prop_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial-face bold initial-mod-hooks (my-mod-hook) hook-counter-before 0 after-insert hook-counter-after 0 face-after-mod ((1 bold) (8 bold) (12 nil) (15 nil) (28 bold)))""#
     ]];
@@ -6003,8 +5716,6 @@ fn ft_brute_face_with_modification_hooks_prop_deep() {
 
 #[test]
 fn ft_brute_face_set_face_attribute_extend_raise_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-extend ok get-extend t set-extend-off ok get-extend-off nil get-extend-default nil set-raise no-raise get-raise no set-raise-negative no get-raise-neg no)""#
     ]];
@@ -6027,8 +5738,6 @@ fn ft_brute_face_set_face_attribute_extend_raise_deep() {
 
 #[test]
 fn ft_brute_face_font_lock_multi_line_keywords_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (start-face nil multi-line-face nil end-face nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -6052,8 +5761,6 @@ fn ft_brute_face_font_lock_multi_line_keywords_deep() {
 
 #[test]
 fn ft_brute_face_font_lock_maximum_decoration_variants_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (max-decoration-bound t max-dec-value t font-lock-support-mode jit-lock-mode (max-t font-lock-type-face nil font-lock-variable-name-face) (max-nil font-lock-type-face nil))""#
     ]];
@@ -6116,8 +5823,6 @@ fn ft_brute_face_font_lock_maximum_decoration_variants_deep() {
 
 #[test]
 fn ft_brute_face_overlay_before_after_string_with_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -6137,8 +5842,6 @@ fn ft_brute_face_overlay_before_after_string_with_faces_deep() {
 
 #[test]
 fn ft_brute_face_with_line_spacing_property_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-line-spacing no get-line-spacing no set-line-spacing-float no get-line-spacing-float no set-line-spacing-nil no get-line-spacing-default no)""#
     ]];
@@ -6158,8 +5861,6 @@ fn ft_brute_face_with_line_spacing_property_deep() {
 
 #[test]
 fn ft_final_face_font_info_detailed_attrs_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-info-fbound t no-font-info (fonts-count 0 first-font none) Monospace 14)""#
     ]];
@@ -6190,8 +5891,6 @@ fn ft_final_face_font_info_detailed_attrs_deep() {
 
 #[test]
 fn ft_final_face_all_faces_facep_check_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-list-count 186 keyboard-faces ((default [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (bold [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (italic [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (bold-italic [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (underline [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (highlight [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (region [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (secondary-selection [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (shadow [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (link [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (link-visited [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (error [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (warning [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (success [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (match [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (isearch [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (lazy-highlight [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (fringe [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (cursor [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (scroll-bar [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (tool-bar [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (menu [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (border [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (mouse [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (fixed-pitch [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (variable-pitch [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (trailing-whitespace [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (escape-glyph [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (nobreak-space [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (homoglyph [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (minibuffer-prompt [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (mode-line [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (mode-line-inactive [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (mode-line-highlight [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (header-line [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (tab-line [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (tab-bar [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (tooltip [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (vertical-border [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (window-divider [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (window-divider-first-pixel [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (window-divider-last-pixel [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (internal-border [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (child-frame-border [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (line-number [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (line-number-current-line [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (fill-column-indicator [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (completions-common-part [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (completions-first-difference [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified])) font-lock-faces ((font-lock-warning-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (font-lock-function-name-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (font-lock-variable-name-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (font-lock-keyword-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (font-lock-comment-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (font-lock-string-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (font-lock-constant-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (font-lock-type-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (font-lock-builtin-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (font-lock-preprocessor-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (font-lock-negation-char-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (font-lock-doc-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (font-lock-regexp-grouping-backslash [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (font-lock-regexp-grouping-construct [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified])))""#
     ]];
@@ -6232,8 +5931,6 @@ fn ft_final_face_all_faces_facep_check_deep() {
 
 #[test]
 fn ft_final_face_set_multiple_attrs_simultaneous_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fg \"red\" bg \"yellow\" weight bold slant italic underline t overline t strike t box (:line-width 2) inverse t height 150)""#
     ]];
@@ -6272,8 +5969,6 @@ fn ft_final_face_set_multiple_attrs_simultaneous_deep() {
 
 #[test]
 fn ft_final_face_unspecified_vs_nil_attrs_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-fg-red ok get-fg-red \"red\" set-fg-unspecified ok get-fg-unspecified no set-fg-nil ok get-fg-nil no set-weight-bold ok get-weight-bold bold set-weight-unspecified ok get-weight-unspecified no set-weight-nil no get-weight-nil no)""#
     ]];
@@ -6299,8 +5994,6 @@ fn ft_final_face_unspecified_vs_nil_attrs_deep() {
 
 #[test]
 fn ft_final_face_face_id_and_face_equal_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-id-fbound t face-equal-fbound t face-differs-from-default-p-fbound t 0 1 2 t nil t nil nil nil)""#
     ]];
@@ -6343,8 +6036,6 @@ fn ft_final_face_face_id_and_face_equal_deep() {
 
 #[test]
 fn ft_final_face_overlay_before_after_string_face_inherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -6370,8 +6061,6 @@ fn ft_final_face_overlay_before_after_string_face_inherit() {
 
 #[test]
 fn ft_omega_face_color_distance_and_comparison_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (color-name-to-rgb-ok (1.0 0.0 0.0) color-name-to-rgb-blue (0.0 0.0 1.0) color-name-to-rgb-hex (1.0 0.0 1.0) rgb-to-hex \"#ffff00000000\" rgb-to-hex-green \"#0000ffff0000\" color-values-red (65535 0 0) color-values-nil-frame (0 0 65535) color-values-frame (0 65535 0) color-dark-p-black no color-dark-p-white no color-light-name-p-white no color-light-name-p-black no color-complement-red (0.0 1.0 1.0) color-gradient ((0.75 0.0 0.25) (0.5 0.0 0.5) (0.25 0.0 0.75)))""##
     ]];
@@ -6399,8 +6088,6 @@ fn ft_omega_face_color_distance_and_comparison_deep() {
 
 #[test]
 fn ft_omega_face_text_property_search_operations_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (text-property-any 1 text-property-any-italic 6 text-property-any-not nil text-property-not-all 6 text-property-not-all-start 1 next-property-change 6 next-single-property-change 6 previous-single-property-change 26 next-single-property-change-6 11 object-intervals-count 6)""#
     ]];
@@ -6431,8 +6118,6 @@ fn ft_omega_face_text_property_search_operations_deep() {
 
 #[test]
 fn ft_omega_face_set_fontset_font_for_charset_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-fontset-font-fbound t fontset-plain-name no fontset-info no create-fontset-from-fontset-spec no-create-fontset fontset-list 1 set-failed query-font no-query-font)""#
     ]];
@@ -6464,8 +6149,6 @@ fn ft_omega_face_set_fontset_font_for_charset_deep() {
 
 #[test]
 fn ft_omega_face_face_attr_merge_with_nil_frame_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-attr-nil-frame-weight normal face-attr-nil-frame-fg \"unspecified-fg\" face-attr-frame-t-weight normal face-attr-frame-t-fg \"unspecified-fg\" face-attr-no-frame-no-inherit normal face-font-nil-frame nil face-font-frame nil face-font-no-frame nil)""#
     ]];
@@ -6486,8 +6169,6 @@ fn ft_omega_face_face_attr_merge_with_nil_frame_deep() {
 
 #[test]
 fn ft_omega_face_face_number_limit_and_overflow_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (facep-before [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] make-many-faces ((my-temp-face-0 t [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (my-temp-face-1 t [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (my-temp-face-2 t [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (my-temp-face-3 t [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (my-temp-face-4 t [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified])) face-list-count-after 191)""#
     ]];
@@ -6511,8 +6192,6 @@ fn ft_omega_face_face_number_limit_and_overflow_deep() {
 
 #[test]
 fn ft_omega_face_inherit_chain_and_resolution_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (base-weight bold base-fg \"red\" child-weight bold child-slant italic child-fg \"red\" grand-weight bold grand-slant italic grand-under t grand-fg \"red\")""#
     ]];
@@ -6540,8 +6219,6 @@ fn ft_omega_face_inherit_chain_and_resolution_deep() {
 
 #[test]
 fn ft_max_face_empty_and_space_only_buffer_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (empty-buffer-face nil empty-buffer-fontified nil empty-text-props nil (spaces-face nil spaces-props nil) (spaces-bold-face bold) (newline-face nil newline-props nil))""#
     ]];
@@ -6564,8 +6241,6 @@ fn ft_max_face_empty_and_space_only_buffer_faces() {
 
 #[test]
 fn ft_max_face_cursor_intangible_property_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (cursor-intangible-region ((1 bold nil nil) (5 bold nil nil) (10 italic t t) (15 italic t t) (20 underline nil nil) (25 underline nil nil)) cursor-sensor-functions (nil nil nil))""#
     ]];
@@ -6587,8 +6262,6 @@ fn ft_max_face_cursor_intangible_property_deep() {
 
 #[test]
 fn ft_max_face_point_entered_exited_text_props_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-with-point-hooks ((1 bold nil nil) (5 bold nil nil) (10 italic (closure (t) (&rest _) (message \"entered\")) nil) (15 underline nil (closure (t) (&rest _) (message \"left\"))) (20 underline nil (closure (t) (&rest _) (message \"left\"))) (25 (:foreground \"red\") nil nil) (30 (:foreground \"red\") nil nil)) all-props-at-entered (face italic point-entered (closure (t) (&rest _) (message \"entered\"))) all-props-at-left (face underline point-left (closure (t) (&rest _) (message \"left\"))))""#
     ]];
@@ -6612,8 +6285,6 @@ fn ft_max_face_point_entered_exited_text_props_deep() {
 
 #[test]
 fn ft_max_face_font_lock_fontify_after_string_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"Fontify\" font-lock-warning-face) (\"after\" nil) (\"string\" nil) (\"test\" nil)) ((\"Fontify\" font-lock-warning-face) (\"AFTER\" nil) (\"string\" nil) (\"test\" nil)))""#
     ]];
@@ -6652,8 +6323,6 @@ fn ft_max_face_font_lock_fontify_after_string_deep() {
 
 #[test]
 fn ft_max_face_text_property_stickiness_advanced_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((12 italic) (15 italic) (21 nil) (23 underline) (26 underline) (35 underline))""#
     ]];
@@ -6688,8 +6357,6 @@ fn ft_max_face_text_property_stickiness_advanced_deep() {
 
 #[test]
 fn ft_max_face_with_number_conversion_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-attribute-relative-p-fbound t no-rel-p no-rel-p2 face-font-family-alternatives 5 face-font-registry-alternatives 4 scalable-fonts-allowed-p nil bitmap-fonts-allowed no-bound)""#
     ]];
@@ -6721,8 +6388,6 @@ fn ft_max_face_with_number_conversion_faces() {
 
 #[test]
 fn ft_ultra_face_buffer_invisibility_spec_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (invisible-region ((1 bold nil nil) (10 bold nil nil) (14 italic my-spec 2) (17 italic my-spec 2) (20 underline nil nil) (25 underline nil nil)) buffer-invisibility-spec ((my-spec . t) t) remove-invisible (after-remove ((1 bold nil) (10 bold nil) (14 italic nil) (17 italic nil) (20 underline nil) (25 underline nil))))""#
     ]];
@@ -6748,8 +6413,6 @@ fn ft_ultra_face_buffer_invisibility_spec_deep() {
 
 #[test]
 fn ft_ultra_face_with_overlay_arrow_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -6771,8 +6434,6 @@ fn ft_ultra_face_with_overlay_arrow_deep() {
 
 #[test]
 fn ft_ultra_face_overlay_priority_sort_stable_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (same-priority-sort ((1 (:background \"red\")) (5 (:foreground \"green\")) (10 (:foreground \"green\")) (15 (:foreground \"green\")) (20 (:foreground \"blue\")) (25 (:foreground \"blue\")) (30 (:foreground \"blue\")) (35 (:foreground \"blue\")) (40 (:background \"yellow\")) (45 (:background \"yellow\")) (50 (:background \"yellow\"))) overlays-by-priority (#<overlay in no buffer> #<overlay in no buffer> #<overlay in no buffer> #<overlay in no buffer>) overlay-count 4 cleaned)""#
     ]];
@@ -6803,8 +6464,6 @@ fn ft_ultra_face_overlay_priority_sort_stable_deep() {
 
 #[test]
 fn ft_ultra_face_intervals_with_many_property_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-at-positions ((1 :foreground) (4 \"red\") (7 :foreground) (10 \"green\") (15 :foreground) (20 \"red\") (30 :foreground) (40 \"green\") (50 \"red\") (59 :foreground)) interval-count 20 next-prop-changes (4 7 13 22 34 52))""#
     ]];
@@ -6828,8 +6487,6 @@ fn ft_ultra_face_intervals_with_many_property_changes() {
 
 #[test]
 fn ft_ultra_face_font_lock_fontified_property_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-fontify ((1 nil) (10 nil) (20 nil) (30 nil)) after-fontify ((1 nil) (10 nil) (20 nil) (30 nil)) after-unfontify ((1 nil) (10 nil) (20 nil) (30 nil)) font-lock-fontified-bound t nil has-region-func has-unfontify-func)""#
     ]];
@@ -6862,8 +6519,6 @@ fn ft_ultra_face_font_lock_fontified_property_deep() {
 
 #[test]
 fn ft_ultra_face_set_face_attribute_with_face_spec_plist_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-with-plist ok get-fg \"red\" get-weight bold get-inherit italic set-more ok get-height 140 get-slant italic get-underline (:color \"red\") reset ok)""#
     ]];
@@ -6886,8 +6541,6 @@ fn ft_ultra_face_set_face_attribute_with_face_spec_plist_deep() {
 
 #[test]
 fn ft_giga_face_frame_parameter_font_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (frame-parameter-font \"tty\" frame-parameter-font-backend nil frame-parameter-foreground-color \"unspecified-fg\" frame-parameter-background-color \"unspecified-bg\" frame-parameter-cursor-color \"white\" frame-parameter-border-color nil frame-parameter-mouse-color nil face-attr-font nil face-attr-font-fg \"unspecified-fg\" face-attr-font-bg \"unspecified-bg\")""#
     ]];
@@ -6910,8 +6563,6 @@ fn ft_giga_face_frame_parameter_font_face_deep() {
 
 #[test]
 fn ft_giga_face_with_face_resources_and_defaults_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-new-frame-defaults-fbound nil nil no-func custom-face-attributes 17 custom-face-format no-bound no-x-resolve nil)""#
     ]];
@@ -6949,8 +6600,6 @@ fn ft_giga_face_with_face_resources_and_defaults_deep() {
 
 #[test]
 fn ft_giga_face_text_property_at_point_and_char_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -6977,8 +6626,6 @@ fn ft_giga_face_text_property_at_point_and_char_deep() {
 
 #[test]
 fn ft_giga_face_with_overlay_insert_in_front_behind_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 38)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -6999,8 +6646,6 @@ fn ft_giga_face_with_overlay_insert_in_front_behind_deep() {
 
 #[test]
 fn ft_giga_face_multi_byte_string_with_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-multibyte ((1 945 bold 1) (2 946 bold 1) (3 947 bold 1) (5 26085 italic 2) (7 35486 italic 2) (12 1589 underline 1) (17 127757 (:foreground \"red\") 2) (21 1082 (:background \"yellow\") 1) (25 1094 (:background \"yellow\") 1)) prop-changes-multibyte 5 previous-prop-change 21 buf-string-length 25)""#
     ]];
@@ -7027,8 +6672,6 @@ fn ft_giga_face_multi_byte_string_with_faces_deep() {
 
 #[test]
 fn ft_giga_face_with_property_list_remove_list_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial ((1 bold val1 val2 val3) (10 bold val1 val2 val3) (20 bold val1 val2 val3) (30 bold val1 val2 val3) (40 bold val1 val2 val3)) remove-face-key ((1 nil nil val2 val3) (10 nil nil val2 val3) (20 nil nil val2 val3) (30 nil nil val2 val3) (40 nil nil val2 val3)) remove-rest ((1 nil nil) (10 nil nil) (20 nil nil) (30 nil nil) (40 nil nil)) re-add ((1 italic) (10 italic) (20 underline) (30 underline) (40 underline)))""#
     ]];
@@ -7055,8 +6698,6 @@ fn ft_giga_face_with_property_list_remove_list_face_deep() {
 
 #[test]
 fn ft_tera_face_buffer_swapping_text_props_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (buf1-faces ((1 bold) (7 bold) (13 italic) (18 italic)) buf2-faces ((1 underline) (7 underline) (13 (:foreground \"red\")) (18 (:foreground \"red\"))))""#
     ]];
@@ -7085,8 +6726,6 @@ fn ft_tera_face_buffer_swapping_text_props_deep() {
 
 #[test]
 fn ft_tera_face_indirect_buffer_clone_text_props_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 32 41)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -7119,8 +6758,6 @@ fn ft_tera_face_indirect_buffer_clone_text_props_deep() {
 
 #[test]
 fn ft_tera_face_with_overlay_isearch_open_overlay_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -7143,8 +6780,6 @@ fn ft_tera_face_with_overlay_isearch_open_overlay_deep() {
 
 #[test]
 fn ft_tera_face_overlay_display_margin_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 42)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -7164,8 +6799,6 @@ fn ft_tera_face_overlay_display_margin_deep() {
 
 #[test]
 fn ft_tera_face_with_compose_region_decompose_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-compose ((1 bold nil) (5 bold nil) (10 bold nil) (12 bold nil)) after-compose ((1 bold ((12 . \"COMPOSED\"))) (5 bold ((12 . \"COMPOSED\"))) (10 bold ((12 . \"COMPOSED\"))) (12 bold ((12 . \"COMPOSED\")))) after-decompose ((1 bold nil) (5 bold nil) (10 bold nil) (12 bold nil)))""#
     ]];
@@ -7193,8 +6826,6 @@ fn ft_tera_face_with_compose_region_decompose_face_deep() {
 
 #[test]
 fn ft_tera_face_font_lock_prepend_vs_append_keywords_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (prepend-face (font-lock-warning-face) append-face ((:foreground \"red\" :weight bold)) keyword-override nil test-override nil)""#
     ]];
@@ -7220,8 +6851,6 @@ fn ft_tera_face_font_lock_prepend_vs_append_keywords_deep() {
 
 #[test]
 fn ft_edge_indirect_buffer_face_edit_clone_edit_cycle_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((((1 bold nil) (7 bold nil) (13 italic nil) (19 italic nil) (25 underline nil) (30 underline nil) (40 (:foreground \"red\" :weight bold) nil) (48 (:foreground \"red\" :weight bold) nil)) (bold italic underline (:foreground \"red\" :weight bold)) 5) (((1 bold nil) (7 bold nil) (13 italic nil) (19 italic nil) (25 underline nil) (30 underline nil) (40 (:foreground \"red\" :weight bold) nil) (48 (:foreground \"red\" :weight bold) nil)) (bold italic underline (:foreground \"red\" :weight bold)) 5) (((1 bold nil) (7 bold nil) (13 (:background \"yellow\" :weight bold) nil) (19 (:background \"yellow\" :weight bold) nil) (25 underline nil) (30 underline nil) (40 (:foreground \"red\" :weight bold) nil) (48 (:foreground \"red\" :weight bold) nil)) (bold (:background \"yellow\" :weight bold) underline (:foreground \"red\" :weight bold)) 5) (((1 bold nil) (7 bold nil) (13 (:background \"yellow\" :weight bold) nil) (19 (:background \"yellow\" :weight bold) nil) (25 underline nil) (30 underline nil) (40 (:foreground \"red\" :weight bold) nil) (48 (:foreground \"red\" :weight bold) nil)) (bold (:background \"yellow\" :weight bold) underline (:foreground \"red\" :weight bold)) 5) (((1 bold nil) (7 bold nil) (13 (:background \"yellow\" :weight bold) nil) (19 (:background \"yellow\" :weight bold) nil) (25 underline nil) (30 underline nil) (40 (:foreground \"red\" :weight bold) nil) (48 (:foreground \"red\" :weight bold) nil)) (bold (:background \"yellow\" :weight bold) underline (:foreground \"red\" :weight bold)) 5) (((1 bold nil) (7 bold nil) (13 (:background \"yellow\" :weight bold) nil) (19 (:background \"yellow\" :weight bold) nil) (25 underline nil) (30 underline nil) (40 (:foreground \"red\" :weight bold) nil) (48 (:foreground \"red\" :weight bold) nil)) (bold (:background \"yellow\" :weight bold) (:foreground \"green\") (:foreground \"red\" :weight bold)) 5) (((1 bold nil) (7 bold nil) (13 underline nil) (19 (:foreground \"red\" :weight bold) nil) (25 (:foreground \"red\" :weight bold) nil) (30 (:foreground \"red\" :weight bold) nil) (40 nil nil) (48 nil nil)) (bold underline (:foreground \"red\" :weight bold) nil) 4) (((1 bold nil) (7 bold nil) (13 underline nil) (19 (:foreground \"red\" :weight bold) nil) (25 (:foreground \"red\" :weight bold) nil) (30 (:foreground \"red\" :weight bold) nil) (40 nil nil) (48 nil nil)) (bold (:foreground \"green\") (:foreground \"red\" :weight bold) nil) 4))""#
     ]];
@@ -7269,8 +6898,6 @@ fn ft_edge_indirect_buffer_face_edit_clone_edit_cycle_deep() {
 
 #[test]
 fn ft_edge_overlay_priority_insert_delete_advance_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 (:background \"red\") 1) (4 (:background \"red\") 1) (8 (:foreground \"green\") 2) (12 (:background \"blue\") 2) (16 (:background \"blue\") 1) (20 (:background \"blue\") 2) (24 (:background \"yellow\") 2) (28 (:background \"yellow\") 1) (32 (:background \"yellow\") 1) (36 (:foreground \"gray\") 0) (40 (:foreground \"gray\") 0)) ((1 (:background \"red\") 1) (4 (:background \"red\") 1) (8 (:foreground \"green\") 2) (12 (:foreground \"green\") 1) (16 (:foreground \"green\") 1) (20 (:background \"blue\") 2) (24 (:background \"blue\") 2) (28 (:foreground \"orange\") 1) (32 (:background \"yellow\") 2) (36 (:background \"yellow\") 1) (40 (:foreground \"gray\") 0)) ((1 (:background \"red\") 1) (4 (:background \"red\") 1) (8 (:foreground \"green\") 2) (12 (:foreground \"green\") 1) (16 (:foreground \"green\") 1) (20 (:background \"blue\") 2) (24 (:background \"yellow\") 2) (28 (:background \"yellow\") 1) (32 (:background \"yellow\") 1) (36 (:foreground \"gray\") 0) (40 (:foreground \"gray\") 0)) ((1 (:background \"red\") 1) (4 (:background \"red\") 1) (8 (:background \"red\") 2) (12 (:foreground \"green\") 1) (16 (:foreground \"green\") 1) (20 (:background \"blue\") 2) (24 (:background \"yellow\") 2) (28 (:background \"yellow\") 1) (32 (:background \"yellow\") 1) (36 (:foreground \"gray\") 0) (40 (:foreground \"gray\") 0)) ((1 (:background \"red\") 1) (4 (:background \"red\") 1) (8 (:background \"red\") 2) (12 (:foreground \"green\") 1) (16 (:foreground \"green\") 1) (20 (:foreground \"green\") 1) (24 (:background \"blue\") 2) (28 (:background \"yellow\") 2) (32 (:background \"yellow\") 1) (36 (:background \"yellow\") 1) (40 (:foreground \"gray\") 0)))""#
     ]];
@@ -7312,8 +6939,6 @@ fn ft_edge_overlay_priority_insert_delete_advance_deep() {
 
 #[test]
 fn ft_edge_text_property_single_char_boundaries_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (single-char-faces ((1 bold) (2 italic) (3 underline) (5 (:foreground \"red\")) (6 (:background \"yellow\")) (7 (:foreground \"blue\" :weight bold)) (9 bold) (10 italic) (12 underline) (13 (:foreground \"green\")) (15 (:background \"cyan\")) (16 nil)) no-face-chars ((4 nil) (8 nil) (11 nil) (14 nil)) prop-changes (2 3 4 6 11 16) interval-count 16 after-insert ((1 bold) (2 italic) (3 underline) (4 nil) (5 nil) (6 (:foreground \"red\")) (9 nil) (11 nil) (12 italic) (13 nil) (15 (:foreground \"green\")) (16 nil)))""#
     ]];
@@ -7351,8 +6976,6 @@ fn ft_edge_text_property_single_char_boundaries_deep() {
 
 #[test]
 fn ft_edge_face_after_kill_yank_multiple_cycles_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 45 45)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -7388,8 +7011,6 @@ fn ft_edge_face_after_kill_yank_multiple_cycles_deep() {
 
 #[test]
 fn ft_edge_face_font_lock_fontify_buffer_partial_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontified-first-half ((1 nil nil) (5 nil nil) (10 nil nil) (15 nil nil) (17 nil nil)) not-fontified-last ((20 nil) (25 nil) (30 nil) (35 nil)) after-full-fontify ((1 nil) (5 nil) (10 nil) (15 nil) (17 nil) (20 nil) (25 nil) (30 nil) (35 nil)) after-unfontify-refontify ((1 nil) (10 nil) (20 nil) (30 nil) (35 nil)))""#
     ]];
@@ -7420,8 +7041,6 @@ fn ft_edge_face_font_lock_fontify_buffer_partial_deep() {
 
 #[test]
 fn ft_edge_face_with_overlay_start_end_markers_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument bufferp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -7450,8 +7069,6 @@ fn ft_edge_face_with_overlay_start_end_markers_deep() {
 
 #[test]
 fn ft_edge_face_with_very_long_property_name_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (long-prop-name my-very-xxxxxxxxxxxxxxxxxxxx-property face-at-pos bold long-prop-value \"value\" text-props-count 4 long-prop-name-length 37)""#
     ]];
@@ -7475,8 +7092,6 @@ fn ft_edge_face_with_very_long_property_name_deep() {
 
 #[test]
 fn ft_edge_face_remove_all_properties_from_region_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before ((1 bold 6) (15 bold 6) (30 italic 4) (40 italic 4) (49 italic 4)) after-remove-all ((1 nil 0) (15 nil 0) (30 italic 4) (40 italic 4) (49 italic 4)) after-add-new ((1 underline new-val 4) (15 underline new-val 4) (30 italic nil 4) (40 italic nil 4) (49 italic nil 4)))""#
     ]];
@@ -7506,8 +7121,6 @@ fn ft_edge_face_remove_all_properties_from_region_deep() {
 
 #[test]
 fn ft_extreme_edge_overlay_make_overlay_empty_region_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -7534,8 +7147,6 @@ fn ft_extreme_edge_overlay_make_overlay_empty_region_deep() {
 
 #[test]
 fn ft_extreme_edge_face_conditional_face_spec_all_types_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-spec-choose-color no face-spec-choose-mono no face-spec-choose-type no display-type nil nil)""#
     ]];
@@ -7571,8 +7182,6 @@ fn ft_extreme_edge_face_conditional_face_spec_all_types_deep() {
 
 #[test]
 fn ft_extreme_edge_overlays_at_point_position_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 52)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -7595,8 +7204,6 @@ fn ft_extreme_edge_overlays_at_point_position_deep() {
 
 #[test]
 fn ft_extreme_edge_face_buffer_substring_with_faces_roundtrip_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 49)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -7631,8 +7238,6 @@ fn ft_extreme_edge_face_buffer_substring_with_faces_roundtrip_deep() {
 
 #[test]
 fn ft_extreme_edge_face_with_font_lock_multiple_modes_switch_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 nil nil) (10 nil nil) (20 nil nil) (30 nil nil)) ((1 nil nil) (10 nil nil) (20 nil nil) (30 nil nil)) ((1 nil nil) (10 nil nil) (20 nil nil) (30 nil nil)))""#
     ]];
@@ -7660,8 +7265,6 @@ fn ft_extreme_edge_face_with_font_lock_multiple_modes_switch_deep() {
 
 #[test]
 fn ft_extreme_edge_text_properties_after_set_text_properties_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-set ((1 bold val-old) (5 bold val-old) (10 italic nil) (15 italic nil) (25 underline nil) (35 underline nil) (42 underline nil)) after-set ((1 (:foreground \"red\" :weight bold) nil new-val) (5 (:foreground \"red\" :weight bold) nil new-val) (10 (:foreground \"red\" :weight bold) nil new-val) (15 (:foreground \"red\" :weight bold) nil new-val) (20 (:foreground \"red\" :weight bold) nil new-val) (25 underline nil nil) (30 underline nil nil) (42 underline nil nil)) after-set-again ((1 (:background \"yellow\") nil another-val) (10 (:background \"yellow\") nil another-val) (20 (:background \"yellow\") nil another-val) (30 (:background \"yellow\") nil another-val) (40 (:background \"yellow\") nil another-val) (42 (:background \"yellow\") nil another-val)))""#
     ]];
@@ -7689,8 +7292,6 @@ fn ft_extreme_edge_text_properties_after_set_text_properties_deep() {
 
 #[test]
 fn ft_extreme_edge_face_inherit_through_multiple_levels_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (level1-fg \"blue\" level1-weight bold level2-fg \"blue\" level2-weight bold level2-slant italic level3-fg \"blue\" level3-weight bold level3-under t level4-fg \"blue\" level4-box 1 level4-under t)""#
     ]];
@@ -7723,8 +7324,6 @@ fn ft_extreme_edge_face_inherit_through_multiple_levels_deep() {
 
 #[test]
 fn ft_extreme_edge_face_after_text_property_remove_specific_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 49)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -7746,8 +7345,6 @@ fn ft_extreme_edge_face_after_text_property_remove_specific_deep() {
 
 #[test]
 fn ft_extreme_face_overlay_interval_split_merge_face_transition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 32 32)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -7784,8 +7381,6 @@ fn ft_extreme_face_overlay_interval_split_merge_face_transition() {
 
 #[test]
 fn ft_extreme_overlay_variable_width_zero_length_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-insert ((1 (:foreground \"blue\") 0) (2 (:foreground \"blue\") 0) (20 (:foreground \"blue\") 0) (21 (:foreground \"blue\") 0) (38 (:background \"yellow\") 1) (39 nil 0)) after-insert-beginning ((1 nil) (5 nil) (10 (:foreground \"blue\")) (15 (:foreground \"blue\")) (20 (:foreground \"blue\")) (25 (:foreground \"blue\")) (30 (:foreground \"blue\")) (38 (:foreground \"blue\"))) after-insert-middle ((25 nil) (28 nil) (31 (:foreground \"blue\")) (35 (:foreground \"blue\")) (40 (:foreground \"blue\"))) cleaned)""#
     ]];
@@ -7817,8 +7412,6 @@ fn ft_extreme_overlay_variable_width_zero_length_boundary() {
 
 #[test]
 fn ft_extreme_face_text_property_at_point_min_and_max() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (at-point-min (face bold) at-eob nil before-point-min args-out-of-range after-eob args-out-of-range face-at-1 bold face-at-min bold face-at-max nil face-at-0 args-out-of-range face-beyond-max args-out-of-range next-prop-from-min 5 prev-prop-from-max 39)""#
     ]];
@@ -7850,8 +7443,6 @@ fn ft_extreme_face_text_property_at_point_min_and_max() {
 
 #[test]
 fn ft_extreme_face_add_text_properties_then_partial_remove_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 55)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -7879,8 +7470,6 @@ fn ft_extreme_face_add_text_properties_then_partial_remove_deep() {
 
 #[test]
 fn ft_extreme_overlay_evaporate_in_chain_with_textprop_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 50)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -7911,8 +7500,6 @@ fn ft_extreme_overlay_evaporate_in_chain_with_textprop_deep() {
 
 #[test]
 fn ft_extreme_face_with_keyword_matching_multiple_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (keyword-face font-lock-keyword-face func-name-face font-lock-function-name-face var1-face font-lock-variable-name-face var2-face font-lock-variable-name-face return-face font-lock-keyword-face syntax-chars-face nil non-keyword-face nil)""#
     ]];
@@ -7943,8 +7530,6 @@ fn ft_extreme_face_with_keyword_matching_multiple_groups() {
 
 #[test]
 fn ft_extreme_face_with_face_spec_set_then_reset_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-spec normal set-spec nil after-spec bold reset-spec nil after-reset normal reset-to-defaults nil after-reset-default normal)""#
     ]];
@@ -7972,8 +7557,6 @@ fn ft_extreme_face_with_face_spec_set_then_reset_deep() {
 
 #[test]
 fn ft_extreme_face_font_lock_with_overlay_priority_interleaving() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-all ((1 font-lock-warning-face (:background \"yellow\")) (5 font-lock-warning-face (:background \"yellow\")) (8 nil (:background \"yellow\")) (15 (:foreground \"red\") (:foreground \"red\")) (20 nil (:weight bold)) (25 nil (:weight bold)) (30 nil nil) (35 nil (:foreground \"green\")) (40 font-lock-keyword-face (:foreground \"green\")) (45 nil nil) (55 nil nil)) overlay-counts (1 1 1 1) cleaned)""#
     ]];
@@ -8007,8 +7590,6 @@ fn ft_extreme_face_font_lock_with_overlay_priority_interleaving() {
 
 #[test]
 fn ft_hyper_face_cache_invalidation_after_face_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-set normal set-attr nil after-set heavy set-fg nil get-fg \"DarkSlateBlue\" clear-cache nil after-clear-weight heavy after-clear-fg \"DarkSlateBlue\" set-again nil get-weight-again ultra-light get-slant-again oblique)""#
     ]];
@@ -8033,8 +7614,6 @@ fn ft_hyper_face_cache_invalidation_after_face_modify() {
 
 #[test]
 fn ft_hyper_face_with_display_table_slot_face_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (display-table-fbound t set-display-table-slot-fbound t 97 set-glyph-ok describe-display-table fbound standard-display-table #^[nil nil display-table nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] buffer-display-table nil)""#
     ]];
@@ -8067,8 +7646,6 @@ fn ft_hyper_face_with_display_table_slot_face_interaction() {
 
 #[test]
 fn ft_hyper_face_font_lock_fontify_syntactically_region_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function font-lock-fontify-syntactically)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -8089,8 +7666,6 @@ fn ft_hyper_face_font_lock_fontify_syntactically_region_deep() {
 
 #[test]
 fn ft_hyper_face_with_overlay_created_from_property_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (text-props ((1 bold) (10 bold) (17 italic) (25 italic) (36 underline) (45 underline) (52 underline)) char-props ((1 (:background \"red\")) (10 (:background \"red\")) (17 (:background \"green\")) (25 (:background \"green\")) (36 (:background \"yellow\")) (45 (:background \"yellow\")) (52 (:background \"yellow\"))) text-props-removed ((1 nil (:background \"red\")) (10 nil (:background \"red\")) (17 nil (:background \"green\")) (25 nil (:background \"green\")) (36 nil (:background \"yellow\")) (45 nil (:background \"yellow\")) (52 nil (:background \"yellow\"))) ((1 nil) (10 nil) (17 nil) (36 nil) (45 nil) (52 nil)))""#
     ]];
@@ -8124,8 +7699,6 @@ fn ft_hyper_face_with_overlay_created_from_property_deep() {
 
 #[test]
 fn ft_hyper_face_font_lock_string_literal_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (format-string-face font-lock-string-face multi-string-fontified nil docstring-face font-lock-doc-face non-string-face nil defun-face font-lock-keyword-face)""#
     ]];
@@ -8150,8 +7723,6 @@ fn ft_hyper_face_font_lock_string_literal_face_deep() {
 
 #[test]
 fn ft_hyper_face_with_buffer_unibyte_multibyte_conversion_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 32 38)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -8171,8 +7742,6 @@ fn ft_hyper_face_with_buffer_unibyte_multibyte_conversion_deep() {
 
 #[test]
 fn ft_hyper_face_font_lock_global_mode_toggle_effect_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (global-font-lock-mode-fbound t font-lock-global-modes t global-font-lock-enabled (nil fbound no-enable-func))""#
     ]];
@@ -8197,8 +7766,6 @@ fn ft_hyper_face_font_lock_global_mode_toggle_effect_deep() {
 
 #[test]
 fn ft_hyper_face_changing_faces_on_different_frames_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-on-frame ok get-on-frame bold set-fg-on-frame ok get-fg-on-frame \"red\" set-font-on-frame ok get-font-on-frame nil reset ok)""#
     ]];
@@ -8220,8 +7787,6 @@ fn ft_hyper_face_changing_faces_on_different_frames_deep() {
 
 #[test]
 fn ft_apex_face_text_property_position_zero_large_high_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-at-start bold face-at-100 italic face-at-200 underline face-at-300 (:foreground \"red\") face-at-400 (:background \"yellow\") face-at-500 (:background \"yellow\") next-prop-changes (100 200 300 400 nil) interval-count 5 previous-prop-changes (1 100 200 300 400))""#
     ]];
@@ -8250,8 +7815,6 @@ fn ft_apex_face_text_property_position_zero_large_high_deep() {
 
 #[test]
 fn ft_apex_face_property_boundary_at_line_breaks_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-across-lines ((1 bold 1) (5 italic 1) (15 italic 1) (28 nil 1) (29 underline 2) (40 (:foreground \"red\") 2) (52 nil 2) (53 nil 2) (54 (:background \"yellow\") 2) (64 (:foreground \"blue\" :weight bold) 4) (80 (:foreground \"blue\" :weight bold) 4) (88 (:foreground \"blue\" :weight bold) 5)) prop-cross-newline (5 28 29 35 54 64 89) line-end-faces (nil nil nil (:foreground \"blue\" :weight bold)))""#
     ]];
@@ -8278,8 +7841,6 @@ fn ft_apex_face_property_boundary_at_line_breaks_deep() {
 
 #[test]
 fn ft_apex_face_font_lock_mode_toggle_save_restore_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((org-todo org-level-1) nil (org-todo org-level-1) (org-todo org-level-1) (org-done org-level-1))""#
     ]];
@@ -8319,8 +7880,6 @@ fn ft_apex_face_font_lock_mode_toggle_save_restore_deep() {
 
 #[test]
 fn ft_apex_face_cache_clear_then_immediate_read_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-clear-weight bold before-clear-slant italic clear-cache nil after-clear-weight bold after-clear-slant italic after-clear-fg \"red\" after-clear-fg-frame \"red\")""#
     ]];
@@ -8342,8 +7901,6 @@ fn ft_apex_face_cache_clear_then_immediate_read_deep() {
 
 #[test]
 fn ft_apex_face_with_double_property_removal_same_region_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-after ((1 bold) (5 bold) (10 nil) (15 nil) (20 nil) (25 nil) (30 nil) (35 nil) (40 bold) (45 bold) (50 bold) (54 bold)) prop-a-after (val-a val-a nil nil val-a val-a) prop-b-after (val-b val-b val-b nil nil nil val-b) prop-c-after (val-c val-c val-c val-c val-c val-c val-c) interval-count 6)""#
     ]];
@@ -8368,8 +7925,6 @@ fn ft_apex_face_with_double_property_removal_same_region_deep() {
 
 #[test]
 fn ft_apex_face_indirect_buffer_face_with_different_props_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (base-text-props (bold bold italic italic underline underline (:foreground \"red\") (:foreground \"red\") (:foreground \"red\")) clone-text-props (bold bold italic italic underline underline (:foreground \"red\") (:foreground \"red\") (:foreground \"red\")) (after-base-edit ((:foreground \"green\" :weight bold) (:foreground \"green\" :weight bold) italic italic (:background \"yellow\") (:background \"yellow\") (:foreground \"red\") (:foreground \"red\") (:foreground \"red\")) clone-after-base-edit ((:foreground \"green\" :weight bold) (:foreground \"green\" :weight bold) italic italic (:background \"yellow\") (:background \"yellow\") (:foreground \"red\") (:foreground \"red\") (:foreground \"red\"))) (after-clone-edit ((:foreground \"green\" :weight bold) (:foreground \"green\" :weight bold) (:slant italic :background \"cyan\") (:slant italic :background \"cyan\") (:background \"yellow\") (:background \"yellow\") (:foreground \"purple\" :weight bold) (:foreground \"purple\" :weight bold) (:foreground \"purple\" :weight bold)) base-after-clone-edit ((:foreground \"green\" :weight bold) (:foreground \"green\" :weight bold) (:slant italic :background \"cyan\") (:slant italic :background \"cyan\") (:background \"yellow\") (:background \"yellow\") (:foreground \"purple\" :weight bold) (:foreground \"purple\" :weight bold) (:foreground \"purple\" :weight bold))))""#
     ]];
@@ -8410,8 +7965,6 @@ fn ft_apex_face_indirect_buffer_face_with_different_props_deep() {
 
 #[test]
 fn ft_apex_face_with_emoji_and_special_unicode_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 20 26)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -8433,8 +7986,6 @@ fn ft_apex_face_with_emoji_and_special_unicode_faces() {
 
 #[test]
 fn ft_apex_face_with_font_lock_regexp_compilation_errors_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (add-invalid-regexp added-with-error add-valid-after-invalid valid-added-ok remove-keywords removed-ok)""#
     ]];
@@ -8467,8 +8018,6 @@ fn ft_apex_face_with_font_lock_regexp_compilation_errors_deep() {
 
 #[test]
 fn ft_omega_face_text_property_search_with_limit_bounds_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (find-bold-in-range 17 find-bold-in-full 1 find-not-all-bold 5 find-not-all-italic-start 1 next-bold-after-10 (13 (:foreground \"red\")) prev-italic-before-30 (29 (:foreground \"green\")) search-with-limit 10 search-no-match nil)""#
     ]];
@@ -8503,8 +8052,6 @@ fn ft_omega_face_text_property_search_with_limit_bounds_deep() {
 
 #[test]
 fn ft_omega_face_with_overlay_hidden_via_overlay_property_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -8530,8 +8077,6 @@ fn ft_omega_face_with_overlay_hidden_via_overlay_property_deep() {
 
 #[test]
 fn ft_omega_face_font_lock_fontify_block_function_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-fontify-block-fbound t (defun-face font-lock-keyword-face let-face font-lock-keyword-face x-face nil) (block-defun-face font-lock-keyword-face))""#
     ]];
@@ -8564,8 +8109,6 @@ fn ft_omega_face_font_lock_fontify_block_function_combo() {
 
 #[test]
 fn ft_omega_face_with_copy_face_via_face_all_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (bold-underline-after-set t copy-underline t copy-overline t copy-box 1 copy-weight bold reset-ok bold-after-reset nil)""#
     ]];
@@ -8588,8 +8131,6 @@ fn ft_omega_face_with_copy_face_via_face_all_attributes() {
 
 #[test]
 fn ft_omega_face_property_find_with_predicate_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (find-value-gt-15 nil find-face-bold 1 find-extra-data 1 find-non-existent nil)""#
     ]];
@@ -8621,8 +8162,6 @@ fn ft_omega_face_property_find_with_predicate_deep() {
 
 #[test]
 fn ft_omega_face_overlay_window_specific_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -8649,8 +8188,6 @@ fn ft_omega_face_overlay_window_specific_face_deep() {
 
 #[test]
 fn ft_omega_face_color_distance_rgb_transformations_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (name-to-rgb-red (1.0 0.0 0.0) rgb-to-hex-red \"#ff0000\" name-to-rgb-green (0.0 1.0 0.0) name-to-rgb-blue (0.0 0.0 1.0) rgb-to-hsl-red (0.0 1.0 0.5) hsl-to-rgb (1.0 0.0 0.0) color-gradient ((0.8333333333333334 0.0 0.16666666666666666) (0.6666666666666667 0.0 0.3333333333333333) (0.5000000000000001 0.0 0.5) (0.3333333333333335 0.0 0.6666666666666666) (0.16666666666666682 0.0 0.8333333333333333)) color-dark-p-red no)""##
     ]];
@@ -8674,8 +8211,6 @@ fn ft_omega_face_color_distance_rgb_transformations_deep() {
 
 #[test]
 fn ft_omega_face_with_font_lock_fontify_after_change_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((font-lock-keyword-face font-lock-function-name-face nil nil) (font-lock-keyword-face font-lock-function-name-face nil nil))""#
     ]];
@@ -8703,8 +8238,6 @@ fn ft_omega_face_with_font_lock_fontify_after_change_deep() {
 
 #[test]
 fn ft_maxedge_face_interval_tree_rebuild_after_many_inserts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (spot-checks ((1 bold) (6 italic) (11 underline) (20 (:foreground \"red\")) (35 italic) (50 (:background \"yellow\")) (70 (:foreground \"red\")) (90 underline)) interval-count 20 prop-changes (6 11 16 21 36) prev-changes (6 21 36 56 86))""#
     ]];
@@ -8732,8 +8265,6 @@ fn ft_maxedge_face_interval_tree_rebuild_after_many_inserts() {
 
 #[test]
 fn ft_maxedge_overlay_property_at_start_end_of_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces ((1 (:background \"red\") 2) (3 (:background \"red\") 2) (5 (:foreground \"blue\") 1) (10 (:foreground \"blue\") 1) (25 (:foreground \"blue\") 1) (40 (:foreground \"blue\") 1) (48 (:background \"yellow\") 2) (51 nil 0)) overlay-starts (1 1 48) overlay-ends (51 5 51) overlays-at-buffer-start (#<overlay in no buffer> #<overlay in no buffer>) overlays-at-buffer-end nil cleaned)""#
     ]];
@@ -8763,8 +8294,6 @@ fn ft_maxedge_overlay_property_at_start_end_of_buffer() {
 
 #[test]
 fn ft_maxedge_face_with_raise_attribute_combined_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-raise-positive t get-raise-positive t set-raise-negative t get-raise-negative t set-raise-zero t get-raise-zero t set-raise-with-other-attrs t get-all-after-set (t bold italic t))""#
     ]];
@@ -8808,8 +8337,6 @@ fn ft_maxedge_face_with_raise_attribute_combined_deep() {
 
 #[test]
 fn ft_maxedge_font_lock_fontify_block_with_nested_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"defun\" font-lock-keyword-face nil) (\"outer\" font-lock-function-name-face nil) (\"let\" font-lock-keyword-face nil) (\"lambda\" font-lock-keyword-face nil) (\"funcall\" nil nil) (\"inner\" nil nil))""#
     ]];
@@ -8836,8 +8363,6 @@ fn ft_maxedge_font_lock_fontify_block_with_nested_functions() {
 
 #[test]
 fn ft_maxedge_face_text_property_add_to_empty_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (empty-before-face nil empty-before-fontified nil empty-interval-count 0 (after-face bold after-fontified nil after-interval-count 2) (after-erase-face nil after-erase-interval-count 0) (reinsert-faces ((1 italic) (7 italic) (13 underline) (20 underline) (30 (:foreground \"red\")) (40 (:foreground \"red\")) (46 (:foreground \"red\"))) reinsert-interval-count 3))""#
     ]];
@@ -8877,8 +8402,6 @@ fn ft_maxedge_face_text_property_add_to_empty_buffer() {
 
 #[test]
 fn ft_maxedge_face_overlay_with_multiple_faces_appended_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-at-point (:foreground \"blue\" :weight bold :slant italic :background \"yellow\" :underline t) face-at-10 (:foreground \"blue\" :weight bold :slant italic :background \"yellow\" :underline t) face-at-30 (:foreground \"blue\" :weight bold :slant italic :background \"yellow\" :underline t) face-at-50 (:foreground \"blue\" :weight bold :slant italic :background \"yellow\" :underline t) facep-face nil overlay-props-count 2 cleaned)""#
     ]];
@@ -8906,8 +8429,6 @@ fn ft_maxedge_face_overlay_with_multiple_faces_appended_deep() {
 
 #[test]
 fn ft_maxedge_face_buffer_local_face_remap_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial-face bold initial-remap-alist nil add-relative ok face-after-remap bold remap-alist-after ((bold (:slant italic) (:foreground \"red\") bold)) add-another ok face-after-another bold remap-alist-after-another ((bold (:slant italic) (:foreground \"red\") bold)) reset-all ok face-after-reset bold remap-alist-after-reset ((bold (:slant italic) (:foreground \"red\") bold)))""#
     ]];
@@ -8935,8 +8456,6 @@ fn ft_maxedge_face_buffer_local_face_remap_complex() {
 
 #[test]
 fn ft_maxedge_face_compare_via_attribute_extraction_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"Invalid face\" default-on)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -8958,8 +8477,6 @@ fn ft_maxedge_face_compare_via_attribute_extraction_deep() {
 
 #[test]
 fn ft_zenith_face_with_invalid_face_name_error_handling_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (facep-nil nil facep-number nil facep-string nil facep-list nil facep-consp nil face-attr-nil-face (error (\"Invalid face\")) set-face-attr-nil-face error face-font-nil-face error face-foreground-nil-face error make-face-valid really-new-face facep-after-make [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified])""#
     ]];
@@ -8983,8 +8500,6 @@ fn ft_zenith_face_with_invalid_face_name_error_handling_deep() {
 
 #[test]
 fn ft_zenith_face_overlay_before_after_display_string_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -9008,8 +8523,6 @@ fn ft_zenith_face_overlay_before_after_display_string_deep() {
 
 #[test]
 fn ft_zenith_face_font_lock_set_defaults_then_refontify_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-fontify ((1 nil nil) (10 nil nil) (20 nil nil) (30 nil nil)) set-defaults ok after-fontify ((1 nil nil) (10 nil nil) (20 nil nil) (30 nil nil)) unfontify ((1 nil) (10 nil) (20 nil) (30 nil)) refontify ((1 nil) (10 nil) (20 nil) (30 nil)))""#
     ]];
@@ -9040,8 +8553,6 @@ fn ft_zenith_face_font_lock_set_defaults_then_refontify_deep() {
 
 #[test]
 fn ft_zenith_face_text_property_change_hook_on_face_region_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial-hook-count 0 initial-face bold 0 0 0 final-hook-count 0 final-faces ((1 bold) (5 bold) (10 nil) (15 nil) (20 nil) (25 bold) (30 bold) (40 bold) (45 bold)))""#
     ]];
@@ -9076,8 +8587,6 @@ fn ft_zenith_face_text_property_change_hook_on_face_region_deep() {
 
 #[test]
 fn ft_zenith_face_overlay_rear_advance_front_advance_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument bufferp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -9108,8 +8617,6 @@ fn ft_zenith_face_overlay_rear_advance_front_advance_combo() {
 
 #[test]
 fn ft_zenith_face_font_lock_keywords_case_fold_search_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 4""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -9139,8 +8646,6 @@ fn ft_zenith_face_font_lock_keywords_case_fold_search_deep() {
 
 #[test]
 fn ft_zenith_face_with_propertize_create_then_modify_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (propertized-face bold propertized-key my-value propertized-fontified t string-length 18 (after-set-face italic after-set-old-key nil after-set-new-key new-val) (after-add-face ((:underline t) italic) facep-result nil))""#
     ]];
@@ -9172,8 +8677,6 @@ fn ft_zenith_face_with_propertize_create_then_modify_deep() {
 
 #[test]
 fn ft_zenith_face_with_last_nonzero_length_property_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (single-char-face bold single-char-fontified nil single-char-props (face bold) single-char-interval-count 1 (after-extend-faces ((1 bold) (2 nil) (3 nil) (5 nil) (8 nil) (10 nil)) after-extend-interval-count 2))""#
     ]];
@@ -9200,8 +8703,6 @@ fn ft_zenith_face_with_last_nonzero_length_property_deep() {
 
 #[test]
 fn ft_cosmic_overlay_variable_width_insert_delete_boundary_test() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 45)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -9232,8 +8733,6 @@ fn ft_cosmic_overlay_variable_width_insert_delete_boundary_test() {
 
 #[test]
 fn ft_cosmic_face_text_property_sticky_at_insertion_point_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments put-text-property 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -9254,8 +8753,6 @@ fn ft_cosmic_face_text_property_sticky_at_insertion_point_deep() {
 
 #[test]
 fn ft_cosmic_face_font_lock_mode_on_off_multiple_cycles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((org-todo org-level-1) nil) (nil nil) ((org-todo org-level-1) nil) (nil nil) ((org-todo org-level-1) nil) (nil nil) ((org-todo org-level-1) nil))""#
     ]];
@@ -9283,8 +8780,6 @@ fn ft_cosmic_face_font_lock_mode_on_off_multiple_cycles() {
 
 #[test]
 fn ft_cosmic_face_overlay_insert_behind_front_hooks_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-insert nil faces-before ((1 nil) (5 (:background \"yellow\")) (10 (:background \"yellow\")) (15 nil) (20 (:background \"cyan\")) (25 (:background \"cyan\")) (30 (:background \"cyan\")) (35 nil) (40 nil) (50 nil)) nil nil cleaned)""#
     ]];
@@ -9313,8 +8808,6 @@ fn ft_cosmic_face_overlay_insert_behind_front_hooks_priority() {
 
 #[test]
 fn ft_cosmic_face_text_property_search_any_with_nil_value_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (find-bold 1 find-nil-face 10 find-non-nil 40 find-with-nil-prop (10 30) prop-not-all 1)""#
     ]];
@@ -9344,8 +8837,6 @@ fn ft_cosmic_face_text_property_search_any_with_nil_value_deep() {
 
 #[test]
 fn ft_cosmic_face_display_table_glyph_face_interaction_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (display-table-created ok face-still-present (:foreground \"blue\") display-table-slots (nil nil) describe-display-fbound t)""#
     ]];
@@ -9376,8 +8867,6 @@ fn ft_cosmic_face_display_table_glyph_face_interaction_deep() {
 
 #[test]
 fn ft_cosmic_face_font_lock_global_fontify_mode_toggle_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-mode-before nil turn-on ok font-lock-mode-after-on nil fontify-buffer ok face-after-fontify nil fontified-after nil turn-off ok font-lock-mode-after-off nil face-after-off nil fontified-after-off nil turn-on-again ok face-after-again nil)""#
     ]];
@@ -9406,8 +8895,6 @@ fn ft_cosmic_face_font_lock_global_fontify_mode_toggle_buffer() {
 
 #[test]
 fn ft_cosmic_face_overlay_make_and_move_and_delete_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((5 (:foreground \"blue\")) (10 (:background \"yellow\")) (15 (:background \"yellow\")) (20 (:foreground \"blue\")) (25 (:foreground \"blue\")) (30 (:foreground \"blue\")) (40 (:foreground \"blue\")) (50 (:foreground \"blue\"))) ((5 (:foreground \"blue\")) (10 (:foreground \"blue\")) (15 (:foreground \"blue\")) (20 (:background \"yellow\")) (25 (:background \"yellow\")) (30 (:foreground \"blue\")) (40 (:foreground \"blue\")) (50 (:foreground \"blue\"))) ((5 (:background \"yellow\")) (10 (:background \"yellow\")) (15 (:foreground \"blue\")) (20 (:foreground \"blue\")) (25 (:foreground \"blue\")) (30 (:foreground \"blue\")) (40 (:foreground \"blue\")) (50 (:foreground \"blue\"))) ((5 (:foreground \"blue\")) (10 (:foreground \"blue\")) (15 (:foreground \"blue\")) (20 (:foreground \"blue\")) (25 (:foreground \"blue\")) (30 (:foreground \"blue\")) (40 (:foreground \"blue\")) (50 (:foreground \"blue\"))) ((5 (:foreground \"blue\")) (10 (:foreground \"blue\")) (15 (:foreground \"blue\")) (20 (:foreground \"blue\")) (25 (:foreground \"blue\")) (30 (:background \"yellow\")) (40 (:background \"yellow\")) (50 (:foreground \"blue\"))))""#
     ]];
@@ -9441,8 +8928,6 @@ fn ft_cosmic_face_overlay_make_and_move_and_delete_deep() {
 
 #[test]
 fn ft_nova_face_multi_overlay_same_buffer_region_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (same-region-overlay-count 4 face-at-20 (:slant italic) all-overlay-faces ((:slant italic) (:underline t) (:foreground \"green\" :weight bold) (:background \"red\")) text-prop-face (:foreground \"blue\") cleaned)""#
     ]];
@@ -9467,8 +8952,6 @@ fn ft_nova_face_multi_overlay_same_buffer_region_faces() {
 
 #[test]
 fn ft_nova_face_add_text_properties_multiple_regions_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-by-region ((1 1 bold first) (15 1 bold first) (30 1 bold first) (32 1 italic second) (45 1 italic second) (59 2 italic second) (61 2 underline third) (75 2 underline third) (92 2 underline third)) prop-changes-across-newlines (31 60 93) interval-count 6)""#
     ]];
@@ -9494,8 +8977,6 @@ fn ft_nova_face_add_text_properties_multiple_regions_deep() {
 
 #[test]
 fn ft_nova_face_font_lock_ensure_versus_fontify_buffer_diff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-any-fontify ((1 nil nil) (10 nil nil) (20 nil nil) (30 nil nil)) after-ensure ((1 nil nil) (10 font-lock-function-name-face nil) (20 nil nil) (30 nil nil)) after-fontify-buffer ((1 nil nil) (10 font-lock-function-name-face nil) (20 nil nil) (30 nil nil)) font-lock-fontify-region-function bound)""#
     ]];
@@ -9525,8 +9006,6 @@ fn ft_nova_face_font_lock_ensure_versus_fontify_buffer_diff() {
 
 #[test]
 fn ft_nova_face_with_overlay_property_at_overlay_boundaries_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (at-start (nil (:background \"yellow\")) at-end ((:background \"yellow\") nil) inside (:background \"yellow\") help-echo \"This is overlay text\" has-keymap t has-local-map t overlay-props-count 8 cleaned)""#
     ]];
@@ -9554,8 +9033,6 @@ fn ft_nova_face_with_overlay_property_at_overlay_boundaries_deep() {
 
 #[test]
 fn ft_nova_face_text_properties_at_various_buffer_positions_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (pos-1 (extra-property first-ten face (:foreground \"blue\")) pos-5 (extra-property first-ten face (:foreground \"blue\")) pos-10 (face (:foreground \"blue\")) pos-11 (face (:foreground \"blue\")) pos-25 (face (:foreground \"blue\")) pos-40 (extra-property last-thirteen face (:foreground \"blue\")) pos-52 (extra-property last-thirteen face (:foreground \"blue\")) prop-any-first-ten 1 prop-any-last 40 prop-any-none nil)""#
     ]];
@@ -9583,8 +9060,6 @@ fn ft_nova_face_text_properties_at_various_buffer_positions_deep() {
 
 #[test]
 fn ft_nova_face_org_font_lock_defface_present_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (org-level-faces ((1 org-level-1 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (2 org-level-2 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (3 org-level-3 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (4 org-level-4 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (5 org-level-5 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (6 org-level-6 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (7 org-level-7 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (8 org-level-8 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified])) org-todo-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] org-done-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] org-priority-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] org-tag-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] org-date-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] org-link-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] org-block-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] org-table-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] org-drawer-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] org-special-keyword-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] org-document-title-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] org-meta-line-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] org-checkbox-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] org-verbatim-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] org-code-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] org-formula-face [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified])""#
     ]];
@@ -9616,8 +9091,6 @@ fn ft_nova_face_org_font_lock_defface_present_check() {
 
 #[test]
 fn ft_nova_face_with_property_interval_deletion_at_boundaries_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 36 36)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -9645,8 +9118,6 @@ fn ft_nova_face_with_property_interval_deletion_at_boundaries_deep() {
 
 #[test]
 fn ft_nova_face_text_property_character_width_multi_column_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-and-widths ((1 65 bold 1 1) (2 12356 italic 2 2) (3 12429 italic 2 2) (4 12399 underline 2 2) (5 88 underline 1 1) (7 90 (:foreground \"red\") 1 1) (9 44544 (:foreground \"red\") 2 2) (12 12488 (:foreground \"red\") 2 2) (15 68 nil 1 1)) string-width-of-region 14 byte-length 31 interval-count 5)""#
     ]];
@@ -9669,8 +9140,6 @@ fn ft_nova_face_text_property_character_width_multi_column_deep() {
 
 #[test]
 fn ft_void_face_overlay_before_string_with_multiple_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -9694,8 +9163,6 @@ fn ft_void_face_overlay_before_string_with_multiple_faces_deep() {
 
 #[test]
 fn ft_void_face_font_lock_comment_delimiter_face_in_modes_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (emacs-lisp-comment (font-lock-comment-face font-lock-keyword-face) c-mode-comment (font-lock-comment-face font-lock-type-face))""#
     ]];
@@ -9726,8 +9193,6 @@ fn ft_void_face_font_lock_comment_delimiter_face_in_modes_deep() {
 
 #[test]
 fn ft_void_face_text_property_next_change_with_object_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (next-prop-change-with-limit 6 next-prop-change-to-end 6 prev-prop-change-with-limit 31 prop-any-first 1 prop-any-middle 11 prop-not-all-first-half 6 prop-not-all-full 6 object-intervals 7)""#
     ]];
@@ -9757,8 +9222,6 @@ fn ft_void_face_text_property_next_change_with_object_deep() {
 
 #[test]
 fn ft_void_face_overlay_line_prefix_wrap_prefix_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -9782,8 +9245,6 @@ fn ft_void_face_overlay_line_prefix_wrap_prefix_face_deep() {
 
 #[test]
 fn ft_void_face_property_accumulation_via_multiple_add_calls_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-at-start ((:underline t) val1 val2) face-at-middle ((:slant italic) val1 val2 val3) face-at-end (((:weight bold) (:foreground \"blue\")) val1) text-props-at-1 6 text-props-at-20 8 text-props-at-47 4)""#
     ]];
@@ -9808,8 +9269,6 @@ fn ft_void_face_property_accumulation_via_multiple_add_calls_deep() {
 
 #[test]
 fn ft_void_face_font_lock_regexp_subgroup_highlight_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"email\" font-lock-keyword-face) (\"user@example.com\" font-lock-warning-face) (\"url\" font-lock-keyword-face) (\"https://example.org\" font-lock-function-name-face) (\"path\" font-lock-keyword-face) (\"/usr/local/bin\" font-lock-string-face))""#
     ]];
@@ -9839,8 +9298,6 @@ fn ft_void_face_font_lock_regexp_subgroup_highlight_face() {
 
 #[test]
 fn ft_void_face_overlay_category_and_face_inheritance_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -9864,8 +9321,6 @@ fn ft_void_face_overlay_category_and_face_inheritance_deep() {
 
 #[test]
 fn ft_void_face_with_zero_length_string_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (empty-string-face nil empty-string-bold-face nil empty-string-red-face nil normal-char-face nil empty-string-length 0 bold-empty-length 0 empty-string-props nil empty-string-no-props nil)""#
     ]];
@@ -9890,8 +9345,6 @@ fn ft_void_face_with_zero_length_string_faces_deep() {
 
 #[test]
 fn ft_abyss_face_overlay_evaporate_with_insert_before_after_text_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-delete ((1 nil 0) (10 nil 0) (15 (:background \"yellow\") 1) (20 (:background \"yellow\") 1) (25 (:background \"yellow\") 1) (30 nil 0) (35 nil 0) (45 nil 0)) after-delete ((1 nil 0) (10 nil 0) (15 nil 0) (20 nil 0) (25 nil 0) (30 nil 0) (35 nil 0)) overlay-deleted t)""#
     ]];
@@ -9917,8 +9370,6 @@ fn ft_abyss_face_overlay_evaporate_with_insert_before_after_text_deep() {
 
 #[test]
 fn ft_abyss_face_attribute_all_atts_extraction_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-all-atts ((:family . \"default\") (:foundry . \"default\") (:width . normal) (:height . 1) (:weight . normal) (:slant . normal) (:underline) (:overline) (:extend) (:strike-through) (:box) (:inverse-video) (:foreground . \"unspecified-fg\") (:background . \"unspecified-bg\") (:stipple) (:inherit)) bold-all-atts ((:family . unspecified) (:foundry . unspecified) (:width . unspecified) (:height . unspecified) (:weight . bold) (:slant . unspecified) (:underline . unspecified) (:overline . unspecified) (:extend . unspecified) (:strike-through . unspecified) (:box . unspecified) (:inverse-video . unspecified) (:foreground . unspecified) (:background . unspecified) (:stipple . unspecified) (:inherit . unspecified)) all-atts-length-default 16 default-foreground \"unspecified-fg\" default-background \"unspecified-bg\" default-font nil default-size 1)""#
     ]];
@@ -9944,8 +9395,6 @@ fn ft_abyss_face_attribute_all_atts_extraction_deep() {
 
 #[test]
 fn ft_abyss_overlays_in_order_by_priority_and_position_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (overlays-sorted ((30 50 100 (:background \"orange\")) (10 30 75 (:background \"blue\")) (1 20 50 (:background \"red\")) (5 25 50 (:background \"green\")) (20 40 25 (:background \"yellow\"))) faces-at-10 (:background \"blue\") faces-at-25 (:background \"blue\") faces-at-35 (:background \"orange\") max-priority-at-10 75 cleaned)""#
     ]];
@@ -9977,8 +9426,6 @@ fn ft_abyss_overlays_in_order_by_priority_and_position_deep() {
 
 #[test]
 fn ft_abyss_face_font_lock_unfontify_region_then_refontify_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((org-todo org-level-1) nil) (nil nil) (nil nil) ((org-todo org-level-1) nil))""#
     ]];
@@ -10008,8 +9455,6 @@ fn ft_abyss_face_font_lock_unfontify_region_then_refontify_deep() {
 
 #[test]
 fn ft_abyss_face_buffer_string_property_survival_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (local-face (:foreground \"blue\") local-extra first-half via-buffer-string (copy-face (:foreground \"blue\") copy-extra first-half copy-face-25 (:foreground \"blue\") copy-extra-25 second-half) via-buffer-substring (sub-face (:foreground \"blue\") sub-extra first-half))""#
     ]];
@@ -10045,8 +9490,6 @@ fn ft_abyss_face_buffer_string_property_survival_deep() {
 
 #[test]
 fn ft_abyss_face_font_lock_fontify_region_with_boundary_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontified-first-half ((1 org-level-1 nil) (5 (org-todo org-level-1) nil) (10 org-level-1 nil) (15 org-level-1 nil)) not-fontified-second ((18 nil) (20 nil) (25 nil)) after-full-fontify ((1 nil) (5 nil) (10 nil) (15 nil) (18 nil) (20 nil) (25 nil)))""#
     ]];
@@ -10073,8 +9516,6 @@ fn ft_abyss_face_font_lock_fontify_region_with_boundary_deep() {
 
 #[test]
 fn ft_abyss_face_property_change_after_text_insert_at_each_pos_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((pos 2 face nil) (pos 3 face nil) (pos 4 face nil) (pos 5 face nil) (pos 6 face nil))""#
     ]];
@@ -10095,8 +9536,6 @@ fn ft_abyss_face_property_change_after_text_insert_at_each_pos_deep() {
 
 #[test]
 fn ft_abyss_face_font_lock_mode_without_mode_hooks_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-default-function bound font-lock-support-mode jit-lock-mode fast-lock-mode not-fbound lazy-lock-mode not-fbound jit-lock-stealth-fontify no-stealth-fontify font-lock-after-fontify-buffer ok)""#
     ]];
@@ -10126,8 +9565,6 @@ fn ft_abyss_face_font_lock_mode_without_mode_hooks_deep() {
 
 #[test]
 fn ft_infinity_face_text_property_interval_split_then_insert_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments put-text-property 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -10152,8 +9589,6 @@ fn ft_infinity_face_text_property_interval_split_then_insert_deep() {
 
 #[test]
 fn ft_infinity_face_overlay_end_start_boundary_exact_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-at-5 ((:background \"red\") 1) faces-at-6 ((:background \"green\") 1) faces-at-11 ((:background \"blue\") 1) faces-at-16 ((:background \"yellow\") 1) faces-at-20 (:background \"yellow\") after-insert-at-boundary ((:background \"red\") (:background \"green\") (:background \"green\") (:background \"green\")) cleaned)""#
     ]];
@@ -10180,8 +9615,6 @@ fn ft_infinity_face_overlay_end_start_boundary_exact_deep() {
 
 #[test]
 fn ft_infinity_face_text_property_with_alternating_values_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments #<subr null> 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -10205,8 +9638,6 @@ fn ft_infinity_face_text_property_with_alternating_values_deep() {
 
 #[test]
 fn ft_infinity_face_set_face_underline_with_colors_and_styles_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (red-wave (:color \"red\" :style wave) blue-line (:color \"blue\" :style line) green-double (:color \"green\" :style double-line) orange-dots (:color \"orange\" :style dots) purple-dash no no-color-wave (:style wave) clear nil)""#
     ]];
@@ -10227,8 +9658,6 @@ fn ft_infinity_face_set_face_underline_with_colors_and_styles_deep() {
 
 #[test]
 fn ft_infinity_face_font_lock_with_overlays_after_edit_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (search-failed \"TODO\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -10263,8 +9692,6 @@ fn ft_infinity_face_font_lock_with_overlays_after_edit_deep() {
 
 #[test]
 fn ft_infinity_face_set_face_box_with_various_formats_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (box-simple 1 box-line-width (:line-width 3) box-color (:line-width 2 :color \"red\") box-style (:line-width 1 :color \"blue\" :style pressed-button) box-released (:style released-button) box-off nil)""#
     ]];
@@ -10284,8 +9711,6 @@ fn ft_infinity_face_set_face_box_with_various_formats_deep() {
 
 #[test]
 fn ft_infinity_face_text_property_character_by_character_access_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (char-by-char ((1 65 bold) (2 66 bold) (3 67 bold) (4 68 bold) (5 69 italic) (6 70 italic) (7 71 italic) (8 72 italic) (9 73 italic) (10 74 underline) (11 75 underline) (12 76 underline) (13 77 underline) (14 78 underline) (15 79 (:foreground \"red\")) (16 80 (:foreground \"red\")) (17 81 (:foreground \"red\")) (18 82 (:foreground \"red\")) (19 83 (:foreground \"red\")) (20 84 (:background \"yellow\")) (21 85 (:background \"yellow\")) (22 86 (:background \"yellow\")) (23 87 (:background \"yellow\")) (24 88 (:background \"yellow\")) (25 89 (:background \"yellow\")) (26 90 (:background \"yellow\"))) prop-changes-everywhere ((5 italic) (10 underline) (15 (:foreground \"red\")) (20 (:background \"yellow\"))) prop-changes-limit 27)""#
     ]];
@@ -10317,8 +9742,6 @@ fn ft_infinity_face_text_property_character_by_character_access_deep() {
 
 #[test]
 fn ft_infinity_face_font_lock_verbose_and_debug_flags_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-verbose-bound t font-lock-verbose-value nil font-lock-support-mode-bound t font-lock-support-mode-value jit-lock-mode font-lock-maximum-decoration-bound t font-lock-maximum-decoration-value t font-lock-keywords-case-fold-search-bound t font-lock-defaults-function ((lisp-el-font-lock-keywords lisp-el-font-lock-keywords-1 lisp-el-font-lock-keywords-2 elisp-semantic-font-lock-keywords) nil nil nil nil (font-lock-mark-block-function . mark-defun) (font-lock-extra-managed-props mouse-face cursor-sensor-functions help-echo) (font-lock-syntactic-face-function . lisp-font-lock-syntactic-face-function)) font-lock-set-defaults ok)""#
     ]];
@@ -10347,8 +9770,6 @@ fn ft_infinity_face_font_lock_verbose_and_debug_flags_deep() {
 
 #[test]
 fn ft_eternal_face_overlay_make_delete_recreate_same_region_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 (:foreground \"blue\") 0) (10 (:foreground \"blue\") 0) (20 (:foreground \"blue\") 0) (30 (:foreground \"blue\") 0) (40 (:foreground \"blue\") 0) (50 (:foreground \"blue\") 0) (55 (:foreground \"blue\") 0)) ((1 (:foreground \"blue\") 0) (10 (:background \"yellow\") 1) (20 (:background \"yellow\") 1) (30 (:foreground \"blue\") 0) (40 (:foreground \"blue\") 0) (50 (:foreground \"blue\") 0) (55 (:foreground \"blue\") 0)) ((1 (:foreground \"blue\") 0) (10 (:foreground \"blue\") 0) (20 (:foreground \"blue\") 0) (30 (:foreground \"blue\") 0) (40 (:foreground \"blue\") 0) (50 (:foreground \"blue\") 0) (55 (:foreground \"blue\") 0)) ((1 (:foreground \"blue\") 0) (10 (:foreground \"red\" :weight bold) 1) (20 (:foreground \"red\" :weight bold) 1) (30 (:foreground \"blue\") 0) (40 (:foreground \"blue\") 0) (50 (:foreground \"blue\") 0) (55 (:foreground \"blue\") 0)) ((1 (:foreground \"blue\") 0) (10 (:underline t :slant italic) 1) (20 (:underline t :slant italic) 1) (30 (:foreground \"blue\") 0) (40 (:foreground \"blue\") 0) (50 (:foreground \"blue\") 0) (55 (:foreground \"blue\") 0)))""#
     ]];
@@ -10380,8 +9801,6 @@ fn ft_eternal_face_overlay_make_delete_recreate_same_region_deep() {
 
 #[test]
 fn ft_eternal_face_text_property_at_buffer_start_and_end_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 25 30)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -10407,8 +9826,6 @@ fn ft_eternal_face_text_property_at_buffer_start_and_end_deep() {
 
 #[test]
 fn ft_eternal_face_font_lock_mode_disable_enable_sequence_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((org-todo org-level-1) nil) (nil nil) ((org-todo org-level-1) nil) (nil nil) ((org-todo org-level-1) nil) (nil nil) ((org-todo org-level-1) nil))""#
     ]];
@@ -10436,8 +9853,6 @@ fn ft_eternal_face_font_lock_mode_disable_enable_sequence_deep() {
 
 #[test]
 fn ft_eternal_face_overlay_before_after_propertize_roundtrip_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -10462,8 +9877,6 @@ fn ft_eternal_face_overlay_before_after_propertize_roundtrip_deep() {
 
 #[test]
 fn ft_eternal_face_face_spec_set_with_multiple_displays_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-spec-set-fbound t spec-with-multiple-displays no spec-with-class no spec-with-background no)""#
     ]];
@@ -10496,8 +9909,6 @@ fn ft_eternal_face_face_spec_set_with_multiple_displays_deep() {
 
 #[test]
 fn ft_eternal_face_text_property_interval_object_intervals_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (one-char-no-props 0 (one-char-bold 1 bold) (more-chars 2 (bold nil nil)) (all-cleared 1) (two-intervals 2 (italic italic underline underline)))""#
     ]];
@@ -10529,8 +9940,6 @@ fn ft_eternal_face_text_property_interval_object_intervals_deep() {
 
 #[test]
 fn ft_eternal_face_font_lock_fontify_with_narrowed_buffer_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((org-todo org-level-1) (org-todo org-level-1) (org-todo org-level-1))""#
     ]];
@@ -10563,8 +9972,6 @@ fn ft_eternal_face_font_lock_fontify_with_narrowed_buffer_deep() {
 
 #[test]
 fn ft_eternal_face_property_list_manipulation_via_plist_put_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial-plist (:weight extra-bold :slant italic :foreground nil :underline t) initial-plist-len 6 get-weight bold get-slant italic get-fg \"red\" put-underline ((:weight extra-bold :slant italic :foreground nil :underline t) t) put-override-weight ((:weight extra-bold :slant italic :foreground nil :underline t) extra-bold) remove-fg ((:weight extra-bold :slant italic :foreground nil :underline t) nil) add-multiple ((:weight extra-bold :slant italic :foreground nil :underline t :overline t :box t) 12))""#
     ]];
@@ -10591,8 +9998,6 @@ fn ft_eternal_face_property_list_manipulation_via_plist_put_deep() {
 
 #[test]
 fn ft_omega2_face_text_property_interval_count_after_many_edits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((5 6 7 6 8 5) (underline (:foreground \"red\") (:foreground \"red\") nil eob))""#
     ]];
@@ -10619,8 +10024,6 @@ fn ft_omega2_face_text_property_interval_count_after_many_edits() {
 
 #[test]
 fn ft_omega2_overlay_with_overlay_put_multiple_face_adds_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (final-face (:foreground \"blue\" :weight bold :slant italic :underline t :background \"yellow\") face-at-1 (:foreground \"blue\" :weight bold :slant italic :underline t :background \"yellow\") face-at-30 (:foreground \"blue\" :weight bold :slant italic :underline t :background \"yellow\") face-at-59 (:foreground \"blue\" :weight bold :slant italic :underline t :background \"yellow\") overlay-props-length 2 cleaned)""#
     ]];
@@ -10647,8 +10050,6 @@ fn ft_omega2_overlay_with_overlay_put_multiple_face_adds_deep() {
 
 #[test]
 fn ft_omega2_face_attribute_with_inherit_default_resolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (direct-slant italic inherited-weight normal direct-foreground \"unspecified-fg\" inherited-slant-from-bold normal inherited-weight-from-bold bold face-equal-inherit nil face-differs-inherit nil)""#
     ]];
@@ -10670,8 +10071,6 @@ fn ft_omega2_face_attribute_with_inherit_default_resolution() {
 
 #[test]
 fn ft_omega2_font_lock_keywords_with_overwrite_mode_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"OVERWRITE\" nil nil) (\"keyword\" (:foreground \"red\") nil) (\"face\" (:foreground \"green\") nil) (\"font-lock\" (:foreground \"purple\") nil))""#
     ]];
@@ -10696,8 +10095,6 @@ fn ft_omega2_font_lock_keywords_with_overwrite_mode_deep() {
 
 #[test]
 fn ft_omega2_face_text_property_with_string_value_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (string-face-value-1 \"bold\" string-face-value-2 \"italic\" string-face-value-3 \"underline\" proper-face-value (:foreground \"red\") facep-string1 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] facep-string2 [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] facep-proper nil)""#
     ]];
@@ -10723,8 +10120,6 @@ fn ft_omega2_face_text_property_with_string_value_face_deep() {
 
 #[test]
 fn ft_omega2_face_overlay_with_property_list_at_boundaries_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (at-start-1 nil at-start-2 (:background \"yellow\") inside (:background \"yellow\") at-end-1 (:background \"yellow\") at-end-2 nil overlay-start 10 overlay-end 40 overlay-props-count 8 cleaned)""#
     ]];
@@ -10753,8 +10148,6 @@ fn ft_omega2_face_overlay_with_property_list_at_boundaries_deep() {
 
 #[test]
 fn ft_omega2_font_lock_keywords_multiple_groups_same_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"func\" font-lock-function-name-face) (\"(\" font-lock-keyword-face) (\"42\" (:foreground \"blue\")) (\"string\" font-lock-string-face))""#
     ]];
@@ -10780,8 +10173,6 @@ fn ft_omega2_font_lock_keywords_multiple_groups_same_match() {
 
 #[test]
 fn ft_omega2_face_set_unspecified_then_recheck_attrs_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-weight heavy before-fg \"red\" set-weight-unspecified ok after-weight normal set-all-unspecified ok after-all (normal \"unspecified-fg\" nil))""#
     ]];
@@ -10804,8 +10195,6 @@ fn ft_omega2_face_set_unspecified_then_recheck_attrs_deep() {
 
 #[test]
 fn ft_xero_face_char_property_vs_text_property_precedence_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (text-prop-only (:foreground \"blue\") char-prop-overlay1 (:background \"yellow\") char-prop-overlay2 (:foreground \"red\" :weight bold) char-prop-and-overlay-12 ((:background \"yellow\") . #<overlay in no buffer>) char-prop-and-overlay-20 ((:foreground \"red\" :weight bold) . #<overlay in no buffer>) text-prop-inside-overlays (:foreground \"blue\") cleaned)""#
     ]];
@@ -10834,8 +10223,6 @@ fn ft_xero_face_char_property_vs_text_property_precedence_deep() {
 
 #[test]
 fn ft_xero_face_font_lock_fontify_region_with_fontified_check_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-any-fontify (nil nil nil nil) after-region-1-to-10 (nil nil nil nil) after-full (nil nil nil nil) faces (nil font-lock-keyword-face font-lock-function-name-face nil))""#
     ]];
@@ -10860,8 +10247,6 @@ fn ft_xero_face_font_lock_fontify_region_with_fontified_check_deep() {
 
 #[test]
 fn ft_xero_face_text_property_all_intervals_list_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (interval-count 7 interval-list ((nil nil) (nil nil) (nil nil) (nil nil) (nil nil) (nil nil) (nil nil)) manual-interval-walk ((1 6 bold) (6 11 italic) (11 16 underline) (16 21 (:foreground \"red\")) (21 26 (:background \"yellow\")) (26 31 (:foreground \"blue\"))) manual-interval-limit 36)""#
     ]];
@@ -10894,8 +10279,6 @@ fn ft_xero_face_text_property_all_intervals_list_deep() {
 
 #[test]
 fn ft_xero_face_font_lock_add_keywords_with_keep_flag_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (keep-word-face nil flag-word-face (:foreground \"blue\") remove-keep removed remove-flag removed)""#
     ]];
@@ -10929,8 +10312,6 @@ fn ft_xero_face_font_lock_add_keywords_with_keep_flag_deep() {
 
 #[test]
 fn ft_xero_face_overlay_modification_hooks_trigger_face_preserve() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-count 0 before-face (:background \"yellow\") (after-mod-count 2 face-after-mod (:background \"yellow\")) (after-delete-count 4 face-after-delete (:background \"yellow\")) cleaned)""#
     ]];
@@ -10959,8 +10340,6 @@ fn ft_xero_face_overlay_modification_hooks_trigger_face_preserve() {
 
 #[test]
 fn ft_xero_face_with_text_property_face_and_category_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-and-category ((1 bold cat-bold cat-bold) (5 bold cat-bold cat-bold) (10 italic cat-italic cat-italic) (15 italic cat-italic cat-italic) (20 underline cat-underline cat-underline) (25 underline cat-underline cat-underline) (30 (:foreground \"red\") cat-red cat-red) (35 (:foreground \"red\") cat-red cat-red) (40 (:background \"yellow\") nil nil) (50 (:background \"yellow\") nil nil) (54 (:background \"yellow\") nil nil)) prop-search 10 interval-count 6)""#
     ]];
@@ -10987,8 +10366,6 @@ fn ft_xero_face_with_text_property_face_and_category_deep() {
 
 #[test]
 fn ft_xero_face_font_lock_after_fontify_functions_check_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-after-fontify-buffer-fbound t font-lock-after-fontify-region-fbound nil font-lock-after-change-function-fbound t font-lock-unfontify-buffer-fbound t font-lock-unfontify-region-fbound t font-lock-default-fontify-buffer-fbound t font-lock-default-fontify-region-fbound t font-lock-default-unfontify-buffer-fbound t font-lock-default-unfontify-region-fbound t font-lock-fontify-syntactically-region-fbound t font-lock-fontify-keywords-region-fbound t)""#
     ]];
@@ -11013,8 +10390,6 @@ fn ft_xero_face_font_lock_after_fontify_functions_check_deep() {
 
 #[test]
 fn ft_xero_face_set_face_attribute_int_vs_float_height_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-height-int-100 100 set-height-int-200 200 set-height-float-1.0 no set-height-float-1.5 no set-height-float-0.8 no set-height-int-300 300 default-height 1)""#
     ]];
@@ -11035,8 +10410,6 @@ fn ft_xero_face_set_face_attribute_int_vs_float_height_deep() {
 
 #[test]
 fn ft_zeta_face_property_map_on_face_region_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (wrong-type-argument overlayp (0 4 (face bold)))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -11067,8 +10440,6 @@ fn ft_zeta_face_property_map_on_face_region_deep() {
 
 #[test]
 fn ft_zeta_overlay_evaporate_with_text_insert_and_delete_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-ops ((1 nil 0) (5 (:background \"red\") 1) (8 (:background \"red\") 1) (15 (:background \"green\") 1) (20 (:background \"green\") 1) (30 (:background \"blue\") 1) (35 (:background \"blue\") 1) (45 nil 0) (55 nil 0)) after-insert ((:background \"red\") (:background \"red\") (:background \"red\") nil) after-delete (nil (:background \"green\") (:background \"blue\") (:background \"blue\")) cleaned)""#
     ]];
@@ -11096,8 +10467,6 @@ fn ft_zeta_overlay_evaporate_with_text_insert_and_delete_deep() {
 
 #[test]
 fn ft_zeta_face_make_face_with_every_attribute_set_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (family \"Monospace\" width condensed height 120 weight bold slant italic underline (:color \"red\" :style wave) overline t strike t box (:line-width 3 :color \"blue\" :style pressed-button) inverse t fg \"DarkGreen\" bg \"LightYellow\" extend t set-raise t raise t all-attrs-count 16)""#
     ]];
@@ -11151,8 +10520,6 @@ fn ft_zeta_face_make_face_with_every_attribute_set_deep() {
 
 #[test]
 fn ft_zeta_font_lock_unfontify_region_with_boundaries_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((nil nil nil nil) (nil nil nil nil nil nil) (nil nil nil nil nil nil))""#
     ]];
@@ -11177,8 +10544,6 @@ fn ft_zeta_font_lock_unfontify_region_with_boundaries_deep() {
 
 #[test]
 fn ft_zeta_face_text_properties_in_nested_buffer_inserts_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-across ((1 bold) (5 bold) (10 bold) (15 bold) (23 italic) (28 italic) (31 italic)) interval-count 4 buffer-length 33)""#
     ]];
@@ -11200,8 +10565,6 @@ fn ft_zeta_face_text_properties_in_nested_buffer_inserts_deep() {
 
 #[test]
 fn ft_zeta_face_overlay_priority_multiple_same_value_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -11222,8 +10585,6 @@ fn ft_zeta_face_overlay_priority_multiple_same_value_deep() {
 
 #[test]
 fn ft_zeta_face_face_all_attributes_length_and_keys_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-all-atts-length 16 bold-all-atts-length 16 default-atts-keys ((:family . \"default\") (:width . normal) (:weight . normal) (:underline) (:extend) (:box) (:foreground . \"unspecified-fg\") (:stipple)) default-has-weight nil default-has-family nil default-has-fg nil)""#
     ]];
@@ -11249,8 +10610,6 @@ fn ft_zeta_face_face_all_attributes_length_and_keys_deep() {
 
 #[test]
 fn ft_zeta_face_font_lock_fontify_entire_buffer_twice_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 org-level-1 nil) (5 (org-todo org-level-1) nil) (10 org-level-1 nil) (15 org-level-1 nil) (20 org-level-1 nil)) ((1 org-level-1 nil) (5 (org-todo org-level-1) nil) (10 org-level-1 nil) (15 org-level-1 nil) (20 org-level-1 nil)))""#
     ]];
@@ -11274,8 +10633,6 @@ fn ft_zeta_face_font_lock_fontify_entire_buffer_twice_consistency() {
 
 #[test]
 fn ft_alpha_face_font_lock_syntactic_keywords_in_string_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (format-face nil string-quote-face font-lock-string-face hello-face font-lock-string-face percent-face font-lock-string-face name-face nil)""#
     ]];
@@ -11298,8 +10655,6 @@ fn ft_alpha_face_font_lock_syntactic_keywords_in_string_deep() {
 
 #[test]
 fn ft_alpha_face_text_property_change_at_midpoint_between_regions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces ((1 bold) (5 bold) (10 bold) (11 nil) (15 nil) (20 nil) (21 italic) (25 italic) (30 italic) (31 nil) (35 nil) (40 nil)) prop-changes (11 21 31 41) find-nil 11 find-first-bold 1 interval-count 4)""#
     ]];
@@ -11323,8 +10678,6 @@ fn ft_alpha_face_text_property_change_at_midpoint_between_regions() {
 
 #[test]
 fn ft_alpha_overlay_combined_with_text_property_both_visible() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (text-props ((1 bold nil) (5 bold nil) (10 nil italic) (15 nil italic) (20 underline nil) (25 underline nil) (30 nil nil) (40 nil nil) (50 nil nil) (55 nil nil)) char-props (bold (:background \"yellow\") (:background \"yellow\") (:foreground \"red\" :weight bold) (:foreground \"red\" :weight bold) underline nil) cleaned)""#
     ]];
@@ -11347,8 +10700,6 @@ fn ft_alpha_overlay_combined_with_text_property_both_visible() {
 
 #[test]
 fn ft_alpha_face_font_lock_background_color_via_overlay_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces ((1 font-lock-warning-face (:background \"cyan\" :foreground \"black\")) (5 font-lock-warning-face (:background \"cyan\" :foreground \"black\")) (10 font-lock-warning-face (:background \"cyan\" :foreground \"black\")) (15 nil nil) (20 nil nil) (25 nil (:background \"yellow\" :foreground \"black\")) (30 nil (:background \"yellow\" :foreground \"black\")) (35 nil (:background \"yellow\" :foreground \"black\")) (40 nil (:background \"yellow\" :foreground \"black\")) (50 nil nil)) cleaned)""#
     ]];
@@ -11374,8 +10725,6 @@ fn ft_alpha_face_font_lock_background_color_via_overlay_deep() {
 
 #[test]
 fn ft_alpha_face_all_face_ids_comparison_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-id-default 0 face-id-bold 1 face-id-italic 2 face-id-bold-italic 3 face-id-underline 4 face-equal-default-bold nil face-equal-bold-bold t face-differs-bold nil face-differs-italic nil face-differs-default nil)""#
     ]];
@@ -11398,8 +10747,6 @@ fn ft_alpha_face_all_face_ids_comparison_deep() {
 
 #[test]
 fn ft_alpha_face_with_narrowed_buffer_text_property_persistence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 org-level-1) (5 (org-todo org-level-1)) (10 org-level-1) (15 org-level-1) (20 nil) (30 nil) (35 org-level-1) (40 org-level-1)) ((1 org-level-1) (5 (org-todo org-level-1)) (10 org-level-1) (15 org-level-1)) ((1 org-level-1) (5 (org-todo org-level-1)) (10 org-level-1) (15 org-level-1) (20 nil) (30 nil) (35 org-level-1) (40 org-level-1)))""#
     ]];
@@ -11430,8 +10777,6 @@ fn ft_alpha_face_with_narrowed_buffer_text_property_persistence() {
 
 #[test]
 fn ft_alpha_face_overlay_string_edge_of_buffer_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov-start)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -11454,8 +10799,6 @@ fn ft_alpha_face_overlay_string_edge_of_buffer_deep() {
 
 #[test]
 fn ft_alpha_face_font_lock_ensure_vs_fontify_consistency_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontify-buffer-faces ((1 nil nil) (5 font-lock-keyword-face nil) (10 font-lock-function-name-face nil) (15 font-lock-function-name-face nil) (21 font-lock-function-name-face nil)) ensure-faces ((1 nil nil) (5 font-lock-keyword-face nil) (10 font-lock-function-name-face nil) (15 font-lock-function-name-face nil) (21 font-lock-function-name-face nil)) consistent t)""#
     ]];
@@ -11487,8 +10830,6 @@ fn ft_alpha_face_font_lock_ensure_vs_fontify_consistency_deep() {
 
 #[test]
 fn ft_beta_face_text_property_with_two_distinct_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-and-lock-face ((1 bold italic) (10 bold italic) (20 underline (:foreground \"red\")) (30 underline (:foreground \"red\")) (40 (:background \"yellow\") nil) (50 (:background \"yellow\") nil)) char-props (bold bold underline underline (:background \"yellow\") (:background \"yellow\")) text-props-at-each (4 4 4))""#
     ]];
@@ -11512,8 +10853,6 @@ fn ft_beta_face_text_property_with_two_distinct_faces_deep() {
 
 #[test]
 fn ft_beta_face_font_lock_add_then_remove_multiple_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((font-lock-warning-face (:foreground \"red\") (:foreground \"green\") (:foreground \"blue\") (:foreground \"purple\") nil) (font-lock-warning-face nil (:foreground \"green\") (:foreground \"blue\") nil nil) (nil nil nil nil nil nil))""#
     ]];
@@ -11555,8 +10894,6 @@ fn ft_beta_face_font_lock_add_then_remove_multiple_deep() {
 
 #[test]
 fn ft_beta_overlay_move_then_resize_then_delete_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 nil) (6 (:background \"yellow\")) (10 (:background \"yellow\")) (15 nil) (20 nil) (25 nil) (30 nil) (35 nil) (40 nil)) ((1 nil) (6 nil) (10 nil) (15 nil) (20 (:background \"yellow\")) (25 (:background \"yellow\")) (30 nil) (35 nil) (40 nil)) ((1 nil) (6 nil) (10 nil) (15 nil) (20 (:background \"yellow\")) (25 nil) (30 nil) (35 nil) (40 nil)) ((1 nil) (6 nil) (10 nil) (15 (:background \"yellow\")) (20 (:background \"yellow\")) (25 nil) (30 nil) (35 nil) (40 nil)) ((1 nil) (6 nil) (10 nil) (15 nil) (20 nil) (25 nil) (30 (:background \"yellow\")) (35 (:background \"yellow\")) (40 nil)))""#
     ]];
@@ -11585,8 +10922,6 @@ fn ft_beta_overlay_move_then_resize_then_delete_deep() {
 
 #[test]
 fn ft_beta_face_property_interval_access_performance_pattern_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-at-boundaries ((1 bold) (49 bold) (50 italic) (51 italic) (99 italic) (100 underline) (101 underline) (149 underline) (150 (:foreground \"red\")) (151 (:foreground \"red\")) (199 (:foreground \"red\")) (200 (:foreground \"red\"))) next-prop-changes (50 100 150 201) prev-prop-changes (1 50 100 150) interval-count 4)""#
     ]];
@@ -11609,8 +10944,6 @@ fn ft_beta_face_property_interval_access_performance_pattern_deep() {
 
 #[test]
 fn ft_beta_face_set_face_foreground_with_named_colors_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-Red \"Red\" set-Green \"Green\" set-Blue \"Blue\" set-Orange \"Orange\" set-Purple \"Purple\" set-Cyan \"Cyan\" set-Magenta \"Magenta\" set-Yellow \"Yellow\" set-Brown \"Brown\" set-Gray \"Gray\")""#
     ]];
@@ -11634,8 +10967,6 @@ fn ft_beta_face_set_face_foreground_with_named_colors_deep() {
 
 #[test]
 fn ft_beta_face_with_no_font_lock_keywords_at_all_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function font-lock-keywords-case-fold)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -11657,8 +10988,6 @@ fn ft_beta_face_with_no_font_lock_keywords_at_all_deep() {
 
 #[test]
 fn ft_beta_face_overlay_window_property_nil_vs_current_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov-all)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -11681,8 +11010,6 @@ fn ft_beta_face_overlay_window_property_nil_vs_current_deep() {
 
 #[test]
 fn ft_beta_face_text_property_char_property_overlay_property_precedence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (text-prop (:foreground \"blue\") char-prop-1 (:foreground \"blue\") char-prop-25 (:foreground \"red\") char-prop-45 (:foreground \"red\") char-prop-and-overlay ((:foreground \"red\") . #<overlay in no buffer>) text-prop-inside (:foreground \"blue\") cleaned)""#
     ]];
@@ -11708,8 +11035,6 @@ fn ft_beta_face_text_property_char_property_overlay_property_precedence() {
 
 #[test]
 fn ft_gamma_face_text_property_single_property_no_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (no-face-prop nil has-my-prop yes text-props-at-1 (my-property yes) text-props-count 2 next-prop-change 47 single-property-intervals 2)""#
     ]];
@@ -11731,8 +11056,6 @@ fn ft_gamma_face_text_property_single_property_no_face_deep() {
 
 #[test]
 fn ft_gamma_font_lock_add_keywords_with_override_flags_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"PREPEND\" (font-lock-warning-face)) (\"APPEND\" ((:foreground \"red\"))) (\"OVERWRITE\" nil) (\"vs\" nil) (\"flags\" nil) (\"buffer\" nil))""#
     ]];
@@ -11753,8 +11076,6 @@ fn ft_gamma_font_lock_add_keywords_with_override_flags_deep() {
 
 #[test]
 fn ft_gamma_face_with_overlay_start_end_equal_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -11778,8 +11099,6 @@ fn ft_gamma_face_with_overlay_start_end_equal_deep() {
 
 #[test]
 fn ft_gamma_face_set_face_underline_p_with_various_args_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (underline-p-nil-frame (:color \"red\" :style wave) underline-p-cur-frame (:color \"red\" :style wave) underline-p-inherit-t (:color \"red\" :style wave) underline-p-inherit-nil (:color \"red\" :style wave) face-bold-p-default nil face-bold-p-bold (bold extra-bold ultra-bold) face-italic-p-default nil face-italic-p-italic (italic oblique) face-italic-p-ul nil)""#
     ]];
@@ -11803,8 +11122,6 @@ fn ft_gamma_face_set_face_underline_p_with_various_args_deep() {
 
 #[test]
 fn ft_gamma_face_color_rgb_hex_roundtrip_cycle_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (red-roundtrip (name-to-rgb (1.0 0.0 0.0) rgb-to-hex \"#ff0000\") blue-roundtrip (name-to-rgb (0.0 0.0 1.0) rgb-to-hex \"#0000ff\") green-roundtrip (name-to-rgb (0.0 1.0 0.0) rgb-to-hex \"#00ff00\") black-roundtrip (name-to-rgb (0.0 0.0 0.0) rgb-to-hex \"#000000\") white-roundtrip (name-to-rgb (1.0 1.0 1.0) rgb-to-hex \"#ffffff\") hex-to-rgb (1.0 1.0 0.0) hex-magenta (1.0 0.0 1.0))""##
     ]];
@@ -11835,8 +11152,6 @@ fn ft_gamma_face_color_rgb_hex_roundtrip_cycle_deep() {
 
 #[test]
 fn ft_gamma_font_lock_default_fontify_buffer_vs_region_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-default-fontify-buffer-fbound t font-lock-default-fontify-region-fbound t font-lock-default-unfontify-buffer-fbound t font-lock-default-unfontify-region-fbound t (fontified-1 nil fontified-10 nil) no-default-fontify-region)""#
     ]];
@@ -11870,8 +11185,6 @@ fn ft_gamma_font_lock_default_fontify_buffer_vs_region_deep() {
 
 #[test]
 fn ft_gamma_face_text_property_front_sticky_backward_insertion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial ((1 bold (face) nil) (5 bold (face) nil) (10 italic nil nil) (12 italic nil nil) (15 italic nil nil) (20 underline nil nil) (30 underline nil nil) (40 underline nil nil)) after-insert-before (bold bold nil nil italic italic underline) after-insert-end (underline underline underline nil))""#
     ]];
@@ -11896,8 +11209,6 @@ fn ft_gamma_face_text_property_front_sticky_backward_insertion() {
 
 #[test]
 fn ft_gamma_face_with_all_face_listed_and_sorted_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -11916,8 +11227,6 @@ fn ft_gamma_face_with_all_face_listed_and_sorted_deep() {
 
 #[test]
 fn ft_delta_face_with_two_distinct_non_face_properties_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-and-props ((1 bold value-a nil nil) (10 bold value-a nil nil) (20 bold value-a nil nil) (25 italic nil value-b value-c) (30 italic nil value-b value-c) (40 italic nil value-b value-c) (54 italic nil value-b value-c)) text-props-at-1 4 text-props-at-25 6 text-props-at-54 6 interval-count 3)""#
     ]];
@@ -11942,8 +11251,6 @@ fn ft_delta_face_with_two_distinct_non_face_properties_deep() {
 
 #[test]
 fn ft_delta_font_lock_keywords_only_flag_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (keywords-only-bound t keywords-only-value nil (defun-face-keywords font-lock-keyword-face t-face-keywords nil) (defun-face-all font-lock-keyword-face t-face-all nil))""#
     ]];
@@ -11979,8 +11286,6 @@ fn ft_delta_font_lock_keywords_only_flag_deep() {
 
 #[test]
 fn ft_delta_overlay_face_after_moving_region_partially_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 nil) (6 (:background \"yellow\")) (10 (:background \"yellow\")) (15 (:background \"yellow\")) (20 nil) (25 nil) (30 nil) (35 nil)) ((1 nil) (6 (:background \"yellow\")) (10 (:background \"yellow\")) (15 nil) (20 nil) (25 nil) (30 nil) (35 nil)) ((1 nil) (6 nil) (10 (:background \"yellow\")) (15 nil) (20 nil) (25 nil) (30 nil) (35 nil)) ((1 nil) (6 (:background \"yellow\")) (10 (:background \"yellow\")) (15 (:background \"yellow\")) (20 (:background \"yellow\")) (25 nil) (30 nil) (35 nil)) ((1 nil) (6 nil) (10 nil) (15 nil) (20 nil) (25 (:background \"yellow\")) (30 (:background \"yellow\")) (35 nil)))""#
     ]];
@@ -12009,8 +11314,6 @@ fn ft_delta_overlay_face_after_moving_region_partially_deep() {
 
 #[test]
 fn ft_delta_face_add_text_properties_with_same_key_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-across ((1 bold first) (5 bold first) (10 italic second) (20 italic second) (30 underline third) (40 underline third) (50 underline third) (56 underline third)) text-props-counts (4 4 4 4 4 4) interval-count 5)""#
     ]];
@@ -12031,8 +11334,6 @@ fn ft_delta_face_add_text_properties_with_same_key_deep() {
 
 #[test]
 fn ft_delta_face_set_face_background_with_various_colors_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (set-bg-red \"red\" set-bg-green \"green\" set-bg-blue \"blue\" set-bg-yellow \"yellow\" set-bg-white \"white\" set-bg-black \"black\" set-bg-hex \"#FF00FF\" set-bg-unspecified no)""##
     ]];
@@ -12054,8 +11355,6 @@ fn ft_delta_face_set_face_background_with_various_colors_deep() {
 
 #[test]
 fn ft_delta_face_font_lock_fontify_block_function_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-fontify (nil nil nil nil) fontify-block (nil nil nil nil nil) fontify-buffer ((1 nil) (5 font-lock-keyword-face) (10 font-lock-function-name-face) (15 font-lock-function-name-face) (20 nil) (25 nil) (35 font-lock-doc-face) (40 font-lock-doc-face)))""#
     ]];
@@ -12081,8 +11380,6 @@ fn ft_delta_face_font_lock_fontify_block_function_deep() {
 
 #[test]
 fn ft_delta_face_property_change_at_multiple_boundaries_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-all ((1 bold) (2 bold) (3 italic) (4 italic) (5 underline) (6 underline) (7 (:foreground \"red\")) (8 (:foreground \"red\")) (9 (:background \"yellow\")) (10 (:background \"yellow\"))) prop-changes ((3 italic) (5 underline) (7 (:foreground \"red\")) (9 (:background \"yellow\"))) prop-changes-limit 11 interval-count 6)""#
     ]];
@@ -12111,8 +11408,6 @@ fn ft_delta_face_property_change_at_multiple_boundaries_deep() {
 
 #[test]
 fn ft_delta_face_overlay_with_category_and_face_together_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -12140,8 +11435,6 @@ fn ft_delta_face_overlay_with_category_and_face_together_deep() {
 
 #[test]
 fn ft_epsilon_face_text_property_any_with_complex_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (find-bold 1 find-red nil find-underline 21 find-complex nil find-none nil not-all-bold 11 single-prop-changes (11 21 31 36) prev-prop-changes (1 11 21 31))""#
     ]];
@@ -12168,8 +11461,6 @@ fn ft_epsilon_face_text_property_any_with_complex_predicates() {
 
 #[test]
 fn ft_epsilon_font_lock_fontify_with_buffer_local_var_set_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK font-lock-verbose""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -12192,8 +11483,6 @@ fn ft_epsilon_font_lock_fontify_with_buffer_local_var_set_deep() {
 
 #[test]
 fn ft_epsilon_face_overlay_modification_property_change_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial-mod-list 0 face-before-mod (:background \"yellow\") (after-insert-count 2 face-after (:background \"yellow\")) (after-delete-count 4 face-after-delete (:background \"yellow\")) final-mod-list-len 4 cleaned)""#
     ]];
@@ -12221,8 +11510,6 @@ fn ft_epsilon_face_overlay_modification_property_change_deep() {
 
 #[test]
 fn ft_epsilon_face_set_attribute_foreground_unspecified_vs_nil_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial-fg \"unspecified-fg\" set-fg-red \"red\" set-fg-unspecified no set-fg-nil no set-weight-bold bold set-weight-unspecified no set-weight-nil no final-reset reset-done)""#
     ]];
@@ -12244,8 +11531,6 @@ fn ft_epsilon_face_set_attribute_foreground_unspecified_vs_nil_deep() {
 
 #[test]
 fn ft_epsilon_face_font_lock_remove_all_keywords_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((font-lock-warning-face (:foreground \"red\") (:foreground \"blue\") (:foreground \"green\")) (nil nil nil nil))""#
     ]];
@@ -12270,8 +11555,6 @@ fn ft_epsilon_face_font_lock_remove_all_keywords_deep() {
 
 #[test]
 fn ft_epsilon_face_overlay_priority_change_and_face_recalculation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -12297,8 +11580,6 @@ fn ft_epsilon_face_overlay_priority_change_and_face_recalculation() {
 
 #[test]
 fn ft_epsilon_face_with_string_width_calculation_and_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (string-width-bold 31 string-width-no-props 31 string-bytes 50 length 42 face-at-1 bold char-widths (1 1 1 1 1 1) multibyte-p t)""#
     ]];
@@ -12321,8 +11602,6 @@ fn ft_epsilon_face_with_string_width_calculation_and_face_deep() {
 
 #[test]
 fn ft_epsilon_face_font_lock_inhibit_font_lock_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-mode-fbound t inhibit-font-lock-bound nil inhibit-font-lock-value no-bound font-lock-after-change-function no-bound font-lock-fontify-region-function nil font-lock-unfontify-region-function nil font-lock-fontify-buffer-function nil font-lock-unfontify-buffer-function nil)""#
     ]];
@@ -12344,8 +11623,6 @@ fn ft_epsilon_face_font_lock_inhibit_font_lock_flag() {
 
 #[test]
 fn ft_zeta3_face_with_force_face_attribute_inheritance_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-weight normal default-fg \"unspecified-fg\" bold-weight bold bold-fg \"unspecified-fg\" bold-slant normal italic-slant italic face-equal-default-default t face-differs-bold nil face-differs-italic nil face-differs-underline nil face-differs-bold-italic nil face-differs-fringe nil)""#
     ]];
@@ -12370,8 +11647,6 @@ fn ft_zeta3_face_with_force_face_attribute_inheritance_deep() {
 
 #[test]
 fn ft_zeta3_font_lock_fontify_but_no_syntactic_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (int-face font-lock-type-face main-face font-lock-function-name-face return-face font-lock-keyword-face 0-face nil fontified-all (nil nil nil nil nil))""#
     ]];
@@ -12397,8 +11672,6 @@ fn ft_zeta3_font_lock_fontify_but_no_syntactic_deep() {
 
 #[test]
 fn ft_zeta3_face_overlay_with_line_prefix_and_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -12422,8 +11695,6 @@ fn ft_zeta3_face_overlay_with_line_prefix_and_face_deep() {
 
 #[test]
 fn ft_zeta3_face_set_strike_through_various_options_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-strike-t t set-strike-nil nil set-strike-color (:color \"red\") set-strike-off no default-strike nil bold-strike no)""#
     ]];
@@ -12443,8 +11714,6 @@ fn ft_zeta3_face_set_strike_through_various_options_deep() {
 
 #[test]
 fn ft_zeta3_face_text_property_interval_collision_insert_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 bold) (5 bold) (6 italic) (8 italic) (11 underline) (13 underline) (15 underline)) ((1 bold) (5 bold) (6 nil) (8 italic) (11 italic) (13 underline) (15 underline)) ((1 bold) (5 bold) (6 nil) (8 italic) (11 nil) (13 italic) (15 underline)) ((1 bold) (5 bold) (6 nil) (8 italic) (11 underline) (13 underline) (15 underline)))""#
     ]];
@@ -12473,8 +11742,6 @@ fn ft_zeta3_face_text_property_interval_collision_insert_deep() {
 
 #[test]
 fn ft_zeta3_face_font_lock_mode_without_font_lock_support() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-mode nil font-lock-support-mode nil fontified-region (nil nil nil nil nil) face-at-1 nil face-at-20 nil cleaned)""#
     ]];
@@ -12500,8 +11767,6 @@ fn ft_zeta3_face_font_lock_mode_without_font_lock_support() {
 
 #[test]
 fn ft_zeta3_face_overlay_before_string_face_vs_overlay_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (overlay-face (:background \"yellow\") before-string-face (:foreground \"red\" :weight bold) before-string #(\"[[BEFORE]]\" 0 10 (face (:foreground \"red\" :weight bold))) at-overlay-start (:background \"yellow\") at-overlay-middle (:background \"yellow\") at-overlay-before nil cleaned)""#
     ]];
@@ -12526,8 +11791,6 @@ fn ft_zeta3_face_overlay_before_string_face_vs_overlay_face_deep() {
 
 #[test]
 fn ft_zeta3_face_put_all_text_properties_and_read_them_back_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-at-1 bold face-at-20 italic face-at-40 bold face-at-56 bold all-keys-at-1 (key4 key3 key2 key1 face) all-keys-at-20 (key6 key5 key4 key3 key2 key1 face) all-keys-at-56 (key4 key3 key2 key1 face))""#
     ]];
@@ -12563,8 +11826,6 @@ fn ft_zeta3_face_put_all_text_properties_and_read_them_back_deep() {
 
 #[test]
 fn ft_eta_face_text_property_value_inheritance_chain_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-props ((1 bold base nil nil nil) (5 bold base nil nil nil) (11 italic nil mid nil nil) (15 italic nil mid nil nil) (21 underline nil nil leaf nil) (25 underline nil nil leaf nil) (31 (:foreground \"red\") nil nil nil end) (35 (:foreground \"red\") nil nil nil end) (41 (:background \"yellow\") nil nil nil nil) (45 (:background \"yellow\") nil nil nil nil) (50 (:background \"yellow\") nil nil nil nil)) interval-count 5 prop-changes (11 21 31 41 51))""#
     ]];
@@ -12591,8 +11852,6 @@ fn ft_eta_face_text_property_value_inheritance_chain_deep() {
 
 #[test]
 fn ft_eta_font_lock_prepend_append_overwrite_resolution_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((:foreground \"blue\")) ((:foreground \"blue\") (:foreground \"green\")) ((:foreground \"blue\") (:foreground \"green\")) nil nil)""#
     ]];
@@ -12625,8 +11884,6 @@ fn ft_eta_font_lock_prepend_append_overwrite_resolution_order() {
 
 #[test]
 fn ft_eta_face_overlay_string_with_face_and_display_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -12651,8 +11908,6 @@ fn ft_eta_face_overlay_string_with_face_and_display_properties() {
 
 #[test]
 fn ft_eta_face_set_attribute_inherit_multiple_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (inherited-weight normal inherited-slant normal override-weight ultra-light override-slant oblique remove-inherit cleared weight-after-clear ultra-light slant-after-clear oblique)""#
     ]];
@@ -12674,8 +11929,6 @@ fn ft_eta_face_set_attribute_inherit_multiple_faces() {
 
 #[test]
 fn ft_eta_face_text_property_next_single_change_with_object_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (next-change-default 6 next-change-object 6 next-change-limit 6 prev-change-default 31 prev-change-object 31 prev-change-limit 31 text-prop-any-limit 6 text-prop-not-all-limit 6)""#
     ]];
@@ -12705,8 +11958,6 @@ fn ft_eta_face_text_property_next_single_change_with_object_arg() {
 
 #[test]
 fn ft_eta_font_lock_flush_vs_refresh_defaults_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-flush-fbound t font-lock-refresh-defaults-fbound t flushed refreshed font-lock-fontified-bound t font-lock-fontified-value nil font-lock-set-defaults-fbound t set)""#
     ]];
@@ -12734,8 +11985,6 @@ fn ft_eta_font_lock_flush_vs_refresh_defaults_deep() {
 
 #[test]
 fn ft_eta_face_overlay_category_inheritance_chain_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -12755,8 +12004,6 @@ fn ft_eta_face_overlay_category_inheritance_chain_deep() {
 
 #[test]
 fn ft_eta_face_color_dark_light_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (color-dark-p-black no color-dark-p-white no color-dark-p-red no color-dark-p-yellow no color-dark-p-blue no color-dark-p-gray no color-light-name-p-white no color-light-name-p-black no color-light-name-p-gray no color-light-name-p-snow no color-light-name-p-midnight no (0.0 1.0 1.0) (1.0 1.0 0.0))""#
     ]];
@@ -12783,8 +12030,6 @@ fn ft_eta_face_color_dark_light_deep() {
 
 #[test]
 fn ft_theta_face_overlay_with_multiple_properties_and_priorities() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:background \"yellow\") priority 100 help-echo \"Test overlay\" evaporate t category my-cat props-count 10 all-keys (category evaporate help-echo priority face) cleaned)""#
     ]];
@@ -12817,8 +12062,6 @@ fn ft_theta_face_overlay_with_multiple_properties_and_priorities() {
 
 #[test]
 fn ft_theta_face_set_attribute_distant_foreground_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-dist-fg-red ok get-dist-fg \"red\" set-dist-fg-blue ok get-dist-fg2 \"blue\" set-dist-fg-unspec ok get-dist-fg-after-unspec no default-dist-fg no)""#
     ]];
@@ -12839,8 +12082,6 @@ fn ft_theta_face_set_attribute_distant_foreground_deep() {
 
 #[test]
 fn ft_theta_face_font_lock_mode_check_after_buffer_erase() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((mode nil face (org-todo org-level-1)) (mode-after-erase nil empty-face nil) (mode-after-refill nil face-after (org-done org-level-1)))""#
     ]];
@@ -12868,8 +12109,6 @@ fn ft_theta_face_font_lock_mode_check_after_buffer_erase() {
 
 #[test]
 fn ft_theta_face_property_search_with_nil_value_large_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (find-bold 1 find-nil 50 not-all-bold 50 next-nil 50 prev-bold 50 interval-count 2)""#
     ]];
@@ -12892,8 +12131,6 @@ fn ft_theta_face_property_search_with_nil_value_large_buffer() {
 
 #[test]
 fn ft_theta_face_add_face_text_property_incrementally_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (step1 ((:slant italic) (:weight bold) (:foreground \"blue\")) step2 ((:slant italic) (:weight bold) (:foreground \"blue\")) step3 ((:underline t) (:slant italic) (:weight bold) (:foreground \"blue\")) step4 ((:background \"yellow\") (:underline t) (:weight bold) (:foreground \"blue\")) step5 ((:background \"yellow\") (:underline t) (:weight bold) (:foreground \"blue\")) facep-all (nil nil nil nil nil) interval-count 5)""#
     ]];
@@ -12921,8 +12158,6 @@ fn ft_theta_face_add_face_text_property_incrementally_deep() {
 
 #[test]
 fn ft_theta_face_font_lock_fontify_syntactically_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function font-lock-fontify-syntactically)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -12944,8 +12179,6 @@ fn ft_theta_face_font_lock_fontify_syntactically_deep() {
 
 #[test]
 fn ft_theta_face_overlay_properties_plist_length_stress_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (props-count 22 face-get (:background \"yellow\") prop1-get val1 prop5-get val5 prop10-get val10 all-keys (face prop1 prop10 prop2 prop3 prop4 prop5 prop6 prop7 prop8 prop9) cleaned)""#
     ]];
@@ -12983,8 +12216,6 @@ fn ft_theta_face_overlay_properties_plist_length_stress_deep() {
 
 #[test]
 fn ft_theta_face_set_face_font_via_spec_vs_string_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-font-by-spec set get-font-after-spec nil set-font-by-string set get-font-after-string nil set-font-by-xlfd (xlfd \"none\") reset-font reset)""#
     ]];
@@ -13004,8 +12235,6 @@ fn ft_theta_face_set_face_font_via_spec_vs_string_deep() {
 
 #[test]
 fn ft_iota_face_invisible_property_affects_face_visibility() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments put-text-property 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -13028,8 +12257,6 @@ fn ft_iota_face_invisible_property_affects_face_visibility() {
 
 #[test]
 fn ft_iota_font_lock_fontify_with_char_syntax_table_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (defun-face font-lock-keyword-face st-test-face font-lock-function-name-face paren-face-left nil paren-face-right nil syntax-table-before #^[nil #^[nil #^[nil #^[(0) nil syntax-table #^^[3 0 (1) (1) (1) (1) (1) (1) (1) (1) (1) (0) (0) (1) (0) (0) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (0) (1) (7) (1) (2) (2) (3) (1) (4 . 41) (5 . 40) (3) (3) (1) (3) (1) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (1) (1) (3) (3) (3) (1) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (4 . 93) (9) (5 . 91) (1) (3) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (4 . 125) (3) (5 . 123) (1) (1)] #^^[1 0 #^^[2 0 #^^[3 0 (1) (1) (1) (1) (1) (1) (1) (1) (1) (0) (0) (1) (0) (0) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (0) (1) (7) (1) (2) (2) (3) (1) (4 . 41) (5 . 40) (3) (3) (1) (3) (1) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (1) (1) (3) (3) (3) (1) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (4 . 93) (9) (5 . 91) (1) (3) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (4 . 125) (3) (5 . 123) (1) (1)] #^^[3 128 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (0) (1) (3) (3) (3) (2) (3) (1) (3) (3) (3) (1) (3) (3) (3) (3) (3) (3) (2) (2) (3) (2) (3) (3) (3) (2) (3) (1) (3) (3) (3) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) #^^[3 640 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (2) (3) (2) (2) (2) (2) (2) (2) (3) (2) (2) (2) (2) (2) (2) (2) (3) (3) (3) (3) (2) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) #^^[3 896 (2) (2) (2) (2) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) #^^[3 1408 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (1) (2) (1) (2) (2) (1) (2) (2) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (1) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) #^^[3 3584 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (2) (2) (2) (2) (2) (2) (3) (2) (2) (2) (2) (2) (2) (2) (2) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] #^^[3 3712 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] #^^[3 3840 (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (2) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (2) (1) (1) (1) (1) (1) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (1) (2) (1) (2) (1) (1) (1) (1) (1) (1) (1) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (1)] #^^[3 3968 (2) (2) (2) (2) (2) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)]] #^^[2 4096 (2) (2) (2) (2) (2) (2) #^^[3 4864 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (1) (1) (1) (1) (1) (1) (1) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2) (2) (2) (2) (2) #^^[3 6144 (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] #^^[2 8192 #^^[3 8192 (0) (0) (0) (0) (0) (0) (0) (0) (0) (0) (0) (0) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (2) (2) (2) (2) (2) (2) (2) (0) (1) (1) (1) (1) (1) (1) (1) (1) (1) (3) (3) (1) (1) (1) (1) (1) (1) (1) (1) (1) (3) (4 . 8262) (5 . 8261) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (3) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (0) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (4 . 8318) (5 . 8317) (2)] #^^[3 8320 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (4 . 8334) (5 . 8333) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] #^^[3 8448 (2) (2) (2) (3) (2) (2) (2) (2) (2) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (3) (2) (2) (2) (2) (2) (2) (3) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] #^^[3 8576 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3)] (3) (3) #^^[3 8960 (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (4 . 9002) (5 . 9001) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3)] #^^[3 9088 (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (4 . 9141) (5 . 9140) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3)] #^^[3 9216 (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (2) (2) (2) (2) (2) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3)] #^^[3 9344 (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] #^^[3 9472 (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] #^^[3 9600 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (3) (2) (3) (3) (3) (3) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (3) (3) (2) (2) (3) (3) (2) (2) (2) (2) (3) (3) (2) (2) (3) (3) (2) (2) (2) (2) (3) (3) (3) (2) (2) (3) (2) (2) (3) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] #^^[3 9728 (2) (2) (2) (2) (2) (3) (3) (2) (2) (2) (2) (2) (2) (2) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (2) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (2) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (3) (2) (3) (3) (3) (2) (3) (3) (3) (3) (2) (3) (3) (2) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) #^^[3 9984 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (4 . 10089) (5 . 10088) (4 . 10091) (5 . 10090) (4 . 10093) (5 . 10092) (2) (2) (4 . 10097) (5 . 10096) (4 . 10099) (5 . 10098) (4 . 10101) (5 . 10100) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] #^^[3 10112 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (4 . 10215) (5 . 10214) (4 . 10217) (5 . 10216) (4 . 10219) (5 . 10218) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) #^^[3 10624 (2) (2) (2) (4 . 10628) (5 . 10627) (4 . 10630) (5 . 10629) (4 . 10632) (5 . 10631) (4 . 10634) (5 . 10633) (4 . 10636) (5 . 10635) (4 . 10638) (5 . 10637) (4 . 10640) (5 . 10639) (4 . 10642) (5 . 10641) (4 . 10644) (5 . 10643) (4 . 10646) (5 . 10645) (4 . 10648) (5 . 10647) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (4 . 10749) (5 . 10748) (2) (2)] (3) (3) (3) (3) (2) (2) (2) (2) (1) (2) (2) (2)] #^^[2 12288 #^^[3 12288 (0) (1) (1) (1) (2) (2) (2) (2) (4 . 12297) (5 . 12296) (4 . 12299) (5 . 12298) (4 . 12301) (5 . 12300) (4 . 12303) (5 . 12302) (4 . 12305) (5 . 12304) (3) (3) (4 . 12309) (5 . 12308) (4 . 12311) (5 . 12310) (4 . 12313) (5 . 12312) (4 . 12315) (5 . 12314) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] #^^[3 12416 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (1) (2) (2) (2) (2)] (2) (2) #^^[3 12800 (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (2) (2) (2) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (2) (2) (3) (3)] (2) (2) #^^[3 13184 (3) (3) (3) (3) (3) (2) (2) (2) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (2) (2) (2) (2) (3) (3) (2) (2) (3) (2) (2) (3) (2) (3) (2) (2) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2) (2) #^^[2 40960 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) #^^[3 43648 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (3) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) #^^[2 61440 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) #^^[3 64768 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (4 . 64831) (5 . 64830) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) #^^[3 65024 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (4 . 65078) (5 . 65077) (4 . 65080) (5 . 65079) (4 . 65082) (5 . 65081) (4 . 65084) (5 . 65083) (4 . 65086) (5 . 65085) (4 . 65088) (5 . 65087) (4 . 65090) (5 . 65089) (4 . 65092) (5 . 65091) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (4 . 65114) (5 . 65113) (4 . 65116) (5 . 65115) (4 . 65118) (5 . 65117) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) #^^[3 65280 (2) (1) (1) (1) (3) (1) (1) (1) (4 . 65289) (5 . 65288) (1) (3) (1) (1) (1) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (1) (1) (3) (3) (3) (1) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (4 . 65341) (3) (5 . 65339) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (4 . 65373) (3) (5 . 65371) (3) (4 . 65376) (5 . 65375) (1) (4 . 65379) (5 . 65378) (1) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] #^^[3 65408 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (3) (3) (3) (2) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)]]] #^^[1 65536 (2) #^^[2 69632 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) #^^[3 71168 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) #^^[2 126976 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) #^^[3 129920 (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1) (1)] (2) (2) (2) (2) (2) (2) (2) (2)]] (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) #^^[1 1114112 #^^[2 1114112 (3) #^^[3 1114240 (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) #^^[3 1114752 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3)] #^^[3 1114880 (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) #^^[1 1310720 #^^[2 1310720 (3) #^^[3 1310848 (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) #^^[3 1311360 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2) (2) (2) #^^[2 1343488 (3) (3) #^^[3 1343744 (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) #^^[1 2555904 (2) (2) (2) (2) (2) (2) (2) (2) (2) #^^[2 2592768 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) #^^[3 2596736 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3)]] #^^[2 2596864 #^^[3 2596864 (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) #^^[3 2597120 (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3)] (3) #^^[3 2597376 (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3)] #^^[3 2597504 (3) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2)] (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2) (2)] syntax-table nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] syntax-table #^^[3 0 (3) (3) (3) (3) (3) (3) (3) (3) (3) (0) (12) (3) (0) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (0) (3) (7) (6) (3) (3) (3) (6) (4 . 41) (5 . 40) (3) (3) (6) (3) (3) (3) nil nil nil nil nil nil nil nil nil nil (3) (11) (3) (3) (3) (3) (1048579) nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil (4 . 93) (9) (5 . 91) (3) (3) (6) nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil (3) (3) (3) (3) (3)] #^^[1 0 #^^[2 0 #^^[3 0 (3) (3) (3) (3) (3) (3) (3) (3) (3) (0) (12) (3) (0) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (3) (0) (3) (7) (6) (3) (3) (3) (6) (4 . 41) (5 . 40) (3) (3) (6) (3) (3) (3) nil nil nil nil nil nil nil nil nil nil (3) (11) (3) (3) (3) (3) (1048579) nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil (4 . 93) (9) (5 . 91) (3) (3) (6) nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil (3) (3) (3) (3) (3)] #^^[3 128 nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil (0) nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] syntax-table #^^[3 0 nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil (3) nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] #^^[1 0 #^^[2 0 #^^[3 0 nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil (3) nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] fontified-after nil)""#
     ]];
@@ -13053,8 +12280,6 @@ fn ft_iota_font_lock_fontify_with_char_syntax_table_change() {
 
 #[test]
 fn ft_iota_face_overlay_with_zero_length_text_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-insert ((1 nil 0) (4 nil 0) (5 nil 0) (6 nil 0) (10 nil 0) (19 nil 0) (20 nil 0) (21 nil 0) (22 nil 0)) after-insert-at-zero ((1 nil) (4 nil) (5 nil) (8 nil) (12 nil) (16 nil) (20 nil) (22 nil) (25 nil) (30 nil)) cleaned)""#
     ]];
@@ -13076,8 +12301,6 @@ fn ft_iota_face_overlay_with_zero_length_text_deep() {
 
 #[test]
 fn ft_iota_face_set_attribute_slant_italic_oblique_normal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-slant-normal normal set-slant-italic italic set-slant-oblique oblique set-slant-normal-again normal set-slant-unspecified no set-slant-nil no)""#
     ]];
@@ -13097,8 +12320,6 @@ fn ft_iota_face_set_attribute_slant_italic_oblique_normal() {
 
 #[test]
 fn ft_iota_face_text_property_next_change_fast_path_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-next-changes (6 11 16 21 26 31 36 41 46) next-limit 51 all-prev-changes (46 41 36 31 26 21 16 11 6) prev-limit 1 interval-count 10 spot-faces ((1 bold) (6 italic) (11 underline) (16 (:foreground \"red\")) (21 bold) (26 italic) (31 underline) (36 (:foreground \"red\")) (41 bold) (46 italic) (50 italic)))""#
     ]];
@@ -13130,8 +12351,6 @@ fn ft_iota_face_text_property_next_change_fast_path_deep() {
 
 #[test]
 fn ft_iota_font_lock_set_defaults_multiple_times_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (mode-before nil set-defaults-1 ok set-defaults-2 ok set-defaults-3 ok fontify-after nil mode-after nil)""#
     ]];
@@ -13155,8 +12374,6 @@ fn ft_iota_font_lock_set_defaults_multiple_times_deep() {
 
 #[test]
 fn ft_iota_face_overlay_with_category_face_inherit_combination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -13181,8 +12398,6 @@ fn ft_iota_face_overlay_with_category_face_inherit_combination() {
 
 #[test]
 fn ft_iota_face_with_face_list_dedup_and_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (total-faces 186 deduped-count 186 all-facep t sample-faces (abbrev-table-name blink-matching-paren-offscreen bold bold-italic border buffer-menu-buffer button child-frame-border completions-annotations completions-common-part completions-first-difference completions-group-separator completions-group-title completions-highlight confusingly-reordered) has-default (default) has-bold (bold default) has-italic (italic bold default) has-bold-italic (bold-italic italic bold default) has-underline (underline bold-italic italic bold default) has-fringe (fringe margin minibuffer-prompt child-frame-border internal-border window-divider-last-pixel window-divider-first-pixel window-divider vertical-border header-line-inactive header-line-active header-line-highlight header-line mode-line-buffer-id mode-line-emphasis mode-line-highlight mode-line-inactive mode-line-active mode-line nobreak-hyphen nobreak-space homoglyph escape-glyph fill-column-indicator line-number-minor-tick line-number-major-tick line-number-current-line line-number trailing-whitespace secondary-selection region highlight link-visited link shadow variable-pitch-text variable-pitch fixed-pitch-serif fixed-pitch underline bold-italic italic bold default) has-scroll-bar (scroll-bar fringe margin minibuffer-prompt child-frame-border internal-border window-divider-last-pixel window-divider-first-pixel window-divider vertical-border header-line-inactive header-line-active header-line-highlight header-line mode-line-buffer-id mode-line-emphasis mode-line-highlight mode-line-inactive mode-line-active mode-line nobreak-hyphen nobreak-space homoglyph escape-glyph fill-column-indicator line-number-minor-tick line-number-major-tick line-number-current-line line-number trailing-whitespace secondary-selection region highlight link-visited link shadow variable-pitch-text variable-pitch fixed-pitch-serif fixed-pitch underline bold-italic italic bold default) has-tool-bar present)""#
     ]];
@@ -13207,8 +12422,6 @@ fn ft_iota_face_with_face_list_dedup_and_sort() {
 
 #[test]
 fn ft_kappa_face_last_char_property_survival_after_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-insert ((1 bold) (4 bold) (5 nil)) after-insert-end (bold bold nil nil nil nil) after-insert-beginning (nil nil nil bold bold nil nil) interval-count 3)""#
     ]];
@@ -13228,8 +12441,6 @@ fn ft_kappa_face_last_char_property_survival_after_insert() {
 
 #[test]
 fn ft_kappa_font_lock_fontify_keyword_with_special_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"*test*\" nil) (\"++font-lock++\" nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -13251,8 +12462,6 @@ fn ft_kappa_font_lock_fontify_keyword_with_special_chars() {
 
 #[test]
 fn ft_kappa_face_set_attribute_with_integer_weight_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (weight-thin normal weight-ultra-light not-available weight-light not-available weight-normal not-available weight-regular not-available weight-medium not-available weight-semi-bold not-available weight-bold not-available weight-extra-bold not-available weight-heavy not-available weight-ultra-heavy not-available font-weight-table-full [[0 thin] [40 ultra-light ultralight extra-light extralight] [50 light] [55 semi-light semilight demilight] [80 regular normal unspecified book] [100 medium] [180 semi-bold semibold demibold demi-bold demi] [200 bold] [205 extra-bold extrabold ultra-bold ultrabold] [210 black heavy] [250 ultra-heavy ultraheavy]])""#
     ]];
@@ -13277,8 +12486,6 @@ fn ft_kappa_face_set_attribute_with_integer_weight_values() {
 
 #[test]
 fn ft_kappa_face_object_intervals_with_multiple_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (wrong-type-argument overlayp (0 3 (shared-prop shared-value face bold)))""#
     ]];
@@ -13301,8 +12508,6 @@ fn ft_kappa_face_object_intervals_with_multiple_props() {
 
 #[test]
 fn ft_kappa_face_font_lock_ensure_with_no_font_lock_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-mode nil before-ensure-face nil after-ensure ensured after-ensure-mode nil after-ensure-face nil after-ensure-fontified nil)""#
     ]];
@@ -13326,8 +12531,6 @@ fn ft_kappa_face_font_lock_ensure_with_no_font_lock_mode() {
 
 #[test]
 fn ft_kappa_face_text_property_remove_in_middle_of_interval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 33 49)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -13353,8 +12556,6 @@ fn ft_kappa_face_text_property_remove_in_middle_of_interval() {
 
 #[test]
 fn ft_kappa_face_set_face_attribute_box_styles_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (box-simple 1 box-width (:line-width 3) box-released (:style released-button) box-pressed (:style pressed-button :color \"red\") box-flat (:style flat-button) box-none nil)""#
     ]];
@@ -13374,8 +12575,6 @@ fn ft_kappa_face_set_face_attribute_box_styles_variants() {
 
 #[test]
 fn ft_kappa_face_font_lock_remove_nonexistent_keyword() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (remove-nonexistent removed-silently remove-valid-with-nonexistent mixed-removed)""#
     ]];
@@ -13404,8 +12603,6 @@ fn ft_kappa_face_font_lock_remove_nonexistent_keyword() {
 
 #[test]
 fn ft_lambda_face_display_table_set_then_clear_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (table-created ok face-still-there (:foreground \"blue\") slot-0 nil slot-selective [50331693])""#
     ]];
@@ -13430,8 +12627,6 @@ fn ft_lambda_face_display_table_set_then_clear_deep() {
 
 #[test]
 fn ft_lambda_face_font_lock_fontify_by_chunks_incremental() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontify-chunk1 (nil nil nil nil) fontify-chunk2 (nil nil nil nil nil) fontify-chunk3 (nil nil nil nil) all-faces (nil nil nil nil font-lock-keyword-face font-lock-function-name-face nil font-lock-keyword-face))""#
     ]];
@@ -13452,8 +12647,6 @@ fn ft_lambda_face_font_lock_fontify_by_chunks_incremental() {
 
 #[test]
 fn ft_lambda_face_text_property_sticky_after_multiple_inserts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments put-text-property 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -13476,8 +12669,6 @@ fn ft_lambda_face_text_property_sticky_after_multiple_inserts() {
 
 #[test]
 fn ft_lambda_face_set_attribute_width_variants_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-width-ultra-condensed ultra-condensed set-width-condensed condensed set-width-normal normal set-width-expanded expanded set-width-unspec normal default-width normal bold-width normal width-table nil)""#
     ]];
@@ -13499,8 +12690,6 @@ fn ft_lambda_face_set_attribute_width_variants_deep() {
 
 #[test]
 fn ft_lambda_face_font_lock_add_keywords_globally_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (global-font-lock-mode-fbound t font-lock-global-modes-bound t font-lock-global-modes-value t font-lock-set-defaults-global nil font-lock-refresh-defaults-global nil font-lock-ensure-global flushed)""#
     ]];
@@ -13520,8 +12709,6 @@ fn ft_lambda_face_font_lock_add_keywords_globally_deep() {
 
 #[test]
 fn ft_lambda_face_overlay_line_properties_combined_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:background \"yellow\") line-spacing 5 line-height 1.5 wrap-prefix-face (:foreground \"blue\") char-face (:background \"yellow\") cleaned)""#
     ]];
@@ -13547,8 +12734,6 @@ fn ft_lambda_face_overlay_line_properties_combined_deep() {
 
 #[test]
 fn ft_lambda_face_set_face_overline_various_options() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-overline-t t set-overline-nil nil set-overline-color (:color \"red\") set-overline-unspec no default-overline nil)""#
     ]];
@@ -13567,8 +12752,6 @@ fn ft_lambda_face_set_face_overline_various_options() {
 
 #[test]
 fn ft_lambda_face_property_interval_edge_boundary_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (every-char ((1 bold) (2 bold) (3 bold) (4 bold) (5 italic) (6 underline) (7 (:foreground \"red\")) (8 (:background \"yellow\")) (9 (:background \"yellow\"))) prop-changes-all ((5 italic) (6 underline) (7 (:foreground \"red\")) (8 (:background \"yellow\"))) prop-changes-limit 63 interval-count 5)""#
     ]];
@@ -13601,8 +12784,6 @@ fn ft_lambda_face_property_interval_edge_boundary_stress() {
 
 #[test]
 fn ft_mu_face_property_text_any_with_specific_value_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (find-bold 1 find-italic 5 find-complex nil find-weight nil find-none nil not-all 5 interval-count 10)""#
     ]];
@@ -13634,8 +12815,6 @@ fn ft_mu_face_property_text_any_with_specific_value_deep() {
 
 #[test]
 fn ft_mu_face_font_lock_unfontify_entire_buffer_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 org-level-1 nil) (5 (org-todo org-level-1) nil) (10 org-level-1 nil) (15 org-level-1 nil) (20 org-level-1 nil)) ((1 nil nil) (5 nil nil) (10 nil nil) (15 nil nil) (20 nil nil)) ((1 org-level-1 nil) (5 (org-todo org-level-1) nil) (10 org-level-1 nil) (15 org-level-1 nil) (20 org-level-1 nil)))""#
     ]];
@@ -13660,8 +12839,6 @@ fn ft_mu_face_font_lock_unfontify_entire_buffer_deep() {
 
 #[test]
 fn ft_mu_face_overlay_get_all_properties_as_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (props-len 8 keys (evaporate help-echo priority face) face-get (:background \"yellow\") priority-get 50 help-echo-get \"hello\" evaporate-get t cleaned)""#
     ]];
@@ -13693,8 +12870,6 @@ fn ft_mu_face_overlay_get_all_properties_as_alist() {
 
 #[test]
 fn ft_mu_face_set_attribute_family_foundry_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-family-monospace \"Monospace\" set-family-unspec \"default\" default-family \"default\" default-foundry \"default\" bold-family \"default\" font-family-list-bound nil)""#
     ]];
@@ -13714,8 +12889,6 @@ fn ft_mu_face_set_attribute_family_foundry_deep() {
 
 #[test]
 fn ft_mu_face_font_lock_fontify_region_with_narrow_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontified-first (nil nil nil nil nil nil) not-fontified-second (nil nil nil nil) faces-first (nil font-lock-keyword-face font-lock-function-name-face font-lock-function-name-face nil) faces-second (nil nil nil nil) all-fontified (nil nil nil nil nil nil))""#
     ]];
@@ -13741,8 +12914,6 @@ fn ft_mu_face_font_lock_fontify_region_with_narrow_bounds() {
 
 #[test]
 fn ft_mu_face_text_property_set_on_fresh_buffer_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (empty-buffer (face nil interval-count 0) after-insert (face bold interval-count 1) after-erase (face nil interval-count 0) after-reinsert (face italic interval-count 1))""#
     ]];
@@ -13768,8 +12939,6 @@ fn ft_mu_face_text_property_set_on_fresh_buffer_deep() {
 
 #[test]
 fn ft_mu_face_color_rgb_manipulate_and_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (rgb-red (1.0 0.0 0.0) rgb-green (0.0 1.0 0.0) rgb-blue (0.0 0.0 1.0) rgb-black (0.0 0.0 0.0) rgb-white (1.0 1.0 1.0) hex-to-rgb-FF0000 (1.0 0.0 0.0) hex-to-rgb-00FF00 (0.0 1.0 0.0) hex-to-rgb-0000FF (0.0 0.0 1.0) hex-to-rgb-FF00FF (1.0 0.0 1.0) hex-to-rgb-FFFF00 (1.0 1.0 0.0) hex-to-rgb-00FFFF (0.0 1.0 1.0) hex-to-rgb-808080 (1.0 1.0 1.0) valid-color-p ((\"red\" t) (\"green\" t) (\"blue\" t) (\"#FF0000\" t) (\"#invalid\" nil)))""##
     ]];
@@ -13796,8 +12965,6 @@ fn ft_mu_face_color_rgb_manipulate_and_check() {
 
 #[test]
 fn ft_mu_face_overlay_at_point_gets_properties_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -13819,8 +12986,6 @@ fn ft_mu_face_overlay_at_point_gets_properties_deep() {
 
 #[test]
 fn ft_nu_face_text_property_change_during_insert_delete_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((bold bold bold italic italic italic) (bold nil italic italic italic nil) (nil nil italic italic italic nil) 5)""#
     ]];
@@ -13843,8 +13008,6 @@ fn ft_nu_face_text_property_change_during_insert_delete_loop() {
 
 #[test]
 fn ft_nu_face_font_lock_fontify_immediately_after_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((org-todo org-level-1) (org-todo org-level-1) (org-done org-level-2))""#
     ]];
@@ -13872,8 +13035,6 @@ fn ft_nu_face_font_lock_fontify_immediately_after_insert() {
 
 #[test]
 fn ft_nu_face_overlay_empty_move_then_fill_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (empty-overlay-start 6 empty-overlay-end 6 empty-face-get (:background \"yellow\") after-insert (face-at-6 nil face-at-8 nil face-at-12 nil) cleaned)""#
     ]];
@@ -13897,8 +13058,6 @@ fn ft_nu_face_overlay_empty_move_then_fill_insert() {
 
 #[test]
 fn ft_nu_face_set_face_font_weight_from_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-bold bold set-light light set-heavy heavy set-medium medium set-ultra-light ultra-light set-ultra-bold ultra-bold reset no)""#
     ]];
@@ -13919,8 +13078,6 @@ fn ft_nu_face_set_face_font_weight_from_table() {
 
 #[test]
 fn ft_nu_face_font_lock_unfontify_partial_region_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((nil nil nil nil) (nil nil nil nil nil nil) (nil nil nil nil))""#
     ]];
@@ -13946,8 +13103,6 @@ fn ft_nu_face_font_lock_unfontify_partial_region_deep() {
 
 #[test]
 fn ft_nu_face_property_interval_overlap_resolve_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (overlap-faces ((1 bold) (5 italic) (8 italic) (12 underline) (15 underline) (20 (:foreground \"red\")) (22 (:foreground \"red\")) (27 (:background \"yellow\")) (29 (:background \"yellow\")) (35 (:background \"yellow\"))) last-write-wins (bold italic underline (:foreground \"red\") (:background \"yellow\")) interval-count 9)""#
     ]];
@@ -13970,8 +13125,6 @@ fn ft_nu_face_property_interval_overlap_resolve_deep() {
 
 #[test]
 fn ft_nu_face_set_attribute_inverse_video_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-inverse-on t set-inverse-off nil set-inverse-unspec no default-inverse nil bold-inverse no face-inverse-video-p-fbound t)""#
     ]];
@@ -13991,8 +13144,6 @@ fn ft_nu_face_set_attribute_inverse_video_toggle() {
 
 #[test]
 fn ft_nu_face_text_property_read_after_write_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 bold bold) (11 italic italic) (21 underline underline) (31 (:foreground \"red\") (:foreground \"red\")) (41 (:background \"yellow\") (:background \"yellow\"))) 6)""#
     ]];
@@ -14014,8 +13165,6 @@ fn ft_nu_face_text_property_read_after_write_deep() {
 
 #[test]
 fn ft_xi_face_font_lock_add_duplicate_keywords_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-warning-face font-lock-warning-face font-lock-warning-face)""#
     ]];
@@ -14045,8 +13194,6 @@ fn ft_xi_face_font_lock_add_duplicate_keywords_deep() {
 
 #[test]
 fn ft_xi_face_overlay_evaporate_with_insert_before_and_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-evaporate ((10 nil) (15 (:background \"yellow\")) (20 (:background \"yellow\")) (25 (:background \"yellow\")) (30 nil) (35 nil)) overlay-alive #<killed buffer> after-delete (nil nil nil nil nil nil nil) overlay-dead t)""#
     ]];
@@ -14071,8 +13218,6 @@ fn ft_xi_face_overlay_evaporate_with_insert_before_and_after() {
 
 #[test]
 fn ft_xi_face_set_face_font_registry_attribute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-registry t set-registry t set-registry-unspec t font-registry-alternatives 4)""#
     ]];
@@ -14092,8 +13237,6 @@ fn ft_xi_face_set_face_font_registry_attribute() {
 
 #[test]
 fn ft_xi_face_font_lock_mode_toggle_and_check_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((org-todo org-level-1) (org-todo org-level-1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -14116,8 +13259,6 @@ fn ft_xi_face_font_lock_mode_toggle_and_check_consistency() {
 
 #[test]
 fn ft_xi_face_text_property_remove_list_of_props_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-remove ((1 bold val1 val2 val3 val4) (20 bold val1 val2 val3 val4) (40 bold val1 val2 val3 val4) (56 bold val1 val2 val3 val4)) after-remove-some ((1 bold val1 val2 val3 val4) (10 nil nil val2 nil val4) (20 nil nil val2 nil val4) (30 nil nil val2 nil val4) (40 nil nil val2 nil val4) (45 bold val1 val2 val3 val4) (56 bold val1 val2 val3 val4)) interval-count 4)""#
     ]];
@@ -14138,8 +13279,6 @@ fn ft_xi_face_text_property_remove_list_of_props_deep() {
 
 #[test]
 fn ft_xi_face_overlay_variable_width_properties_after_mods() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-mod ((5 nil) (10 (:background \"yellow\")) (15 (:background \"yellow\")) (20 (:background \"yellow\")) (25 (:background \"yellow\")) (30 nil) (35 nil)) after-resize (nil nil (:background \"yellow\") (:background \"yellow\") nil nil nil) after-move (nil nil nil nil nil (:background \"yellow\") (:background \"yellow\") (:background \"yellow\") nil nil) cleaned)""#
     ]];
@@ -14162,8 +13301,6 @@ fn ft_xi_face_overlay_variable_width_properties_after_mods() {
 
 #[test]
 fn ft_xi_face_font_lock_no_mode_fontify_buffer_manually() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-mode nil fontified-at-1 nil face-at-1 nil fontified-at-end nil face-at-end nil)""#
     ]];
@@ -14187,8 +13324,6 @@ fn ft_xi_face_font_lock_no_mode_fontify_buffer_manually() {
 
 #[test]
 fn ft_xi_face_set_attribute_slant_weight_combo_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-bold-italic (bold italic) set-light-oblique (light oblique) set-normal-normal (normal normal) set-heavy-italic (heavy italic) unspec-both ok)""#
     ]];
@@ -14207,8 +13342,6 @@ fn ft_xi_face_set_attribute_slant_weight_combo_deep() {
 
 #[test]
 fn ft_omicron_face_with_text_property_add_remove_add_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-across ((1 bold) (5 bold) (10 italic) (15 italic) (20 underline) (25 underline) (30 underline) (35 underline) (40 bold) (45 bold) (49 bold)) interval-count 6 next-changes (10 20 40 40 50))""#
     ]];
@@ -14231,8 +13364,6 @@ fn ft_omicron_face_with_text_property_add_remove_add_cycle() {
 
 #[test]
 fn ft_omicron_font_lock_add_keywords_with_override_behavior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (((:foreground \"blue\")) ((:foreground \"blue\")))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -14256,8 +13387,6 @@ fn ft_omicron_font_lock_add_keywords_with_override_behavior() {
 
 #[test]
 fn ft_omicron_face_overlay_before_string_face_inheritance_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (overlay-face (:background \"yellow\") before-face (:foreground \"red\" :inherit bold) before-char-face (:background \"yellow\") overlay-start 10 overlay-end 30 cleaned)""#
     ]];
@@ -14281,8 +13410,6 @@ fn ft_omicron_face_overlay_before_string_face_inheritance_deep() {
 
 #[test]
 fn ft_omicron_face_set_attribute_with_nil_vs_unspecified_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-weight-bold bold set-weight-nil no set-weight-unspec no set-fg-red \"red\" set-fg-nil no set-fg-unspec no)""#
     ]];
@@ -14302,8 +13429,6 @@ fn ft_omicron_face_set_attribute_with_nil_vs_unspecified_deep() {
 
 #[test]
 fn ft_omicron_face_text_properties_at_boundary_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (at-boundaries ((1 bold bold) (4 bold italic) (5 italic italic) (8 italic underline) (9 underline underline) (12 underline (:foreground \"red\")) (13 (:foreground \"red\") (:foreground \"red\")) (16 (:foreground \"red\") nil)) prop-changes-all (5 5 9 9 13 13 17 17) interval-count 4)""#
     ]];
@@ -14325,8 +13450,6 @@ fn ft_omicron_face_text_properties_at_boundary_point() {
 
 #[test]
 fn ft_omicron_font_lock_unfontify_region_then_fontify_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontified-before (nil nil nil) unfontify-region (nil nil nil nil nil) fontify-all (nil nil nil nil nil))""#
     ]];
@@ -14347,8 +13470,6 @@ fn ft_omicron_font_lock_unfontify_region_then_fontify_all() {
 
 #[test]
 fn ft_omicron_face_overlays_at_overlapping_regions_face_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-stack ((1 nil nil) (5 (:background \"red\") ((:background \"red\") (:foreground \"gray\"))) (8 (:background \"red\") ((:background \"red\") (:foreground \"gray\"))) (12 (:background \"green\") ((:background \"green\") (:background \"red\") (:foreground \"gray\"))) (18 (:background \"blue\") ((:background \"blue\") (:background \"green\") (:background \"red\") (:foreground \"gray\"))) (22 (:background \"blue\") ((:background \"blue\") (:background \"green\") (:background \"red\") (:foreground \"gray\"))) (28 (:background \"blue\") ((:background \"blue\") (:background \"green\") (:foreground \"gray\"))) (32 (:background \"blue\") ((:background \"blue\") (:foreground \"gray\"))) (38 (:foreground \"gray\") ((:foreground \"gray\"))) (42 nil nil)) cleaned)""#
     ]];
@@ -14369,8 +13490,6 @@ fn ft_omicron_face_overlays_at_overlapping_regions_face_stack() {
 
 #[test]
 fn ft_omicron_face_with_face_spec_match_display_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-spec-match-p-fbound t no-match no-choose display-type nil display-colors 0 min-colors-88 nil)""#
     ]];
@@ -14397,8 +13516,6 @@ fn ft_omicron_face_with_face_spec_match_display_deep() {
 
 #[test]
 fn ft_pi_face_set_property_then_read_then_modify_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (bold italic underline (:foreground \"red\" :weight bold) (:foreground \"red\" :weight bold) (:foreground \"red\" :weight bold))""#
     ]];
@@ -14421,8 +13538,6 @@ fn ft_pi_face_set_property_then_read_then_modify_cycle() {
 
 #[test]
 fn ft_pi_font_lock_global_mode_vs_buffer_local_mode_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (global-font-lock-mode-fbound t font-lock-mode-fbound t (global-var nil) (buffer-mode-before nil turn-on nil turn-off nil turn-on-again nil) font-lock-global-modes t font-lock-defaults-function nil)""#
     ]];
@@ -14450,8 +13565,6 @@ fn ft_pi_font_lock_global_mode_vs_buffer_local_mode_deep() {
 
 #[test]
 fn ft_pi_face_overlay_with_line_height_and_face_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:background \"yellow\") line-height 2.0 line-spacing 10 face-at-overlay (:background \"yellow\") face-at-outside nil cleaned)""#
     ]];
@@ -14476,8 +13589,6 @@ fn ft_pi_face_overlay_with_line_height_and_face_combined() {
 
 #[test]
 fn ft_pi_face_text_property_change_at_single_point_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-face nil interval-count-0 0 set-face bold interval-count-1 1 change-face italic interval-count-2 1 remove-face nil interval-count-3 1)""#
     ]];
@@ -14500,8 +13611,6 @@ fn ft_pi_face_text_property_change_at_single_point_deep() {
 
 #[test]
 fn ft_pi_font_lock_fontify_region_with_limit_bounds_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontify-first-half (nil nil nil nil) fontify-rest (nil nil nil nil nil nil) all-faces (nil font-lock-keyword-face font-lock-function-name-face font-lock-function-name-face nil nil nil))""#
     ]];
@@ -14521,8 +13630,6 @@ fn ft_pi_font_lock_fontify_region_with_limit_bounds_deep() {
 
 #[test]
 fn ft_pi_face_extend_property_various_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-extend nil bold-extend no italic-extend no underline-extend no fringe-extend no region-extend no highlight-extend no mode-line-extend no)""#
     ]];
@@ -14543,8 +13650,6 @@ fn ft_pi_face_extend_property_various_faces_deep() {
 
 #[test]
 fn ft_pi_face_overlay_delete_from_inside_region_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-delete ((5 nil) (10 (:background \"yellow\")) (20 (:background \"yellow\")) (30 (:background \"yellow\")) (40 nil) (45 nil)) after-delete-partial (nil (:background \"yellow\") (:background \"yellow\") (:background \"yellow\") nil nil nil) after-delete-full (nil nil nil nil nil) cleaned)""#
     ]];
@@ -14568,8 +13673,6 @@ fn ft_pi_face_overlay_delete_from_inside_region_deep() {
 
 #[test]
 fn ft_pi_face_color_defined_p_various_formats_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (color-defined-red t color-defined-green t color-defined-blue t color-defined-black t color-defined-white t color-defined-ff0000 t color-defined-00ff00 t color-defined-0000ff t color-defined-invalid nil color-defined-notacolor nil color-values-fbound t)""#
     ]];
@@ -14593,8 +13696,6 @@ fn ft_pi_face_color_defined_p_various_formats_deep() {
 
 #[test]
 fn ft_rho_face_property_overlap_precise_regions_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments length 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -14618,8 +13719,6 @@ fn ft_rho_face_property_overlap_precise_regions_deep() {
 
 #[test]
 fn ft_rho_font_lock_syntactic_keyword_regions_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"int\" font-lock-type-face nil) (\"main\" font-lock-function-name-face nil) (\"return\" font-lock-keyword-face nil) (\"42\" nil nil))""#
     ]];
@@ -14640,8 +13739,6 @@ fn ft_rho_font_lock_syntactic_keyword_regions_deep() {
 
 #[test]
 fn ft_rho_face_overlay_move_with_negative_start_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial-face (:background \"yellow\") after-move-back ((:background \"yellow\") (:background \"yellow\") (:background \"yellow\") nil nil nil nil) after-move-fwd (nil nil nil (:background \"yellow\") (:background \"yellow\") nil nil) cleaned)""#
     ]];
@@ -14664,8 +13761,6 @@ fn ft_rho_face_overlay_move_with_negative_start_deep() {
 
 #[test]
 fn ft_rho_face_text_property_inherit_in_face_plist_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-value (:foreground \"blue\" :inherit bold :weight extra-bold :slant italic) facep nil face-listp t face-plistp t extract-fg \"blue\" extract-inherit bold extract-weight extra-bold extract-slant italic)""#
     ]];
@@ -14689,8 +13784,6 @@ fn ft_rho_face_text_property_inherit_in_face_plist_deep() {
 
 #[test]
 fn ft_rho_font_lock_unfontify_region_exact_boundary_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-fontified (nil nil nil nil) unfontify-1-10 (nil nil nil nil) unfontify-rest (nil nil nil nil) refontify-all (nil nil nil nil))""#
     ]];
@@ -14715,8 +13808,6 @@ fn ft_rho_font_lock_unfontify_region_exact_boundary_deep() {
 
 #[test]
 fn ft_rho_face_overlay_string_length_and_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -14741,8 +13832,6 @@ fn ft_rho_face_overlay_string_length_and_face_deep() {
 
 #[test]
 fn ft_rho_face_set_font_attribute_with_frame_parameter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (frame-font \"tty\" face-font nil set-font-by-frame-param set face-font-after-set nil)""#
     ]];
@@ -14760,8 +13849,6 @@ fn ft_rho_face_set_font_attribute_with_frame_parameter() {
 
 #[test]
 fn ft_rho_face_text_property_line_number_line_begin_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-at-line-beginnings ((1 1 bold) (28 1 italic) (53 2 underline)) faces-at-line-ends ((26 bold) (27 nil) (51 italic) (52 nil) (77 underline) (78 nil)) line-end-positions (28 56 86) interval-count 6)""#
     ]];
@@ -14783,8 +13870,6 @@ fn ft_rho_face_text_property_line_number_line_begin_deep() {
 
 #[test]
 fn ft_sigma_face_with_text_property_read_after_insert_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 20 20)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -14802,8 +13887,6 @@ fn ft_sigma_face_with_text_property_read_after_insert_modify() {
 
 #[test]
 fn ft_sigma_font_lock_add_remove_add_same_keywords_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-warning-face nil (:foreground \"red\" :weight bold))""#
     ]];
@@ -14830,8 +13913,6 @@ fn ft_sigma_font_lock_add_remove_add_same_keywords_deep() {
 
 #[test]
 fn ft_sigma_face_overlay_priority_interleave_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -14854,8 +13935,6 @@ fn ft_sigma_face_overlay_priority_interleave_face_deep() {
 
 #[test]
 fn ft_sigma_face_text_property_interval_with_many_splits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (one-interval 1 split-1 3 split-2 5 split-3 7 delete-merge 6 spot-faces (bold nil bold bold bold bold bold))""#
     ]];
@@ -14877,8 +13956,6 @@ fn ft_sigma_face_text_property_interval_with_many_splits() {
 
 #[test]
 fn ft_sigma_face_font_lock_fontify_region_unfontify_recheck() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((nil nil nil nil) (nil nil nil nil) (nil nil nil nil))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -14900,8 +13977,6 @@ fn ft_sigma_face_font_lock_fontify_region_unfontify_recheck() {
 
 #[test]
 fn ft_sigma_face_with_face_and_invisible_toggle_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments put-text-property 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -14920,8 +13995,6 @@ fn ft_sigma_face_with_face_and_invisible_toggle_deep() {
 
 #[test]
 fn ft_sigma_face_overlay_make_buffer_copy_different_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-with-overlays ((5 nil) (10 (:background \"yellow\")) (20 (:background \"yellow\")) (30 nil) (35 (:foreground \"red\" :weight bold)) (40 (:foreground \"red\" :weight bold)) (45 (:foreground \"red\" :weight bold)) (55 nil) (60 nil)) ov1-props 6 ov2-props 4 cleaned)""#
     ]];
@@ -14947,8 +14020,6 @@ fn ft_sigma_face_overlay_make_buffer_copy_different_props() {
 
 #[test]
 fn ft_sigma_face_set_attribute_with_relative_height_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-height 1 set-height-1.0 1 set-height-0.5 0 set-height-2.0 2 set-height-int-120 120 set-height-int-200 200 face-attrib-relative-p t)""#
     ]];
@@ -14969,8 +14040,6 @@ fn ft_sigma_face_set_attribute_with_relative_height_values() {
 
 #[test]
 fn ft_tau_face_text_property_value_comparison_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (compare-bold-bold t compare-bold-italic nil compare-italic-underline nil compare-bold-red nil compare-complex-equal t text-property-any-bold 1 text-property-any-underline 11 text-property-any-red nil)""#
     ]];
@@ -14997,8 +14066,6 @@ fn ft_tau_face_text_property_value_comparison_deep() {
 
 #[test]
 fn ft_tau_font_lock_mode_off_insert_on_recheck_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((org-todo org-level-1) (org-todo org-level-1) (org-done org-level-1))""#
     ]];
@@ -15027,8 +14094,6 @@ fn ft_tau_font_lock_mode_off_insert_on_recheck_faces() {
 
 #[test]
 fn ft_tau_face_overlay_creation_in_empty_buffer_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (empty-overlay-start 1 empty-overlay-end 1 face-get (:background \"yellow\") overlay-buffer #<killed buffer> after-insert ((1 nil) (5 nil) (10 nil) (15 nil) (18 nil)) cleaned)""#
     ]];
@@ -15051,8 +14116,6 @@ fn ft_tau_face_overlay_creation_in_empty_buffer_deep() {
 
 #[test]
 fn ft_tau_face_text_property_all_properties_list_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (props-count 14 all-keys (fontified key5 key4 key3 key2 key1 face) face-at-1 bold face-at-30 bold face-at-63 bold all-key-values ((face bold) (key1 val1) (key2 val2) (key3 val3) (key4 val4) (key5 val5) (fontified t)))""#
     ]];
@@ -15078,8 +14141,6 @@ fn ft_tau_face_text_property_all_properties_list_deep() {
 
 #[test]
 fn ft_tau_face_font_lock_fontify_syntactically_full_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function font-lock-fontify-syntactically)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -15100,8 +14161,6 @@ fn ft_tau_face_font_lock_fontify_syntactically_full_deep() {
 
 #[test]
 fn ft_tau_face_overlay_after_string_with_complex_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (overlay-face (:background \"yellow\") after-face (:foreground \"blue\" :weight bold :slant italic :underline t :background \"white\") after-face-length 2 after-str-len 17 cleaned)""#
     ]];
@@ -15125,8 +14184,6 @@ fn ft_tau_face_overlay_after_string_with_complex_face_deep() {
 
 #[test]
 fn ft_tau_face_text_property_insert_at_interval_ends() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-insert ((1 bold) (3 bold) (5 bold) (6 italic) (8 italic) (10 italic)) insert-at-start (nil bold bold bold italic italic nil) insert-at-boundary (nil bold bold nil bold italic italic nil) insert-at-end (nil bold bold nil bold nil italic italic))""#
     ]];
@@ -15147,8 +14204,6 @@ fn ft_tau_face_text_property_insert_at_interval_ends() {
 
 #[test]
 fn ft_tau_face_set_fill_column_indicator_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fill-column-indicator-facep [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] no-fg no-bg nil line-number-facep [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] display-fill-column-indicator-bound t)""#
     ]];
@@ -15167,8 +14222,6 @@ fn ft_tau_face_set_fill_column_indicator_face_deep() {
 
 #[test]
 fn ft_upsilon_face_property_every_other_char_different_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (every-other ((1 bold) (2 italic) (3 bold) (4 italic) (5 bold) (6 italic) (7 bold) (8 italic) (9 bold) (10 italic)) interval-count 20 next-changes (2 4 6 8 10 12 14 16 18 20))""#
     ]];
@@ -15190,8 +14243,6 @@ fn ft_upsilon_face_property_every_other_char_different_face() {
 
 #[test]
 fn ft_upsilon_font_lock_add_keywords_with_eval_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (first-eval (:foreground \"blue\") all-fontified (nil nil nil nil nil nil))""#
     ]];
@@ -15217,8 +14268,6 @@ fn ft_upsilon_font_lock_add_keywords_with_eval_deep() {
 
 #[test]
 fn ft_upsilon_face_overlay_local_map_and_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:background \"yellow\") has-keymap t has-local-map t overlay-props-count 6 cleaned)""#
     ]];
@@ -15242,8 +14291,6 @@ fn ft_upsilon_face_overlay_local_map_and_face_deep() {
 
 #[test]
 fn ft_upsilon_face_text_property_handle_nil_values_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces ((1 bold) (10 bold) (20 nil) (30 nil) (40 (:foreground \"red\")) (50 (:foreground \"red\")) (52 (:foreground \"red\"))) find-bold 1 find-nil 20 find-red nil find-italic nil not-all-nil 1 interval-count 4)""#
     ]];
@@ -15268,8 +14315,6 @@ fn ft_upsilon_face_text_property_handle_nil_values_deep() {
 
 #[test]
 fn ft_upsilon_Font_lock_defaults_after_mode_change_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fundamental-defaults ok text-mode-defaults ok emacs-lisp-defaults ok after-modes (font-lock-mode nil defaults-bound t))""#
     ]];
@@ -15288,8 +14333,6 @@ fn ft_upsilon_Font_lock_defaults_after_mode_change_deep() {
 
 #[test]
 fn ft_upsilon_face_overlay_insert_behind_hooks_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-insert 0 face-before (:background \"yellow\") (after-insert 2 face-after (:background \"yellow\")) (after-front-insert 2 face-after (:background \"yellow\")) cleaned)""#
     ]];
@@ -15314,8 +14357,6 @@ fn ft_upsilon_face_overlay_insert_behind_hooks_deep() {
 
 #[test]
 fn ft_upsilon_face_set_attribute_font_unspecified_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-font nil set-font nil set-font-unspec nil set-font-nil no)""#
     ]];
@@ -15333,8 +14374,6 @@ fn ft_upsilon_face_set_attribute_font_unspecified_comparison() {
 
 #[test]
 fn ft_upsilon_face_text_properties_at_overlay_boundary_buffer_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (at-start ((:background \"red\") nil) at-end (nil (:background \"blue\") (:background \"blue\")) at-middle nil cleaned)""#
     ]];
@@ -15357,8 +14396,6 @@ fn ft_upsilon_face_text_properties_at_overlay_boundary_buffer_edge() {
 
 #[test]
 fn ft_phi_face_overlay_string_face_vs_overlay_face_precedence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -15380,8 +14417,6 @@ fn ft_phi_face_overlay_string_face_vs_overlay_face_precedence() {
 
 #[test]
 fn ft_phi_font_lock_fontify_entire_buffer_partial_unfontify_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-fontified (nil nil nil nil nil) unfontify-a (nil nil nil nil nil nil nil) unfontify-b (nil nil nil nil nil nil) unfontify-c (nil nil nil nil nil nil) refontify-all (nil nil nil nil nil))""#
     ]];
@@ -15404,8 +14439,6 @@ fn ft_phi_font_lock_fontify_entire_buffer_partial_unfontify_deep() {
 
 #[test]
 fn ft_phi_face_property_interval_count_after_each_prop_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((empty 0) (bold 1) (italic-overlap 3) (removed-italic 3) (underline-at-end 5))""#
     ]];
@@ -15430,8 +14463,6 @@ fn ft_phi_face_property_interval_count_after_each_prop_change() {
 
 #[test]
 fn ft_phi_face_overlay_priority_with_nil_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (nil-face-overlay (nil 100 10 40) has-face-overlay ((:background \"yellow\") 50) at-position ((5 (:foreground \"blue\")) (10 (:foreground \"blue\")) (20 (:background \"yellow\")) (30 (:background \"yellow\")) (40 (:foreground \"blue\")) (50 (:foreground \"blue\"))) cleaned)""#
     ]];
@@ -15457,8 +14488,6 @@ fn ft_phi_face_overlay_priority_with_nil_face_deep() {
 
 #[test]
 fn ft_phi_face_text_property_any_and_not_all_with_limits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -15488,8 +14517,6 @@ fn ft_phi_face_text_property_any_and_not_all_with_limits() {
 
 #[test]
 fn ft_phi_font_lock_fontify_two_same_buffers_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 nil) (5 font-lock-keyword-face) (10 font-lock-function-name-face) (15 font-lock-function-name-face) (20 nil) (23 nil)) ((1 nil) (5 font-lock-keyword-face) (10 font-lock-function-name-face) (15 font-lock-function-name-face) (20 nil) (23 nil)) t)""#
     ]];
@@ -15514,8 +14541,6 @@ fn ft_phi_font_lock_fontify_two_same_buffers_consistency() {
 
 #[test]
 fn ft_phi_face_overlay_read_only_property_with_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:background \"yellow\") read-only t char-prop (:background \"yellow\") read-only-prop t outside-overlay nil cleaned)""#
     ]];
@@ -15539,8 +14564,6 @@ fn ft_phi_face_overlay_read_only_property_with_face() {
 
 #[test]
 fn ft_phi_face_set_attribute_default_return_value_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-attr-fg \"unspecified-fg\" face-attr-fg-type string face-attr-bg \"unspecified-bg\" face-attr-weight normal face-attr-slant normal face-attr-width normal face-attr-height 1 face-font-val nil face-font-type symbol)""#
     ]];
@@ -15562,8 +14585,6 @@ fn ft_phi_face_set_attribute_default_return_value_check() {
 
 #[test]
 fn ft_chi_face_with_three_overlay_layers_on_same_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-overlays-count 3 face-at-10 (:slant italic) face-at-1 (:foreground \"blue\") face-at-25 (:foreground \"blue\") all-overlay-faces ((30 (:slant italic)) (20 (:foreground \"green\")) (10 (:background \"red\"))) cleaned)""#
     ]];
@@ -15588,8 +14609,6 @@ fn ft_chi_face_with_three_overlay_layers_on_same_region() {
 
 #[test]
 fn ft_chi_font_lock_fontify_region_outside_visible_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontified-after (nil nil nil nil) faces-after (nil font-lock-keyword-face font-lock-function-name-face font-lock-function-name-face font-lock-function-name-face nil))""#
     ]];
@@ -15612,8 +14631,6 @@ fn ft_chi_font_lock_fontify_region_outside_visible_deep() {
 
 #[test]
 fn ft_chi_face_property_value_deep_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-equal-plist t key-equal-list t facep-check nil key-type cons all-props (key1 (:complex value) face (:foreground \"red\")) props-count 4)""#
     ]];
@@ -15636,8 +14653,6 @@ fn ft_chi_face_property_value_deep_comparison() {
 
 #[test]
 fn ft_chi_face_overlay_after_delete_face_persistence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-delete ((5 nil) (15 (:background \"yellow\")) (25 (:background \"yellow\")) (35 nil) (45 nil)) after-delete-ov (nil nil nil nil nil) overlay-dead t)""#
     ]];
@@ -15658,8 +14673,6 @@ fn ft_chi_face_overlay_after_delete_face_persistence() {
 
 #[test]
 fn ft_chi_font_lock_fontify_region_before_after_fontified_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (unfontified-before (nil nil nil nil) after-fontify (nil nil nil nil) after-unfontify (nil nil nil nil) after-refontify (nil nil nil nil))""#
     ]];
@@ -15680,8 +14693,6 @@ fn ft_chi_font_lock_fontify_region_before_after_fontified_check() {
 
 #[test]
 fn ft_chi_face_text_property_at_very_narrow_region_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (single-char-no-face nil single-char-no-fontified nil set-face bold text-props-at-1 (face bold) interval-count 1 after-extend (bold nil 2))""#
     ]];
@@ -15703,8 +14714,6 @@ fn ft_chi_face_text_property_at_very_narrow_region_deep() {
 
 #[test]
 fn ft_chi_face_set_face_attribute_with_face_spec_match_condition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-spec-choose no no \"unspecified-fg\" normal \"unspecified-bg\")""#
     ]];
@@ -15723,8 +14732,6 @@ fn ft_chi_face_set_face_attribute_with_face_spec_match_condition() {
 
 #[test]
 fn ft_chi_face_overlay_get_set_face_roundtrip_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((:foreground \"blue\") (:background \"yellow\" :weight bold) (:foreground \"red\" :slant italic :underline t) (:foreground \"red\" :slant italic :underline t) cleaned)""#
     ]];
@@ -15746,8 +14753,6 @@ fn ft_chi_face_overlay_get_set_face_roundtrip_deep() {
 
 #[test]
 fn ft_remap_add_relative_multiple_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-weight-before normal remap-1 ok default-weight-after-1 normal remap-2 ok remap-alist ((default (:foreground \"red\") (:weight bold) default)) remap-alist-length 1 reset default-weight-after-reset normal)""#
     ]];
@@ -15769,8 +14774,6 @@ fn ft_remap_add_relative_multiple_faces_deep() {
 
 #[test]
 fn ft_remap_set_base_then_add_relative_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-base ok bold-slant-after-base no bold-fg-after-base no add-relative-to-base ok bold-weight-after-relative bold remap-alist ((bold (:weight extra-bold) bold)) reset)""#
     ]];
@@ -15791,8 +14794,6 @@ fn ft_remap_set_base_then_add_relative_deep() {
 
 #[test]
 fn ft_remap_text_scale_cycle_up_down_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-height-before 1 scale-up-1 ok height-after-up-1 1 scale-up-2 ok height-after-up-2 1 scale-down-1 ok height-after-down-1 1 scale-reset ok height-after-reset 1 remap-alist nil)""#
     ]];
@@ -15816,8 +14817,6 @@ fn ft_remap_text_scale_cycle_up_down_deep() {
 
 #[test]
 fn ft_remap_buffer_face_mode_toggle_check_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-mode (bold nil) turn-on ok face-after-on bold remap-after-on ((default default)) turn-off ok face-after-off bold remap-after-off nil)""#
     ]];
@@ -15841,8 +14840,6 @@ fn ft_remap_buffer_face_mode_toggle_check_deep() {
 
 #[test]
 fn ft_remap_variable_pitch_mode_toggle_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-faces (bold \"default\") turn-on ok faces-after-on (bold \"default\") remap-after-on ((default default)) turn-off ok faces-after-off (bold \"default\") remap-after-off nil)""#
     ]];
@@ -15866,8 +14863,6 @@ fn ft_remap_variable_pitch_mode_toggle_deep() {
 
 #[test]
 fn ft_remap_add_remove_relative_cycle_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-weight-before normal add-1 ok add-2 ok add-3 ok remap-alist-after-adds ((default (:slant italic) (:foreground \"red\") (:weight bold) default)) remove-1 no remap-alist-after-remove-1 ((default (:slant italic) (:foreground \"red\") (:weight bold) default)) remove-2 no remap-alist-after-remove-2 ((default (:slant italic) (:foreground \"red\") (:weight bold) default)) remove-3 no remap-alist-after-all-removed ((default (:slant italic) (:foreground \"red\") (:weight bold) default)) default-weight-after-all normal)""#
     ]];
@@ -15893,8 +14888,6 @@ fn ft_remap_add_remove_relative_cycle_deep() {
 
 #[test]
 fn ft_remap_set_base_with_complex_spec_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-base-complex ok weight-after normal slant-after normal underline-after nil height-after 1 remap-alist ((default (:weight bold :slant italic :underline t :height 1.2))) reset weight-after-reset normal)""#
     ]];
@@ -15916,8 +14909,6 @@ fn ft_remap_set_base_with_complex_spec_deep() {
 
 #[test]
 fn ft_remap_remapping_alist_consistency_after_reset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (alist-before nil add-relative ok alist-after-add ((default (:weight bold) default)) set-base ok alist-after-base ((italic (:slant oblique)) (default (:weight bold) default)) reset-default ok alist-after-reset-default ((italic (:slant oblique)) (default (:weight bold) default)) reset-italic ok alist-after-all-reset ((default (:weight bold) default)) nil)""#
     ]];
@@ -15941,8 +14932,6 @@ fn ft_remap_remapping_alist_consistency_after_reset() {
 
 #[test]
 fn ft_psi_face_remap_add_relative_to_inherited_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (bold-weight-before bold add-relative-to-bold ok bold-weight-after bold bold-fg-after \"unspecified-fg\" bold-slant-after normal remap-alist ((bold (:foreground \"red\" :slant italic) bold)) reset)""#
     ]];
@@ -15963,8 +14952,6 @@ fn ft_psi_face_remap_add_relative_to_inherited_face_deep() {
 
 #[test]
 fn ft_psi_overlay_invisible_with_face_both_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (text+overlay-invisible ((1 bold bold nil) (5 bold bold nil) (14 italic (:background \"yellow\") t) (20 italic (:background \"yellow\") t) (28 underline (:background \"yellow\") nil) (40 underline underline nil) (52 underline underline nil)) cleaned)""#
     ]];
@@ -15988,8 +14975,6 @@ fn ft_psi_overlay_invisible_with_face_both_deep() {
 
 #[test]
 fn ft_psi_font_lock_fontify_after_buffer_revert_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 nil nil) (10 font-lock-function-name-face nil) (20 nil nil) (26 nil nil)) ((1 nil nil) (10 font-lock-function-name-face nil) (20 nil nil) (23 nil nil)))""#
     ]];
@@ -16012,8 +14997,6 @@ fn ft_psi_font_lock_fontify_after_buffer_revert_deep() {
 
 #[test]
 fn ft_psi_face_property_search_text_property_not_all_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (not-all-bold 6 not-all-italic 1 not-all-underline 1 any-bold 1 any-none nil interval-count 5)""#
     ]];
@@ -16039,8 +15022,6 @@ fn ft_psi_face_property_search_text_property_not_all_deep() {
 
 #[test]
 fn ft_psi_overlay_face_after_resize_and_move_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before ((1 nil) (6 (:background \"yellow\")) (10 (:background \"yellow\")) (15 nil) (20 nil) (25 nil)) after-resize (nil nil (:background \"yellow\") (:background \"yellow\") nil nil) after-move ((:background \"yellow\") (:background \"yellow\") nil nil nil) cleaned)""#
     ]];
@@ -16062,8 +15043,6 @@ fn ft_psi_overlay_face_after_resize_and_move_deep() {
 
 #[test]
 fn ft_psi_font_lock_fontify_keywords_then_add_more_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((:foreground \"red\") nil nil) ((:foreground \"red\") (:foreground \"green\") (:foreground \"blue\")))""#
     ]];
@@ -16087,8 +15066,6 @@ fn ft_psi_font_lock_fontify_keywords_then_add_more_keywords() {
 
 #[test]
 fn ft_psi_face_text_property_char_property_get_and_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (get-text-property ((1 bold nil) (5 bold nil) (10 nil italic) (15 nil italic) (20 nil nil) (30 nil nil) (40 nil nil) (50 nil nil)) get-char-property ((1 bold) (5 bold) (10 nil) (15 (:background \"yellow\")) (20 (:background \"yellow\")) (30 nil) (40 nil) (50 nil)) get-char-property-and-overlay ((bold) (bold) (nil) ((:background \"yellow\") . #<overlay in no buffer>) ((:background \"yellow\") . #<overlay in no buffer>) (nil) (nil) (nil)) cleaned)""#
     ]];
@@ -16112,8 +15089,6 @@ fn ft_psi_face_text_property_char_property_get_and_overlay() {
 
 #[test]
 fn ft_psi_face_eieio_interaction_with_face_properties_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (facep-default [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] facep-bold [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] face-attribute-default-weight normal eieio-fbound-p t (class-created bold [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]))""#
     ]];
@@ -16139,8 +15114,6 @@ fn ft_psi_face_eieio_interaction_with_face_properties_deep() {
 
 #[test]
 fn ft_omega3_face_text_property_any_predicate_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument buffer-or-string-p t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -16170,8 +15143,6 @@ fn ft_omega3_face_text_property_any_predicate_deep() {
 
 #[test]
 fn ft_omega3_font_lock_fontify_region_repeatedly_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 nil nil) (7 nil nil) (15 font-lock-function-name-face nil) (22 nil nil) (30 nil nil)) ((1 nil nil) (7 nil nil) (15 font-lock-function-name-face nil) (22 nil nil) (30 nil nil)) ((1 nil nil) (7 nil nil) (15 font-lock-function-name-face nil) (22 nil nil) (30 nil nil)))""#
     ]];
@@ -16192,8 +15163,6 @@ fn ft_omega3_font_lock_fontify_region_repeatedly_deep() {
 
 #[test]
 fn ft_omega3_face_overlay_properties_after_buffer_erase_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-erase (ov-start 10 ov-end 30 ov-buffer t) after-erase (ov-start 1 ov-end 1 ov-dead nil))""#
     ]];
@@ -16212,8 +15181,6 @@ fn ft_omega3_face_overlay_properties_after_buffer_erase_deep() {
 
 #[test]
 fn ft_omega3_face_text_property_next_single_change_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-props ((3 italic) (5 bold) (7 italic) (9 bold) (11 italic) (13 bold) (15 italic) (17 bold) (19 italic) (21 bold) (23 italic) (25 bold) (27 italic) (29 bold) (31 italic)) all-props-limit 33 interval-count 16)""#
     ]];
@@ -16238,8 +15205,6 @@ fn ft_omega3_face_text_property_next_single_change_multiple() {
 
 #[test]
 fn ft_omega3_face_set_attribute_with_distant_foreground_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-dist-fg-gray \"gray\" set-dist-fg-red \"dark red\" set-dist-fg-nil no set-dist-fg-unspec no)""#
     ]];
@@ -16257,8 +15222,6 @@ fn ft_omega3_face_set_attribute_with_distant_foreground_variants() {
 
 #[test]
 fn ft_omega3_face_font_lock_fontify_block_in_narrowed_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((org-todo org-level-1) (org-todo org-level-1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -16284,8 +15247,6 @@ fn ft_omega3_face_font_lock_fontify_block_in_narrowed_buffer() {
 
 #[test]
 fn ft_omega3_face_overlay_with_void_property_access_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-get (:background \"yellow\") nonexistent-prop nil nil-prop-after-set nil overlay-props-count 4 cleaned)""#
     ]];
@@ -16307,8 +15268,6 @@ fn ft_omega3_face_overlay_with_void_property_access_deep() {
 
 #[test]
 fn ft_omega3_text_property_previous_single_change_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (prev-from-end ((26 (:foreground \"blue\")) (21 (:background \"yellow\")) (16 (:foreground \"red\")) (11 underline) (6 italic)) prev-limit 1 prev-near-start 1 prev-from-15 11 interval-count 6)""#
     ]];
@@ -16339,8 +15298,6 @@ fn ft_omega3_text_property_previous_single_change_deep() {
 
 #[test]
 fn ft_cosmic3_face_font_lock_keywords_case_fold_disabled_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (case-upper nil case-lower nil case-mixed nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -16362,8 +15319,6 @@ fn ft_cosmic3_face_font_lock_keywords_case_fold_disabled_deep() {
 
 #[test]
 fn ft_cosmic3_face_overlay_properties_plist_access_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (plist-length 8 plist-contains-face (face (:background \"yellow\")) plist-get-face (:background \"yellow\") plist-get-priority 50 plist-get-help \"help\" plist-get-evap t plist-get-none nil last-key face cleaned)""#
     ]];
@@ -16393,8 +15348,6 @@ fn ft_cosmic3_face_overlay_properties_plist_access_deep() {
 
 #[test]
 fn ft_cosmic3_face_spec_set_with_face_defface_spec_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-spec nil weight-after bold fg-after \"blue\" set-spec-2 nil weight-after-2 normal slant-after-2 italic reset-spec nil)""#
     ]];
@@ -16416,8 +15369,6 @@ fn ft_cosmic3_face_spec_set_with_face_defface_spec_type() {
 
 #[test]
 fn ft_cosmic3_face_text_property_sticky_advanced_boundary_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments put-text-property 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -16438,8 +15389,6 @@ fn ft_cosmic3_face_text_property_sticky_advanced_boundary_cases() {
 
 #[test]
 fn ft_cosmic3_face_font_lock_mode_disabled_state_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-mode nil face-at-heading nil fontified-at-1 nil face-at-body nil (face-after-enable (org-todo org-level-1) fontified-after nil))""#
     ]];
@@ -16470,8 +15419,6 @@ fn ft_cosmic3_face_font_lock_mode_disabled_state_faces() {
 
 #[test]
 fn ft_cosmic3_face_overlay_empty_insert_behind_at_start() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-insert ((1 nil) (5 nil) (10 nil) (15 nil) (20 nil) (25 nil) (30 nil) (35 nil) (40 nil) (45 nil) (50 nil) (52 nil)) after-insert-start (nil nil nil nil nil nil nil nil nil nil) after-insert-mid (nil nil nil nil nil nil nil nil nil nil) cleaned)""#
     ]];
@@ -16496,8 +15443,6 @@ fn ft_cosmic3_face_overlay_empty_insert_behind_at_start() {
 
 #[test]
 fn ft_cosmic3_face_property_overlay_text_combined_layers_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (layered-faces ((1 bold nil bold) (10 bold italic (:background \"yellow\")) (20 (:foreground \"blue\") italic (:weight bold)) (30 (:foreground \"blue\") (:foreground \"red\") (:weight bold)) (40 underline (:foreground \"red\") (:weight bold)) (50 underline nil (:slant italic)) (55 nil nil nil)) prop-counts ((1 2 0) (10 4 1) (20 4 2) (30 4 1) (40 4 2) (50 2 1)) cleaned)""#
     ]];
@@ -16526,8 +15471,6 @@ fn ft_cosmic3_face_property_overlay_text_combined_layers_deep() {
 
 #[test]
 fn ft_cosmic3_face_set_face_box_multiple_styles_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-none 1 set-width-2 (:line-width 2) set-released (:style released-button) set-pressed-color (:style pressed-button :color \"red\" :line-width 3) set-flat (:style flat-button :line-width 1) set-off nil)""#
     ]];
@@ -16547,8 +15490,6 @@ fn ft_cosmic3_face_set_face_box_multiple_styles_roundtrip() {
 
 #[test]
 fn ft_deepspace_face_overlay_make_empty_then_fill_face_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (empty-start 1 empty-end 1 empty-face (:background \"yellow\") (after-fill-start 1 after-fill-end 1 face-at-1 nil face-at-10 nil face-at-30 nil) cleaned)""#
     ]];
@@ -16570,8 +15511,6 @@ fn ft_deepspace_face_overlay_make_empty_then_fill_face_check() {
 
 #[test]
 fn ft_deepspace_font_lock_fontify_syntactically_vs_keywords_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontify-syn-only ((\"comment\" font-lock-comment-face nil) (\"defun\" nil nil) (\"syn-test\" nil nil) (\"string\" font-lock-doc-face nil) (\"42\" nil nil)) fontify-kw-only ((\"comment\" font-lock-comment-face nil) (\"defun\" font-lock-keyword-face nil) (\"syn-test\" font-lock-function-name-face nil) (\"string\" font-lock-doc-face nil) (\"42\" nil nil)))""#
     ]];
@@ -16595,8 +15534,6 @@ fn ft_deepspace_font_lock_fontify_syntactically_vs_keywords_deep() {
 
 #[test]
 fn ft_deepspace_face_text_property_get_and_set_many_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-keys-set ((k1 v1) (k2 v2) (k3 v3) (k4 v4) (k5 v5) (k6 v6) (k7 v7) (k8 v8) (k9 v9) (k10 v10)) face-value bold props-count 22 props-count-at-30 22)""#
     ]];
@@ -16620,8 +15557,6 @@ fn ft_deepspace_face_text_property_get_and_set_many_keys() {
 
 #[test]
 fn ft_deepspace_face_overlay_string_at_exact_overlap_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-at-ov (:foreground \"green\") ov1-before-face (:foreground \"red\") ov2-after-face (:foreground \"blue\") ov-count 2 cleaned)""#
     ]];
@@ -16647,8 +15582,6 @@ fn ft_deepspace_face_overlay_string_at_exact_overlap_deep() {
 
 #[test]
 fn ft_deepspace_face_set_font_attribute_family_from_list_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-family \"default\" set-monospace \"Monospace\" set-unspecified no nil 5)""#
     ]];
@@ -16667,8 +15600,6 @@ fn ft_deepspace_face_set_font_attribute_family_from_list_deep() {
 
 #[test]
 fn ft_deepspace_font_lock_remove_keywords_that_dont_exist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (remove-nonexistent silent-ok remove-from-empty silent-ok add-valid-remove-valid-and-non mixed-ok)""#
     ]];
@@ -16685,8 +15616,6 @@ fn ft_deepspace_font_lock_remove_keywords_that_dont_exist() {
 
 #[test]
 fn ft_deepspace_face_overlay_before_after_display_property_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (overlay-face (:background \"yellow\") before-face (:foreground \"red\" :weight bold) after-face (:foreground \"blue\" :slant italic) has-display t has-help t props-count 10 cleaned)""#
     ]];
@@ -16714,8 +15643,6 @@ fn ft_deepspace_face_overlay_before_after_display_property_deep() {
 
 #[test]
 fn ft_deepspace_face_rear_nonsticky_face_propagation_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments put-text-property 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -16734,8 +15661,6 @@ fn ft_deepspace_face_rear_nonsticky_face_propagation_deep() {
 
 #[test]
 fn ft_hyperspace_face_set_attribute_multiple_in_one_call() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-5-attrs ok weight bold slant italic underline (:color \"red\") fg \"blue\" bg \"yellow\" reset ok)""#
     ]];
@@ -16756,8 +15681,6 @@ fn ft_hyperspace_face_set_attribute_multiple_in_one_call() {
 
 #[test]
 fn ft_hyperspace_font_lock_fontify_region_outside_bounds_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontify-before-buffer clamped fontify-beyond-buffer ok unfontify-before clamped unfontify-beyond clamped fontified-after-all nil)""#
     ]];
@@ -16779,8 +15702,6 @@ fn ft_hyperspace_font_lock_fontify_region_outside_bounds_deep() {
 
 #[test]
 fn ft_hyperspace_face_overlay_get_all_props_as_alist_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (props-length 8 face-get (:background \"yellow\") category-get my-test-cat priority-get 50 help-get \"test overlay help text\" none-get nil all-keys (help-echo priority category face) cleaned)""#
     ]];
@@ -16813,8 +15734,6 @@ fn ft_hyperspace_face_overlay_get_all_props_as_alist_deep() {
 
 #[test]
 fn ft_hyperspace_face_text_property_with_custom_plist_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (face-value (:foreground \"#FF6600\" :weight bold :slant italic :underline (:color \"blue\" :style wave) :height 1.2 :extend t) is-plist t plist-length 6 all-keys (:foreground :weight :slant :underline :height :extend) facep-result nil listp-result t)""##
     ]];
@@ -16840,8 +15759,6 @@ fn ft_hyperspace_face_text_property_with_custom_plist_face() {
 
 #[test]
 fn ft_hyperspace_font_lock_fontify_with_empty_font_lock_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-keywords (t nil) fontified nil face nil font-lock-keywords-case-fold-search nil font-lock-keywords-only nil)""#
     ]];
@@ -16866,8 +15783,6 @@ fn ft_hyperspace_font_lock_fontify_with_empty_font_lock_defaults() {
 
 #[test]
 fn ft_hyperspace_face_overlay_face_with_priority_interleave() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-stack ((1 (:background \"red\") ((20 (:background \"red\")))) (10 (:background \"red\") ((20 (:background \"red\")))) (18 (:background \"green\") ((40 (:background \"green\")) (20 (:background \"red\")))) (22 (:background \"green\") ((40 (:background \"green\")))) (28 (:background \"green\") ((40 (:background \"green\")) (10 (:background \"blue\")))) (35 (:background \"blue\") ((10 (:background \"blue\")))) (42 (:background \"yellow\") ((60 (:background \"yellow\")) (10 (:background \"blue\")))) (50 (:background \"yellow\") ((60 (:background \"yellow\")))) (58 (:background \"yellow\") ((60 (:background \"yellow\"))))) cleaned)""#
     ]];
@@ -16888,8 +15803,6 @@ fn ft_hyperspace_face_overlay_face_with_priority_interleave() {
 
 #[test]
 fn ft_hyperspace_face_add_face_text_property_incremental_build() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (step-0 nil step-1 (:foreground \"blue\") step-2 ((:weight bold) (:foreground \"blue\")) step-3 ((:slant italic) (:weight bold) (:foreground \"blue\")) step-4 ((:underline t) (:weight bold) (:foreground \"blue\")) step-5 ((:background \"yellow\") (:slant italic) (:weight bold) (:foreground \"blue\")) step-6 ((:overline t) (:background \"yellow\") (:underline t) (:weight bold) (:foreground \"blue\")))""#
     ]];
@@ -16911,8 +15824,6 @@ fn ft_hyperspace_face_add_face_text_property_incremental_build() {
 
 #[test]
 fn ft_hyperspace_face_overlay_string_length_and_face_attrs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-len 27 before-face (:foreground \"red\" :weight bold :slant italic :underline t) before-face-attrs-count 8 before-props-count 2 overlay-face (:background \"yellow\") cleaned)""#
     ]];
@@ -16937,8 +15848,6 @@ fn ft_hyperspace_face_overlay_string_length_and_face_attrs() {
 
 #[test]
 fn ft_voidspace_face_overlay_property_prio_change_check_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -16960,8 +15869,6 @@ fn ft_voidspace_face_overlay_property_prio_change_check_face() {
 
 #[test]
 fn ft_voidspace_font_lock_enable_fontify_buffer_immediate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-at-heading (org-todo org-level-1) fontified-at-1 nil face-at-body nil)""#
     ]];
@@ -16985,8 +15892,6 @@ fn ft_voidspace_font_lock_enable_fontify_buffer_immediate() {
 
 #[test]
 fn ft_voidspace_face_text_properties_after_add_face_increment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (none nil add-bold bold add-italic-override italic add-underline-end underline add-red-mid (:foreground \"red\") all-faces ((1 italic) (15 italic) (25 (:foreground \"red\")) (30 (:foreground \"red\")) (40 underline) (50 underline) (57 underline)))""#
     ]];
@@ -17007,8 +15912,6 @@ fn ft_voidspace_face_text_properties_after_add_face_increment() {
 
 #[test]
 fn ft_voidspace_face_set_face_stipple_attribute_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (stipple-default nil stipple-bold no stipple-italic no nil \"gray\")""#
     ]];
@@ -17030,8 +15933,6 @@ fn ft_voidspace_face_set_face_stipple_attribute_deep() {
 
 #[test]
 fn ft_voidspace_face_overlay_move_to_start_of_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial ((1 nil) (5 nil) (10 (:background \"yellow\")) (20 (:background \"yellow\")) (30 nil) (40 nil) (54 nil)) move-to-start ((:background \"yellow\") (:background \"yellow\") (:background \"yellow\") nil nil nil nil nil) move-to-end (nil nil nil nil nil (:background \"yellow\") (:background \"yellow\") (:background \"yellow\") nil) cleaned)""#
     ]];
@@ -17052,8 +15953,6 @@ fn ft_voidspace_face_overlay_move_to_start_of_buffer() {
 
 #[test]
 fn ft_voidspace_font_lock_fontify_keywords_with_highlight_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"HIGHLIGHT\" font-lock-warning-face) (\"keyword\" (:foreground \"red\" :weight bold)) (\"override\" (:foreground \"blue\" :slant italic)))""#
     ]];
@@ -17076,8 +15975,6 @@ fn ft_voidspace_font_lock_fontify_keywords_with_highlight_override() {
 
 #[test]
 fn ft_voidspace_face_overlay_before_string_empty_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ov1-before-str \"\" ov2-after-str \"\" face-at-ov1 (:background \"yellow\") face-at-ov2 (:background \"cyan\") cleaned)""#
     ]];
@@ -17103,8 +16000,6 @@ fn ft_voidspace_face_overlay_before_string_empty_deep() {
 
 #[test]
 fn ft_voidspace_face_text_property_single_property_interval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments equal 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -17125,8 +16020,6 @@ fn ft_voidspace_face_text_property_single_property_interval() {
 
 #[test]
 fn ft_quark_face_text_property_interval_object_access_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (count 9 first-start 0 first-end 4 last-start 32 last-end 36 all-starts (0 4 8 12 16 20 24 28 32) all-ends (4 8 12 16 20 24 28 32 36))""#
     ]];
@@ -17157,8 +16050,6 @@ fn ft_quark_face_text_property_interval_object_access_deep() {
 
 #[test]
 fn ft_quark_font_lock_fontify_keywords_with_multiple_matches_in_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-occurrences ((1 (:foreground \"red\" :weight bold)) (7 (:foreground \"red\" :weight bold)) (13 (:foreground \"red\" :weight bold)) (53 (:foreground \"red\" :weight bold))) match-count 4 non-match-face nil)""#
     ]];
@@ -17186,8 +16077,6 @@ fn ft_quark_font_lock_fontify_keywords_with_multiple_matches_in_line() {
 
 #[test]
 fn ft_quark_face_set_face_all_properties_then_unset_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-weight bold before-fg \"red\" unset-all ok after-weight normal after-fg \"unspecified-fg\" after-bg \"unspecified-bg\" after-height 1)""#
     ]];
@@ -17209,8 +16098,6 @@ fn ft_quark_face_set_face_all_properties_then_unset_deep() {
 
 #[test]
 fn ft_quark_face_overlay_category_property_inherit_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (cat-faces ((1 (:background \"red\" :inherit bold) my-cat) (10 (:background \"red\" :inherit bold) my-cat) (18 (:foreground \"green\") my-cat) (25 (:foreground \"green\") my-cat) (32 (:background \"blue\" :inherit italic) other-cat) (40 (:background \"blue\" :inherit italic) other-cat) (50 (:background \"blue\" :inherit italic) other-cat) (55 nil nil)) cleaned)""#
     ]];
@@ -17230,8 +16117,6 @@ fn ft_quark_face_overlay_category_property_inherit_face() {
 
 #[test]
 fn ft_quark_font_lock_fontify_whole_buffer_piece_by_piece() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontified-1 nil fontified-15 nil fontified-30 nil fontified-45 nil fontified-60 nil fontified-75 nil all-faces (nil nil font-lock-keyword-face nil font-lock-keyword-face nil nil nil nil nil))""#
     ]];
@@ -17259,8 +16144,6 @@ fn ft_quark_font_lock_fontify_whole_buffer_piece_by_piece() {
 
 #[test]
 fn ft_quark_face_property_all_text_properties_at_specific_pos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (at-1 (c 3 b 2 a 1 face bold) at-20 (e 5 d 4 c 3 b 2 a 1 face italic) at-30 (e 5 d 4 c 3 b 2 a 1 face italic) at-40 (f 6 c 3 b 2 a 1 face underline) at-50 (f 6 c 3 b 2 a 1 face underline) at-59 (f 6 c 3 b 2 a 1 face underline) props-count-at-1 8 props-count-at-20 12 props-count-at-40 10)""#
     ]];
@@ -17287,8 +16170,6 @@ fn ft_quark_face_property_all_text_properties_at_specific_pos() {
 
 #[test]
 fn ft_quark_face_overlay_priority_and_face_get_after_move() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-before (:background \"yellow\") start-before 6 end-before 15 move-right (face (:background \"yellow\") start 20 end 30) move-left (face (:background \"yellow\") start 1 end 10) move-to-end (face (:background \"yellow\") start 40 end 51) cleaned)""#
     ]];
@@ -17313,8 +16194,6 @@ fn ft_quark_face_overlay_priority_and_face_get_after_move() {
 
 #[test]
 fn ft_quark_face_face_everything_all_fbounds_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (facep-fbound t make-face-fbound t copy-face-fbound t face-list-fbound t face-id-fbound t face-equal-fbound t face-differs-from-default-p-fbound t face-attribute-fbound t set-face-attribute-fbound t face-foreground-fbound t face-background-fbound t face-font-fbound t set-face-foreground-fbound t set-face-background-fbound t set-face-font-fbound t face-bold-p-fbound t face-italic-p-fbound t face-underline-p-fbound t set-face-underline-fbound t face-all-attributes-fbound t face-spec-set-fbound t face-spec-choose-fbound t face-remap-add-relative-fbound t face-remap-set-base-fbound t face-remap-reset-base-fbound t)""#
     ]];
@@ -17352,8 +16231,6 @@ fn ft_quark_face_face_everything_all_fbounds_check() {
 
 #[test]
 fn ft_neutrino_face_overlay_face_get_after_resize_and_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial (:background \"yellow\") resize-shrink (:background \"yellow\") resize-expand (:background \"yellow\") change-face (:foreground \"red\" :weight bold) change-priority (:foreground \"red\" :weight bold) cleaned)""#
     ]];
@@ -17377,8 +16254,6 @@ fn ft_neutrino_face_overlay_face_get_after_resize_and_priority() {
 
 #[test]
 fn ft_neutrino_font_lock_fontify_region_with_keywords_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (keywords-only nil face-keyword (:foreground \"red\" :weight bold) face-only nil fontified nil cleaned)""#
     ]];
@@ -17404,8 +16279,6 @@ fn ft_neutrino_font_lock_fontify_region_with_keywords_only() {
 
 #[test]
 fn ft_neutrino_face_and_display_graphic_check_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (display-graphic-p nil display-color-p nil display-planes 3 display-color-cells 0 display-mm-height nil display-mm-width nil display-pixel-height 25 display-pixel-width 80 face-attrs-conditional \"default\" face-fg-conditional \"unspecified-fg\" face-bg-conditional \"unspecified-bg\")""#
     ]];
@@ -17429,8 +16302,6 @@ fn ft_neutrino_face_and_display_graphic_check_deep() {
 
 #[test]
 fn ft_neutrino_face_overlay_with_multiple_property_deletes_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments put-text-property 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -17453,8 +16324,6 @@ fn ft_neutrino_face_overlay_with_multiple_property_deletes_deep() {
 
 #[test]
 fn ft_neutrino_font_lock_fontify_keywords_with_backref_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (tag1-face (:foreground \"red\" :weight bold) content-face (:foreground \"blue\") closing-face nil fontified-all nil)""#
     ]];
@@ -17482,8 +16351,6 @@ fn ft_neutrino_font_lock_fontify_keywords_with_backref_groups() {
 
 #[test]
 fn ft_neutrino_face_set_face_font_by_spec_then_by_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-by-spec ok get-after-spec nil set-by-name ok get-after-name nil set-by-xlfd-name no-default-font get-after-xlfd nil reset-font ok)""#
     ]];
@@ -17504,8 +16371,6 @@ fn ft_neutrino_face_set_face_font_by_spec_then_by_name() {
 
 #[test]
 fn ft_neutrino_face_overlay_insert_behind_hook_face_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-hook nil face-before (:background \"yellow\") (after-insert ((called t 11 19 0) (called nil 11 11 nil)) face-at-8 (:background \"yellow\") face-at-12 nil) (after-another ((called t 11 19 0) (called nil 11 11 nil)) face-at-5 nil) cleaned)""#
     ]];
@@ -17531,8 +16396,6 @@ fn ft_neutrino_face_overlay_insert_behind_hook_face_check() {
 
 #[test]
 fn ft_neutrino_face_with_filtered_face_attribute_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (filtered-face-fbound nil face-filtered-available nil (face-value (:filtered (:window t) (:foreground \"blue\")) facep nil contains-filtered (:filtered (:window t) (:foreground \"blue\"))) no-face-filters)""#
     ]];
@@ -17557,8 +16420,6 @@ fn ft_neutrino_face_with_filtered_face_attribute_deep() {
 
 #[test]
 fn ft_graviton_face_font_lock_defaults_vs_actual_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (defaults no keywords (t ((\"(\\\\(cl-def\\\\(?:generic\\\\|m\\\\(?:acro\\\\|ethod\\\\)\\\\|s\\\\(?:\\\\(?:truc\\\\|ubs\\\\)t\\\\)\\\\|type\\\\|un\\\\)\\\\|def\\\\(?:a\\\\(?:dvice\\\\|lias\\\\)\\\\|c\\\\(?:lass\\\\|onst\\\\|ustom\\\\)\\\\|face\\\\|g\\\\(?:eneric\\\\|roup\\\\)\\\\|ine-\\\\(?:advice\\\\|derived-mode\\\\|error\\\\|g\\\\(?:\\\\(?:eneric\\\\|lobalized-minor\\\\)-mode\\\\)\\\\|inline\\\\|minor-mode\\\\|skeleton\\\\|widget\\\\)\\\\|m\\\\(?:acro\\\\|ethod\\\\)\\\\|subst\\\\|theme\\\\|un\\\\|var\\\\(?:-local\\\\|alias\\\\)?\\\\)\\\\|ert-deftest\\\\)\\\\_>[ \t']*\\\\(([ \t']*\\\\)?\\\\(\\\\(setf\\\\)[ \t]+\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\|\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\)?\" (1 'font-lock-keyword-face) (3 (let ((type (get (intern-soft (match-string 1)) 'lisp-define-type))) (cond ((eq type 'var) 'font-lock-variable-name-face) ((eq type 'type) 'font-lock-type-face) ((or (not (match-string 2)) (and (match-string 2) (match-string 4))) 'font-lock-function-name-face))) nil t)) (\"^;;;###\\\\(\\\\([-[:alnum:]]+?\\\\)-\\\\)?\\\\(autoload\\\\)\" (3 'font-lock-warning-face prepend) (2 'font-lock-function-name-face prepend t)) (\"\\\\[\\\\(\\\\^\\\\)\" 1 'font-lock-negation-char-face prepend) (\"(\\\\(cl-\\\\(?:assert\\\\|check-type\\\\)\\\\|error\\\\|signal\\\\|user-error\\\\|warn\\\\)\\\\_>\" (1 'font-lock-warning-face)) (lisp--el-match-keyword . 1) (\"(\\\\(catch\\\\|throw\\\\|featurep\\\\|provide\\\\|require\\\\)\\\\_>[ \t']*\\\\(\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\)?\" (1 'font-lock-keyword-face) (2 'font-lock-constant-face nil t)) (\"\\\\\\\\\\\\\\\\\\\\(?:\\\\[\\\\(?1:\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+[^\\\\]\\\\)]\\\\|`\\\\(?1:\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\(?: \\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\)*\\\\)'\\\\)\" (1 'font-lock-constant-face prepend)) (\"\\\\\\\\\\\\\\\\\\\\(?:<\\\\(?1:\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+[^\\\\]\\\\)>\\\\|{\\\\(?1:\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+[^\\\\]\\\\)}\\\\)\" (1 'font-lock-variable-name-face prepend)) (\"\\\\(\\\\\\\\\\\\)\\\\([^\\\"\\\\]\\\\)\" (1 (elisp--font-lock-backslash) prepend)) (\"[`‘']\\\\(\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\)['’]\" (1 'font-lock-constant-face prepend)) (\"\\\\\\\\\\\\\\\\=\" (0 'font-lock-builtin-face prepend)) (#[257 \"��\u{2}\\\"�\" [lisp-mode--search-key \":\"] 4 (\"emacs-lisp/lisp-mode.elc\" . 7668)] (0 'font-lock-builtin-face)) (#[257 \"��\u{2}\\\"�\" [lisp-mode--search-key \"&\"] 4 (\"emacs-lisp/lisp-mode.elc\" . 7668)] (0 'font-lock-type-face)) (#[257 \"�21\\0��\u{2}�#�0\\0Ĕ�\u{4}\\0�`S�\\\"�<�!\\0�\u{1}>�'\\0��=�,\\0���\\\"���\u{4}\\00�\" [found re-search-forward \"\\\\(\\\\\\\\\\\\\\\\\\\\)\\\\(?:\\\\(\\\\\\\\\\\\\\\\\\\\)\\\\|\\\\((\\\\(?:\\\\?[0-9]*:\\\\)?\\\\|[|)]\\\\)\\\\)\" t 2 get-text-property face font-lock-string-face throw] 5 (\"emacs-lisp/lisp-mode.elc\" . 7668)] (1 'font-lock-regexp-grouping-backslash prepend) (3 'font-lock-regexp-grouping-construct prepend)) (lisp--match-hidden-arg (0 '(face font-lock-warning-face help-echo \"Easy to misread; consider moving the element to the next line\") prepend)) (lisp--match-confusable-symbol-character 0 '(face font-lock-warning-face help-echo \"Confusable character\")) (elisp-fontify-symbols) (shorthands-font-lock-shorthands)) (\"(\\\\(cl-def\\\\(?:generic\\\\|m\\\\(?:acro\\\\|ethod\\\\)\\\\|s\\\\(?:\\\\(?:truc\\\\|ubs\\\\)t\\\\)\\\\|type\\\\|un\\\\)\\\\|def\\\\(?:a\\\\(?:dvice\\\\|lias\\\\)\\\\|c\\\\(?:lass\\\\|onst\\\\|ustom\\\\)\\\\|face\\\\|g\\\\(?:eneric\\\\|roup\\\\)\\\\|ine-\\\\(?:advice\\\\|derived-mode\\\\|error\\\\|g\\\\(?:\\\\(?:eneric\\\\|lobalized-minor\\\\)-mode\\\\)\\\\|inline\\\\|minor-mode\\\\|skeleton\\\\|widget\\\\)\\\\|m\\\\(?:acro\\\\|ethod\\\\)\\\\|subst\\\\|theme\\\\|un\\\\|var\\\\(?:-local\\\\|alias\\\\)?\\\\)\\\\|ert-deftest\\\\)\\\\_>[ \t']*\\\\(([ \t']*\\\\)?\\\\(\\\\(setf\\\\)[ \t]+\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\|\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\)?\" (1 'font-lock-keyword-face) (3 (let ((type (get (intern-soft (match-string 1)) 'lisp-define-type))) (cond ((eq type 'var) 'font-lock-variable-name-face) ((eq type 'type) 'font-lock-type-face) ((or (not (match-string 2)) (and (match-string 2) (match-string 4))) 'font-lock-function-name-face))) nil t)) (\"^;;;###\\\\(\\\\([-[:alnum:]]+?\\\\)-\\\\)?\\\\(autoload\\\\)\" (3 'font-lock-warning-face prepend) (2 'font-lock-function-name-face prepend t)) (\"\\\\[\\\\(\\\\^\\\\)\" (1 'font-lock-negation-char-face prepend)) (\"(\\\\(cl-\\\\(?:assert\\\\|check-type\\\\)\\\\|error\\\\|signal\\\\|user-error\\\\|warn\\\\)\\\\_>\" (1 'font-lock-warning-face)) (lisp--el-match-keyword (1 font-lock-keyword-face)) (\"(\\\\(catch\\\\|throw\\\\|featurep\\\\|provide\\\\|require\\\\)\\\\_>[ \t']*\\\\(\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\)?\" (1 'font-lock-keyword-face) (2 'font-lock-constant-face nil t)) (\"\\\\\\\\\\\\\\\\\\\\(?:\\\\[\\\\(?1:\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+[^\\\\]\\\\)]\\\\|`\\\\(?1:\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\(?: \\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\)*\\\\)'\\\\)\" (1 'font-lock-constant-face prepend)) (\"\\\\\\\\\\\\\\\\\\\\(?:<\\\\(?1:\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+[^\\\\]\\\\)>\\\\|{\\\\(?1:\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+[^\\\\]\\\\)}\\\\)\" (1 'font-lock-variable-name-face prepend)) (\"\\\\(\\\\\\\\\\\\)\\\\([^\\\"\\\\]\\\\)\" (1 (elisp--font-lock-backslash) prepend)) (\"[`‘']\\\\(\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\)['’]\" (1 'font-lock-constant-face prepend)) (\"\\\\\\\\\\\\\\\\=\" (0 'font-lock-builtin-face prepend)) (#[257 \"��\u{2}\\\"�\" [lisp-mode--search-key \":\"] 4 (\"emacs-lisp/lisp-mode.elc\" . 7668)] (0 'font-lock-builtin-face)) (#[257 \"��\u{2}\\\"�\" [lisp-mode--search-key \"&\"] 4 (\"emacs-lisp/lisp-mode.elc\" . 7668)] (0 'font-lock-type-face)) (#[257 \"�21\\0��\u{2}�#�0\\0Ĕ�\u{4}\\0�`S�\\\"�<�!\\0�\u{1}>�'\\0��=�,\\0���\\\"���\u{4}\\00�\" [found re-search-forward \"\\\\(\\\\\\\\\\\\\\\\\\\\)\\\\(?:\\\\(\\\\\\\\\\\\\\\\\\\\)\\\\|\\\\((\\\\(?:\\\\?[0-9]*:\\\\)?\\\\|[|)]\\\\)\\\\)\" t 2 get-text-property face font-lock-string-face throw] 5 (\"emacs-lisp/lisp-mode.elc\" . 7668)] (1 'font-lock-regexp-grouping-backslash prepend) (3 'font-lock-regexp-grouping-construct prepend)) (lisp--match-hidden-arg (0 '(face font-lock-warning-face help-echo \"Easy to misread; consider moving the element to the next line\") prepend)) (lisp--match-confusable-symbol-character (0 '(face font-lock-warning-face help-echo \"Confusable character\"))) (elisp-fontify-symbols (0 nil)) (shorthands-font-lock-shorthands (0 nil))) face-defun font-lock-keyword-face face-test font-lock-function-name-face face-42 nil fontified nil)""#
     ]];
@@ -17584,8 +16445,6 @@ fn ft_graviton_face_font_lock_defaults_vs_actual_faces() {
 
 #[test]
 fn ft_graviton_face_overlay_line_spacing_inherit_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:background \"yellow\" :inherit bold) line-spacing 8 line-height 1.8 face-at-20 (:background \"yellow\" :inherit bold) face-at-5 nil cleaned)""#
     ]];
@@ -17610,8 +16469,6 @@ fn ft_graviton_face_overlay_line_spacing_inherit_props() {
 
 #[test]
 fn ft_graviton_face_set_text_properties_on_range_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial-faces ((1 bold) (10 bold) (20 italic) (30 italic) (40 underline) (50 underline) (54 underline)) set-text-props-middle ((1 bold nil) (10 bold nil) (15 (:foreground \"red\" :weight bold) value) (25 (:foreground \"red\" :weight bold) value) (35 (:foreground \"red\" :weight bold) value) (45 underline nil) (50 underline nil) (54 underline nil)) interval-count 4)""#
     ]];
@@ -17633,8 +16490,6 @@ fn ft_graviton_face_set_text_properties_on_range_deep() {
 
 #[test]
 fn ft_graviton_font_lock_keywords_with_subgroup_0_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK cleaned""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -17656,8 +16511,6 @@ fn ft_graviton_font_lock_keywords_with_subgroup_0_deep() {
 
 #[test]
 fn ft_graviton_face_overlay_before_after_face_inherit_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (overlay-face (:background \"yellow\" :inherit italic) before-face (:foreground \"red\" :inherit bold) after-face (:foreground \"blue\" :inherit underline) before-props (face (:foreground \"red\" :inherit bold)) after-props (face (:foreground \"blue\" :inherit underline)) cleaned)""#
     ]];
@@ -17684,8 +16537,6 @@ fn ft_graviton_face_overlay_before_after_face_inherit_deep() {
 
 #[test]
 fn ft_graviton_face_overlay_with_face_change_and_move_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 nil) (6 (:background \"yellow\")) (10 (:background \"yellow\")) (15 nil) (20 nil) (25 nil) (30 nil)) ((1 nil) (6 nil) (10 nil) (15 nil) (20 (:foreground \"red\" :weight bold)) (25 nil) (30 nil)) ((1 nil) (6 (:background \"cyan\" :slant italic)) (10 (:background \"cyan\" :slant italic)) (15 nil) (20 nil) (25 nil) (30 nil)))""#
     ]];
@@ -17713,8 +16564,6 @@ fn ft_graviton_face_overlay_with_face_change_and_move_deep() {
 
 #[test]
 fn ft_graviton_font_lock_fontify_with_lazy_lock_no_jit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (jit-lock-mode nil face-defun font-lock-keyword-face fontified nil font-lock-support-mode nil)""#
     ]];
@@ -17741,8 +16590,6 @@ fn ft_graviton_font_lock_fontify_with_lazy_lock_no_jit() {
 
 #[test]
 fn ft_graviton_face_text_properties_after_concat_of_propertized() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (s1-face bold s1-props (face bold) s2-face italic s3-face-at-0 bold s3-face-at-5 italic s4-face (:foreground \"red\") s5-face-at-0 bold s5-face-at-8 italic s5-face-at-12 nil s5-length 17)""#
     ]];
@@ -17770,8 +16617,6 @@ fn ft_graviton_face_text_properties_after_concat_of_propertized() {
 
 #[test]
 fn ft_boson_face_overlay_with_multiple_faces_and_priority_stacking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-stack ((1 nil nil) (5 (:background \"red\" :foreground \"white\") (10)) (10 (:background \"green\") (10 20)) (18 (:foreground \"blue\" :weight bold :slant italic) (10 20 30)) (22 (:foreground \"blue\" :weight bold :slant italic) (20 30 15)) (28 (:background \"green\") (20 15)) (35 (:underline t) (15)) (42 nil nil) (55 nil nil)) max-priority-at-18 30 cleaned)""#
     ]];
@@ -17793,8 +16638,6 @@ fn ft_boson_face_overlay_with_multiple_faces_and_priority_stacking() {
 
 #[test]
 fn ft_boson_font_lock_fontify_with_rx_regexp_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"FOO\" font-lock-warning-face) (\"BAR\" font-lock-warning-face) (\"BAZ\" font-lock-warning-face))""#
     ]];
@@ -17818,8 +16661,6 @@ fn ft_boson_font_lock_fontify_with_rx_regexp_deep() {
 
 #[test]
 fn ft_boson_face_inherit_chain_resolve_attributes_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (A-weight bold B-weight normal B-slant italic C-weight normal C-under t D-weight normal D-box 1)""#
     ]];
@@ -17847,8 +16688,6 @@ fn ft_boson_face_inherit_chain_resolve_attributes_deep() {
 
 #[test]
 fn ft_boson_face_overlay_hidden_via_invisible_face_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (with-invisible ((1 bold bold nil) (5 bold bold nil) (14 italic italic t) (18 italic italic t) (23 underline underline nil) (25 underline (:background \"yellow\") t) (30 underline (:background \"yellow\") t) (40 underline underline nil) (45 underline underline nil) (54 underline underline nil)) remove-invisible-text ((1 bold nil) (5 bold nil) (14 italic nil) (18 italic nil) (23 underline nil) (30 underline t) (40 underline nil) (54 underline nil)) remove-invisible-ov ((25 (:background \"yellow\")) (30 (:background \"yellow\")) (40 underline) (45 underline)) cleaned)""#
     ]];
@@ -17873,8 +16712,6 @@ fn ft_boson_face_overlay_hidden_via_invisible_face_check() {
 
 #[test]
 fn ft_boson_font_lock_fontify_without_font_lock_mode_enabled() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-mode-before nil fontify-buffer-direct fontified fontified-after nil face-after nil font-lock-mode-after nil)""#
     ]];
@@ -17897,8 +16734,6 @@ fn ft_boson_font_lock_fontify_without_font_lock_mode_enabled() {
 
 #[test]
 fn ft_boson_face_set_and_get_text_properties_at_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-faces ((1 bold) (4 bold) (5 italic) (8 italic) (9 bold) (12 bold) (13 italic) (16 italic) (17 bold) (20 bold) (21 italic) (24 italic) (25 bold) (28 bold) (29 italic) (32 italic) (33 bold) (36 bold) (37 italic) (40 italic)) prop-boundaries (5 9 13 17 21 25 29 33 37 41) interval-count 10)""#
     ]];
@@ -17919,8 +16754,6 @@ fn ft_boson_face_set_and_get_text_properties_at_boundary() {
 
 #[test]
 fn ft_boson_face_overlay_create_delete_create_cycle_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 nil 0) (10 nil 0) (20 nil 0) (30 nil 0) (40 nil 0) (50 nil 0) (60 nil 0)) ((1 nil 0) (10 nil 0) (20 (:background \"yellow\") 1) (30 (:background \"yellow\") 1) (40 nil 0) (50 nil 0) (60 nil 0)) ((1 nil 0) (10 nil 0) (20 nil 0) (30 nil 0) (40 nil 0) (50 nil 0) (60 nil 0)) ((1 nil 0) (10 nil 0) (20 (:foreground \"red\" :weight bold) 1) (30 (:foreground \"red\" :weight bold) 1) (40 nil 0) (50 nil 0) (60 nil 0)) ((1 nil 0) (10 nil 0) (20 nil 0) (30 nil 0) (40 nil 0) (50 nil 0) (60 nil 0)) ((1 nil 0) (10 (:underline t :slant italic) 1) (20 (:underline t :slant italic) 1) (30 (:underline t :slant italic) 1) (40 (:underline t :slant italic) 1) (50 nil 0) (60 nil 0)))""#
     ]];
@@ -17948,8 +16781,6 @@ fn ft_boson_face_overlay_create_delete_create_cycle_deep() {
 
 #[test]
 fn ft_boson_face_default_face_attributes_all_checked() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-family \"default\" default-foundry \"default\" default-width normal default-height 1 default-weight normal default-slant normal default-underline nil default-overline nil default-strike nil default-box nil default-inverse nil default-fg \"unspecified-fg\" default-bg \"unspecified-bg\" default-font nil default-extend nil default-inherit nil)""#
     ]];
@@ -17978,8 +16809,6 @@ fn ft_boson_face_default_face_attributes_all_checked() {
 
 #[test]
 fn ft_fermion_face_font_lock_ensure_full_vs_partial_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (partial-first-half ((1 nil nil) (10 font-lock-function-name-face nil) (20 font-lock-function-name-face nil) (25 nil nil) (35 nil nil) (38 nil nil)) ensure-full ((1 nil nil) (10 font-lock-function-name-face nil) (20 font-lock-function-name-face nil) (25 nil nil) (35 nil nil) (38 nil nil)) consistent t)""#
     ]];
@@ -17999,8 +16828,6 @@ fn ft_fermion_face_font_lock_ensure_full_vs_partial_fontify() {
 
 #[test]
 fn ft_fermion_face_overlay_multiple_priority_interleave_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-flip ((1 nil) (6 (:background \"red\")) (10 (:foreground \"green\")) (15 (:foreground \"green\")) (20 (:foreground \"green\")) (25 (:background \"blue\")) (30 (:foreground \"orange\")) (35 (:foreground \"orange\")) (40 nil)) flip-priorities ((1 nil) (6 (:background \"red\")) (10 (:background \"red\")) (15 (:foreground \"green\")) (20 (:background \"blue\")) (25 (:background \"blue\")) (30 (:background \"blue\")) (35 (:foreground \"orange\")) (40 nil)) cleaned)""#
     ]];
@@ -18026,8 +16853,6 @@ fn ft_fermion_face_overlay_multiple_priority_interleave_deep() {
 
 #[test]
 fn ft_fermion_face_property_search_with_limit_advanced_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments put-text-property 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -18056,8 +16881,6 @@ fn ft_fermion_face_property_search_with_limit_advanced_deep() {
 
 #[test]
 fn ft_fermion_face_font_lock_keywords_add_remove_cycles_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((after-add-A (:foreground \"red\")) (after-add-B (:foreground \"green\")) (after-add-C (:foreground \"blue\")) (after-remove-A nil) (after-remove-all nil))""#
     ]];
@@ -18091,8 +16914,6 @@ fn ft_fermion_face_font_lock_keywords_add_remove_cycles_deep() {
 
 #[test]
 fn ft_fermion_face_overlay_string_face_inheritance_chain_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -18114,8 +16935,6 @@ fn ft_fermion_face_overlay_string_face_inheritance_chain_deep() {
 
 #[test]
 fn ft_fermion_face_font_lock_inhibit_fontification_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-fontify (nil nil nil) inhibit-font-lock-bound nil inhibit-font-lock-val no-bound fontify-anyway nil face-after nil)""#
     ]];
@@ -18138,8 +16957,6 @@ fn ft_fermion_face_font_lock_inhibit_fontification_check() {
 
 #[test]
 fn ft_fermion_face_with_buffer_unibyte_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces ((1 bold 1) (10 bold 1) (20 italic 1) (25 italic 1) (32 underline 1) (40 underline 1) (47 underline 1)) multibyte-p t buffer-string-length 54 narrow-to-region t nil interval-count 4)""#
     ]];
@@ -18163,8 +16980,6 @@ fn ft_fermion_face_with_buffer_unibyte_faces_deep() {
 
 #[test]
 fn ft_fermion_face_overlay_make_multiple_delete_all_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-delete ((1 (:background \"red\") 1) (10 (:background \"red\") 1) (15 nil 0) (20 (:background \"green\") 1) (25 (:background \"green\") 1) (35 nil 0) (40 (:background \"blue\") 1) (50 (:foreground \"orange\" :weight bold) 2) (60 (:foreground \"orange\" :weight bold) 1) (70 nil 0)) delete-ov1-ov2 ((1 nil) (10 nil) (20 nil) (30 nil) (40 (:background \"blue\")) (50 (:foreground \"orange\" :weight bold)) (60 (:foreground \"orange\" :weight bold)) (70 nil)) delete-all (nil nil nil nil nil nil nil))""#
     ]];
@@ -18186,8 +17001,6 @@ fn ft_fermion_face_overlay_make_multiple_delete_all_check() {
 
 #[test]
 fn ft_gluon_face_display_table_and_face_combined_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (dt-error (:foreground \"blue\") t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -18209,8 +17022,6 @@ fn ft_gluon_face_display_table_and_face_combined_deep() {
 
 #[test]
 fn ft_gluon_face_text_property_interval_merge_after_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 30 30)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -18240,8 +17051,6 @@ fn ft_gluon_face_text_property_interval_merge_after_delete() {
 
 #[test]
 fn ft_gluon_face_font_lock_fontify_unfontify_region_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((org-todo org-level-1) nil (org-todo org-level-1))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -18265,8 +17074,6 @@ fn ft_gluon_face_font_lock_fontify_unfontify_region_deep() {
 
 #[test]
 fn ft_gluon_face_overlay_window_specific_check_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-all ((1 (:background \"yellow\")) (10 (:background \"yellow\")) (15 (:background \"yellow\")) (25 (:background \"cyan\")) (30 (:background \"cyan\")) (40 (:background \"cyan\")) (50 (:background \"magenta\")) (55 (:background \"magenta\")) (60 (:background \"magenta\")) (69 (:background \"magenta\"))) ov-all-window nil ov-win-window #<window 1 on *scratch*> ov-nil-window nil cleaned)""#
     ]];
@@ -18289,8 +17096,6 @@ fn ft_gluon_face_overlay_window_specific_check_deep() {
 
 #[test]
 fn ft_gluon_face_set_face_attribute_with_eieio_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (facep-bold [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] face-attribute-bold-weight bold (obj-weight bold eieio-oref-fbound t face-still-bold [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] face-attr-after-eieio bold))""#
     ]];
@@ -18316,8 +17121,6 @@ fn ft_gluon_face_set_face_attribute_with_eieio_interaction() {
 
 #[test]
 fn ft_gluon_face_overlay_with_item_property_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:background \"yellow\") before-string \"NOTE\" display (margin left-margin) face-at-ov (:background \"yellow\") cleaned)""#
     ]];
@@ -18341,8 +17144,6 @@ fn ft_gluon_face_overlay_with_item_property_face_deep() {
 
 #[test]
 fn ft_gluon_font_lock_fontify_with_mode_specific_keywords_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-mode nil fontified nil face-at-1 nil face-at-20 nil face-at-40 nil mode-name text-mode)""#
     ]];
@@ -18367,8 +17168,6 @@ fn ft_gluon_font_lock_fontify_with_mode_specific_keywords_deep() {
 
 #[test]
 fn ft_gluon_face_text_property_cursor_sensor_and_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-and-sensor ((1 bold nil) (10 bold nil) (20 italic (ignore)) (30 italic (ignore)) (40 underline nil) (50 underline nil) (57 underline nil)) sensor-at-20 (ignore) sensor-at-1 nil sensor-functions-fbound nil)""#
     ]];
@@ -18391,8 +17190,6 @@ fn ft_gluon_face_text_property_cursor_sensor_and_face_deep() {
 
 #[test]
 fn ft_higgs_face_text_property_any_and_not_all_combined_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (any-bold 1 any-italic 6 not-all-bold 6 any-red-first nil not-all-red 1 any-nonexistent nil interval-count 10)""#
     ]];
@@ -18424,8 +17221,6 @@ fn ft_higgs_face_text_property_any_and_not_all_combined_search() {
 
 #[test]
 fn ft_higgs_font_lock_fontify_with_font_lock_maximum_decoration_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (max-dec-bound t max-dec-value t ((1 nil) (7 nil) (15 font-lock-function-name-face) (20 nil) (26 nil) (30 nil)) ((1 nil) (7 nil) (15 font-lock-function-name-face) (20 font-lock-function-name-face) (26 nil) (30 nil)))""#
     ]];
@@ -18461,8 +17256,6 @@ fn ft_higgs_font_lock_fontify_with_font_lock_maximum_decoration_check() {
 
 #[test]
 fn ft_higgs_face_overlay_before_after_string_with_complex_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -18485,8 +17278,6 @@ fn ft_higgs_face_overlay_before_after_string_with_complex_props() {
 
 #[test]
 fn ft_higgs_face_font_lock_default_unfontify_buffer_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-default-unfontify-buffer-fbound t font-lock-default-unfontify-region-fbound t font-lock-default-fontify-buffer-fbound t font-lock-default-fontify-region-fbound t (before nil after nil) (fontified-after-default nil))""#
     ]];
@@ -18522,8 +17313,6 @@ fn ft_higgs_face_font_lock_default_unfontify_buffer_check() {
 
 #[test]
 fn ft_higgs_face_overlay_put_then_get_then_put_again_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((:background \"yellow\") (:foreground \"red\" :weight bold) (:foreground \"blue\" :slant italic :underline t) 50 cleaned)""#
     ]];
@@ -18546,8 +17335,6 @@ fn ft_higgs_face_overlay_put_then_get_then_put_again_deep() {
 
 #[test]
 fn ft_higgs_face_property_text_property_any_with_complex_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (find-plain-red nil find-bold-red nil find-complex-red nil find-green nil not-all-bold-red 1)""#
     ]];
@@ -18572,8 +17359,6 @@ fn ft_higgs_face_property_text_property_any_with_complex_value() {
 
 #[test]
 fn ft_higgs_font_lock_add_keywords_prepend_append_check_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (prepend-face ((:foreground \"blue\")) append-face ((:foreground \"green\")) non-keyword-face nil)""#
     ]];
@@ -18596,8 +17381,6 @@ fn ft_higgs_font_lock_add_keywords_prepend_append_check_deep() {
 
 #[test]
 fn ft_higgs_face_remap_add_relative_to_inherited_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (italic-weight-before normal add-relative-to-italic ok italic-weight-after normal remap-alist ((italic (:weight bold :foreground \"red\") italic)) reset)""#
     ]];
@@ -18616,8 +17399,6 @@ fn ft_higgs_face_remap_add_relative_to_inherited_face_deep() {
 
 #[test]
 fn ft_tachyon_face_text_property_interval_split_and_merge_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments put-text-property 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -18641,8 +17422,6 @@ fn ft_tachyon_face_text_property_interval_split_and_merge_cycle() {
 
 #[test]
 fn ft_tachyon_font_lock_fontify_with_empty_keywords_list_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-keywords (t nil) fontified nil face nil fontified-at-end nil font-lock-maximum-decoration t)""#
     ]];
@@ -18667,8 +17446,6 @@ fn ft_tachyon_font_lock_fontify_with_empty_keywords_list_deep() {
 
 #[test]
 fn ft_tachyon_face_overlay_with_display_invisible_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:background \"yellow\") invisible t display \"\" char-prop-10 (:background \"yellow\") char-prop-25 nil (:background \"yellow\") cleaned)""#
     ]];
@@ -18694,8 +17471,6 @@ fn ft_tachyon_face_overlay_with_display_invisible_properties() {
 
 #[test]
 fn ft_tachyon_face_overlay_with_priority_and_face_new_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-stack ((1 (:background \"red\" :foreground \"white\") 1) (5 (:background \"red\" :foreground \"white\") 1) (10 (:foreground \"green\" :weight bold) 2) (15 (:foreground \"green\" :weight bold) 1) (20 (:foreground \"green\" :weight bold) 2) (25 (:background \"blue\") 1) (30 nil 0) (35 nil 0)) all-priorities ((1 15 10 (:background \"red\" :foreground \"white\")) (8 22 30 (:foreground \"green\" :weight bold)) (18 30 20 (:background \"blue\"))) cleaned)""#
     ]];
@@ -18716,8 +17491,6 @@ fn ft_tachyon_face_overlay_with_priority_and_face_new_deep() {
 
 #[test]
 fn ft_tachyon_face_font_lock_double_fontify_consistency_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 nil nil) (7 nil nil) (15 font-lock-function-name-face nil) (22 nil nil) (28 nil nil) (33 nil nil)) ((1 nil nil) (7 nil nil) (15 font-lock-function-name-face nil) (22 nil nil) (28 nil nil) (33 nil nil)) t)""#
     ]];
@@ -18738,8 +17511,6 @@ fn ft_tachyon_face_font_lock_double_fontify_consistency_deep() {
 
 #[test]
 fn ft_tachyon_face_property_nil_value_interval_handling_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-with-nil ((1 bold) (3 bold) (6 nil) (8 nil) (11 italic) (13 italic) (16 nil) (18 nil) (21 underline) (23 underline) (25 underline)) find-bold 1 find-nil 6 find-italic 11 find-underline 21 not-all-nil 1 interval-count 5)""#
     ]];
@@ -18766,8 +17537,6 @@ fn ft_tachyon_face_property_nil_value_interval_handling_deep() {
 
 #[test]
 fn ft_tachyon_face_overlay_category_face_inherit_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (cat-faces ((1 (:backward \"red\" :inherit bold) cat-red) (5 (:backward \"red\" :inherit bold) cat-red) (10 (:foreground \"green\" :slant italic) cat-green) (15 (:foreground \"green\" :slant italic) cat-green) (20 (:underline t :inherit italic) cat-blue) (25 (:underline t :inherit italic) cat-blue) (30 nil nil)) ov1-face (:backward \"red\" :inherit bold) ov2-face (:foreground \"green\" :slant italic) ov3-face (:underline t :inherit italic) cleaned)""#
     ]];
@@ -18790,8 +17559,6 @@ fn ft_tachyon_face_overlay_category_face_inherit_deep() {
 
 #[test]
 fn ft_tachyon_face_set_face_properties_all_combined_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (weight bold slant italic underline (:color \"red\" :style wave) overline t strike t box (:line-width 2 :color \"blue\") inverse t fg \"dark green\" bg \"light yellow\" height 140 width semi-condensed extend t set-line-spacing t line-spacing t reset-done)""#
     ]];
@@ -18825,8 +17592,6 @@ fn ft_tachyon_face_set_face_properties_all_combined_deep() {
 
 #[test]
 fn ft_wave_face_text_property_set_on_empty_buffer_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (empty-face nil empty-intervals 0 (after-insert-face bold intervals 2) (after-erase-face nil intervals 0) (final-face italic intervals 1))""#
     ]];
@@ -18845,8 +17610,6 @@ fn ft_wave_face_text_property_set_on_empty_buffer_deep() {
 
 #[test]
 fn ft_wave_font_lock_fontify_two_buffers_independently_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -18869,8 +17632,6 @@ fn ft_wave_font_lock_fontify_two_buffers_independently_deep() {
 
 #[test]
 fn ft_wave_face_overlay_start_end_equal_face_test() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (empty-start 10 empty-end 10 face-get (:background \"yellow\") face-at-9 nil face-at-10 nil face-at-11 nil (after-fill-face-10 nil face-12 nil) cleaned)""#
     ]];
@@ -18895,8 +17656,6 @@ fn ft_wave_face_overlay_start_end_equal_face_test() {
 
 #[test]
 fn ft_wave_face_font_lock_keywords_priority_resolution_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (:foreground \"green\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -18916,8 +17675,6 @@ fn ft_wave_face_font_lock_keywords_priority_resolution_deep() {
 
 #[test]
 fn ft_wave_face_remap_reset_base_multiple_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (alist-before nil add-default ok add-bold ok add-italic ok alist-after-adds ((italic (:slant oblique) italic) (bold (:foreground \"red\") bold) (default (:weight bold) default)) reset-default ok reset-bold ok reset-italic ok alist-after-all ((italic (:slant oblique) italic) (bold (:foreground \"red\") bold) (default (:weight bold) default)))""#
     ]];
@@ -18940,8 +17697,6 @@ fn ft_wave_face_remap_reset_base_multiple_faces_deep() {
 
 #[test]
 fn ft_wave_face_overlay_face_at_edge_of_buffer_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-at-1 (:background \"red\") face-at-5 (:background \"red\") face-at-10 (:foreground \"green\") face-at-50 (:background \"blue\") face-at-55 (:background \"blue\") face-at-60 nil cleaned)""#
     ]];
@@ -18966,8 +17721,6 @@ fn ft_wave_face_overlay_face_at_edge_of_buffer_deep() {
 
 #[test]
 fn ft_wave_face_property_set_all_clear_then_set_new_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before ((1 bold 8) (20 bold 8) (40 bold 8) (59 bold 8)) clear-all ((1 nil 0) (20 nil 0) (40 nil 0) (59 nil 0)) set-new ((1 italic) (15 italic) (30 underline) (45 underline) (59 underline)) interval-count 3)""#
     ]];
@@ -18987,8 +17740,6 @@ fn ft_wave_face_property_set_all_clear_then_set_new_deep() {
 
 #[test]
 fn ft_wave_face_overlay_copy_and_paste_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (source-face (:background \"yellow\") source-priority 50 source-help \"Copy source overlay\" source-string \" overlay face test c\" cleaned recreate (new-face (:background \"yellow\") new-priority 50 char-prop-at-45 (:background \"yellow\") new-cleaned))""#
     ]];
@@ -19018,8 +17769,6 @@ fn ft_wave_face_overlay_copy_and_paste_face_deep() {
 
 #[test]
 fn ft_ray_face_overlay_priority_zero_vs_negative_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-stack ((1 (:background \"red\") 1) (5 (:background \"red\") 2) (10 (:background \"red\") 3) (15 (:background \"blue\") 4) (20 (:background \"blue\") 3) (25 (:background \"blue\") 2) (30 (:background \"blue\") 1) (35 nil 0)) negative-priorities ((1 0) (10 -1) (15 1) (5 -10)) cleaned)""#
     ]];
@@ -19041,8 +17790,6 @@ fn ft_ray_face_overlay_priority_zero_vs_negative_deep() {
 
 #[test]
 fn ft_ray_font_lock_fontify_only_syntactic_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function font-lock-fontify-syntactically)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -19061,8 +17808,6 @@ fn ft_ray_font_lock_fontify_only_syntactic_face_deep() {
 
 #[test]
 fn ft_ray_face_overlay_get_face_after_evaporate_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-before (:background \"yellow\") evaporate-before t overlay-alive t (overlay-dead t face-at-14 nil face-at-16 nil))""#
     ]];
@@ -19084,8 +17829,6 @@ fn ft_ray_face_overlay_get_face_after_evaporate_deep() {
 
 #[test]
 fn ft_ray_face_text_property_interval_boundary_cross_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (every-char-face ((1 nil) (2 bold) (3 bold) (4 italic) (5 italic) (6 underline) (7 underline) (8 (:foreground \"red\")) (9 (:foreground \"red\")) (10 (:backward \"yellow\")) (11 (:backward \"yellow\")) (12 nil) (13 nil)) prop-boundaries (2 4 6 8 10 12 13) no-face-chars (nil nil) interval-count 7)""#
     ]];
@@ -19109,8 +17852,6 @@ fn ft_ray_face_text_property_interval_boundary_cross_check() {
 
 #[test]
 fn ft_ray_font_lock_fontify_region_vs_ensure_equivalence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontify-region (nil nil font-lock-function-name-face nil nil nil) unfontify unfontified fontify-ensure (nil nil font-lock-function-name-face nil nil nil) equivalent t)""#
     ]];
@@ -19131,8 +17872,6 @@ fn ft_ray_font_lock_fontify_region_vs_ensure_equivalence() {
 
 #[test]
 fn ft_ray_face_overlay_string_property_persistence_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -19156,8 +17895,6 @@ fn ft_ray_face_overlay_string_property_persistence_deep() {
 
 #[test]
 fn ft_ray_face_set_attribute_with_relative_float_height() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-1.5 no set-2.0 no set-0.5 no set-int-180 180 set-unspecified no set-nil no)""#
     ]];
@@ -19177,8 +17914,6 @@ fn ft_ray_face_set_attribute_with_relative_float_height() {
 
 #[test]
 fn ft_ray_face_property_list_access_cycle_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (props-length 12 all-keys (p5 p4 p3 p2 p1 face) all-values (v5 v4 v3 v2 v1 bold) check-face bold check-p3 v3 check-p6 nil check-face-at-30 italic check-p6-at-30 v6)""#
     ]];
@@ -19212,8 +17947,6 @@ fn ft_ray_face_property_list_access_cycle_deep() {
 
 #[test]
 fn ft_beam_face_overlay_with_both_start_end_empty_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (start-face (:background \"red\") end-face (:background \"blue\") start-before \"[START]\" end-after \"[END]\" faces-at-boundaries ((1 nil) (10 nil) (30 nil) (57 nil)) cleaned)""#
     ]];
@@ -19236,8 +17969,6 @@ fn ft_beam_face_overlay_with_both_start_end_empty_deep() {
 
 #[test]
 fn ft_beam_font_lock_fontify_after_keyword_removal_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((:foreground \"red\") (:foreground \"green\") (:foreground \"blue\")) (nil nil nil))""#
     ]];
@@ -19261,8 +17992,6 @@ fn ft_beam_font_lock_fontify_after_keyword_removal_deep() {
 
 #[test]
 fn ft_beam_face_text_property_with_complex_nested_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-value (:foreground \"blue\" :weight 'bold :slant 'italic) facep nil plistp t extract-fg \"blue\" extract-weight 'bold extract-slant 'italic length 6)""#
     ]];
@@ -19285,8 +18014,6 @@ fn ft_beam_face_text_property_with_complex_nested_faces() {
 
 #[test]
 fn ft_beam_face_overlay_insert_behind_front_combo_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-before ((1 nil) (6 (:background \"yellow\")) (10 (:background \"yellow\")) (15 nil) (20 (:foreground \"red\" :weight bold)) (25 (:foreground \"red\" :weight bold)) (30 nil) (31 nil)) after-insert-front (nil (:background \"yellow\") (:background \"yellow\") (:background \"yellow\") (:background \"yellow\") nil (:foreground \"red\" :weight bold)) after-insert-behind (nil (:background \"yellow\") (:background \"yellow\") (:background \"yellow\") (:background \"yellow\") nil (:foreground \"red\" :weight bold) (:foreground \"red\" :weight bold)) cleaned)""#
     ]];
@@ -19311,8 +18038,6 @@ fn ft_beam_face_overlay_insert_behind_front_combo_deep() {
 
 #[test]
 fn ft_beam_face_font_lock_fontify_batch_mode_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (noninteractive t face-defun font-lock-keyword-face fontified nil font-lock-verbose nil)""#
     ]];
@@ -19335,8 +18060,6 @@ fn ft_beam_face_font_lock_fontify_batch_mode_deep() {
 
 #[test]
 fn ft_beam_face_text_property_fontished_flag_check_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-fontify nil set-face-prop nil set-fontified-prop t remove-fontified nil set-fontified-back t face-still-there bold)""#
     ]];
@@ -19357,8 +18080,6 @@ fn ft_beam_face_text_property_fontished_flag_check_deep() {
 
 #[test]
 fn ft_beam_face_overlay_priority_within_range_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before ((1 nil) (5 (:background \"yellow\")) (10 (:background \"yellow\")) (20 (:background \"yellow\")) (30 (:background \"yellow\")) (40 nil) (45 nil)) change-priority-100 (nil (:background \"yellow\") (:background \"yellow\") (:background \"yellow\") (:background \"yellow\") nil nil) change-priority-0 (nil (:background \"yellow\") (:background \"yellow\") (:background \"yellow\") (:background \"yellow\") nil nil) change-face (nil (:foreground \"red\" :weight bold) (:foreground \"red\" :weight bold) (:foreground \"red\" :weight bold) (:foreground \"red\" :weight bold) nil nil) cleaned)""#
     ]];
@@ -19381,8 +18102,6 @@ fn ft_beam_face_overlay_priority_within_range_deep() {
 
 #[test]
 fn ft_beam_face_propertize_multiple_props_and_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face bold key1 value1 key2 value2 fontified t length 11 all-props (face bold key1 value1 key2 value2 fontified t) props-count 8 (modified-face italic old-key1 nil new-key3 newval))""#
     ]];
@@ -19405,8 +18124,6 @@ fn ft_beam_face_propertize_multiple_props_and_read() {
 
 #[test]
 fn ft_pulse_face_set_face_underline_complex_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (wave-red (:color \"red\" :style wave) line-blue (:color \"blue\" :style line) double-green (:color \"green\" :style double-line) dots-orange (:color \"orange\" :style dots) dash-purple no clear nil t-simple t unspec no)""#
     ]];
@@ -19428,8 +18145,6 @@ fn ft_pulse_face_set_face_underline_complex_patterns() {
 
 #[test]
 fn ft_pulse_font_lock_fontify_buffer_unfontify_cycle_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((fontify-1 nil (nil nil font-lock-function-name-face nil)) (unfontify nil) (fontify-2 nil (nil nil font-lock-function-name-face nil)) (unfontify-2 nil) (fontify-3 nil))""#
     ]];
@@ -19457,8 +18172,6 @@ fn ft_pulse_font_lock_fontify_buffer_unfontify_cycle_deep() {
 
 #[test]
 fn ft_pulse_face_text_property_get_all_props_and_rebuild() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (extracted-keys (fontified c b a face) face-value bold props-count 10 (rebuilt-face bold rebuilt-fontified t))""#
     ]];
@@ -19487,8 +18200,6 @@ fn ft_pulse_face_text_property_get_all_props_and_rebuild() {
 
 #[test]
 fn ft_pulse_face_overlay_both_empty_end_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-empty-faces ((1 1 (:background \"red\")) (1 1 (:background \"blue\")) (1 1 (:weigh bold :slant italic))) char-prop nil (after-fill (nil nil nil)) cleaned)""#
     ]];
@@ -19509,8 +18220,6 @@ fn ft_pulse_face_overlay_both_empty_end_properties() {
 
 #[test]
 fn ft_pulse_font_lock_keywords_fontify_case_sensitive_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((case-fold-t (font-lock-warning-face font-lock-warning-face font-lock-warning-face)) (case-fold-nil (font-lock-warning-face font-lock-warning-face font-lock-warning-face)))""#
     ]];
@@ -19541,8 +18250,6 @@ fn ft_pulse_font_lock_keywords_fontify_case_sensitive_check() {
 
 #[test]
 fn ft_pulse_face_overlay_face_get_after_overlay_buffer_deletion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before (face (:background \"yellow\") buffer t) (after-delete nil face-at-15 nil face-at-25 nil))""#
     ]];
@@ -19561,8 +18268,6 @@ fn ft_pulse_face_overlay_face_get_after_overlay_buffer_deletion() {
 
 #[test]
 fn ft_pulse_face_with_text_property_category_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-cat ((1 bold my-text-cat-bold) (10 bold my-text-cat-bold) (20 italic my-text-cat-italic) (30 italic my-text-cat-italic) (40 underline nil) (50 underline nil) (59 underline nil)) get-char-property (my-text-cat-bold my-text-cat-italic nil nil) interval-count 4)""#
     ]];
@@ -19585,8 +18290,6 @@ fn ft_pulse_face_with_text_property_category_face() {
 
 #[test]
 fn ft_pulse_face_overlay_properties_count_after_multiple_adds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (empty-props 0 add-face 2 add-priority 4 add-help 6 add-evap 8 add-category 10 all-keys (category evaporate help-echo priority face) cleaned)""#
     ]];
@@ -19612,8 +18315,6 @@ fn ft_pulse_face_overlay_properties_count_after_multiple_adds() {
 
 #[test]
 fn ft_colour_face_set_face_underline_style_only_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-wave (:style wave) set-line (:style line) set-double (:style double-line) set-dots (:style dots) set-dash no set-off nil)""#
     ]];
@@ -19633,8 +18334,6 @@ fn ft_colour_face_set_face_underline_style_only_deep() {
 
 #[test]
 fn ft_colour_font_lock_fontify_unfontify_toggle_repeat_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((0 nil nil) (1 nil nil) (2 nil nil) (3 nil nil))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -19656,8 +18355,6 @@ fn ft_colour_font_lock_fontify_unfontify_toggle_repeat_deep() {
 
 #[test]
 fn ft_colour_face_text_property_boundary_zero_width_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (at-boundary-5 (bold italic) at-boundary-9 (italic underline) at-boundary-13 (underline (:foreground \"red\")) next-prop-changes (5 9 13 27) prev-prop-changes (1 5 9 13) text-prop-any-check 1 not-all-check 5)""#
     ]];
@@ -19683,8 +18380,6 @@ fn ft_colour_face_text_property_boundary_zero_width_check() {
 
 #[test]
 fn ft_colour_face_overlay_window_specific_properties_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces ((1 (:background \"red\")) (5 (:background \"red\")) (10 (:background \"green\")) (15 (:background \"green\")) (20 (:background \"blue\")) (25 (:background \"blue\")) (30 (:background \"blue\")) (35 nil)) windows ((1 nil) (10 #<window 1 on *scratch*>) (20 nil)) cleaned)""#
     ]];
@@ -19705,8 +18400,6 @@ fn ft_colour_face_overlay_window_specific_properties_deep() {
 
 #[test]
 fn ft_colour_font_lock_fontify_block_vs_buffer_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontify-block ((1 nil nil) (10 nil font-lock-function-name-face) (20 nil font-lock-function-name-face) (30 nil nil)) unfontify (nil nil nil nil) fontify-buffer (nil nil font-lock-function-name-face font-lock-function-name-face nil nil))""#
     ]];
@@ -19726,8 +18419,6 @@ fn ft_colour_font_lock_fontify_block_vs_buffer_deep() {
 
 #[test]
 fn ft_colour_face_property_change_at_midpoint_interval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -19753,8 +18444,6 @@ fn ft_colour_face_property_change_at_midpoint_interval() {
 
 #[test]
 fn ft_colour_face_overlay_face_vs_text_prop_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (text-prop-only (:foreground \"blue\") overlay-priority-100 (:background \"yellow\") overlay-priority-200 (:foreground \"red\" :weight bold) text-prop-at-20 (:foreground \"blue\") char-prop-at-20 (:foreground \"red\" :weight bold) char-prop-and-overlay-at-20 ((:foreground \"red\" :weight bold) . #<overlay in no buffer>) cleaned)""#
     ]];
@@ -19779,8 +18468,6 @@ fn ft_colour_face_overlay_face_vs_text_prop_face_deep() {
 
 #[test]
 fn ft_colour_face_set_all_attrs_to_unspec_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (weight-before bold fg-before \"red\" unset-all unset-done weight-after normal fg-after \"unspecified-fg\" bg-after \"unspecified-bg\" height-after 1 width-after normal)""#
     ]];
@@ -19803,8 +18490,6 @@ fn ft_colour_face_set_all_attrs_to_unspec_deep() {
 
 #[test]
 fn ft_photon_face_font_lock_multi_line_string_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (format-face nil hello-face font-lock-string-face world-face font-lock-string-face name-face nil fontified-all (nil nil nil nil nil nil))""#
     ]];
@@ -19827,8 +18512,6 @@ fn ft_photon_face_font_lock_multi_line_string_face_deep() {
 
 #[test]
 fn ft_photon_face_overlay_priority_interleave_complex_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 nil) (8 (:background \"red\")) (12 (:foreground \"green\")) (18 (:foreground \"green\")) (22 (:foreground \"green\")) (28 (:background \"blue\")) (32 (:background \"blue\")) (38 (:foreground \"orange\" :weight bold)) (45 nil) (50 nil)) ((1 nil) (8 (:background \"red\")) (12 (:background \"red\")) (18 (:foreground \"green\")) (22 (:background \"blue\")) (28 (:background \"blue\")) (32 (:background \"blue\")) (38 (:foreground \"orange\" :weight bold)) (45 nil) (50 nil)))""#
     ]];
@@ -19853,8 +18536,6 @@ fn ft_photon_face_overlay_priority_interleave_complex_deep() {
 
 #[test]
 fn ft_photon_face_text_property_fontified_flag_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontified-before t face-before bold remove-fontified nil face-after-remove bold re-add-fontified t face-after-re-add bold props-count-at-1 4 props-count-at-30 4)""#
     ]];
@@ -19879,8 +18560,6 @@ fn ft_photon_face_text_property_fontified_flag_cleanup() {
 
 #[test]
 fn ft_photon_face_overlay_line_spacing_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:background \"yellow\" :foreground \"black\") line-spacing 15 line-height 2.0 face-at-20 (:background \"yellow\" :foreground \"black\") face-at-5 nil cleaned)""#
     ]];
@@ -19905,8 +18584,6 @@ fn ft_photon_face_overlay_line_spacing_face_deep() {
 
 #[test]
 fn ft_photon_font_lock_keywords_overwrite_vs_keep_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK cleaned-keywords""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -19929,8 +18606,6 @@ fn ft_photon_font_lock_keywords_overwrite_vs_keep_deep() {
 
 #[test]
 fn ft_photon_face_set_face_font_attribute_with_large_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-font-spec ok get-font nil set-font-string ok get-font-2 nil reset-font ok)""#
     ]];
@@ -19949,8 +18624,6 @@ fn ft_photon_face_set_face_font_attribute_with_large_spec() {
 
 #[test]
 fn ft_photon_face_text_property_get_set_and_clear_at_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (single-char-face bold single-char-fontified nil text-props (face bold) (face-1 bold face-2 nil face-5 nil face-14 nil) interval-count 2)""#
     ]];
@@ -19971,8 +18644,6 @@ fn ft_photon_face_text_property_get_set_and_clear_at_boundaries() {
 
 #[test]
 fn ft_photon_face_default_properties_of_font_lock_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-warning-face-underline no font-lock-keyword-face-weight bold font-lock-function-name-face-weight bold font-lock-variable-name-face-slant italic font-lock-type-face-weight bold font-lock-constant-face-weight bold font-lock-string-face-slant italic font-lock-comment-face-slant italic font-lock-doc-face-slant italic font-lock-builtin-face-weight bold font-lock-preprocessor-face-weight bold)""#
     ]];
@@ -19996,8 +18667,6 @@ fn ft_photon_face_default_properties_of_font_lock_faces() {
 
 #[test]
 fn ft_gluon2_face_overlay_with_negative_priority_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces ((1 (:background \"red\")) (5 (:background \"red\")) (10 (:background \"red\")) (15 (:background \"green\")) (20 (:background \"blue\")) (25 (:background \"blue\")) (30 nil)) negative-priority-order ((20 -1) (1 -5) (10 -10)) cleaned)""#
     ]];
@@ -20018,8 +18687,6 @@ fn ft_gluon2_face_overlay_with_negative_priority_deep() {
 
 #[test]
 fn ft_gluon2_font_lock_fontify_after_add_and_remove_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((after-add (:foreground \"red\" :weight bold)) (after-remove nil) (after-re-add (:foreground \"green\")))""#
     ]];
@@ -20048,8 +18715,6 @@ fn ft_gluon2_font_lock_fontify_after_add_and_remove_deep() {
 
 #[test]
 fn ft_gluon2_face_text_property_value_plist_decompose_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (plist-length 18 all-keys (:foreground :weight :slant :underline :overline :strike-through :box :inherit :extend) all-values (\"blue\" bold italic t t nil (:line-width 2) bold t) fg-get \"blue\" weight-get bold slant-get italic underline-get t box-get (:line-width 2) inherit-get bold extend-get t)""#
     ]];
@@ -20080,8 +18745,6 @@ fn ft_gluon2_face_text_property_value_plist_decompose_deep() {
 
 #[test]
 fn ft_gluon2_face_overlay_properties_list_cycle_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (empty-props nil add-face (face (:background \"yellow\")) add-prio (priority 50 face (:background \"yellow\")) add-help (help-echo \"help\" priority 50 face (:background \"yellow\")) add-evap (evaporate t help-echo \"help\" priority 50 face (:background \"yellow\")) add-cat (category my-cat evaporate t help-echo \"help\" priority 50 face (:background \"yellow\")) remove-face (category my-cat evaporate t help-echo \"help\" priority 50 face nil) face-gone nil cleaned)""#
     ]];
@@ -20106,8 +18769,6 @@ fn ft_gluon2_face_overlay_properties_list_cycle_deep() {
 
 #[test]
 fn ft_gluon2_font_lock_fontify_after_mode_disable_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((org-todo org-level-1) nil (org-todo org-level-1))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -20132,8 +18793,6 @@ fn ft_gluon2_font_lock_fontify_after_mode_disable_deep() {
 
 #[test]
 fn ft_gluon2_face_property_next_change_with_object_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (next-with-limit 5 next-no-limit 5 next-from-10-limit 13 next-from-10-no-limit 13 prev-with-limit 21 text-prop-any-limited 1 text-prop-not-all 1)""#
     ]];
@@ -20161,8 +18820,6 @@ fn ft_gluon2_face_property_next_change_with_object_limit() {
 
 #[test]
 fn ft_gluon2_face_overlay_priority_change_affects_rendering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable ov2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -20185,8 +18842,6 @@ fn ft_gluon2_face_overlay_priority_change_affects_rendering() {
 
 #[test]
 fn ft_gluon2_face_set_face_attribute_with_default_family() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-family-to-default ok get-family \"default\" set-family-unspec \"default\" default-family-is \"default\" default-foundry-is \"default\" default-registry-is t)""#
     ]];
@@ -20208,8 +18863,6 @@ fn ft_gluon2_face_set_face_attribute_with_default_family() {
 
 #[test]
 fn ft_wave2_face_overlay_properties_with_duplicate_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-value (:background \"yellow\") props-count 2 props-get-face (:background \"yellow\") cleaned)""#
     ]];
@@ -20232,8 +18885,6 @@ fn ft_wave2_face_overlay_properties_with_duplicate_keys() {
 
 #[test]
 fn ft_wave2_font_lock_unfontify_buffer_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -20254,8 +18905,6 @@ fn ft_wave2_font_lock_unfontify_buffer_consistency() {
 
 #[test]
 fn ft_wave2_face_property_interval_boundary_precise_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (every-char ((1 bold) (2 bold) (3 italic) (4 italic) (5 italic) (6 underline) (7 underline) (8 underline) (9 underline) (10 (:foreground \"red\")) (11 (:foreground \"red\")) (12 (:foreground \"red\")) (13 (:foreground \"red\")) (14 (:foreground \"red\")) (15 (:background \"yellow\")) (16 (:background \"yellow\"))) prop-boundaries (3 6 10 15 17) text-prop-any-italic 3 interval-count 5)""#
     ]];
@@ -20279,8 +18928,6 @@ fn ft_wave2_face_property_interval_boundary_precise_deep() {
 
 #[test]
 fn ft_wave2_face_overlay_priorities_sort_order_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (priorities (30 20 10) count 3 cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -20300,8 +18947,6 @@ fn ft_wave2_face_overlay_priorities_sort_order_check() {
 
 #[test]
 fn ft_wave2_font_lock_set_defaults_for_fundamental_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-keywords (t nil) font-lock-keywords-case-fold-search nil fontified nil face nil mode fundamental-mode)""#
     ]];
@@ -20326,8 +18971,6 @@ fn ft_wave2_font_lock_set_defaults_for_fundamental_mode() {
 
 #[test]
 fn ft_wave2_face_text_property_interval_object_check_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (wrong-type-argument overlayp (0 4 (face bold)))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -20352,8 +18995,6 @@ fn ft_wave2_face_text_property_interval_object_check_deep() {
 
 #[test]
 fn ft_wave2_face_overlay_face_with_window_and_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:background \"yellow\") window-eq-selected t buffer-eq-current t face-at-10 (:background \"yellow\") face-at-25 (:background \"yellow\") cleaned)""#
     ]];
@@ -20377,8 +19018,6 @@ fn ft_wave2_face_overlay_face_with_window_and_buffer() {
 
 #[test]
 fn ft_wave2_face_set_face_font_by_family_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-monospace ok get-font nil set-size-12 ok get-font-2 nil reset ok)""#
     ]];
@@ -20397,8 +19036,6 @@ fn ft_wave2_face_set_face_font_by_family_only() {
 
 #[test]
 fn ft_particle_face_font_lock_set_defaults_multiple_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (mode emacs-lisp-mode keywords cons)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -20414,8 +19051,6 @@ fn ft_particle_face_font_lock_set_defaults_multiple_modes() {
 
 #[test]
 fn ft_particle_face_overlay_with_display_string_and_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:background \"yellow\") display \"\" before \"[[\" after \"]]\" char-prop (:background \"yellow\") cleaned)""#
     ]];
@@ -20441,8 +19076,6 @@ fn ft_particle_face_overlay_with_display_string_and_face() {
 
 #[test]
 fn ft_particle_face_text_property_read_multiple_same_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (read-1 (:foreground \"red\" :weight bold) read-2 (:foreground \"red\" :weight bold) read-3 (:foreground \"red\" :weight bold) equal-1-2 t text-props-at (face (:foreground \"red\" :weight bold)) read-10 (:foreground \"red\" :weight bold) read-50 (:foreground \"red\" :weight bold) all-equal t)""#
     ]];
@@ -20466,8 +19099,6 @@ fn ft_particle_face_text_property_read_multiple_same_deep() {
 
 #[test]
 fn ft_particle_face_overlay_category_with_face_both_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:background \"yellow\" :inherit bold) category my-special-cat priority 50 char-prop-at-10 (:background \"yellow\" :inherit bold) char-prop-at-10-cat my-special-cat char-prop-at-5 nil cleaned)""#
     ]];
@@ -20493,8 +19124,6 @@ fn ft_particle_face_overlay_category_with_face_both_deep() {
 
 #[test]
 fn ft_particle_font_lock_fontify_no_keywords_just_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (keywords (t ((\"(\\\\(cl-def\\\\(?:generic\\\\|m\\\\(?:acro\\\\|ethod\\\\)\\\\|s\\\\(?:\\\\(?:truc\\\\|ubs\\\\)t\\\\)\\\\|type\\\\|un\\\\)\\\\|def\\\\(?:a\\\\(?:dvice\\\\|lias\\\\)\\\\|c\\\\(?:lass\\\\|onst\\\\|ustom\\\\)\\\\|face\\\\|g\\\\(?:eneric\\\\|roup\\\\)\\\\|ine-\\\\(?:advice\\\\|derived-mode\\\\|error\\\\|g\\\\(?:\\\\(?:eneric\\\\|lobalized-minor\\\\)-mode\\\\)\\\\|inline\\\\|minor-mode\\\\|skeleton\\\\|widget\\\\)\\\\|m\\\\(?:acro\\\\|ethod\\\\)\\\\|subst\\\\|theme\\\\|un\\\\|var\\\\(?:-local\\\\|alias\\\\)?\\\\)\\\\|ert-deftest\\\\)\\\\_>[ \t']*\\\\(([ \t']*\\\\)?\\\\(\\\\(setf\\\\)[ \t]+\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\|\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\)?\" (1 'font-lock-keyword-face) (3 (let ((type (get (intern-soft (match-string 1)) 'lisp-define-type))) (cond ((eq type 'var) 'font-lock-variable-name-face) ((eq type 'type) 'font-lock-type-face) ((or (not (match-string 2)) (and (match-string 2) (match-string 4))) 'font-lock-function-name-face))) nil t)) (\"^;;;###\\\\(\\\\([-[:alnum:]]+?\\\\)-\\\\)?\\\\(autoload\\\\)\" (3 'font-lock-warning-face prepend) (2 'font-lock-function-name-face prepend t)) (\"\\\\[\\\\(\\\\^\\\\)\" 1 'font-lock-negation-char-face prepend) (\"(\\\\(cl-\\\\(?:assert\\\\|check-type\\\\)\\\\|error\\\\|signal\\\\|user-error\\\\|warn\\\\)\\\\_>\" (1 'font-lock-warning-face)) (lisp--el-match-keyword . 1) (\"(\\\\(catch\\\\|throw\\\\|featurep\\\\|provide\\\\|require\\\\)\\\\_>[ \t']*\\\\(\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\)?\" (1 'font-lock-keyword-face) (2 'font-lock-constant-face nil t)) (\"\\\\\\\\\\\\\\\\\\\\(?:\\\\[\\\\(?1:\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+[^\\\\]\\\\)]\\\\|`\\\\(?1:\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\(?: \\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\)*\\\\)'\\\\)\" (1 'font-lock-constant-face prepend)) (\"\\\\\\\\\\\\\\\\\\\\(?:<\\\\(?1:\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+[^\\\\]\\\\)>\\\\|{\\\\(?1:\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+[^\\\\]\\\\)}\\\\)\" (1 'font-lock-variable-name-face prepend)) (\"\\\\(\\\\\\\\\\\\)\\\\([^\\\"\\\\]\\\\)\" (1 (elisp--font-lock-backslash) prepend)) (\"[`‘']\\\\(\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\)['’]\" (1 'font-lock-constant-face prepend)) (\"\\\\\\\\\\\\\\\\=\" (0 'font-lock-builtin-face prepend)) (#[257 \"��\u{2}\\\"�\" [lisp-mode--search-key \":\"] 4 (\"emacs-lisp/lisp-mode.elc\" . 7668)] (0 'font-lock-builtin-face)) (#[257 \"��\u{2}\\\"�\" [lisp-mode--search-key \"&\"] 4 (\"emacs-lisp/lisp-mode.elc\" . 7668)] (0 'font-lock-type-face)) (#[257 \"�21\\0��\u{2}�#�0\\0Ĕ�\u{4}\\0�`S�\\\"�<�!\\0�\u{1}>�'\\0��=�,\\0���\\\"���\u{4}\\00�\" [found re-search-forward \"\\\\(\\\\\\\\\\\\\\\\\\\\)\\\\(?:\\\\(\\\\\\\\\\\\\\\\\\\\)\\\\|\\\\((\\\\(?:\\\\?[0-9]*:\\\\)?\\\\|[|)]\\\\)\\\\)\" t 2 get-text-property face font-lock-string-face throw] 5 (\"emacs-lisp/lisp-mode.elc\" . 7668)] (1 'font-lock-regexp-grouping-backslash prepend) (3 'font-lock-regexp-grouping-construct prepend)) (lisp--match-hidden-arg (0 '(face font-lock-warning-face help-echo \"Easy to misread; consider moving the element to the next line\") prepend)) (lisp--match-confusable-symbol-character 0 '(face font-lock-warning-face help-echo \"Confusable character\")) (elisp-fontify-symbols) (shorthands-font-lock-shorthands)) (\"(\\\\(cl-def\\\\(?:generic\\\\|m\\\\(?:acro\\\\|ethod\\\\)\\\\|s\\\\(?:\\\\(?:truc\\\\|ubs\\\\)t\\\\)\\\\|type\\\\|un\\\\)\\\\|def\\\\(?:a\\\\(?:dvice\\\\|lias\\\\)\\\\|c\\\\(?:lass\\\\|onst\\\\|ustom\\\\)\\\\|face\\\\|g\\\\(?:eneric\\\\|roup\\\\)\\\\|ine-\\\\(?:advice\\\\|derived-mode\\\\|error\\\\|g\\\\(?:\\\\(?:eneric\\\\|lobalized-minor\\\\)-mode\\\\)\\\\|inline\\\\|minor-mode\\\\|skeleton\\\\|widget\\\\)\\\\|m\\\\(?:acro\\\\|ethod\\\\)\\\\|subst\\\\|theme\\\\|un\\\\|var\\\\(?:-local\\\\|alias\\\\)?\\\\)\\\\|ert-deftest\\\\)\\\\_>[ \t']*\\\\(([ \t']*\\\\)?\\\\(\\\\(setf\\\\)[ \t]+\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\|\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\)?\" (1 'font-lock-keyword-face) (3 (let ((type (get (intern-soft (match-string 1)) 'lisp-define-type))) (cond ((eq type 'var) 'font-lock-variable-name-face) ((eq type 'type) 'font-lock-type-face) ((or (not (match-string 2)) (and (match-string 2) (match-string 4))) 'font-lock-function-name-face))) nil t)) (\"^;;;###\\\\(\\\\([-[:alnum:]]+?\\\\)-\\\\)?\\\\(autoload\\\\)\" (3 'font-lock-warning-face prepend) (2 'font-lock-function-name-face prepend t)) (\"\\\\[\\\\(\\\\^\\\\)\" (1 'font-lock-negation-char-face prepend)) (\"(\\\\(cl-\\\\(?:assert\\\\|check-type\\\\)\\\\|error\\\\|signal\\\\|user-error\\\\|warn\\\\)\\\\_>\" (1 'font-lock-warning-face)) (lisp--el-match-keyword (1 font-lock-keyword-face)) (\"(\\\\(catch\\\\|throw\\\\|featurep\\\\|provide\\\\|require\\\\)\\\\_>[ \t']*\\\\(\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\)?\" (1 'font-lock-keyword-face) (2 'font-lock-constant-face nil t)) (\"\\\\\\\\\\\\\\\\\\\\(?:\\\\[\\\\(?1:\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+[^\\\\]\\\\)]\\\\|`\\\\(?1:\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\(?: \\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\)*\\\\)'\\\\)\" (1 'font-lock-constant-face prepend)) (\"\\\\\\\\\\\\\\\\\\\\(?:<\\\\(?1:\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+[^\\\\]\\\\)>\\\\|{\\\\(?1:\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+[^\\\\]\\\\)}\\\\)\" (1 'font-lock-variable-name-face prepend)) (\"\\\\(\\\\\\\\\\\\)\\\\([^\\\"\\\\]\\\\)\" (1 (elisp--font-lock-backslash) prepend)) (\"[`‘']\\\\(\\\\(?:\\\\w\\\\|\\\\s_\\\\|\\\\\\\\.\\\\)+\\\\)['’]\" (1 'font-lock-constant-face prepend)) (\"\\\\\\\\\\\\\\\\=\" (0 'font-lock-builtin-face prepend)) (#[257 \"��\u{2}\\\"�\" [lisp-mode--search-key \":\"] 4 (\"emacs-lisp/lisp-mode.elc\" . 7668)] (0 'font-lock-builtin-face)) (#[257 \"��\u{2}\\\"�\" [lisp-mode--search-key \"&\"] 4 (\"emacs-lisp/lisp-mode.elc\" . 7668)] (0 'font-lock-type-face)) (#[257 \"�21\\0��\u{2}�#�0\\0Ĕ�\u{4}\\0�`S�\\\"�<�!\\0�\u{1}>�'\\0��=�,\\0���\\\"���\u{4}\\00�\" [found re-search-forward \"\\\\(\\\\\\\\\\\\\\\\\\\\)\\\\(?:\\\\(\\\\\\\\\\\\\\\\\\\\)\\\\|\\\\((\\\\(?:\\\\?[0-9]*:\\\\)?\\\\|[|)]\\\\)\\\\)\" t 2 get-text-property face font-lock-string-face throw] 5 (\"emacs-lisp/lisp-mode.elc\" . 7668)] (1 'font-lock-regexp-grouping-backslash prepend) (3 'font-lock-regexp-grouping-construct prepend)) (lisp--match-hidden-arg (0 '(face font-lock-warning-face help-echo \"Easy to misread; consider moving the element to the next line\") prepend)) (lisp--match-confusable-symbol-character (0 '(face font-lock-warning-face help-echo \"Confusable character\"))) (elisp-fontify-symbols (0 nil)) (shorthands-font-lock-shorthands (0 nil))) comment-face font-lock-comment-face string-face font-lock-string-face defun-face font-lock-keyword-face 42-face nil)""#
     ]];
@@ -20518,8 +19147,6 @@ fn ft_particle_font_lock_fontify_no_keywords_just_syntax() {
 
 #[test]
 fn ft_particle_face_set_attribute_width_ultra_condensed_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-width normal set-ultra-condensed ultra-condensed set-condensed condensed set-normal normal set-expanded expanded set-extra-expanded extra-expanded set-unspec no)""#
     ]];
@@ -20540,8 +19167,6 @@ fn ft_particle_face_set_attribute_width_ultra_condensed_deep() {
 
 #[test]
 fn ft_particle_face_overlay_priority_stacking_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (sorted-priorities (15 10 5) sorted-faces ((:background \"green\") (:background \"blue\") (:background \"red\")) effective-face (:background \"green\") cleaned)""#
     ]];
@@ -20564,8 +19189,6 @@ fn ft_particle_face_overlay_priority_stacking_order() {
 
 #[test]
 fn ft_particle_face_text_properties_all_at_point_min_max() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments put-text-property 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -20588,8 +19211,6 @@ fn ft_particle_face_text_properties_all_at_point_min_max() {
 
 #[test]
 fn ft_quanta_face_text_property_manual_iteration_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((1 bold) (2 bold) (3 italic) (4 italic) (5 underline) (6 underline) (7 (:foreground \"red\")) (8 (:foreground \"red\")) (9 (:background \"yellow\")) (10 (:background \"yellow\")))""#
     ]];
@@ -20614,8 +19235,6 @@ fn ft_quanta_face_text_property_manual_iteration_deep() {
 
 #[test]
 fn ft_quanta_font_lock_fontify_two_different_modes_compare() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (emacs-lisp-faces ((1 nil) (7 nil) (10 nil) (14 nil)) text-mode-faces ((1 nil) (5 nil) (10 nil) (15 nil)) c-mode-faces ((1 font-lock-type-face) (4 nil) (7 nil) (10 nil)))""#
     ]];
@@ -20632,8 +19251,6 @@ fn ft_quanta_font_lock_fontify_two_different_modes_compare() {
 
 #[test]
 fn ft_quanta_face_overlay_empty_make_and_fill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (empty-start 1 empty-end 1 empty-face (:background \"yellow\") empty-priority 50 fill (start 1 end 1 face-at-1 nil face-at-5 nil face-at-10 nil) cleaned)""#
     ]];
@@ -20656,8 +19273,6 @@ fn ft_quanta_face_overlay_empty_make_and_fill() {
 
 #[test]
 fn ft_quanta_face_set_attribute_weight_symbol_table_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-weight-table 11 weight-thin not weight-ultra-light not weight-light not weight-normal not weight-bold not weight-heavy not default-weight normal default-slant normal default-width normal)""#
     ]];
@@ -20680,8 +19295,6 @@ fn ft_quanta_face_set_attribute_weight_symbol_table_check() {
 
 #[test]
 fn ft_quanta_face_overlay_same_region_multi_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (overlays-count 3 effective-face (:background \"red\") all-faces ((50 (:background \"red\")) (30 (:background \"green\")) (10 (:background \"blue\"))) cleaned)""#
     ]];
@@ -20703,8 +19316,6 @@ fn ft_quanta_face_overlay_same_region_multi_priority() {
 
 #[test]
 fn ft_quanta_font_lock_fontify_no_keywords_at_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontified nil face nil font-lock-keywords (t nil) font-lock-keywords-only nil cleaned)""#
     ]];
@@ -20730,8 +19341,6 @@ fn ft_quanta_font_lock_fontify_no_keywords_at_all() {
 
 #[test]
 fn ft_quanta_face_property_read_at_exact_midpoint() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (at-5-border (bold italic) at-10-border (italic underline) next-change-5 6 next-change-6 11 prev-change-6 1 prev-change-11 6 interval-count 3)""#
     ]];
@@ -20756,8 +19365,6 @@ fn ft_quanta_face_property_read_at_exact_midpoint() {
 
 #[test]
 fn ft_quanta_face_overlay_face_get_after_properties_clear() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((face (:background \"yellow\") priority 50 help \"test\" props-count 6) (face-after-clear nil priority-after nil help-after nil props-after 6) cleaned)""#
     ]];
@@ -20781,8 +19388,6 @@ fn ft_quanta_face_overlay_face_get_after_properties_clear() {
 
 #[test]
 fn ft_atom_face_overlay_all_properties_to_alist_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (props-len 10 face (:background \"yellow\") priority 50 help-echo \"overlay help\" evaporate t category my-category nonexistent nil cleaned)""#
     ]];
@@ -20812,8 +19417,6 @@ fn ft_atom_face_overlay_all_properties_to_alist_deep() {
 
 #[test]
 fn ft_atom_font_lock_fontify_different_font_lock_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (emacs-lisp (mode emacs-lisp-mode fontified nil face-defun font-lock-keyword-face) text (mode text-mode fontified nil face nil) fundamental (mode fundamental-mode fontified nil))""#
     ]];
@@ -20830,8 +19433,6 @@ fn ft_atom_font_lock_fontify_different_font_lock_modes() {
 
 #[test]
 fn ft_atom_face_property_interval_extract_all_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (count 10 all-starts (0 4 8 12 16 20 24 28 32 36) all-ends (4 8 12 16 20 24 28 32 36 40) all-faces (bold italic underline (:foreground \"red\") (:background \"yellow\") (:foreground \"blue\") (:background \"cyan\") (:slant italic) (:weight bold) (:underline t)))""#
     ]];
@@ -20861,8 +19462,6 @@ fn ft_atom_face_property_interval_extract_all_faces() {
 
 #[test]
 fn ft_atom_face_overlay_evaporate_with_face_after_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-before (:background \"yellow\") ov-alive t delete-region deleted ov-dead t face-at-9 nil face-at-10 nil face-at-end nil)""#
     ]];
@@ -20887,8 +19486,6 @@ fn ft_atom_face_overlay_evaporate_with_face_after_delete() {
 
 #[test]
 fn ft_atom_font_lock_keywords_with_group_highlight_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (g1-face font-lock-function-name-face eq-face font-lock-keyword-face val1-face font-lock-warning-face g2-face font-lock-function-name-face fontified nil)""#
     ]];
@@ -20917,8 +19514,6 @@ fn ft_atom_font_lock_keywords_with_group_highlight_deep() {
 
 #[test]
 fn ft_atom_face_overlay_priority_zero_vs_positive_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (effective (:background \"blue\") overlays-sorted ((2 (:background \"blue\")) (1 (:background \"green\")) (0 (:background \"red\"))) cleaned)""#
     ]];
@@ -20939,8 +19534,6 @@ fn ft_atom_face_overlay_priority_zero_vs_positive_deep() {
 
 #[test]
 fn ft_atom_face_set_face_strike_color_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-strike nil set-strike-t t set-strike-red (:color \"red\") set-strike-green (:color \"green\") set-strike-off nil)""#
     ]];
@@ -20959,8 +19552,6 @@ fn ft_atom_face_set_face_strike_color_deep() {
 
 #[test]
 fn ft_atom_face_text_property_search_any_in_full_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (find-bold 1 find-red nil find-yellow nil find-weight-bold nil find-underline-t nil find-none nil not-all-bold 5 interval-count 10)""#
     ]];
@@ -20993,8 +19584,6 @@ fn ft_atom_face_text_property_search_any_in_full_buffer() {
 
 #[test]
 fn ft_meson_face_font_lock_add_then_remove_blank_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((:foreground \"red\" :weight bold) (:foreground \"red\" :weight bold) (:foreground \"red\" :weight bold) nil)""#
     ]];
@@ -21024,8 +19613,6 @@ fn ft_meson_face_font_lock_add_then_remove_blank_keywords() {
 
 #[test]
 fn ft_meson_face_overlay_both_advance_front_and_rear() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-insert ((1 nil) (4 nil) (5 (:background \"yellow\")) (10 (:background \"yellow\")) (15 nil) (16 nil) (20 nil) (25 nil) (29 nil)) insert-front (nil nil nil nil (:background \"yellow\") (:background \"yellow\") nil nil nil) insert-rear (nil nil nil nil (:background \"yellow\") (:background \"yellow\") (:background \"yellow\") nil nil nil) cleaned)""#
     ]];
@@ -21046,8 +19633,6 @@ fn ft_meson_face_overlay_both_advance_front_and_rear() {
 
 #[test]
 fn ft_meson_face_text_property_interval_split_precise_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial ((1 bold) (3 bold) (5 bold) (6 italic) (8 italic) (10 italic)) insert-at-3 ((1 bold) (3 nil) (4 bold) (6 bold) (7 italic) (9 italic) (11 italic)) insert-at-6 ((1 bold) (3 nil) (4 bold) (6 nil) (7 bold) (8 italic) (10 italic) (12 italic)) insert-at-1 ((1 nil) (2 bold) (3 bold) (5 bold) (6 bold) (8 bold) (9 italic) (11 italic) (13 italic)) interval-count 7)""#
     ]];
@@ -21069,8 +19654,6 @@ fn ft_meson_face_text_property_interval_split_precise_deep() {
 
 #[test]
 fn ft_meson_font_lock_fontify_buffer_after_partial_unfontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 nil nil) (7 nil nil) (15 font-lock-function-name-face nil) (22 font-lock-function-name-face nil) (30 nil nil) (38 nil nil)) ((1 nil) (7 nil) (15 nil) (22 nil) (30 nil) (38 nil)) ((1 nil nil) (7 nil nil) (15 font-lock-function-name-face nil) (22 font-lock-function-name-face nil) (30 nil nil) (38 nil nil)))""#
     ]];
@@ -21093,8 +19676,6 @@ fn ft_meson_font_lock_fontify_buffer_after_partial_unfontify() {
 
 #[test]
 fn ft_meson_face_set_face_overline_with_various_attrs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-over-t t set-over-color (:color \"red\") set-over-color-style (:color \"blue\" :style wave) set-over-nil nil default-over nil)""#
     ]];
@@ -21113,8 +19694,6 @@ fn ft_meson_face_set_face_overline_with_various_attrs() {
 
 #[test]
 fn ft_meson_face_overlay_before_string_get_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (overlay-face (:background \"yellow\") before-string #(\"[[BEFORE]]\" 0 10 (face (:foreground \"red\" :weight bold :slant italic) custom-prop custom-val)) before-face (:foreground \"red\" :weight bold :slant italic) before-props-count 4 before-custom-prop custom-val cleaned)""#
     ]];
@@ -21138,8 +19717,6 @@ fn ft_meson_face_overlay_before_string_get_face_deep() {
 
 #[test]
 fn ft_meson_face_property_search_in_narrowed_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (search-full (1 5) narrow-to-1-20 (1 nil) nil search-after-widen (nil))""#
     ]];
@@ -21163,8 +19740,6 @@ fn ft_meson_face_property_search_in_narrowed_region() {
 
 #[test]
 fn ft_meson_face_text_property_interval_count_after_edits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments put-text-property 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -21184,8 +19759,6 @@ fn ft_meson_face_text_property_interval_count_after_edits() {
 
 #[test]
 fn ft_lepton_face_overlay_with_string_propertize_face_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (overlay-face (:background \"yellow\") before-string #(\"[[BEFORE-STRING-FACE-TEST]]\" 0 27 (face (:foreground \"red\" :weight bold :slant italic :underline t))) before-face (:foreground \"red\" :weight bold :slant italic :underline t) before-fg \"red\" before-weight bold before-slant italic before-under t cleaned)""#
     ]];
@@ -21212,8 +19785,6 @@ fn ft_lepton_face_overlay_with_string_propertize_face_roundtrip() {
 
 #[test]
 fn ft_lepton_font_lock_fontify_buffer_double_check_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((nil nil font-lock-function-name-face font-lock-function-name-face nil nil) (nil nil font-lock-function-name-face font-lock-function-name-face nil nil) t)""#
     ]];
@@ -21236,8 +19807,6 @@ fn ft_lepton_font_lock_fontify_buffer_double_check_deep() {
 
 #[test]
 fn ft_lepton_face_set_face_attribute_height_absolute_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-height-80 80 set-height-120 120 set-height-200 200 set-height-0.5 no set-height-2.0 no set-height-unspec no default-height 1)""#
     ]];
@@ -21258,8 +19827,6 @@ fn ft_lepton_face_set_face_attribute_height_absolute_values() {
 
 #[test]
 fn ft_lepton_face_property_get_intangible_text_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-and-intangible ((1 bold nil) (10 bold nil) (15 italic t) (20 italic t) (25 underline nil) (30 underline nil) (40 underline nil) (44 underline nil)) prop-change-intangible 15 interval-count 4)""#
     ]];
@@ -21281,8 +19848,6 @@ fn ft_lepton_face_property_get_intangible_text_prop() {
 
 #[test]
 fn ft_lepton_face_overlay_multiple_overlays_same_region_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (same-prio-count 3 effective-face (:slant italic) all-overlay-faces ((20 (:slant italic)) (10 (:foreground \"green\")) (10 (:background \"red\"))) cleaned)""#
     ]];
@@ -21304,8 +19869,6 @@ fn ft_lepton_face_overlay_multiple_overlays_same_region_merge() {
 
 #[test]
 fn ft_lepton_font_lock_global_font_lock_available_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (global-font-lock-mode-fbound t global-font-lock-mode-bound t global-font-lock-mode-value nil font-lock-global-modes-bound t font-lock-global-modes-value t font-lock-support-mode-bound t font-lock-support-mode-value jit-lock-mode jit-lock-mode-fbound t)""#
     ]];
@@ -21327,8 +19890,6 @@ fn ft_lepton_font_lock_global_font_lock_available_check() {
 
 #[test]
 fn ft_lepton_face_text_property_prev_single_property_change_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (prev-from-36 31 prev-from-25 21 prev-from-15 11 prev-from-5 1 all-prev (31 26 21 16 11 6) prev-limit 1)""#
     ]];
@@ -21360,8 +19921,6 @@ fn ft_lepton_face_text_property_prev_single_property_change_deep() {
 
 #[test]
 fn ft_lepton_face_overlay_face_remap_and_priority_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-remap (:background \"yellow\") add-remap-to-bold ok after-remap (:background \"yellow\") remap-alist ((bold (:foreground \"red\") bold)) reset cleaned)""#
     ]];
@@ -21387,8 +19946,6 @@ fn ft_lepton_face_overlay_face_remap_and_priority_deep() {
 
 #[test]
 fn ft_baryon_face_overlay_string_with_multiple_props_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ov-face (:background \"yellow\") before-face (:foreground \"red\" :weight bold) after-face (:foreground \"blue\" :slant italic) before-props-count 4 after-props-count 4 cleaned)""#
     ]];
@@ -21414,8 +19971,6 @@ fn ft_baryon_face_overlay_string_with_multiple_props_deep() {
 
 #[test]
 fn ft_baryon_font_lock_add_keywords_prepend_overwrite_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (search-failed \"PREPEND\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -21436,8 +19991,6 @@ fn ft_baryon_font_lock_add_keywords_prepend_overwrite_deep() {
 
 #[test]
 fn ft_baryon_face_set_face_attribute_with_face_defface() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (facep [face unspecified unspecified unspecified unspecified :ignore-defface unspecified :ignore-defface unspecified :ignore-defface unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] weight bold fg \"dark blue\" underline t reset)""#
     ]];
@@ -21462,8 +20015,6 @@ fn ft_baryon_face_set_face_attribute_with_face_defface() {
 
 #[test]
 fn ft_baryon_face_overlay_empty_buffer_make_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (empty-ov-start 1 empty-ov-end 1 empty-ov-face (:background \"red\") fill (ov-start 1 ov-end 1 face-at-1 nil face-at-7 nil face-at-14 nil) cleaned)""#
     ]];
@@ -21484,8 +20035,6 @@ fn ft_baryon_face_overlay_empty_buffer_make_overlay() {
 
 #[test]
 fn ft_baryon_font_lock_fontify_all_at_once_vs_incremental() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-at-once ((1 nil) (7 nil) (15 font-lock-function-name-face) (20 nil) (25 nil) (31 nil)) incremental ((1 nil) (7 nil) (15 font-lock-function-name-face) (20 nil) (25 nil) (31 nil)) consistent t)""#
     ]];
@@ -21503,8 +20052,6 @@ fn ft_baryon_font_lock_fontify_all_at_once_vs_incremental() {
 
 #[test]
 fn ft_baryon_face_text_property_next_property_change_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (interval-count 16 next-from-1 3 next-single-from-1 3 next-property-at-3 5 next-single-at-3 5 next-single-at-30 31 next-single-with-limit 3 next-nonexistent nil)""#
     ]];
@@ -21529,8 +20076,6 @@ fn ft_baryon_face_text_property_next_property_change_deep() {
 
 #[test]
 fn ft_baryon_face_overlay_priority_change_repeated_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((:background \"green\") (:background \"red\") (:background \"green\") (:background \"green\") cleaned)""#
     ]];
@@ -21552,8 +20097,6 @@ fn ft_baryon_face_overlay_priority_change_repeated_deep() {
 
 #[test]
 fn ft_baryon_face_color_complement_check_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (complement-red (0.0 1.0 1.0) complement-green (1.0 0.0 1.0) complement-blue (1.0 1.0 0.0) complement-white (0.0 0.0 0.0) complement-black (1.0 1.0 1.0) complement-named (0.0 1.0 1.0) color-gradient ((0.16666666666666666 0.16666666666666666 0.16666666666666666) (0.3333333333333333 0.3333333333333333 0.3333333333333333) (0.5 0.5 0.5) (0.6666666666666666 0.6666666666666666 0.6666666666666666) (0.8333333333333333 0.8333333333333333 0.8333333333333333)) color-hsl-to-rgb (1.0 0.0 0.0) color-rgb-to-hsl (0.0 1 0.5))""#
     ]];
@@ -21576,8 +20119,6 @@ fn ft_baryon_face_color_complement_check_deep() {
 
 #[test]
 fn ft_hadron_face_overlay_face_set_unset_set_again() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((:background \"yellow\") nil (:foreground \"red\" :weight bold) (:foreground \"red\" :weight bold) cleaned)""#
     ]];
@@ -21599,8 +20140,6 @@ fn ft_hadron_face_overlay_face_set_unset_set_again() {
 
 #[test]
 fn ft_hadron_font_lock_fontify_with_syntactic_keywords_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function font-lock-fontify-syntactically)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -21617,8 +20156,6 @@ fn ft_hadron_font_lock_fontify_with_syntactic_keywords_deep() {
 
 #[test]
 fn ft_hadron_face_text_property_read_after_different_setters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (put-text bold add-face (:foreground \"red\") add-text-props italic set-text-props underline all-faces (bold bold (:foreground \"red\") (:foreground \"red\") italic italic underline underline nil))""#
     ]];
@@ -21638,8 +20175,6 @@ fn ft_hadron_face_text_property_read_after_different_setters() {
 
 #[test]
 fn ft_hadron_face_overlay_window_specific_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (effective-face (:background \"red\") sorted-overlays ((30 (:background \"red\") #<window 1 on *scratch*>) (20 (:background \"blue\") nil) (10 (:background \"green\") nil)) cleaned)""#
     ]];
@@ -21660,8 +20195,6 @@ fn ft_hadron_face_overlay_window_specific_priority() {
 
 #[test]
 fn ft_hadron_font_lock_fontify_region_with_start_end_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontify-1-10 (nil nil nil nil) fontify-10-20 (nil nil nil nil nil) fontify-rest (nil nil nil nil nil nil) faces-after (nil nil font-lock-function-name-face font-lock-function-name-face font-lock-function-name-face nil nil))""#
     ]];
@@ -21682,8 +20215,6 @@ fn ft_hadron_font_lock_fontify_region_with_start_end_params() {
 
 #[test]
 fn ft_hadron_face_set_face_font_attribute_xlfd_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-font nil default-font-xlfd not-a-font set-font-by-spec ok get-font-after nil get-font-xlfd not-font reset-font ok)""#
     ]];
@@ -21703,8 +20234,6 @@ fn ft_hadron_face_set_face_font_attribute_xlfd_deep() {
 
 #[test]
 fn ft_hadron_face_property_change_increment_counter_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (prop-changes-count 4 faces-after ((1 bold) (5 bold) (6 italic) (10 italic) (11 underline) (15 underline) (16 (:foreground \"red\")) (20 (:foreground \"red\"))) interval-count 4)""#
     ]];
@@ -21727,8 +20256,6 @@ fn ft_hadron_face_property_change_increment_counter_check() {
 
 #[test]
 fn ft_hadron_face_overlay_face_with_evaporate_and_before_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ov-face (:background \"yellow\") ov-evap t before-str #(\">>\" 0 2 (face (:foreground \"red\"))) before-face (:foreground \"red\") at-before-del (:background \"yellow\") (ov-gone t face-at-10 nil))""#
     ]];
@@ -21753,8 +20280,6 @@ fn ft_hadron_face_overlay_face_with_evaporate_and_before_string() {
 
 #[test]
 fn ft_nucleon_face_font_lock_add_duplicate_and_remove_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((:foreground \"red\") nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -21777,8 +20302,6 @@ fn ft_nucleon_face_font_lock_add_duplicate_and_remove_deep() {
 
 #[test]
 fn ft_nucleon_face_overlay_face_after_property_overwrite() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (final-face (:background \"blue\" :foreground \"white\") final-priority 50 props-count 4 cleaned)""#
     ]];
@@ -21803,8 +20326,6 @@ fn ft_nucleon_face_overlay_face_after_property_overwrite() {
 
 #[test]
 fn ft_nucleon_face_text_property_previous_property_change_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (prev-from-31 29 prev-single-from-31 29 prev-from-15 13 prev-single-from-15 13 prev-single-from-5 3 prev-single-with-limit 29 prev-nil-prop nil interval-count 16)""#
     ]];
@@ -21829,8 +20350,6 @@ fn ft_nucleon_face_text_property_previous_property_change_deep() {
 
 #[test]
 fn ft_nucleon_font_lock_fontify_with_jit_lock_disabled() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (jit-lock-mode nil face-defun font-lock-keyword-face fontified nil)""#
     ]];
@@ -21854,8 +20373,6 @@ fn ft_nucleon_font_lock_fontify_with_jit_lock_disabled() {
 
 #[test]
 fn ft_nucleon_face_set_face_underline_then_check_color() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-ul-red (:color \"red\") set-ul-blue (:color \"blue\" :style wave) set-ul-green (:color \"green\" :style double-line) clear-ul nil)""#
     ]];
@@ -21873,8 +20390,6 @@ fn ft_nucleon_face_set_face_underline_then_check_color() {
 
 #[test]
 fn ft_nucleon_face_overlay_priority_negative_vs_positive_vs_zero() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (effective-face (:background \"blue\") sorted-priorities ((1 10 (:background \"blue\")) (1 0 (:background \"green\")) (1 -10 (:background \"red\"))) cleaned)""#
     ]];
@@ -21895,8 +20410,6 @@ fn ft_nucleon_face_overlay_priority_negative_vs_positive_vs_zero() {
 
 #[test]
 fn ft_nucleon_face_font_lock_fontify_buffer_full_vs_partial_eq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (full-fontify ((1 nil nil) (7 nil nil) (15 nil nil) (20 nil nil) (26 nil nil) (31 nil nil)) partial-fontify ((1 nil nil) (7 nil nil) (15 nil nil) (20 nil nil) (26 nil nil) (31 nil nil)) consistent t)""#
     ]];
@@ -21914,8 +20427,6 @@ fn ft_nucleon_face_font_lock_fontify_buffer_full_vs_partial_eq() {
 
 #[test]
 fn ft_nucleon_face_text_property_find_with_complex_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (find-bold 1 find-red nil find-underline 37 find-complex nil not-all 3 find-nil 3 interval-count 8)""#
     ]];
@@ -21941,8 +20452,6 @@ fn ft_nucleon_face_text_property_find_with_complex_predicate() {
 
 #[test]
 fn ft_electron_face_font_lock_unfontify_partial_region_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-fontified (nil nil nil nil nil) unfontify-middle (nil nil nil nil nil nil) unfontify-all (nil nil nil nil nil) refontify (nil nil nil nil nil))""#
     ]];
@@ -21964,8 +20473,6 @@ fn ft_electron_face_font_lock_unfontify_partial_region_deep() {
 
 #[test]
 fn ft_electron_face_overlay_face_with_category_priority_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-cat-stack ((1 (:background \"red\") cat-a) (10 (:background \"red\") cat-a) (15 (:background \"red\") cat-a) (20 (:background \"green\") cat-b) (25 (:background \"green\") cat-b) (30 (:background \"blue\") cat-c) (35 (:background \"blue\") cat-c)) all-cats (cat-a cat-b cat-c) cleaned)""#
     ]];
@@ -21986,8 +20493,6 @@ fn ft_electron_face_overlay_face_with_category_priority_deep() {
 
 #[test]
 fn ft_electron_face_set_face_box_with_multiple_style_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (box-t 1 box-width-3 (:line-width 3) box-released (:style released-button :line-width 2) box-pressed (:style pressed-button :color \"red\" :line-width 3) box-flat (:style flat-button :line-width 1) box-none nil)""#
     ]];
@@ -22007,8 +20512,6 @@ fn ft_electron_face_set_face_box_with_multiple_style_values() {
 
 #[test]
 fn ft_electron_face_text_property_search_any_char_by_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (char-faces ((1 bold) (2 bold) (3 bold) (4 bold) (5 italic) (6 italic) (7 italic) (8 italic) (9 italic) (10 underline) (11 underline) (12 underline) (13 underline) (14 underline) (15 (:foreground \"red\")) (16 (:foreground \"red\")) (17 (:foreground \"red\")) (18 (:foreground \"red\")) (19 (:foreground \"red\")) (20 (:background \"yellow\")) (21 (:background \"yellow\")) (22 (:background \"yellow\")) (23 (:background \"yellow\")) (24 (:background \"yellow\")) (25 (:background \"yellow\")) (26 (:background \"yellow\"))) prop-boundary-count 5)""#
     ]];
@@ -22034,8 +20537,6 @@ fn ft_electron_face_text_property_search_any_char_by_char() {
 
 #[test]
 fn ft_electron_font_lock_fontify_syntactic_by_region_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (comment-region ((1 font-lock-comment-delimiter-face nil) (5 font-lock-comment-face nil) (10 font-lock-comment-face nil) (13 font-lock-comment-face nil)) string-region ((15 font-lock-comment-face nil) (20 font-lock-string-face nil) (25 font-lock-string-face nil) (28 font-lock-string-face nil)) after-keywords ((28 font-lock-string-face) (35 font-lock-keyword-face) (40 font-lock-function-name-face) (46 font-lock-function-name-face) (49 font-lock-function-name-face)))""#
     ]];
@@ -22057,8 +20558,6 @@ fn ft_electron_font_lock_fontify_syntactic_by_region_deep() {
 
 #[test]
 fn ft_electron_face_overlay_before_string_empty_vs_nonempty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (empty-before \"\" nonempty-before #(\"B\" 0 1 (face (:foreground \"blue\"))) nil-before nil face-at-3 (:background \"red\") face-at-8 (:background \"green\") face-at-13 (:background \"yellow\") cleaned)""#
     ]];
@@ -22083,8 +20582,6 @@ fn ft_electron_face_overlay_before_string_empty_vs_nonempty() {
 
 #[test]
 fn ft_electron_face_set_attribute_stipple_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-stipple nil bold-stipple no italic-stipple no set-face-stipple-fbound t face-stipple-fbound t)""#
     ]];
@@ -22102,8 +20599,6 @@ fn ft_electron_face_set_attribute_stipple_deep() {
 
 #[test]
 fn ft_electron_face_face_documentation_check_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-doc \"Basic default face.\" bold-doc \"Basic bold face.\" fringe-doc \"Basic face for the fringes to the left and right of windows under X.\" face-documentation-fbound t set-face-documentation-fbound t)""#
     ]];
@@ -22121,8 +20616,6 @@ fn ft_electron_face_face_documentation_check_deep() {
 
 #[test]
 fn ft_final2_face_text_property_char_by_char_interval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (wrong-type-argument overlayp (0 2 (face bold)))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -22145,8 +20638,6 @@ fn ft_final2_face_text_property_char_by_char_interval() {
 
 #[test]
 fn ft_final2_font_lock_fontify_buffer_and_unfontify_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 nil nil) (7 nil nil) (15 font-lock-function-name-face nil) (22 font-lock-function-name-face nil) (30 font-lock-function-name-face nil) (38 nil nil)) ((1 nil) (7 nil) (15 nil) (22 nil) (30 nil) (38 nil)) ((1 nil nil) (7 nil nil) (15 font-lock-function-name-face nil) (22 font-lock-function-name-face nil) (30 font-lock-function-name-face nil) (38 nil nil)) t)""#
     ]];
@@ -22169,8 +20660,6 @@ fn ft_final2_font_lock_fontify_buffer_and_unfontify_deep() {
 
 #[test]
 fn ft_final2_face_overlay_start_end_equal_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (start-face (:background \"red\") start-before \"[S]\" end-face (:background \"blue\") end-after \"[E]\" face-at-1 nil face-at-16 nil after-insert (nil nil nil nil nil) cleaned)""#
     ]];
@@ -22195,8 +20684,6 @@ fn ft_final2_face_overlay_start_end_equal_propagation() {
 
 #[test]
 fn ft_final2_face_set_attribute_weight_with_symbol_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-normal normal set-bold bold set-light light set-heavy heavy set-extra-bold extra-bold set-ultra-light ultra-light set-unspecified no)""#
     ]];
@@ -22217,8 +20704,6 @@ fn ft_final2_face_set_attribute_weight_with_symbol_deep() {
 
 #[test]
 fn ft_final2_face_font_lock_global_mode_toggle_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (global-mode-fbound t turn-on-global on global-mode-var t turn-off-global off global-mode-var-after nil restored)""#
     ]];
@@ -22238,8 +20723,6 @@ fn ft_final2_face_font_lock_global_mode_toggle_deep() {
 
 #[test]
 fn ft_final2_face_overlay_face_remove_then_readd_then_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before (:background \"yellow\") remove-face nil readd-face (:foreground \"red\" :weight bold) remove-again nil cleaned)""#
     ]];
@@ -22261,8 +20744,6 @@ fn ft_final2_face_overlay_face_remove_then_readd_then_check() {
 
 #[test]
 fn ft_final2_face_text_property_all_at_point_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (at-1 (j 10 i 9 h 8 g 7 f 6 e 5 d 4 c 3 b 2 a 1 face bold) at-25 (j 10 i 9 h 8 g 7 f 6 e 5 d 4 c 3 b 2 a 1 face bold) at-50 (j 10 i 9 h 8 g 7 f 6 e 5 d 4 c 3 b 2 a 1 face bold) props-count-1 22 props-count-25 22 face-at-1 bold face-at-25 bold face-at-50 bold)""#
     ]];
@@ -22286,8 +20767,6 @@ fn ft_final2_face_text_property_all_at_point_deep() {
 
 #[test]
 fn ft_final2_face_font_lock_default_settings_consistency_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-verbose-bound t font-lock-max-dec-bound t font-lock-support-mode-bound t font-lock-global-modes-bound t font-lock-keywords-case-fold-bound t font-lock-verbose-val nil font-lock-max-dec-val t font-lock-support-val jit-lock-mode font-lock-global-modes-val t font-lock-case-fold-val nil)""#
     ]];
@@ -22311,8 +20790,6 @@ fn ft_final2_face_font_lock_default_settings_consistency_deep() {
 
 #[test]
 fn ft_ultimate_face_overlay_multiple_categories_same_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-categories (type-c type-b type-a) effective-face (:underline t) effective-category type-c cleaned)""#
     ]];
@@ -22334,8 +20811,6 @@ fn ft_ultimate_face_overlay_multiple_categories_same_region() {
 
 #[test]
 fn ft_ultimate_font_lock_fontify_unfontify_boundary_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -22356,8 +20831,6 @@ fn ft_ultimate_font_lock_fontify_unfontify_boundary_stress() {
 
 #[test]
 fn ft_ultimate_face_set_face_attribute_foreground_background_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-fg \"unspecified-fg\" default-bg \"unspecified-bg\" set-fg-red \"red\" set-bg-yellow \"yellow\" set-fg-blue \"blue\" set-bg-white \"white\" set-fg-unspec no set-bg-unspec no)""#
     ]];
@@ -22379,8 +20852,6 @@ fn ft_ultimate_face_set_face_attribute_foreground_background_deep() {
 
 #[test]
 fn ft_ultimate_face_overlay_face_when_moved_outside_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before ((1 nil) (6 (:background \"yellow\")) (10 (:background \"yellow\")) (15 nil) (20 nil) (25 nil)) move-to-start ((:background \"yellow\") nil nil nil nil nil) move-to-end (nil nil nil nil nil nil (:background \"yellow\") nil) cleaned)""#
     ]];
@@ -22401,8 +20872,6 @@ fn ft_ultimate_face_overlay_face_when_moved_outside_buffer() {
 
 #[test]
 fn ft_ultimate_face_text_property_prop_change_boundaries_precise() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments put-text-property 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -22423,8 +20892,6 @@ fn ft_ultimate_face_text_property_prop_change_boundaries_precise() {
 
 #[test]
 fn ft_ultimate_font_lock_add_keywords_then_refresh_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((:foreground \"red\" :weight bold) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -22447,8 +20914,6 @@ fn ft_ultimate_font_lock_add_keywords_then_refresh_fontify() {
 
 #[test]
 fn ft_ultimate_face_overlay_face_with_max_priority_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (prio-0 (prio 0 face (:background \"yellow\")) prio-100 (prio 100 face (:background \"yellow\")) prio-1000 (prio 1000 face (:background \"yellow\")) prio--1 (prio -1 face (:background \"yellow\")) cleaned)""#
     ]];
@@ -22470,8 +20935,6 @@ fn ft_ultimate_face_overlay_face_with_max_priority_value() {
 
 #[test]
 fn ft_ultimate_face_font_lock_fontify_with_c_major_mode_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (int-face font-lock-type-face main-face font-lock-function-name-face return-face font-lock-keyword-face fontified nil)""#
     ]];
@@ -22495,8 +20958,6 @@ fn ft_ultimate_face_font_lock_fontify_with_c_major_mode_deep() {
 
 #[test]
 fn ft_omega_final_face_overlay_string_with_face_and_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ov-face (:background \"yellow\") before-str #(\"<<\" 0 2 (face (:foreground \"red\" :weight bold))) after-str #(\">>\" 0 2 (face (:foreground \"blue\" :slant italic))) display-val \"\" char-prop-at-20 (:background \"yellow\") char-prop-at-5 nil cleaned)""#
     ]];
@@ -22523,8 +20984,6 @@ fn ft_omega_final_face_overlay_string_with_face_and_display() {
 
 #[test]
 fn ft_omega_final_font_lock_keywords_regexp_group_special() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (user1-face font-lock-function-name-face dom1-face font-lock-warning-face tld1-face font-lock-keyword-face user2-face font-lock-function-name-face)""#
     ]];
@@ -22552,8 +21011,6 @@ fn ft_omega_final_font_lock_keywords_regexp_group_special() {
 
 #[test]
 fn ft_omega_final_face_overlay_face_priority_order_verify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (sorted-priorities (30 20 10) highest-face (:background \"red\") effective-face (:background \"red\") cleaned)""#
     ]];
@@ -22576,8 +21033,6 @@ fn ft_omega_final_face_overlay_face_priority_order_verify() {
 
 #[test]
 fn ft_omega_final_face_set_attribute_line_spacing_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-ls no set-ls-5 no set-ls-10 no set-ls-1.5 no set-ls-nil no set-ls-unspec no)""#
     ]];
@@ -22597,8 +21052,6 @@ fn ft_omega_final_face_set_attribute_line_spacing_deep() {
 
 #[test]
 fn ft_omega_final_face_text_property_object_intervals_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 0 1 3 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -22617,8 +21070,6 @@ fn ft_omega_final_face_text_property_object_intervals_count() {
 
 #[test]
 fn ft_omega_final_font_lock_add_remove_then_readd_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((:foreground \"red\") nil (:foreground \"blue\" :weight bold))""#
     ]];
@@ -22645,8 +21096,6 @@ fn ft_omega_final_font_lock_add_remove_then_readd_keywords() {
 
 #[test]
 fn ft_omega_final_face_overlay_properties_get_then_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (props-len-before 4 add-help 6 remove-help 6 face-still-there (:background \"yellow\") priority-still-there 50 cleaned)""#
     ]];
@@ -22671,8 +21120,6 @@ fn ft_omega_final_face_overlay_properties_get_then_modify() {
 
 #[test]
 fn ft_omega_final_face_remapping_alist_length_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (alist-before 0 add-default 1 add-bold 2 add-italic 3 reset-default 3 reset-bold 3 reset-italic 3 final-empty nil)""#
     ]];
@@ -22694,8 +21141,6 @@ fn ft_omega_final_face_remapping_alist_length_check() {
 
 #[test]
 fn ft_cosmic_final_face_overlay_without_face_prop_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (no-face-overlay nil priority 100 char-prop-at-10 (:foreground \"blue\") char-prop-at-3 (:foreground \"blue\") cleaned)""#
     ]];
@@ -22718,8 +21163,6 @@ fn ft_cosmic_final_face_overlay_without_face_prop_deep() {
 
 #[test]
 fn ft_cosmic_final_font_lock_keywords_keep_flag_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((:foreground \"red\" :weight bold) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -22740,8 +21183,6 @@ fn ft_cosmic_final_font_lock_keywords_keep_flag_deep() {
 
 #[test]
 fn ft_cosmic_final_face_set_font_attribute_family_foundry_registry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-family \"default\" default-foundry \"default\" default-registry t set-family \"Monospace\" set-foundry \"adobe\" set-registry t reset-all t)""#
     ]];
@@ -22762,8 +21203,6 @@ fn ft_cosmic_final_face_set_font_attribute_family_foundry_registry() {
 
 #[test]
 fn ft_cosmic_final_face_overlay_insert_in_front_hooks_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before ((1 nil) (6 (:background \"yellow\")) (10 (:background \"yellow\")) (15 nil) (20 nil) (25 nil)) insert-in-front (nil (:background \"yellow\") (:background \"yellow\") (:background \"yellow\") (:background \"yellow\") nil nil) insert-another (nil (:background \"yellow\") (:background \"yellow\") (:background \"yellow\") (:background \"yellow\") (:background \"yellow\") nil nil) cleaned)""#
     ]];
@@ -22785,8 +21224,6 @@ fn ft_cosmic_final_face_overlay_insert_in_front_hooks_deep() {
 
 #[test]
 fn ft_cosmic_final_face_property_text_property_any_intervals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (interval-count 16 first-face bold second-face bold last-face bold)""#
     ]];
@@ -22808,8 +21245,6 @@ fn ft_cosmic_final_face_property_text_property_any_intervals() {
 
 #[test]
 fn ft_cosmic_final_face_font_lock_unfontify_then_refontify_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t (nil nil font-lock-function-name-face font-lock-function-name-face font-lock-function-name-face nil) (nil nil font-lock-function-name-face font-lock-function-name-face font-lock-function-name-face nil))""#
     ]];
@@ -22831,8 +21266,6 @@ fn ft_cosmic_final_face_font_lock_unfontify_then_refontify_consistency() {
 
 #[test]
 fn ft_cosmic_final_face_set_face_overline_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-overline nil set-overline-t t set-overline-color (:color \"red\") set-overline-color-style (:color \"blue\" :style wave) set-overline-off nil)""#
     ]];
@@ -22851,8 +21284,6 @@ fn ft_cosmic_final_face_set_face_overline_deep() {
 
 #[test]
 fn ft_cosmic_final_face_text_property_next_single_change_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (next-1 6 next-6 11 next-11 16 next-16 21 next-20 21 last-at-16 (:foreground \"red\") last-at-20 (:foreground \"red\"))""#
     ]];
@@ -22878,8 +21309,6 @@ fn ft_cosmic_final_face_text_property_next_single_change_cycle() {
 
 #[test]
 fn ft_final_boson_face_overlay_face_after_delete_region_partial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before ((1 nil) (6 (:background \"yellow\")) (10 (:background \"yellow\")) (15 (:background \"yellow\")) (20 nil) (25 nil) (30 nil)) delete-inside (nil (:background \"yellow\") (:background \"yellow\") nil nil nil) delete-outside ((:background \"yellow\") (:background \"yellow\") nil nil nil) cleaned)""#
     ]];
@@ -22900,8 +21329,6 @@ fn ft_final_boson_face_overlay_face_after_delete_region_partial() {
 
 #[test]
 fn ft_final_boson_font_lock_unfontify_region_with_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-fontified (nil nil nil nil nil nil nil) unfontify-1-15 (nil nil nil nil nil) unfontify-15-end (nil nil nil nil nil) refontify-all (nil nil nil nil nil))""#
     ]];
@@ -22923,8 +21350,6 @@ fn ft_final_boson_font_lock_unfontify_region_with_boundaries() {
 
 #[test]
 fn ft_final_boson_face_overlay_string_props_deep_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-face (:foreground \"red\" :weight bold) before-tag before-tag after-face (:foreground \"blue\" :slant italic) after-tag after-tag before-props-count 4 after-props-count 4 cleaned)""#
     ]];
@@ -22950,8 +21375,6 @@ fn ft_final_boson_face_overlay_string_props_deep_check() {
 
 #[test]
 fn ft_final_boson_face_text_property_empty_props_after_erase() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before (face bold prop1 val1 intervals 2) after-erase (face nil prop1 nil intervals 0) after-refill (face italic intervals 1))""#
     ]];
@@ -22970,8 +21393,6 @@ fn ft_final_boson_face_text_property_empty_props_after_erase() {
 
 #[test]
 fn ft_final_boson_face_set_attribute_color_hex_vs_name_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (set-hex-red \"#FF0000\" set-name-red \"red\" set-hex-blue \"#0000FF\" set-name-blue \"blue\" set-hex-green \"#00FF00\" set-name-green \"green\" reset ok)""##
     ]];
@@ -22992,8 +21413,6 @@ fn ft_final_boson_face_set_attribute_color_hex_vs_name_deep() {
 
 #[test]
 fn ft_final_boson_font_lock_set_defaults_and_fontify_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-defun font-lock-keyword-face face-test font-lock-function-name-face fontified nil font-lock-defaults no font-lock-keywords cons)""#
     ]];
@@ -23018,8 +21437,6 @@ fn ft_final_boson_font_lock_set_defaults_and_fontify_deep() {
 
 #[test]
 fn ft_final_boson_face_overlay_priority_degree_check_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (lowest-face (:background \"red\") mid-face (:background \"green\") highest-face (:background \"blue\") effective (:background \"blue\") cleaned)""#
     ]];
@@ -23042,8 +21459,6 @@ fn ft_final_boson_face_overlay_priority_degree_check_deep() {
 
 #[test]
 fn ft_final_boson_face_text_property_charset_differences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (faces-by-pos ((1 72 bold 1) (3 108 bold 1) (5 111 bold 1) (7 19990 italic 2) (8 30028 italic 2) (10 1605 underline 1) (12 1581 underline 1) (15 32 (:foreground \"red\") 1) (17 32 (:background \"yellow\") 1) (19 949 (:background \"yellow\") 1)) string-width 24 interval-count 6)""#
     ]];
@@ -23066,8 +21481,6 @@ fn ft_final_boson_face_text_property_charset_differences() {
 
 #[test]
 fn ft_final_fermion_face_overlay_no_priority_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (no-priority nil face-get (:background \"yellow\") char-prop (:background \"yellow\") cleaned)""#
     ]];
@@ -23088,8 +21501,6 @@ fn ft_final_fermion_face_overlay_no_priority_property() {
 
 #[test]
 fn ft_final_fermion_font_lock_fontify_buffer_unfontify_refontify_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((f1 u1 f2 u2 f3) nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -23110,8 +21521,6 @@ fn ft_final_fermion_font_lock_fontify_buffer_unfontify_refontify_cycle() {
 
 #[test]
 fn ft_final_fermion_face_set_attribute_with_relative_values_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (height-1.0 no height-2.0 no height-100 100 height-200 200 height-0.5 no height-unspec no)""#
     ]];
@@ -23131,8 +21540,6 @@ fn ft_final_fermion_face_set_attribute_with_relative_values_deep() {
 
 #[test]
 fn ft_final_fermion_face_overlay_face_after_move_and_resize_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((:background \"yellow\") nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -23152,8 +21559,6 @@ fn ft_final_fermion_face_overlay_face_after_move_and_resize_deep() {
 
 #[test]
 fn ft_final_fermion_face_text_property_interval_list_expand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (wrong-type-argument overlayp (0 5 (face bold)))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -23175,8 +21580,6 @@ fn ft_final_fermion_face_text_property_interval_list_expand() {
 
 #[test]
 fn ft_final_fermion_font_lock_add_keywords_prepend_append_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (order-face ((:foreground \"blue\") (:foreground \"red\")) other-face nil)""#
     ]];
@@ -23200,8 +21603,6 @@ fn ft_final_fermion_font_lock_add_keywords_prepend_append_order() {
 
 #[test]
 fn ft_final_fermion_face_overlay_evaporate_auto_remove_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-delete (ov-alive t face (:background \"yellow\")) delete-region (ov-dead t face-at-5 nil face-at-10 nil))""#
     ]];
@@ -23221,8 +21622,6 @@ fn ft_final_fermion_face_overlay_evaporate_auto_remove_check() {
 
 #[test]
 fn ft_final_fermion_face_color_hex_roundtrip_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (name-to-rgb-red (1.0 0.0 0.0) name-to-rgb-green (0.0 1.0 0.0) name-to-rgb-blue (0.0 0.0 1.0) hex-ff0000 (1.0 0.0 0.0) hex-00ff00 (0.0 1.0 0.0) hex-0000ff (0.0 0.0 1.0) hex-ff00ff (1.0 0.0 1.0) rgb-to-hex \"#ff0000\" hex-roundtrip t)""##
     ]];
@@ -23245,8 +21644,6 @@ fn ft_final_fermion_face_color_hex_roundtrip_deep() {
 
 #[test]
 fn ft_final_quark_face_overlay_face_string_at_buffer_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (start-face (:background \"red\") end-face (:background \"blue\") face-at-1 (:background \"red\") face-at-5 nil face-at-35 (:background \"blue\") face-at-36 nil cleaned)""#
     ]];
@@ -23270,8 +21667,6 @@ fn ft_final_quark_face_overlay_face_string_at_buffer_edges() {
 
 #[test]
 fn ft_final_quark_font_lock_add_keywords_with_null_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (match-face font-lock-warning-face non-match-face nil fontified nil)""#
     ]];
@@ -23294,8 +21689,6 @@ fn ft_final_quark_font_lock_add_keywords_with_null_match() {
 
 #[test]
 fn ft_final_quark_face_set_attribute_inherit_chain_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-inherit-bold bold weight-from-bold normal set-inherit-italic italic slant-from-italic normal set-inherit-list (bold italic) inherit-list-get (bold italic) reset no)""#
     ]];
@@ -23316,8 +21709,6 @@ fn ft_final_quark_face_set_attribute_inherit_chain_deep() {
 
 #[test]
 fn ft_final_quark_face_overlay_face_priority_sort_verify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (sorted-prios (25 15 5) highest-prio 25 highest-face (:background \"green\") effective-face (:background \"green\") cleaned)""#
     ]];
@@ -23341,8 +21732,6 @@ fn ft_final_quark_face_overlay_face_priority_sort_verify() {
 
 #[test]
 fn ft_final_quark_face_property_read_write_read_cycle_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (read-1 nil write-bold bold write-italic italic write-underline underline write-plist (:foreground \"red\" :weight bold) remove nil final nil)""#
     ]];
@@ -23364,8 +21753,6 @@ fn ft_final_quark_face_property_read_write_read_cycle_deep() {
 
 #[test]
 fn ft_final_quark_font_lock_fontify_with_custom_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"CUSTOM-KW-1\" (:foreground \"red\")) (\"CUSTOM-KW-2\" (:foreground \"green\")) (\"CUSTOM-KW-3\" (:foreground \"blue\" :weight bold)))""#
     ]];
@@ -23388,8 +21775,6 @@ fn ft_final_quark_font_lock_fontify_with_custom_keywords() {
 
 #[test]
 fn ft_final_quark_face_color_defined_p_various_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (color-red t color-green t color-blue t color-ff0000 t color-00ff00 t color-0000ff t color-invalid nil color-not-a-color nil)""#
     ]];
@@ -23410,8 +21795,6 @@ fn ft_final_quark_face_color_defined_p_various_deep() {
 
 #[test]
 fn ft_final_quark_face_overlay_face_with_zero_width_regions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (zero-width-faces ((5 5 (:background \"red\")) (15 15 (:background \"green\")) (25 25 (:background \"blue\"))) face-at-5 nil face-at-15 nil face-at-25 nil after-insert (nil nil nil nil nil nil) cleaned)""#
     ]];
@@ -23435,8 +21818,6 @@ fn ft_final_quark_face_overlay_face_with_zero_width_regions() {
 
 #[test]
 fn ft_last_hope_face_overlay_face_with_nil_category() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (nil-category nil face (:background \"yellow\") char-prop (:background \"yellow\") cleaned)""#
     ]];
@@ -23458,8 +21839,6 @@ fn ft_last_hope_face_overlay_face_with_nil_category() {
 
 #[test]
 fn ft_last_hope_font_lock_keywords_with_override_flag_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (override-face (:foreground \"blue\") non-override nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -23481,8 +21860,6 @@ fn ft_last_hope_font_lock_keywords_with_override_flag_deep() {
 
 #[test]
 fn ft_last_hope_face_set_face_underline_multiple_styles_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-wave-red (:color \"red\" :style wave) set-line-blue (:color \"blue\" :style line) set-double-green (:color \"green\" :style double-line) set-tsimple t set-off nil)""#
     ]];
@@ -23501,8 +21878,6 @@ fn ft_last_hope_face_set_face_underline_multiple_styles_cycle() {
 
 #[test]
 fn ft_last_hope_face_overlay_priority_zero_and_negative_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (effective (:background \"red\") all-prios ((5 (:background \"red\")) (0 (:background \"green\")) (-5 (:background \"blue\"))) cleaned)""#
     ]];
@@ -23523,8 +21898,6 @@ fn ft_last_hope_face_overlay_priority_zero_and_negative_deep() {
 
 #[test]
 fn ft_last_hope_face_text_property_insert_boundary_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial ((1 bold) (3 bold) (5 bold) (6 italic) (8 italic) (10 italic)) insert-at-1 ((1 nil) (2 bold) (4 bold) (6 bold) (7 italic) (9 italic) (11 italic)) insert-at-6 ((1 nil) (2 bold) (4 bold) (6 nil) (7 bold) (8 italic) (10 italic) (12 italic)) insert-at-11 ((1 nil) (2 bold) (4 bold) (6 nil) (7 bold) (8 italic) (10 italic) (12 italic) (13 italic) (14 nil)))""#
     ]];
@@ -23545,8 +21918,6 @@ fn ft_last_hope_face_text_property_insert_boundary_deep() {
 
 #[test]
 fn ft_last_hope_font_lock_unfontify_buffer_and_fontify_again() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t (nil nil font-lock-function-name-face font-lock-function-name-face nil nil) (nil nil font-lock-function-name-face font-lock-function-name-face nil nil))""#
     ]];
@@ -23568,8 +21939,6 @@ fn ft_last_hope_font_lock_unfontify_buffer_and_fontify_again() {
 
 #[test]
 fn ft_last_hope_face_property_interval_object_basic_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (count 4 first-start 0 first-end 3 face-at-first bold last-start 9 last-end 12 face-at-last underline)""#
     ]];
@@ -23596,8 +21965,6 @@ fn ft_last_hope_face_property_interval_object_basic_deep() {
 
 #[test]
 fn ft_last_hope_face_overlay_face_after_deleting_overlay_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before ((5 nil) (10 (:background \"yellow\")) (15 (:background \"yellow\")) (20 (:background \"yellow\")) (25 nil) (30 nil)) delete-partial (nil (:background \"yellow\") (:background \"yellow\") nil nil nil) delete-all (nil nil nil nil nil) cleaned)""#
     ]];
@@ -23618,8 +21985,6 @@ fn ft_last_hope_face_overlay_face_after_deleting_overlay_region() {
 
 #[test]
 fn ft_neverend_face_overlay_all_properties_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (props-count 8 keys (category help-echo priority face) face (:background \"yellow\") priority 50 help \"help\" category my-cat cleaned)""#
     ]];
@@ -23647,8 +22012,6 @@ fn ft_neverend_face_overlay_all_properties_cycle() {
 
 #[test]
 fn ft_neverend_font_lock_unfontify_region_multi_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-fontified (nil nil nil nil nil nil) unfontify-chunk1 (nil nil nil nil nil) unfontify-chunk2 (nil nil nil nil nil) unfontify-chunk3 (nil nil nil nil) refontify-all nil)""#
     ]];
@@ -23671,8 +22034,6 @@ fn ft_neverend_font_lock_unfontify_region_multi_boundary() {
 
 #[test]
 fn ft_neverend_face_overlay_face_propagate_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ov-face (:background \"yellow\" :foreground \"black\" :weight bold) before-face (:foreground \"red\") after-face (:foreground \"blue\") char-prop-inside (:background \"yellow\" :foreground \"black\" :weight bold) char-prop-outside nil cleaned)""#
     ]];
@@ -23697,8 +22058,6 @@ fn ft_neverend_face_overlay_face_propagate_to_string() {
 
 #[test]
 fn ft_neverend_face_text_property_get_all_chars_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-chars ((1 65 bold) (2 66 bold) (3 67 italic) (4 68 italic) (5 69 italic) (6 70 underline) (7 71 underline) (8 72 underline) (9 73 (:foreground \"red\")) (10 74 (:foreground \"red\"))) interval-count 4)""#
     ]];
@@ -23719,8 +22078,6 @@ fn ft_neverend_face_text_property_get_all_chars_deep() {
 
 #[test]
 fn ft_neverend_font_lock_add_keywords_remove_all_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((:foreground \"red\") (:foreground \"green\")) (nil nil))""#
     ]];
@@ -23748,8 +22105,6 @@ fn ft_neverend_font_lock_add_keywords_remove_all_deep() {
 
 #[test]
 fn ft_neverend_face_set_attribute_inverse_vid_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-inverse nil set-inverse-t t set-inverse-nil nil set-inverse-unspec no)""#
     ]];
@@ -23767,8 +22122,6 @@ fn ft_neverend_face_set_attribute_inverse_vid_deep() {
 
 #[test]
 fn ft_neverend_face_overlay_make_nil_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (nil-face nil char-prop-with-nil-overlay nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -23787,8 +22140,6 @@ fn ft_neverend_face_overlay_make_nil_face_deep() {
 
 #[test]
 fn ft_neverend_face_text_property_interval_object_stats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (count 5 starts (0 5 10 15 20) ends (5 10 15 20 25) faces (bold italic underline (:foreground \"red\") (:background \"yellow\")))""#
     ]];
@@ -23813,8 +22164,6 @@ fn ft_neverend_face_text_property_interval_object_stats() {
 
 #[test]
 fn ft_depth_face_overlay_category_nil_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (cat my-cat face nil char-prop nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -23834,8 +22183,6 @@ fn ft_depth_face_overlay_category_nil_face_deep() {
 
 #[test]
 fn ft_depth_font_lock_keywords_then_unfontify_then_refontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((nil nil font-lock-function-name-face font-lock-function-name-face nil) (nil nil font-lock-function-name-face font-lock-function-name-face nil) t)""#
     ]];
@@ -23856,8 +22203,6 @@ fn ft_depth_font_lock_keywords_then_unfontify_then_refontify() {
 
 #[test]
 fn ft_depth_face_set_attribute_all_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-family \"default\" default-weight normal default-slant normal default-width normal default-height 1 default-underline nil default-overline nil default-strike nil default-box nil default-inverse nil default-fg \"unspecified-fg\" default-bg \"unspecified-bg\" default-font nil default-inherit nil default-extend nil default-raise no)""#
     ]];
@@ -23886,8 +22231,6 @@ fn ft_depth_face_set_attribute_all_defaults() {
 
 #[test]
 fn ft_depth_face_text_property_at_boundary_stress_test() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (char-1-face bold char-1-boundary 2 char-2-face italic char-2-boundary 1 interval-count 2 expand-right (face-at-1 bold face-at-2 italic face-at-3 nil face-at-5 nil))""#
     ]];
@@ -23910,8 +22253,6 @@ fn ft_depth_face_text_property_at_boundary_stress_test() {
 
 #[test]
 fn ft_depth_font_lock_fontify_unfontify_region_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((nil nil nil nil) (nil nil nil nil) (nil nil nil nil) (nil nil nil nil) (nil nil nil nil) (nil nil nil nil))""#
     ]];
@@ -23934,8 +22275,6 @@ fn ft_depth_font_lock_fontify_unfontify_region_loop() {
 
 #[test]
 fn ft_depth_face_overlay_with_multiple_properties_cleared() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before 6 clear-face 6 clear-prio 6 clear-help 6 all-cleared (help-echo nil priority nil face nil) cleaned)""#
     ]];
@@ -23960,8 +22299,6 @@ fn ft_depth_face_overlay_with_multiple_properties_cleared() {
 
 #[test]
 fn ft_depth_face_face_attribute_return_value_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (weight-type symbol slant-type symbol width-type symbol height-type integer family-type string foundry-type string underline-type symbol box-type symbol font-type symbol fg-type string bg-type string)""#
     ]];
@@ -23985,8 +22322,6 @@ fn ft_depth_face_face_attribute_return_value_types() {
 
 #[test]
 fn ft_depth_face_overlay_face_remove_then_readd_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-red ((:background \"red\") (:background \"red\")) remove (nil nil) set-green ((:background \"green\") (:background \"green\")) remove-2 (nil nil) set-blue ((:background \"blue\") (:background \"blue\")) cleaned)""#
     ]];
@@ -24008,8 +22343,6 @@ fn ft_depth_face_overlay_face_remove_then_readd_cycle() {
 
 #[test]
 fn ft_relentless_face_overlay_category_empty_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (category test-category face nil char-prop nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -24030,8 +22363,6 @@ fn ft_relentless_face_overlay_category_empty_face() {
 
 #[test]
 fn ft_relentless_font_lock_fontify_region_then_fontify_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((nil nil nil nil nil) (nil nil nil nil nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -24049,8 +22380,6 @@ fn ft_relentless_font_lock_fontify_region_then_fontify_buffer() {
 
 #[test]
 fn ft_relentless_face_overlay_string_props_deep_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ov-face (:background \"yellow\") before-str #(\"[B]\" 0 3 (face (:foreground \"red\" :weight bold))) before-face (:foreground \"red\" :weight bold) before-face-attrs 4 char-prop (:background \"yellow\") cleaned)""#
     ]];
@@ -24074,8 +22403,6 @@ fn ft_relentless_face_overlay_string_props_deep_read() {
 
 #[test]
 fn ft_relentless_face_text_property_empty_region_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (empty-buffer-face nil empty-buffer-fontified nil empty-buffer-props nil fill (face bold props (face bold)) clear (face nil props nil))""#
     ]];
@@ -24094,8 +22421,6 @@ fn ft_relentless_face_text_property_empty_region_deep() {
 
 #[test]
 fn ft_relentless_font_lock_unfontify_and_fontify_again_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -24114,8 +22439,6 @@ fn ft_relentless_font_lock_unfontify_and_fontify_again_deep() {
 
 #[test]
 fn ft_relentless_face_set_face_box_attr_style_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-t 1 set-style (:line-width 2 :color \"red\" :style pressed-button) set-flat (:style flat-button :line-width 1) set-off nil)""#
     ]];
@@ -24133,8 +22456,6 @@ fn ft_relentless_face_set_face_box_attr_style_roundtrip() {
 
 #[test]
 fn ft_relentless_face_overlay_face_at_region_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (at-5 nil at-6 (:background \"yellow\") at-15 nil at-16 nil cleaned)""#
     ]];
@@ -24156,8 +22477,6 @@ fn ft_relentless_face_overlay_face_at_region_boundary() {
 
 #[test]
 fn ft_relentless_face_point_min_max_face_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -24176,8 +22495,6 @@ fn ft_relentless_face_point_min_max_face_properties() {
 
 #[test]
 fn ft_void2_face_overlay_empty_with_no_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (no-props nil no-face nil no-priority nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -24196,8 +22513,6 @@ fn ft_void2_face_overlay_empty_with_no_props() {
 
 #[test]
 fn ft_void2_font_lock_fontify_then_unfontify_then_fontify_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((f1 1 nil) (f1 7 nil) (f1 15 nil) (f1 22 nil) (f1 28 nil)) ((u 1 nil) (u 7 nil) (u 15 nil) (u 22 nil) (u 28 nil)) ((f2 1 nil) (f2 7 nil) (f2 15 nil) (f2 22 nil) (f2 28 nil)))""#
     ]];
@@ -24219,8 +22534,6 @@ fn ft_void2_font_lock_fontify_then_unfontify_then_fontify_deep() {
 
 #[test]
 fn ft_void2_face_overlay_before_string_nil_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ov-face (:background \"yellow\") before-str \">\" char-prop (:background \"yellow\") cleaned)""#
     ]];
@@ -24242,8 +22555,6 @@ fn ft_void2_face_overlay_before_string_nil_face_deep() {
 
 #[test]
 fn ft_void2_face_set_face_attribute_unspec_vs_nil_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-weight-bold bold set-weight-nil no set-weight-unspec no set-fg-red \"red\" set-fg-nil no set-fg-unspec no)""#
     ]];
@@ -24263,8 +22574,6 @@ fn ft_void2_face_set_face_attribute_unspec_vs_nil_deep() {
 
 #[test]
 fn ft_void2_font_lock_fontify_empty_buffer_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((empty-face nil empty-fontified nil) ((1 nil nil) (7 nil nil) (15 font-lock-function-name-face nil) (22 nil nil) (26 nil nil)))""#
     ]];
@@ -24284,8 +22593,6 @@ fn ft_void2_font_lock_fontify_empty_buffer_deep() {
 
 #[test]
 fn ft_void2_face_text_property_interval_count_after_split() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((one-interval 1) (after-split 3) (after-second-split 5))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -24304,8 +22611,6 @@ fn ft_void2_face_text_property_interval_count_after_split() {
 
 #[test]
 fn ft_void2_face_overlay_priority_one_field_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (priority-only 42 no-face nil char-prop nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -24325,8 +22630,6 @@ fn ft_void2_face_overlay_priority_one_field_only() {
 
 #[test]
 fn ft_void2_face_color_rgb_hex_name_roundtrip_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (red-named (1.0 0.0 0.0) red-hex (1.0 0.0 0.0) equal-red t green-named (0.0 1.0 0.0) green-hex (0.0 1.0 0.0) equal-green t blue-named (0.0 0.0 1.0) blue-hex (0.0 0.0 1.0) equal-blue t)""#
     ]];
@@ -24349,8 +22652,6 @@ fn ft_void2_face_color_rgb_hex_name_roundtrip_deep() {
 
 #[test]
 fn ft_spacetime_face_overlay_category_with_face_inherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (category my-special-cat face (:background \"yellow\" :inherit bold) priority 50 char-prop (:background \"yellow\" :inherit bold) cleaned)""#
     ]];
@@ -24374,8 +22675,6 @@ fn ft_spacetime_face_overlay_category_with_face_inherit() {
 
 #[test]
 fn ft_spacetime_font_lock_fontify_after_kill_local_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -24394,8 +22693,6 @@ fn ft_spacetime_font_lock_fontify_after_kill_local_variables() {
 
 #[test]
 fn ft_spacetime_face_set_face_slant_all_values_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-normal normal set-italic italic set-oblique oblique set-unspec no default-slant normal)""#
     ]];
@@ -24414,8 +22711,6 @@ fn ft_spacetime_face_set_face_slant_all_values_deep() {
 
 #[test]
 fn ft_spacetime_face_overlay_presence_after_buffer_erase_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-erase (start 6 end 20 alive t) after-erase (start 1 end 1 alive t) after-refill (start 1 end 1 face-at-1 nil face-at-10 nil) cleaned)""#
     ]];
@@ -24436,8 +22731,6 @@ fn ft_spacetime_face_overlay_presence_after_buffer_erase_deep() {
 
 #[test]
 fn ft_spacetime_face_text_property_insert_and_split_interval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial ((1 bold) (3 bold) (5 bold) (6 italic) (8 italic) (10 italic)) split-at-3 ((1 bold) (3 nil) (5 nil) (8 bold) (10 bold) (12 italic) (15 italic)) split-at-6 ((1 bold) (3 nil) (5 nil) (8 nil) (10 nil) (12 bold) (14 bold) (16 italic) (19 italic)) interval-count 6)""#
     ]];
@@ -24458,8 +22751,6 @@ fn ft_spacetime_face_text_property_insert_and_split_interval() {
 
 #[test]
 fn ft_spacetime_font_lock_fontify_multiple_modes_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (emacs-lisp-mode-fontified nil text-mode-fontified nil fundamental-mode-fontified nil)""#
     ]];
@@ -24476,8 +22767,6 @@ fn ft_spacetime_font_lock_fontify_multiple_modes_comparison() {
 
 #[test]
 fn ft_spacetime_face_overlay_face_with_negative_priority_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (prio-negative (prio -10 face (:background \"yellow\")) prio-zero (prio 0 face (:background \"yellow\")) prio-positive (prio 10 face (:background \"yellow\")) cleaned)""#
     ]];
@@ -24498,8 +22787,6 @@ fn ft_spacetime_face_overlay_face_with_negative_priority_deep() {
 
 #[test]
 fn ft_spacetime_face_text_property_interval_ends_precise() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (at-borders ((1 bold) (5 bold) (6 italic) (10 italic) (11 underline) (15 underline)) next-changes (6 11 16) interval-count 3)""#
     ]];
@@ -24520,8 +22807,6 @@ fn ft_spacetime_face_text_property_interval_ends_precise() {
 
 #[test]
 fn ft_infinite_face_overlay_properties_roundtrip_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-get (:background \"yellow\") help-get \"help text\" priority-get 42 none-get nil props-len 6 cleaned)""#
     ]];
@@ -24547,8 +22832,6 @@ fn ft_infinite_face_overlay_properties_roundtrip_deep() {
 
 #[test]
 fn ft_infinite_font_lock_fontify_unfontify_empty_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (empty-before (face nil fontified nil) fontify-empty (face nil fontified nil) unfontify-empty (fontified nil) insert-then-fontify (nil nil nil nil nil nil))""#
     ]];
@@ -24568,8 +22851,6 @@ fn ft_infinite_font_lock_fontify_unfontify_empty_buffer() {
 
 #[test]
 fn ft_infinite_face_overlay_same_region_diff_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (how-many 3 effective-face (:underline t) all-faces ((:underline t) (:foreground \"green\") (:background \"red\")) cleaned)""#
     ]];
@@ -24591,8 +22872,6 @@ fn ft_infinite_face_overlay_same_region_diff_face() {
 
 #[test]
 fn ft_infinite_face_text_property_interval_after_delete_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (intervals 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -24611,8 +22890,6 @@ fn ft_infinite_face_text_property_interval_after_delete_merge() {
 
 #[test]
 fn ft_infinite_font_lock_fontify_region_only_first_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontified-first nil fontified-second nil face-first-defun font-lock-keyword-face face-second-defun nil fontify-rest nil)""#
     ]];
@@ -24635,8 +22912,6 @@ fn ft_infinite_font_lock_fontify_region_only_first_line() {
 
 #[test]
 fn ft_infinite_face_set_face_attribute_width_table_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-width-table-bound t font-width-table-value 9 ultra-condensed-available nil condensed-available nil normal-available nil expanded-available nil default-width normal)""#
     ]];
@@ -24656,8 +22931,6 @@ fn ft_infinite_face_set_face_attribute_width_table_deep() {
 
 #[test]
 fn ft_infinite_face_overlay_face_after_property_overwrite_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (first-face (:background \"red\") overwrite-face (:background \"green\") overwrite-again (:background \"blue\" :foreground \"white\") char-prop-after-all (:background \"blue\" :foreground \"white\") cleaned)""#
     ]];
@@ -24679,8 +22952,6 @@ fn ft_infinite_face_overlay_face_after_property_overwrite_deep() {
 
 #[test]
 fn ft_infinite_face_text_property_null_values_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 4""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -24702,8 +22973,6 @@ fn ft_infinite_face_text_property_null_values_handling() {
 
 #[test]
 fn ft_eternity_face_overlay_face_and_priority_together() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:background \"yellow\") priority 50 char-prop (:background \"yellow\") char-prop-outside nil cleaned)""#
     ]];
@@ -24726,8 +22995,6 @@ fn ft_eternity_face_overlay_face_and_priority_together() {
 
 #[test]
 fn ft_eternity_font_lock_fontify_complete_then_partial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -24746,8 +23013,6 @@ fn ft_eternity_font_lock_fontify_complete_then_partial() {
 
 #[test]
 fn ft_eternity_face_overlay_make_destroy_make_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (nil (:background \"yellow\") nil (:foreground \"red\" :weight bold) nil)""#
     ]];
@@ -24768,8 +23033,6 @@ fn ft_eternity_face_overlay_make_destroy_make_cycle() {
 
 #[test]
 fn ft_eternity_face_text_property_prop_change_interval_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-prop-changes ((4 italic) (7 underline) (10 (:foreground \"red\")) (13 (:background \"yellow\")) (16 (:foreground \"blue\")) (19 (:background \"cyan\")) (22 (:slant italic)) (25 (:weight bold)) (28 (:underline t))) all-prop-limit 31 interval-count 10)""#
     ]];
@@ -24802,8 +23065,6 @@ fn ft_eternity_face_text_property_prop_change_interval_deep() {
 
 #[test]
 fn ft_eternity_font_lock_fontify_then_fontify_again_same() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((nil nil font-lock-function-name-face font-lock-function-name-face nil nil) (nil nil font-lock-function-name-face font-lock-function-name-face nil nil) t)""#
     ]];
@@ -24823,8 +23084,6 @@ fn ft_eternity_font_lock_fontify_then_fontify_again_same() {
 
 #[test]
 fn ft_eternity_face_set_attribute_all_basic_attrs_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (weight bold slant italic underline t overline t strike t box 1 inverse t reset)""#
     ]];
@@ -24847,8 +23106,6 @@ fn ft_eternity_face_set_attribute_all_basic_attrs_deep() {
 
 #[test]
 fn ft_eternity_face_overlay_priority_get_set_verify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (get-prio 42 set-prio-10 10 set-prio-nil nil set-prio-100 100 cleaned)""#
     ]];
@@ -24870,8 +23127,6 @@ fn ft_eternity_face_overlay_priority_get_set_verify() {
 
 #[test]
 fn ft_eternity_face_text_properties_all_at_interval_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments put-text-property 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -24896,8 +23151,6 @@ fn ft_eternity_face_text_properties_all_at_interval_bounds() {
 
 #[test]
 fn ft_neverstop_face_overlay_face_and_nil_priority_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (nil-prio nil face (:background \"yellow\") char-prop (:background \"yellow\") cleaned)""#
     ]];
@@ -24919,8 +23172,6 @@ fn ft_neverstop_face_overlay_face_and_nil_priority_deep() {
 
 #[test]
 fn ft_neverstop_font_lock_unfontify_buffer_after_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -24941,8 +23192,6 @@ fn ft_neverstop_font_lock_unfontify_buffer_after_insert() {
 
 #[test]
 fn ft_neverstop_face_overlay_with_category_and_face_both() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (cat my-cat face (:background \"yellow\") char-prop (:background \"yellow\") char-prop-cat my-cat cleaned)""#
     ]];
@@ -24965,8 +23214,6 @@ fn ft_neverstop_face_overlay_with_category_and_face_both() {
 
 #[test]
 fn ft_neverstop_face_set_face_attribute_width_cycle_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-condensed condensed set-normal normal set-expanded expanded set-ultra-condensed ultra-condensed set-unspec no)""#
     ]];
@@ -24985,8 +23232,6 @@ fn ft_neverstop_face_set_face_attribute_width_cycle_deep() {
 
 #[test]
 fn ft_neverstop_face_text_properties_put_then_get_then_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (put bold get bold get-again bold remove nil put-new italic remove-new nil)""#
     ]];
@@ -25007,8 +23252,6 @@ fn ft_neverstop_face_text_properties_put_then_get_then_remove() {
 
 #[test]
 fn ft_neverstop_font_lock_fontify_buffer_with_keywords_append() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (append-face ((:foreground \"red\" :weight bold)) other-face nil)""#
     ]];
@@ -25030,8 +23273,6 @@ fn ft_neverstop_font_lock_fontify_buffer_with_keywords_append() {
 
 #[test]
 fn ft_neverstop_face_overlay_face_clear_then_reapply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before (:background \"yellow\") clear nil reapply (:foreground \"red\" :weight bold) clear-again nil reapply-again (:background \"blue\") cleaned)""#
     ]];
@@ -25054,8 +23295,6 @@ fn ft_neverstop_face_overlay_face_clear_then_reapply() {
 
 #[test]
 fn ft_neverstop_face_color_value_get_frame_specific() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fg-nil-frame \"unspecified-fg\" fg-frame \"unspecified-fg\" bg-nil-frame \"unspecified-bg\" bg-frame \"unspecified-bg\" fg-no-frame \"unspecified-fg\" font-nil-frame nil font-frame nil font-no-frame nil)""#
     ]];
@@ -25076,8 +23315,6 @@ fn ft_neverstop_face_color_value_get_frame_specific() {
 
 #[test]
 fn ft_nofinal_face_overlay_face_property_access_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:background \"yellow\") priority 50 non-existent nil all-keys (priority face) cleaned)""#
     ]];
@@ -25102,8 +23339,6 @@ fn ft_nofinal_face_overlay_face_property_access_cycle() {
 
 #[test]
 fn ft_nofinal_font_lock_unfontify_then_fontify_region_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -25122,8 +23357,6 @@ fn ft_nofinal_font_lock_unfontify_then_fontify_region_deep() {
 
 #[test]
 fn ft_nofinal_face_text_property_put_on_same_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (final-face (:foreground \"red\") final-face-at-5 (:foreground \"red\") final-face-at-15 (:foreground \"red\") all-equal t)""#
     ]];
@@ -25146,8 +23379,6 @@ fn ft_nofinal_face_text_property_put_on_same_region() {
 
 #[test]
 fn ft_nofinal_face_overlay_make_then_move_then_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (init (:background \"yellow\") move-right (:background \"yellow\") move-left (:background \"yellow\") delete nil)""#
     ]];
@@ -25168,8 +23399,6 @@ fn ft_nofinal_face_overlay_make_then_move_then_delete() {
 
 #[test]
 fn ft_nofinal_font_lock_add_remove_keywords_verify_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((:foreground \"red\" :weight bold) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -25190,8 +23419,6 @@ fn ft_nofinal_font_lock_add_remove_keywords_verify_deep() {
 
 #[test]
 fn ft_nofinal_face_set_face_font_by_name_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-font nil set-monospace-12 nil reset-unspec nil set-monospace-14 nil reset-again nil)""#
     ]];
@@ -25210,8 +23437,6 @@ fn ft_nofinal_face_set_face_font_by_name_deep() {
 
 #[test]
 fn ft_nofinal_face_text_property_get_at_specific_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (at-1 bold at-5 bold at-10 bold at-11 italic at-15 italic at-20 italic at-21 underline at-25 underline at-30 underline)""#
     ]];
@@ -25238,8 +23463,6 @@ fn ft_nofinal_face_text_property_get_at_specific_positions() {
 
 #[test]
 fn ft_nofinal_face_overlay_all_face_attrs_get_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-weight normal bold-weight bold italic-slant italic bold-italic-weight bold bold-italic-slant italic underline-underline t fringe-facep [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] region-facep [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] highlight-facep [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] secondary-selection-facep [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] mode-line-facep [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] mode-line-inactive-facep [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] cursor-facep [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] scroll-bar-facep [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] tool-bar-facep [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] menu-facep [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified])""#
     ]];
@@ -25268,8 +23491,6 @@ fn ft_nofinal_face_overlay_all_face_attrs_get_deep() {
 
 #[test]
 fn ft_ever_face_overlay_empty_region_no_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (no-props nil no-face nil no-prio nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -25287,8 +23508,6 @@ fn ft_ever_face_overlay_empty_region_no_face() {
 
 #[test]
 fn ft_ever_font_lock_fontify_after_buffer_recreation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -25308,8 +23527,6 @@ fn ft_ever_font_lock_fontify_after_buffer_recreation() {
 
 #[test]
 fn ft_ever_face_text_property_face_plist_decompose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (plist-len 20 keys (:foreground :weight :slant :underline :overline :strike-through :box :inherit :extend :height) fg \"blue\" weight bold slant italic underline t overline nil strike t box (:line-width 2) inherit bold extend t height 1.2)""#
     ]];
@@ -25338,8 +23555,6 @@ fn ft_ever_face_text_property_face_plist_decompose() {
 
 #[test]
 fn ft_ever_face_overlay_reorder_by_priority_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-reorder (:background \"green\") reorder (:background \"blue\") effective-after (:background \"blue\") cleaned)""#
     ]];
@@ -25361,8 +23576,6 @@ fn ft_ever_face_overlay_reorder_by_priority_deep() {
 
 #[test]
 fn ft_ever_font_lock_fontify_unfontify_verify_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -25381,8 +23594,6 @@ fn ft_ever_font_lock_fontify_unfontify_verify_face_deep() {
 
 #[test]
 fn ft_ever_face_set_face_strike_through_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-strike nil set-strike-t t set-strike-color (:color \"red\") set-strike-color-flat (:color \"blue\" :style line) set-off nil)""#
     ]];
@@ -25401,8 +23612,6 @@ fn ft_ever_face_set_face_strike_through_deep() {
 
 #[test]
 fn ft_ever_face_text_property_char_at_each_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-chars ((1 65 bold) (2 66 bold) (3 67 bold) (4 68 italic) (5 69 italic) (6 70 italic) (7 71 underline) (8 72 underline) (9 73 underline) (10 74 underline)) interval-count 3)""#
     ]];
@@ -25422,8 +23631,6 @@ fn ft_ever_face_text_property_char_at_each_position() {
 
 #[test]
 fn ft_ever_face_overlay_property_after_delete_and_recreate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before (face (:background \"yellow\") prio 50) deleted (new-face (:foreground \"red\") new-prio nil char-prop (:foreground \"red\") final-cleaned))""#
     ]];
@@ -25447,8 +23654,6 @@ fn ft_ever_face_overlay_property_after_delete_and_recreate() {
 
 #[test]
 fn ft_milestone_face_overlay_priority_sort_then_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial (:background \"blue\") change-prio (:background \"red\") cleaned)""#
     ]];
@@ -25469,8 +23674,6 @@ fn ft_milestone_face_overlay_priority_sort_then_change() {
 
 #[test]
 fn ft_milestone_font_lock_fontify_set_defaults_then_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (defun-face font-lock-keyword-face x-face nil fontified nil)""#
     ]];
@@ -25492,8 +23695,6 @@ fn ft_milestone_font_lock_fontify_set_defaults_then_fontify() {
 
 #[test]
 fn ft_milestone_face_overlay_face_set_and_get_and_reset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-yellow ((:background \"yellow\") (:background \"yellow\")) set-red ((:foreground \"red\" :weight bold) (:foreground \"red\" :weight bold)) set-nil (nil nil) reset-blue ((:background \"blue\" :slant italic) (:background \"blue\" :slant italic)) cleaned)""#
     ]];
@@ -25514,8 +23715,6 @@ fn ft_milestone_face_overlay_face_set_and_get_and_reset() {
 
 #[test]
 fn ft_milestone_face_face_spec_set_basic_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-spec-set-fbound t face-spec-choose-fbound t (:weight bold :foreground \"red\") no)""#
     ]];
@@ -25533,8 +23732,6 @@ fn ft_milestone_face_face_spec_set_basic_deep() {
 
 #[test]
 fn ft_milestone_face_text_property_put_remove_cycle_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (put-bold bold remove nil put-italic italic remove-again nil put-underline underline remove-final nil)""#
     ]];
@@ -25555,8 +23752,6 @@ fn ft_milestone_face_text_property_put_remove_cycle_deep() {
 
 #[test]
 fn ft_milestone_font_lock_fontify_buffer_with_multiple_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (emacs-lisp (nil nil) fundamental (nil nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -25570,8 +23765,6 @@ fn ft_milestone_font_lock_fontify_buffer_with_multiple_modes() {
 
 #[test]
 fn ft_milestone_face_overlay_category_priority_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (category cat-type-a priority 30 face (:background \"yellow\") char-prop (:background \"yellow\") cleaned)""#
     ]];
@@ -25595,8 +23788,6 @@ fn ft_milestone_face_overlay_category_priority_face_deep() {
 
 #[test]
 fn ft_milestone_face_text_property_get_every_pos_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((1 bold) (2 bold) (3 italic) (4 italic) (5 italic) (6 underline) (7 underline) (8 underline))""#
     ]];
@@ -25618,8 +23809,6 @@ fn ft_milestone_face_text_property_get_every_pos_loop() {
 
 #[test]
 fn ft_limit_face_overlay_same_start_different_end_face_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (inner (:background \"blue\") mid (:background \"green\") outer-only (:background \"red\") cleaned)""#
     ]];
@@ -25641,8 +23830,6 @@ fn ft_limit_face_overlay_same_start_different_end_face_sort() {
 
 #[test]
 fn ft_limit_font_lock_fontify_non_lisp_comments_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (comment-face font-lock-function-name-face string-face font-lock-doc-face keyword-face font-lock-keyword-face function-face font-lock-function-name-face comment-prop nil)""#
     ]];
@@ -25665,8 +23852,6 @@ fn ft_limit_font_lock_fontify_non_lisp_comments_strings() {
 
 #[test]
 fn ft_limit_face_overlay_face_nil_then_non_nil_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (nil-face (face nil char nil) bold (face bold char bold) nil-again (face nil char nil) italic (face italic char italic) nil-final (face nil char nil) cleaned)""#
     ]];
@@ -25688,8 +23873,6 @@ fn ft_limit_face_overlay_face_nil_then_non_nil_cycle() {
 
 #[test]
 fn ft_limit_face_display_table_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-char-display (type char-table slot0 nil) set-display set tab-exists nil)""#
     ]];
@@ -25707,8 +23890,6 @@ fn ft_limit_face_display_table_face_deep() {
 
 #[test]
 fn ft_limit_font_lock_fontify_region_partial_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (first-fn nil second-fn nil third-notfontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -25728,8 +23909,6 @@ fn ft_limit_font_lock_fontify_region_partial_deep() {
 
 #[test]
 fn ft_limit_face_overlay_property_deduplicate_face_attrs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:background \"yellow\" :background \"red\" :foreground \"blue\" :foreground \"green\") bg \"yellow\" cleaned)""#
     ]];
@@ -25749,8 +23928,6 @@ fn ft_limit_face_overlay_property_deduplicate_face_attrs() {
 
 #[test]
 fn ft_limit_face_text_property_put_get_with_sticky_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before (nil nil nil nil) put after (underline underline underline nil nil) removed after-rem (nil nil nil nil nil))""#
     ]];
@@ -25770,8 +23947,6 @@ fn ft_limit_face_text_property_put_get_with_sticky_nil() {
 
 #[test]
 fn ft_limit_face_face_alloc_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (make-face (facep [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] symbol \"my-alloc-face\") xface-fbound t internal-faces 187)""#
     ]];
@@ -25787,8 +23962,6 @@ fn ft_limit_face_face_alloc_deep() {
 
 #[test]
 fn ft_limit_face_font_lock_fontify_buffer_without_mode_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified-p nil face-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -25806,8 +23979,6 @@ fn ft_limit_face_font_lock_fontify_buffer_without_mode_set() {
 
 #[test]
 fn ft_limit_face_overlay_evaporate_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (evap-default nil evap-t t evap-nil nil evap-x x cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -25827,8 +23998,6 @@ fn ft_limit_face_overlay_evaporate_deep() {
 
 #[test]
 fn ft_limit_face_font_lock_fontify_narrowed_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-narrow font-lock-keyword-face narrowed-fontify font-lock-keyword-face widen widened after-widen nil)""#
     ]];
@@ -25850,8 +24019,6 @@ fn ft_limit_face_font_lock_fontify_narrowed_buffer() {
 
 #[test]
 fn ft_limit_face_set_face_underline_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default nil set-t t set-color-flat (:color \"blue\" :style wave) set-off nil)""#
     ]];
@@ -25869,8 +24036,6 @@ fn ft_limit_face_set_face_underline_deep() {
 
 #[test]
 fn ft_limit_face_overlay_insert_in_front_behind_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-str \"BEFORE\" after-str \"AFTER\" face bold cp-start bold cleaned)""#
     ]];
@@ -25894,8 +24059,6 @@ fn ft_limit_face_overlay_insert_in_front_behind_deep() {
 
 #[test]
 fn ft_limit_face_text_property_interval_count_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (n0 0 n2 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -25913,8 +24076,6 @@ fn ft_limit_face_text_property_interval_count_deep() {
 
 #[test]
 fn ft_limit_face_overlay_overlapping_region_extract_face_attrs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ov1-only (:background \"yellow\") ov1+ov2 (:foreground \"red\") ov2-only (:foreground \"red\") ov2+ov3 (:weight bold) ov3-only (:weight bold) cleaned)""#
     ]];
@@ -25938,8 +24099,6 @@ fn ft_limit_face_overlay_overlapping_region_extract_face_attrs() {
 
 #[test]
 fn ft_limit_font_lock_fontify_after_region_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil fontified-all nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -25961,8 +24120,6 @@ fn ft_limit_font_lock_fontify_after_region_modify() {
 
 #[test]
 fn ft_limit_face_face_set_stipple_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-stipple nil set-stipple nil stipple-all-attributes ((:family . unspecified) (:foundry . unspecified) (:width . unspecified) (:height . unspecified) (:weight . unspecified) (:slant . unspecified) (:underline . unspecified) (:overline . unspecified) (:extend . unspecified) (:strike-through . unspecified) (:box . unspecified) (:inverse-video . unspecified) (:foreground . unspecified) (:background . unspecified) (:stipple) (:inherit . unspecified)))""#
     ]];
@@ -25979,8 +24136,6 @@ fn ft_limit_face_face_set_stipple_deep() {
 
 #[test]
 fn ft_more_edge_face_overlay_four_layers_priority_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (layers (:foreground \"yellow\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -25999,8 +24154,6 @@ fn ft_more_edge_face_overlay_four_layers_priority_deep() {
 
 #[test]
 fn ft_more_edge_font_lock_fontify_region_multiple_times() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (first nil equal-to-v0 t fontified nil double-fontify-no-change nil fontified-stable nil)""#
     ]];
@@ -26025,8 +24178,6 @@ fn ft_more_edge_font_lock_fontify_region_multiple_times() {
 
 #[test]
 fn ft_more_edge_face_text_property_add_face_to_face_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (merged-region-pos5 italic bold-only-pos2 bold italic-only-pos15 italic interval-count 3)""#
     ]];
@@ -26047,8 +24198,6 @@ fn ft_more_edge_face_text_property_add_face_to_face_merge() {
 
 #[test]
 fn ft_more_edge_face_overlay_face_with_before_after_strings_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-at-pos3 bold face-at-before bold before-str \"»\" after-str \"«\" cleaned)""#
     ]];
@@ -26072,8 +24221,6 @@ fn ft_more_edge_face_overlay_face_with_before_after_strings_deep() {
 
 #[test]
 fn ft_more_edge_face_set_face_inverse_video_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (default nil set t set-back nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -26088,8 +24235,6 @@ fn ft_more_edge_face_set_face_inverse_video_deep() {
 
 #[test]
 fn ft_more_edge_font_lock_fontify_with_extend_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (var1-face nil blank-line-face nil second-var-face nil fontified-t nil)""#
     ]];
@@ -26111,8 +24256,6 @@ fn ft_more_edge_font_lock_fontify_with_extend_face() {
 
 #[test]
 fn ft_more_edge_face_overlay_priority_change_and_revert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial (:foreground \"green\") raise-ov1 (:foreground \"red\") revert (:foreground \"green\") cleaned)""#
     ]];
@@ -26133,8 +24276,6 @@ fn ft_more_edge_face_overlay_priority_change_and_revert() {
 
 #[test]
 fn ft_more_edge_face_text_property_next_property_from_mid_interval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (next-bold-to-italic 4 next-italic-to-underline 7 next-to-nil nil prev-nil-to-bold 7 prev-underline-to-italic 7 prev-italic-to-bold 4)""#
     ]];
@@ -26158,8 +24299,6 @@ fn ft_more_edge_face_text_property_next_property_from_mid_interval() {
 
 #[test]
 fn ft_more_edge_face_face_set_family_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-family \"default\" set-mono \"Monospace\" set-spec \"Courier New\" all-attrs ((:family . \"Courier New\") (:foundry . unspecified) (:width . unspecified) (:height . unspecified) (:weight . unspecified) (:slant . unspecified) (:underline . unspecified) (:overline . unspecified) (:extend . unspecified) (:strike-through . unspecified) (:box . unspecified) (:inverse-video . unspecified) (:foreground . unspecified) (:background . unspecified) (:stipple . unspecified) (:inherit . unspecified)))""#
     ]];
@@ -26177,8 +24316,6 @@ fn ft_more_edge_face_face_set_family_deep() {
 
 #[test]
 fn ft_more_edge_face_overlay_face_plist_vs_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (set-bold bold set-plist (:weight bold :foreground \"red\") set-back-symbol italic cleaned)""#
     ]];
@@ -26198,8 +24335,6 @@ fn ft_more_edge_face_overlay_face_plist_vs_symbol() {
 
 #[test]
 fn ft_polar_face_overlay_insert_in_middle_of_overlap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-insert ((:background \"red\") (:background \"green\")) after-insert ((:background \"red\") (:background \"green\") (:background \"green\") (:background \"green\")) cleaned)""#
     ]];
@@ -26219,8 +24354,6 @@ fn ft_polar_face_overlay_insert_in_middle_of_overlap() {
 
 #[test]
 fn ft_polar_font_lock_fontify_after_setq_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (setq-local-face font-lock-keyword-face var-face nil fontified nil)""#
     ]];
@@ -26241,8 +24374,6 @@ fn ft_polar_font_lock_fontify_after_setq_local() {
 
 #[test]
 fn ft_polar_face_overlay_face_remap_via_face_remapping_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (face-remap-fbound t remap ok spec-set-fbound nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -26264,8 +24395,6 @@ fn ft_polar_face_overlay_face_remap_via_face_remapping_alist() {
 
 #[test]
 fn ft_polar_face_text_property_put_face_across_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-bridge (bold nil italic) bridge (bold underline underline underline italic italic) intervals 4)""#
     ]];
@@ -26285,8 +24414,6 @@ fn ft_polar_face_text_property_put_face_across_boundary() {
 
 #[test]
 fn ft_polar_face_overlay_window_property_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (window-get-fbound t window-prop-default nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -26304,8 +24431,6 @@ fn ft_polar_face_overlay_window_property_deep() {
 
 #[test]
 fn ft_polar_face_face_set_attribute_with_inherit_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (parent-weight bold child-weight normal child-without-inherit normal child-inherit my-parent-face child-inherited-weight normal)""#
     ]];
@@ -26325,8 +24450,6 @@ fn ft_polar_face_face_set_attribute_with_inherit_deep() {
 
 #[test]
 fn ft_polar_font_lock_fontify_after_delete_and_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -26350,8 +24473,6 @@ fn ft_polar_font_lock_fontify_after_delete_and_insert() {
 
 #[test]
 fn ft_polar_face_overlay_spanned_content_change_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial (1 11 bold) delete-content (1 6 bold) insert-at-start (1 7 bold) cleaned)""#
     ]];
@@ -26372,8 +24493,6 @@ fn ft_polar_face_overlay_spanned_content_change_deep() {
 
 #[test]
 fn ft_polar_face_set_face_font_deep_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (default-font nil set-font nil set-size 120 get-font nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -26390,8 +24509,6 @@ fn ft_polar_face_set_face_font_deep_roundtrip() {
 
 #[test]
 fn ft_polar_face_text_property_fontified_flag_preserved_after_erase() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (before-erase-current (t nil) after-erase (t nil))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -26414,8 +24531,6 @@ fn ft_polar_face_text_property_fontified_flag_preserved_after_erase() {
 
 #[test]
 fn ft_polar_face_overlay_properties_alist_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (props-len 8 face-in-plist (face bold) prio-in-plist (priority 42 face bold) cat-in-plist (category my-cat priority 42 face bold) before-in-plist (before-string \"BEFORE\" category my-cat priority 42 face bold) cleaned)""#
     ]];
@@ -26442,8 +24557,6 @@ fn ft_polar_face_overlay_properties_alist_deep() {
 
 #[test]
 fn ft_ultra_face_overlay_three_layer_priority_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial (:foreground \"blue\") flip-prio (:foreground \"red\") restore (:foreground \"blue\") cleaned)""#
     ]];
@@ -26465,8 +24578,6 @@ fn ft_ultra_face_overlay_three_layer_priority_chain() {
 
 #[test]
 fn ft_ultra_font_lock_fontify_syntactic_keywords_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (autoload-first-chars font-lock-comment-delimiter-face defun-face font-lock-keyword-face fontified-t nil)""#
     ]];
@@ -26487,8 +24598,6 @@ fn ft_ultra_font_lock_fontify_syntactic_keywords_deep() {
 
 #[test]
 fn ft_ultra_face_overlay_face_copy_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ov1-face (:background \"yellow\" :weight bold) ov2-face (:background \"yellow\" :weight bold) equal-ov1-ov2 t char-face (:background \"yellow\" :weight bold) cleaned)""#
     ]];
@@ -26512,8 +24621,6 @@ fn ft_ultra_face_overlay_face_copy_deep() {
 
 #[test]
 fn ft_ultra_face_set_face_box_attrs_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-box nil set-box-t 1 set-box-color (:line-width 3 :color \"red\" :style released-button) set-box-flat 1 set-box-off nil)""#
     ]];
@@ -26532,8 +24639,6 @@ fn ft_ultra_face_set_face_box_attrs_deep() {
 
 #[test]
 fn ft_ultra_face_text_property_font_lock_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (font-lock-face nil face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -26552,8 +24657,6 @@ fn ft_ultra_face_text_property_font_lock_face_deep() {
 
 #[test]
 fn ft_ultra_face_overlay_face_set_on_empty_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-before-set nil face-after-set bold face-after-nil nil cleaned)""#
     ]];
@@ -26573,8 +24676,6 @@ fn ft_ultra_face_overlay_face_set_on_empty_overlay() {
 
 #[test]
 fn ft_ultra_font_lock_fontify_unfontify_region_partial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (first-fn nil second-fn-fontified nil first-fontified nil)""#
     ]];
@@ -26598,8 +24699,6 @@ fn ft_ultra_font_lock_fontify_unfontify_region_partial() {
 
 #[test]
 fn ft_ultra_face_overlay_face_display_table_slot_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (make-dt (type char-table len 4194304) set-slot (slot32 [32]) set-face-dt no)""#
     ]];
@@ -26615,8 +24714,6 @@ fn ft_ultra_face_overlay_face_display_table_slot_deep() {
 
 #[test]
 fn ft_deep_face_overlay_face_with_duplicate_priorities() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (same-prio (:foreground \"green\") reorder (:foreground \"red\") cleaned)""#
     ]];
@@ -26636,8 +24733,6 @@ fn ft_deep_face_overlay_face_with_duplicate_priorities() {
 
 #[test]
 fn ft_deep_font_lock_fontify_with_errors_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (paren-pos1 nil open-paren-face font-lock-function-name-face close-paren-face nil fontified nil)""#
     ]];
@@ -26659,8 +24754,6 @@ fn ft_deep_font_lock_fontify_with_errors_in_buffer() {
 
 #[test]
 fn ft_deep_face_overlay_property_line_prefix_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (line-prefix \"> \" face bold char-prop bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -26681,8 +24774,6 @@ fn ft_deep_face_overlay_property_line_prefix_deep() {
 
 #[test]
 fn ft_deep_face_text_property_overlay_arrow_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (overlay-arrow-fbound nil arrow-var no arrow-position nil)""#
     ]];
@@ -26698,8 +24789,6 @@ fn ft_deep_face_text_property_overlay_arrow_default() {
 
 #[test]
 fn ft_deep_face_face_remap_to_same_face_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (remap-fbound t remap (my-same-remap . my-same-remap) reset ok)""#
     ]];
@@ -26716,8 +24805,6 @@ fn ft_deep_face_face_remap_to_same_face_cycle() {
 
 #[test]
 fn ft_deep_font_lock_fontify_lazy_lock_if_available() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (lazy-lock-fbound nil jit-lock-fbound t font-lock-support-mode-bound t font-lock-support-mode-val jit-lock-mode jit-lock-register-fbound t)""#
     ]];
@@ -26735,8 +24822,6 @@ fn ft_deep_font_lock_fontify_lazy_lock_if_available() {
 
 #[test]
 fn ft_deep_face_overlay_face_remove_insert_mid_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-insert (1 6 (:background \"yellow\")) after-insert-mid (1 7 (:background \"yellow\")) cleaned)""#
     ]];
@@ -26756,8 +24841,6 @@ fn ft_deep_face_overlay_face_remove_insert_mid_deep() {
 
 #[test]
 fn ft_deep_face_set_face_background_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-bg \"unspecified-bg\" set-bg \"red\" set-bg-named \"green\" set-bg-off no)""#
     ]];
@@ -26775,8 +24858,6 @@ fn ft_deep_face_set_face_background_deep() {
 
 #[test]
 fn ft_deep_face_indirect_buffer_face_inheritance_after_kill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (ind-content \"AAAAABBBBB\" killed)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -26794,8 +24875,6 @@ fn ft_deep_face_indirect_buffer_face_inheritance_after_kill() {
 
 #[test]
 fn ft_deep_face_text_property_sticky_chars_after_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (new-text-prop nil orig-text-prop bold intervals 3)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -26815,8 +24894,6 @@ fn ft_deep_face_text_property_sticky_chars_after_insert() {
 
 #[test]
 fn ft_deep_face_overlay_property_modification_hooks_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (mod-hooks-default nil mod-hooks-set (my-hook) insert-hooks-default nil insert-hooks-set (my-insert-hook) cleaned)""#
     ]];
@@ -26837,8 +24914,6 @@ fn ft_deep_face_overlay_property_modification_hooks_deep() {
 
 #[test]
 fn ft_deep_font_lock_fontify_comment_syntax_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (comment-face font-lock-comment-delimiter-face syntax-table nil comment-end-face font-lock-comment-face x-face nil comment-fontified nil non-comment-fontified nil)""#
     ]];
@@ -26862,8 +24937,6 @@ fn ft_deep_font_lock_fontify_comment_syntax_property() {
 
 #[test]
 fn ft_complex_face_overlay_face_set_nested_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:foreground \"red\" :weight bold :slant italic :underline t :overline nil) fg \"red\" weight bold slant italic underline t overline nil cleaned)""#
     ]];
@@ -26887,8 +24960,6 @@ fn ft_complex_face_overlay_face_set_nested_plist() {
 
 #[test]
 fn ft_complex_font_lock_fontify_interleaved_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (cond font-lock-keyword-face eq nil setq1 font-lock-keyword-face fontified nil)""#
     ]];
@@ -26910,8 +24981,6 @@ fn ft_complex_font_lock_fontify_interleaved_keywords() {
 
 #[test]
 fn ft_complex_face_overlay_property_location_after_move() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-move (6 11) moved (11 16 bold) moved-again (1 6 bold) cleaned)""#
     ]];
@@ -26932,8 +25001,6 @@ fn ft_complex_face_overlay_property_location_after_move() {
 
 #[test]
 fn ft_complex_face_face_scalable_font_attributes_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-font nil set-attributes (\"Monospace\" 140 bold italic))""#
     ]];
@@ -26949,8 +25016,6 @@ fn ft_complex_face_face_scalable_font_attributes_deep() {
 
 #[test]
 fn ft_complex_face_text_property_face_at_interval_boundaries_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (num-intervals 3 interval-starts (0 2 6) interval-ends (2 6 10) face-at-2 bold face-at-3 italic face-at-6 italic face-at-7 underline face-at-10 underline)""#
     ]];
@@ -26977,8 +25042,6 @@ fn ft_complex_face_text_property_face_at_interval_boundaries_deep() {
 
 #[test]
 fn ft_complex_font_lock_fontify_after_insert_new_font_keyword() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (font-lock-keyword-face nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -27003,8 +25066,6 @@ fn ft_complex_font_lock_fontify_after_insert_new_font_keyword() {
 
 #[test]
 fn ft_complex_face_overlay_face_same_face_on_multi_ovls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (ov1-char5 bold ov2-char15 bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -27022,8 +25083,6 @@ fn ft_complex_face_overlay_face_same_face_on_multi_ovls() {
 
 #[test]
 fn ft_complex_face_set_face_bold_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default nil set-bold (bold extra-bold ultra-bold) set-unbold nil via-attribute (bold extra-bold ultra-bold))""#
     ]];
@@ -27041,8 +25100,6 @@ fn ft_complex_face_set_face_bold_deep() {
 
 #[test]
 fn ft_extreme_face_overlay_face_merge_three_ovls_priority_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (pos3-ov2 (:background \"green\") pos10-mid (:weight bold) pos18-ov3 (:weight bold) pos22-ov3 (:weight bold) cleaned)""#
     ]];
@@ -27065,8 +25122,6 @@ fn ft_extreme_face_overlay_face_merge_three_ovls_priority_chain() {
 
 #[test]
 fn ft_extreme_font_lock_fontify_keyword_then_defun_then_quote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (defvar-face font-lock-keyword-face var-name-face font-lock-variable-name-face doc-face font-lock-doc-face defun-face font-lock-keyword-face fn-name-face font-lock-function-name-face var-ref-face font-lock-variable-name-face fontified nil)""#
     ]];
@@ -27093,8 +25148,6 @@ fn ft_extreme_font_lock_fontify_keyword_then_defun_then_quote() {
 
 #[test]
 fn ft_extreme_face_overlay_face_while_moving_mid_content() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before (3 9 italic) delete-content (3 5 italic) insert-at-start (5 7 italic) cleaned)""#
     ]];
@@ -27115,8 +25168,6 @@ fn ft_extreme_face_overlay_face_while_moving_mid_content() {
 
 #[test]
 fn ft_extreme_face_set_face_italic_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default normal set-italic italic set-unitalic normal via-attribute-normal normal via-attribute-oblique oblique)""#
     ]];
@@ -27135,8 +25186,6 @@ fn ft_extreme_face_set_face_italic_deep() {
 
 #[test]
 fn ft_extreme_face_text_property_yank_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (yanked-face nil orig-text-face nil intervals 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -27156,8 +25205,6 @@ fn ft_extreme_face_text_property_yank_face_deep() {
 
 #[test]
 fn ft_extreme_font_lock_fontify_insert_with_jit_if_available() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (jit-fbound t jit-mode-fbound t support-mode jit-lock-mode font-lock-mode-default nil original-support jit-lock-mode)""#
     ]];
@@ -27176,8 +25223,6 @@ fn ft_extreme_font_lock_fontify_insert_with_jit_if_available() {
 
 #[test]
 fn ft_extreme_face_overlay_before_after_string_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-str-props #(\"BEFORE\" 0 6 (face bold)) after-str-props #(\"AFTER\" 0 5 (face underline)) inner-face italic cleaned)""#
     ]];
@@ -27200,8 +25245,6 @@ fn ft_extreme_face_overlay_before_after_string_faces() {
 
 #[test]
 fn ft_final_face_overlay_face_priority_zero_and_negative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (zero-prio 0 neg-prio -1 winning (:foreground \"blue\") cleaned)""#
     ]];
@@ -27223,8 +25266,6 @@ fn ft_final_face_overlay_face_priority_zero_and_negative() {
 
 #[test]
 fn ft_final_font_lock_fontify_with_custom_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (keyword-face font-lock-warning-face paren-face nil fontified nil)""#
     ]];
@@ -27246,8 +25287,6 @@ fn ft_final_font_lock_fontify_with_custom_keywords() {
 
 #[test]
 fn ft_final_face_overlay_move_to_same_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before (1 6) moved-same (1 6) moved-partial (3 9 bold) cleaned)""#
     ]];
@@ -27268,8 +25307,6 @@ fn ft_final_face_overlay_move_to_same_position() {
 
 #[test]
 fn ft_final_face_text_property_put_get_char_property_eq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face bold mouse-face highlight text-prop-face bold char-prop-all highlight intervals 1)""#
     ]];
@@ -27291,8 +25328,6 @@ fn ft_final_face_text_property_put_get_char_property_eq() {
 
 #[test]
 fn ft_final_face_set_face_foreground_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-fg \"unspecified-fg\" set-fg \"red\" set-fg-named \"blue\" set-off no)""#
     ]];
@@ -27310,8 +25345,6 @@ fn ft_final_face_set_face_foreground_deep() {
 
 #[test]
 fn ft_final_font_lock_fontify_empty_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (buffer-empty-p \"\" point-min 1 point-max 1 fontified-at-1 nil)""#
     ]];
@@ -27332,8 +25365,6 @@ fn ft_final_font_lock_fontify_empty_buffer() {
 
 #[test]
 fn ft_final_face_overlay_property_priority_mix_same_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (winning (:foreground \"green\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -27350,8 +25381,6 @@ fn ft_final_face_overlay_property_priority_mix_same_value() {
 
 #[test]
 fn ft_final_face_face_all_attrs_deep_consolidation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK no""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -27378,8 +25407,6 @@ fn ft_final_face_face_all_attrs_deep_consolidation() {
 
 #[test]
 fn ft_final_face_overlay_delete_then_recreate_same_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face italic cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -27399,8 +25426,6 @@ fn ft_final_face_overlay_delete_then_recreate_same_region() {
 
 #[test]
 fn ft_final_font_lock_fontify_buffer_syntactic_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (comment-syntax nil comment-face font-lock-comment-face defun-syntax nil defun-face font-lock-keyword-face fontified nil)""#
     ]];
@@ -27423,8 +25448,6 @@ fn ft_final_font_lock_fontify_buffer_syntactic_table() {
 
 #[test]
 fn ft_final_face_overlay_face_put_with_non_face_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (put-nil nil put-0 0 put-str \"not-a-face\" put-list (bold italic) cleaned)""#
     ]];
@@ -27445,8 +25468,6 @@ fn ft_final_face_overlay_face_put_with_non_face_value() {
 
 #[test]
 fn ft_1000_face_overlay_same_priority_different_lengths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (pos3-ov1 (:foreground \"red\") pos7-overlap (:foreground \"green\") pos15-ov2 (:foreground \"green\") cleaned)""#
     ]];
@@ -27467,8 +25488,6 @@ fn ft_1000_face_overlay_same_priority_different_lengths() {
 
 #[test]
 fn ft_1000_font_lock_refontify_after_keyword_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil fontified-after-refontify nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -27492,8 +25511,6 @@ fn ft_1000_font_lock_refontify_after_keyword_insert() {
 
 #[test]
 fn ft_1000_face_overlay_face_put_then_change_and_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (current-face underline char-face underline cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -27514,8 +25531,6 @@ fn ft_1000_face_overlay_face_put_then_change_and_check() {
 
 #[test]
 fn ft_1000_face_face_list_and_describe_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-list-len 186 default-in-list (default) bold-in-list (bold default) italic-in-list (italic bold default) underline-in-list (underline bold-italic italic bold default) region-in-list (region highlight link-visited link shadow variable-pitch-text variable-pitch fixed-pitch-serif fixed-pitch underline bold-italic italic bold default) fringe-in-list (fringe margin minibuffer-prompt child-frame-border internal-border window-divider-last-pixel window-divider-first-pixel window-divider vertical-border header-line-inactive header-line-active header-line-highlight header-line mode-line-buffer-id mode-line-emphasis mode-line-highlight mode-line-inactive mode-line-active mode-line nobreak-hyphen nobreak-space homoglyph escape-glyph fill-column-indicator line-number-minor-tick line-number-major-tick line-number-current-line line-number trailing-whitespace secondary-selection region highlight link-visited link shadow variable-pitch-text variable-pitch fixed-pitch-serif fixed-pitch underline bold-italic italic bold default) facep-default [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] facep-bold [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] facep-italic [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] facep-nonface nil)""#
     ]];
@@ -27540,8 +25555,6 @@ fn ft_1000_face_face_list_and_describe_deep() {
 
 #[test]
 fn ft_1000_face_overlay_face_in_narrowed_buffer_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (in-narrow bold before-narrow out after-narrow out overly-start 3 overly-end 18 cleaned)""#
     ]];
@@ -27565,8 +25578,6 @@ fn ft_1000_face_overlay_face_in_narrowed_buffer_deep() {
 
 #[test]
 fn ft_1000_font_lock_fontify_autoload_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (first-colon-face font-lock-comment-delimiter-face autoload-face font-lock-comment-face fontified nil)""#
     ]];
@@ -27587,8 +25598,6 @@ fn ft_1000_font_lock_fontify_autoload_comment() {
 
 #[test]
 fn ft_1000_face_text_property_put_face_then_overlay_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (text-prop bold char-prop italic overlay-face italic cleaned)""#
     ]];
@@ -27610,8 +25619,6 @@ fn ft_1000_face_text_property_put_face_then_overlay_face() {
 
 #[test]
 fn ft_1000_face_set_face_width_height_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-height 1 default-width normal set-height 200 set-width-condensed condensed set-width-expanded expanded set-width-ultra ultra-expanded all-attrs ((:family . unspecified) (:foundry . unspecified) (:width . ultra-expanded) (:height . 200) (:weight . unspecified) (:slant . unspecified) (:underline . unspecified) (:overline . unspecified) (:extend . unspecified) (:strike-through . unspecified) (:box . unspecified) (:inverse-video . unspecified) (:foreground . unspecified) (:background . unspecified) (:stipple . unspecified) (:inherit . unspecified)))""#
     ]];
@@ -27632,8 +25639,6 @@ fn ft_1000_face_set_face_width_height_deep() {
 
 #[test]
 fn ft_1000_face_overlay_detached_from_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-kill (#<killed buffer> 1 6) deleted after-kill nil)""#
     ]];
@@ -27653,8 +25658,6 @@ fn ft_1000_face_overlay_detached_from_buffer() {
 
 #[test]
 fn ft_1000_font_lock_fontify_after_mode_restart() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-keyword-face font-lock-keyword-face fontified nil)""#
     ]];
@@ -27679,8 +25682,6 @@ fn ft_1000_font_lock_fontify_after_mode_restart() {
 
 #[test]
 fn ft_1000_face_overlay_properties_local_map_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (local-map-default nil keymap-default nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -27698,8 +25699,6 @@ fn ft_1000_face_overlay_properties_local_map_deep() {
 
 #[test]
 fn ft_1000_face_face_custom_reset_standard_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (custom-fg \"green\" reset-fg unspecified default-fg \"unspecified-fg\" reset-font no)""#
     ]];
@@ -27718,8 +25717,6 @@ fn ft_1000_face_face_custom_reset_standard_deep() {
 
 #[test]
 fn ft_divergence_face_custom_theme_set_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (theme-fbound-custom-theme-set-faces t theme-fbound-deftheme t theme-fbound-load-theme t theme-fbound-enable-theme t theme-fbound-disable-theme t custom-theme-p (my-test-theme user changed))""#
     ]];
@@ -27751,8 +25748,6 @@ fn ft_divergence_face_custom_theme_set_faces_deep() {
 
 #[test]
 fn ft_divergence_face_overlay_face_after_replace_buffer_contents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (before (1 6 bold) after (1 1 nil) cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -27770,8 +25765,6 @@ fn ft_divergence_face_overlay_face_after_replace_buffer_contents() {
 
 #[test]
 fn ft_divergence_font_lock_fontify_delete_insert_fenceposts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (x-face nil z-face nil delete-mid fontified w-face nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -27798,8 +25791,6 @@ fn ft_divergence_font_lock_fontify_delete_insert_fenceposts() {
 
 #[test]
 fn ft_divergence_face_overlay_keymap_and_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (keymap-p t face underline char-prop underline cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -27820,8 +25811,6 @@ fn ft_divergence_face_overlay_keymap_and_face_deep() {
 
 #[test]
 fn ft_divergence_face_face_at_point_on_string_intervals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-pos1 bold face-pos4 bold face-pos5 bold face-pos6 nil face-pos10 nil intervals 2)""#
     ]];
@@ -27843,8 +25832,6 @@ fn ft_divergence_face_face_at_point_on_string_intervals() {
 
 #[test]
 fn ft_divergence_font_lock_fontify_unfontified_property_after_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontified-everywhere (nil nil nil nil nil nil) face-everywhere (nil nil font-lock-function-name-face nil nil nil))""#
     ]];
@@ -27864,8 +25851,6 @@ fn ft_divergence_font_lock_fontify_unfontified_property_after_fontify() {
 
 #[test]
 fn ft_divergence_face_overlay_face_property_readd_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (round1 bold round2 nil round3 (:foreground \"red\") round4 nil round5 (:weight bold :slant italic) cleaned)""#
     ]];
@@ -27887,8 +25872,6 @@ fn ft_divergence_face_overlay_face_property_readd_faces() {
 
 #[test]
 fn ft_divergence_face_set_face_documentation_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-doc \"Basic default face.\" set-doc \"A test face for documentation\" bold-doc \"Basic bold face.\" italic-doc \"Basic italic face.\" doc-fn-fbound t)""#
     ]];
@@ -27907,8 +25890,6 @@ fn ft_divergence_face_set_face_documentation_deep() {
 
 #[test]
 fn ft_divergence_face_overlay_insert_behind_in_front_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-str #(\"<<\" 0 2 (face underline)) after-str #(\">>\" 0 2 (face italic)) face bold cleaned)""#
     ]];
@@ -27931,8 +25912,6 @@ fn ft_divergence_face_overlay_insert_behind_in_front_deep() {
 
 #[test]
 fn ft_divergence_font_lock_fontify_variable_pitch_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (section-face font-lock-comment-delimiter-face autoload-face (font-lock-warning-face font-lock-comment-face) defun-face font-lock-keyword-face fontified nil)""#
     ]];
@@ -27954,8 +25933,6 @@ fn ft_divergence_font_lock_fontify_variable_pitch_face_deep() {
 
 #[test]
 fn ft_divergence_face_overlay_category_with_face_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (face bold category my-test-cat char-prop bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -27976,8 +25953,6 @@ fn ft_divergence_face_overlay_category_with_face_default() {
 
 #[test]
 fn ft_divergence_face_font_xlfd_parse_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (xlfd-fbound t font-info-fbound t x-list-fonts-fbound t font-get-fbound t font-put-fbound t)""#
     ]];
@@ -27995,8 +25970,6 @@ fn ft_divergence_face_font_xlfd_parse_deep() {
 
 #[test]
 fn ft_hunt_face_overlay_face_multi_priority_chain_reverse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (highest-prio-wins (:foreground \"red\") reverse (:foreground \"blue\") cleaned)""#
     ]];
@@ -28017,8 +25990,6 @@ fn ft_hunt_face_overlay_face_multi_priority_chain_reverse() {
 
 #[test]
 fn ft_hunt_font_lock_fontify_after_global_font_lock_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (global-font-lock-fbound t font-lock-support-mode jit-lock-mode global-font-lock-state off)""#
     ]];
@@ -28035,8 +26006,6 @@ fn ft_hunt_font_lock_fontify_after_global_font_lock_mode() {
 
 #[test]
 fn ft_hunt_face_overlay_face_with_text_scale_adjustment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:height 1.5 :weight bold) height 1.5 weight bold cleaned)""#
     ]];
@@ -28057,8 +26026,6 @@ fn ft_hunt_face_overlay_face_with_text_scale_adjustment() {
 
 #[test]
 fn ft_hunt_face_text_property_face_plist_inherit_and_extend() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-pos1 bold face-pos7 (:inherit bold :extend t :foreground \"red\") face-pos8-extend (:inherit bold :extend t :foreground \"red\") face-at-pos9 (:inherit bold :extend t :foreground \"red\") intervals 2)""#
     ]];
@@ -28080,8 +26047,6 @@ fn ft_hunt_face_text_property_face_plist_inherit_and_extend() {
 
 #[test]
 fn ft_hunt_font_lock_fontify_after_buffer_switch_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (buf1-face font-lock-keyword-face buf2-face font-lock-keyword-face buf1-fontified nil buf2-fontified nil)""#
     ]];
@@ -28113,8 +26078,6 @@ fn ft_hunt_font_lock_fontify_after_buffer_switch_deep() {
 
 #[test]
 fn ft_hunt_face_set_face_underline_color_style_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default nil set-color-only (:color \"red\") set-color-wave (:color \"blue\" :style wave) set-color-double (:color \"green\" :style double-line) set-color-dot (:color \"purple\" :style dots) set-off nil)""#
     ]];
@@ -28134,8 +26097,6 @@ fn ft_hunt_face_set_face_underline_color_style_deep() {
 
 #[test]
 fn ft_hunt_face_overlay_face_filter_insert_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-before-insert nil face-after-insert nil ov-start 1 ov-end 9 cleaned)""#
     ]];
@@ -28159,8 +26120,6 @@ fn ft_hunt_face_overlay_face_filter_insert_deep() {
 
 #[test]
 fn ft_hunt_face_face_number_to_face_and_back() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-id-default 0 face-id-bold 1 face-id-italic 2 face-id-nonface no face-id-from-face no)""#
     ]];
@@ -28178,8 +26137,6 @@ fn ft_hunt_face_face_number_to_face_and_back() {
 
 #[test]
 fn ft_hunt_font_lock_fontify_set_buffer_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (keyword-face font-lock-warning-face var-face nil fontified nil)""#
     ]];
@@ -28201,8 +26158,6 @@ fn ft_hunt_font_lock_fontify_set_buffer_faces() {
 
 #[test]
 fn ft_chase_face_overlay_property_mod_hook_invocation_context() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face bold mod-hooks (my-hook-function) insert-hooks nil cleaned)""#
     ]];
@@ -28224,8 +26179,6 @@ fn ft_chase_face_overlay_property_mod_hook_invocation_context() {
 
 #[test]
 fn ft_chase_font_lock_fontify_multiline_string_escape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (string-face font-lock-string-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -28244,8 +26197,6 @@ fn ft_chase_font_lock_fontify_multiline_string_escape() {
 
 #[test]
 fn ft_chase_face_overlay_face_compose_region_auto_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (compose-region-fbound t decompose-region-fbound t compose-with-face (face bold composition ((5))))""#
     ]];
@@ -28268,8 +26219,6 @@ fn ft_chase_face_overlay_face_compose_region_auto_deep() {
 
 #[test]
 fn ft_chase_face_set_face_overline_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default nil set-over-t t set-over-color (:color \"orange\" :style wave) set-over-off nil)""#
     ]];
@@ -28287,8 +26236,6 @@ fn ft_chase_face_set_face_overline_deep() {
 
 #[test]
 fn ft_chase_face_text_property_face_nil_removal_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold-region bold nil-region nil intervals 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -28306,8 +26253,6 @@ fn ft_chase_face_text_property_face_nil_removal_deep() {
 
 #[test]
 fn ft_chase_font_lock_fontify_backquote_comma_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (backquote-face nil comma-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -28327,8 +26272,6 @@ fn ft_chase_font_lock_fontify_backquote_comma_deep() {
 
 #[test]
 fn ft_chase_face_overlay_face_read_write_many_times() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (final-face italic cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -28346,8 +26289,6 @@ fn ft_chase_face_overlay_face_read_write_many_times() {
 
 #[test]
 fn ft_chase_face_face_read_only_insert_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (error-detected bold t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -28366,8 +26307,6 @@ fn ft_chase_face_face_read_only_insert_deep() {
 
 #[test]
 fn ft_chase_font_lock_fontify_inside_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (condition-case-face font-lock-keyword-face err-face nil fontified nil)""#
     ]];
@@ -28388,8 +26327,6 @@ fn ft_chase_font_lock_fontify_inside_condition_case() {
 
 #[test]
 fn ft_seek_face_overlay_invisible_with_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (face bold invisible t char-prop-face bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -28410,8 +26347,6 @@ fn ft_seek_face_overlay_invisible_with_face() {
 
 #[test]
 fn ft_seek_font_lock_fontify_after_revert_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (revert-buffer-fbound t font-lock-after-revert working)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -28432,8 +26367,6 @@ fn ft_seek_font_lock_fontify_after_revert_buffer() {
 
 #[test]
 fn ft_seek_face_overlay_face_with_display_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (display-prop \"DISPLAYED-TEXT\" face-prop underline char-prop-face underline cleaned)""#
     ]];
@@ -28455,8 +26388,6 @@ fn ft_seek_face_overlay_face_with_display_text() {
 
 #[test]
 fn ft_seek_face_text_property_add_face_property_with_add_face_text_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (add-text-prop-fbound t face-pos3 bold face-pos8 italic intervals 2)""#
     ]];
@@ -28477,8 +26408,6 @@ fn ft_seek_face_text_property_add_face_property_with_add_face_text_property() {
 
 #[test]
 fn ft_seek_font_lock_fontify_font_lock_type_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (defclass-face font-lock-keyword-face class-name-face font-lock-type-face fontified nil)""#
     ]];
@@ -28499,8 +26428,6 @@ fn ft_seek_font_lock_fontify_font_lock_type_check() {
 
 #[test]
 fn ft_seek_face_face_spec_set_with_custom_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (spec-set-fbound t spec-set nil spec-get-fg unspecified spec-reset unspecified)""#
     ]];
@@ -28518,8 +26445,6 @@ fn ft_seek_face_face_spec_set_with_custom_args() {
 
 #[test]
 fn ft_seek_face_overlay_face_nested_three_deep_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:foreground \"red\" :weight bold :slant italic :underline t :height 1.2 :background \"yellow\" :box t) keys (:foreground :weight :slant :underline :height :background :box) cleaned)""#
     ]];
@@ -28543,8 +26468,6 @@ fn ft_seek_face_overlay_face_nested_three_deep_faces() {
 
 #[test]
 fn ft_probe_face_overlay_face_priority_collision_stable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (winning (:foreground \"green\") change-first (:foreground \"red\") restore (:foreground \"green\") cleaned)""#
     ]];
@@ -28565,8 +26488,6 @@ fn ft_probe_face_overlay_face_priority_collision_stable() {
 
 #[test]
 fn ft_probe_font_lock_fontify_defmacro_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (defmacro-face font-lock-keyword-face macro-name-face font-lock-function-name-face backquote-face nil fontified nil)""#
     ]];
@@ -28588,8 +26509,6 @@ fn ft_probe_font_lock_fontify_defmacro_deep() {
 
 #[test]
 fn ft_probe_face_overlay_face_remap_buffer_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-remap-cookie (default . my-remapped-in-buf) remap-reset nil)""#
     ]];
@@ -28608,8 +26527,6 @@ fn ft_probe_face_overlay_face_remap_buffer_local() {
 
 #[test]
 fn ft_probe_face_text_property_face_plist_complex_color() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fg \"DarkGoldenrod1\" bg \"MidnightBlue\" weight semi-bold slant oblique underline (:color \"firebrick\" :style wave) height 0.9)""#
     ]];
@@ -28632,8 +26549,6 @@ fn ft_probe_face_text_property_face_plist_complex_color() {
 
 #[test]
 fn ft_probe_font_lock_fontify_face_property_after_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-toggle font-lock-keyword-face font-lock-off nil font-lock-on font-lock-keyword-face fontified-after nil)""#
     ]];
@@ -28655,8 +26570,6 @@ fn ft_probe_font_lock_fontify_face_property_after_toggle() {
 
 #[test]
 fn ft_probe_face_overlay_face_property_after_move_to_beginning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before (5 15 nil italic) moved-beg (1 10 italic nil) cleaned)""#
     ]];
@@ -28676,8 +26589,6 @@ fn ft_probe_face_overlay_face_property_after_move_to_beginning() {
 
 #[test]
 fn ft_probe_face_set_face_with_non_face_frame() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (frame-of-default \"unspecified-fg\" frame-nil \"unspecified-fg\" frame-t \"unspecified-fg\")""#
     ]];
@@ -28694,8 +26605,6 @@ fn ft_probe_face_set_face_with_non_face_frame() {
 
 #[test]
 fn ft_trace_face_overlay_priority_float_vs_int() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (stored (1.5 1) dropped-float int-winner (:foreground \"green\") cleaned)""#
     ]];
@@ -28723,8 +26632,6 @@ fn ft_trace_face_overlay_priority_float_vs_int() {
 
 #[test]
 fn ft_trace_font_lock_fontify_quoted_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (quote-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -28742,8 +26649,6 @@ fn ft_trace_font_lock_fontify_quoted_list() {
 
 #[test]
 fn ft_trace_face_overlay_face_before_str_with_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before #(\"[BEFORE]\" 0 8 (face italic display \"???\")) face bold cleaned)""#
     ]];
@@ -28764,8 +26669,6 @@ fn ft_trace_face_overlay_face_before_str_with_display() {
 
 #[test]
 fn ft_trace_face_text_property_face_cascade_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-props (bold italic highlight) after-remove-face nil after-remove-all (nil nil nil))""#
     ]];
@@ -28792,8 +26695,6 @@ fn ft_trace_face_text_property_face_cascade_remove() {
 
 #[test]
 fn ft_trace_font_lock_fontify_with_errors_and_warnings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (error-face font-lock-warning-face warn-face font-lock-warning-face fontified nil)""#
     ]];
@@ -28814,8 +26715,6 @@ fn ft_trace_font_lock_fontify_with_errors_and_warnings() {
 
 #[test]
 fn ft_trace_face_overlay_face_relatives() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (rel-face (:foreground \"red\" :height 2.0 :width ultra-expanded) height 2.0 width ultra-expanded cleaned)""#
     ]];
@@ -28836,8 +26735,6 @@ fn ft_trace_face_overlay_face_relatives() {
 
 #[test]
 fn ft_trace_face_set_face_stipple_pixmap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (default nil set-nil no stipple-via-attr nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -28852,8 +26749,6 @@ fn ft_trace_face_set_face_stipple_pixmap() {
 
 #[test]
 fn ft_trace_font_lock_fontify_nested_defun_struct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (outer-face font-lock-function-name-face inner-face font-lock-function-name-face fontified nil)""#
     ]];
@@ -28874,8 +26769,6 @@ fn ft_trace_font_lock_fontify_nested_defun_struct() {
 
 #[test]
 fn ft_pursue_face_overlay_face_priority_string_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU `make_sortvec_item' (src/buffer.c) maps a non-numeric PRIORITY to
     // priority 0 and spriority 0.  Two STRING priorities are therefore EQUAL,
     // and `compare_overlays' then breaks the tie by the overlays' heap
@@ -28908,8 +26801,6 @@ fn ft_pursue_face_overlay_face_priority_string_values() {
 
 #[test]
 fn ft_pursue_font_lock_fontify_cl_macrolet_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (cl-macrolet-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -28927,8 +26818,6 @@ fn ft_pursue_font_lock_fontify_cl_macrolet_deep() {
 
 #[test]
 fn ft_pursue_face_overlay_face_hidden_property_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (text-prop-face bold char-prop-face italic)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -28945,8 +26834,6 @@ fn ft_pursue_face_overlay_face_hidden_property_deep() {
 
 #[test]
 fn ft_pursue_face_text_property_face_put_set_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face bold mouse-face highlight after-override (italic nil))""#
     ]];
@@ -28965,8 +26852,6 @@ fn ft_pursue_face_text_property_face_put_set_text_properties() {
 
 #[test]
 fn ft_pursue_font_lock_fontify_a_dollar_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (var-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -28984,8 +26869,6 @@ fn ft_pursue_font_lock_fontify_a_dollar_face() {
 
 #[test]
 fn ft_pursue_face_overlay_face_put_with_inherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:inherit bold :foreground \"red\") inherit bold fg \"red\" cleaned)""#
     ]];
@@ -29006,8 +26889,6 @@ fn ft_pursue_face_overlay_face_put_with_inherit() {
 
 #[test]
 fn ft_pursue_face_set_face_inherit_multi_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (l1-fg \"red\" l2-bg \"blue\" l2-inherit my-l1-face l3-weight bold l3-inherit my-l2-face l3-fg-chained \"unspecified-fg\")""#
     ]];
@@ -29032,8 +26913,6 @@ fn ft_pursue_face_set_face_inherit_multi_level() {
 
 #[test]
 fn ft_dig_face_overlay_face_property_frozen_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial bold overwrite italic overwrite-again underline cleaned)""#
     ]];
@@ -29054,8 +26933,6 @@ fn ft_dig_face_overlay_face_property_frozen_deep() {
 
 #[test]
 fn ft_dig_font_lock_fontify_eval_when_compile_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (eval-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -29073,8 +26950,6 @@ fn ft_dig_font_lock_fontify_eval_when_compile_deep() {
 
 #[test]
 fn ft_dig_face_overlay_face_between_two_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -29094,8 +26969,6 @@ fn ft_dig_face_overlay_face_between_two_buffers() {
 
 #[test]
 fn ft_dig_face_text_property_fontified_iterator_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (positions ((1 t) (2 t) (3 nil) (4 nil) (5 nil) (6 nil)) intervals 3)""#
     ]];
@@ -29118,8 +26991,6 @@ fn ft_dig_face_text_property_fontified_iterator_deep() {
 
 #[test]
 fn ft_dig_font_lock_fontify_define_derived_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (define-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -29138,8 +27009,6 @@ fn ft_dig_font_lock_fontify_define_derived_mode() {
 
 #[test]
 fn ft_dig_face_overlay_face_priority_negative_gt_positive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (winning (:foreground \"blue\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -29157,8 +27026,6 @@ fn ft_dig_face_overlay_face_priority_negative_gt_positive() {
 
 #[test]
 fn ft_dig_face_set_face_with_frame_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (frame-list-fbound t frames 1 minibuffer-frame (:frame \"F1\"))""#
     ]];
@@ -29175,8 +27042,6 @@ fn ft_dig_face_set_face_with_frame_list() {
 
 #[test]
 fn ft_grind_face_overlay_face_set_to_plist_containing_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (#<overlay in no buffer>)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -29195,8 +27060,6 @@ fn ft_grind_face_overlay_face_set_to_plist_containing_nil() {
 
 #[test]
 fn ft_grind_font_lock_fontify_uninterned_symbol_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (uninterned-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -29214,8 +27077,6 @@ fn ft_grind_font_lock_fontify_uninterned_symbol_deep() {
 
 #[test]
 fn ft_grind_face_overlay_face_end_of_line_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (line1-prop bold line2-prop bold intervals 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -29232,8 +27093,6 @@ fn ft_grind_face_overlay_face_end_of_line_propagation() {
 
 #[test]
 fn ft_grind_face_text_property_add_face_to_unfaced_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-pos1 bold face-pos3 bold face-pos8 italic face-pos10 italic intervals 3)""#
     ]];
@@ -29255,8 +27114,6 @@ fn ft_grind_face_text_property_add_face_to_unfaced_region() {
 
 #[test]
 fn ft_grind_font_lock_fontify_defvar_with_no_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (var-face font-lock-variable-name-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -29275,8 +27132,6 @@ fn ft_grind_font_lock_fontify_defvar_with_no_value() {
 
 #[test]
 fn ft_grind_face_overlay_face_make_set_read_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (#<overlay in no buffer> #<overlay in no buffer>)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -29297,8 +27152,6 @@ fn ft_grind_face_overlay_face_make_set_read_cycle() {
 
 #[test]
 fn ft_grind_face_face_font_available_families_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-family-list-fbound t list-families nil x-family-fonts-fbound t find-font-fbound t available-fonts no)""#
     ]];
@@ -29316,8 +27169,6 @@ fn ft_grind_face_face_font_available_families_deep() {
 
 #[test]
 fn ft_mine_face_overlay_face_with_sticky_text_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-pos1 bold rear-nonsticky t front-sticky t face-pos3 bold intervals 2)""#
     ]];
@@ -29340,8 +27191,6 @@ fn ft_mine_face_overlay_face_with_sticky_text_property() {
 
 #[test]
 fn ft_mine_font_lock_fontify_defconst_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (defconst-face font-lock-keyword-face const-name-face font-lock-variable-name-face fontified nil)""#
     ]];
@@ -29362,8 +27211,6 @@ fn ft_mine_font_lock_fontify_defconst_deep() {
 
 #[test]
 fn ft_mine_face_overlay_face_whole_buffer_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (pos1 bold pos6 bold pos-mid bold pos-last bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -29384,8 +27231,6 @@ fn ft_mine_face_overlay_face_whole_buffer_overlay() {
 
 #[test]
 fn ft_mine_face_text_property_fontified_along_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (pos1 (bold t) pos3 (bold nil) pos5 (bold nil) pos6 (nil nil))""#
     ]];
@@ -29407,8 +27252,6 @@ fn ft_mine_face_text_property_fontified_along_face() {
 
 #[test]
 fn ft_mine_font_lock_fontify_cl_defstruct_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (struct-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -29427,8 +27270,6 @@ fn ft_mine_font_lock_fontify_cl_defstruct_deep() {
 
 #[test]
 fn ft_mine_face_overlay_face_string_property_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face bold before \"\" after \"\" cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -29449,8 +27290,6 @@ fn ft_mine_face_overlay_face_string_property_empty() {
 
 #[test]
 fn ft_pry_face_overlay_face_priority_max_min_int() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (max-win (:foreground \"red\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -29467,8 +27306,6 @@ fn ft_pry_face_overlay_face_priority_max_min_int() {
 
 #[test]
 fn ft_pry_font_lock_fontify_eval_and_compile_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (eval-and-compile-face font-lock-keyword-face fontified nil)""#
     ]];
@@ -29488,8 +27325,6 @@ fn ft_pry_font_lock_fontify_eval_and_compile_deep() {
 
 #[test]
 fn ft_pry_face_overlay_face_after_property_cur() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (get-at-start bold get-at-mid bold get-at-end bold cleaned)""#
     ]];
@@ -29510,8 +27345,6 @@ fn ft_pry_face_overlay_face_after_property_cur() {
 
 #[test]
 fn ft_pry_face_font_lock_global_fontify_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-global-fbound nil font-lock-maximum-decoration-fbound nil font-lock-verbose-fbound nil font-lock-global-default t)""#
     ]];
@@ -29529,8 +27362,6 @@ fn ft_pry_face_font_lock_global_fontify_deep() {
 
 #[test]
 fn ft_pry_face_text_property_get_with_nil_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (text-property-any-fbound t text-property-not-all-fbound t with-nil-object no with-string nil)""#
     ]];
@@ -29547,8 +27378,6 @@ fn ft_pry_face_text_property_get_with_nil_object() {
 
 #[test]
 fn ft_pry_face_overlay_face_iterator_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (overlays-at (italic bold) overlays-in 2 cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -29567,8 +27396,6 @@ fn ft_pry_face_overlay_face_iterator_deep() {
 
 #[test]
 fn ft_pry_face_set_face_all_attributes_batch_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (family \"Courier\" width semi-condensed height 150 weight semibold slant italic underline (:color \"red\" :style wave) overline (:color \"green\") strike (:color \"blue\" :style line) box (:line-width 2 :color \"purple\" :style pressed-button) fg \"snow\" bg \"DarkOrchid\" inherit bold extend t)""#
     ]];
@@ -29617,8 +27444,6 @@ fn ft_pry_face_set_face_all_attributes_batch_deep() {
 
 #[test]
 fn ft_crack_face_overlay_face_get_after_overlay_deleted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK bold""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -29634,8 +27459,6 @@ fn ft_crack_face_overlay_face_get_after_overlay_deleted() {
 
 #[test]
 fn ft_crack_font_lock_fontify_with_timer_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (timer-fbound t jit-stealth-fbound t jit-context-fbound t jit-register-fbound t jit-mode-fbound t)""#
     ]];
@@ -29654,8 +27477,6 @@ fn ft_crack_font_lock_fontify_with_timer_deep() {
 
 #[test]
 fn ft_crack_face_overlay_face_invisible_and_intangible() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face bold invisible t intangible t cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -29676,8 +27497,6 @@ fn ft_crack_face_overlay_face_invisible_and_intangible() {
 
 #[test]
 fn ft_crack_face_text_property_delete_insert_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before (bold italic) after-delete (buffer #(\"ABB\" 0 1 (face bold) 1 3 (face italic)) face-at-1 bold face-at-last italic intervals 2))""#
     ]];
@@ -29696,8 +27515,6 @@ fn ft_crack_face_text_property_delete_insert_stress() {
 
 #[test]
 fn ft_crack_font_lock_fontify_interactive_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (interactive-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -29716,8 +27533,6 @@ fn ft_crack_font_lock_fontify_interactive_form() {
 
 #[test]
 fn ft_crack_face_overlay_face_put_then_check_all_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (num-ovls 1 first-ovl-face bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -29736,8 +27551,6 @@ fn ft_crack_face_overlay_face_put_then_check_all_overlays() {
 
 #[test]
 fn ft_crack_face_face_attributes_merge_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-fg \"unspecified-fg\" default-bg \"unspecified-bg\" merge-fg \"red\" merge-bg-keep \"unspecified-bg\" merge-unspecified no)""#
     ]];
@@ -29756,8 +27569,6 @@ fn ft_crack_face_face_attributes_merge_deep() {
 
 #[test]
 fn ft_reach_face_overlay_face_variable_width_regions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (inside italic before nil after nil on-boundary-start italic on-boundary-end italic cleaned)""#
     ]];
@@ -29780,8 +27591,6 @@ fn ft_reach_face_overlay_face_variable_width_regions() {
 
 #[test]
 fn ft_reach_font_lock_fontify_declare_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (declare-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -29800,8 +27609,6 @@ fn ft_reach_font_lock_fontify_declare_form() {
 
 #[test]
 fn ft_reach_face_overlay_face_property_intervals_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (intervals 2 face-pos1 bold face-pos5 bold face-pos6 bold face-pos10 bold)""#
     ]];
@@ -29823,8 +27630,6 @@ fn ft_reach_face_overlay_face_property_intervals_merge() {
 
 #[test]
 fn ft_reach_face_set_face_underline_only_color_no_style() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default nil set-color-plain \"red\" set-t-toggle t set-off nil)""#
     ]];
@@ -29842,8 +27647,6 @@ fn ft_reach_face_set_face_underline_only_color_no_style() {
 
 #[test]
 fn ft_reach_font_lock_fontify_function_quote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fn-ref-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -29861,8 +27664,6 @@ fn ft_reach_font_lock_fontify_function_quote() {
 
 #[test]
 fn ft_reach_face_overlay_face_after_move_overlay_start() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (before (3 18) after-move-start (10 18 nil bold) cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -29881,8 +27682,6 @@ fn ft_reach_face_overlay_face_after_move_overlay_start() {
 
 #[test]
 fn ft_reach_face_text_property_interval_lengths_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (num-intervals 3 interval-lengths (2 4 4) face-at-each-pos ((1 bold) (2 bold) (3 italic) (5 italic) (7 underline) (9 underline) (10 underline)))""#
     ]];
@@ -29904,8 +27703,6 @@ fn ft_reach_face_text_property_interval_lengths_deep() {
 
 #[test]
 fn ft_reach_font_lock_fontify_with_clause_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (let-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -29923,8 +27720,6 @@ fn ft_reach_font_lock_fontify_with_clause_deep() {
 
 #[test]
 fn ft_push_face_overlay_face_at_eob_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-at-1 bold face-at-5 bold face-at-8 nil ov-start 1 ov-end 6 cleaned)""#
     ]];
@@ -29949,8 +27744,6 @@ fn ft_push_face_overlay_face_at_eob_deep() {
 
 #[test]
 fn ft_push_font_lock_fontify_lambda_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (lambda-face font-lock-keyword-face mapcar-face nil fontified nil)""#
     ]];
@@ -29971,8 +27764,6 @@ fn ft_push_font_lock_fontify_lambda_form() {
 
 #[test]
 fn ft_push_face_overlay_face_with_face_remap_alist_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-remap-fbound t face-remap-remove-fbound nil remap-in-buffer (cookie-type cons after-reset t))""#
     ]];
@@ -29992,8 +27783,6 @@ fn ft_push_face_overlay_face_with_face_remap_alist_deep() {
 
 #[test]
 fn ft_push_face_text_property_char_equal_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (char-before-face bold char-after 33 intervals 1 next-prop-change nil prev-prop-change nil)""#
     ]];
@@ -30014,8 +27803,6 @@ fn ft_push_face_text_property_char_equal_deep() {
 
 #[test]
 fn ft_push_font_lock_fontify_unwind_protect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (unwind-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -30034,8 +27821,6 @@ fn ft_push_font_lock_fontify_unwind_protect() {
 
 #[test]
 fn ft_push_face_overlay_face_dangling_after_buffer_kill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face bold buffer-before #<killed buffer> killed buffer-after nil)""#
     ]];
@@ -30057,8 +27842,6 @@ fn ft_push_face_overlay_face_dangling_after_buffer_kill() {
 
 #[test]
 fn ft_blast_face_overlay_face_prio_zero_and_neg_inf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (winning (:foreground \"blue\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -30076,8 +27859,6 @@ fn ft_blast_face_overlay_face_prio_zero_and_neg_inf() {
 
 #[test]
 fn ft_blast_font_lock_fontify_ignore_errors_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (ignore-errors-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -30096,8 +27877,6 @@ fn ft_blast_font_lock_fontify_ignore_errors_form() {
 
 #[test]
 fn ft_blast_face_overlay_intervals_iter_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (count 4 starts (0 3 8 13) ends (3 8 13 15) plists (((face bold)) ((face italic)) ((face underline)) ((face bold-italic))))""#
     ]];
@@ -30121,8 +27900,6 @@ fn ft_blast_face_overlay_intervals_iter_deep() {
 
 #[test]
 fn ft_blast_face_text_property_face_after_fill_paragragraph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (before-fill (bold italic) after-fill (bold italic))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -30142,8 +27919,6 @@ fn ft_blast_face_text_property_face_after_fill_paragragraph() {
 
 #[test]
 fn ft_blast_font_lock_fontify_save_excursion_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (save-excursion-face font-lock-keyword-face fontified nil)""#
     ]];
@@ -30163,8 +27938,6 @@ fn ft_blast_font_lock_fontify_save_excursion_deep() {
 
 #[test]
 fn ft_force_face_overlay_face_attr_merge_same_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (text-prop bold char-prop bold overlay-face bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -30185,8 +27958,6 @@ fn ft_force_face_overlay_face_attr_merge_same_prop() {
 
 #[test]
 fn ft_force_font_lock_fontify_with_prog1_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (prog1-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -30205,8 +27976,6 @@ fn ft_force_font_lock_fontify_with_prog1_deep() {
 
 #[test]
 fn ft_force_face_overlay_face_get_at_all_positions_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-ov nil ov-start (:foreground \"red\") ov-mid (:foreground \"red\") ov-end (:foreground \"red\") after-ov nil after-ov-pos6 nil cleaned)""#
     ]];
@@ -30230,8 +27999,6 @@ fn ft_force_face_overlay_face_get_at_all_positions_deep() {
 
 #[test]
 fn ft_force_face_text_property_rerun_same_put_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face bold intervals 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -30248,8 +28015,6 @@ fn ft_force_face_text_property_rerun_same_put_deep() {
 
 #[test]
 fn ft_force_font_lock_fontify_condition_case_unless_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (condition-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -30268,8 +28033,6 @@ fn ft_force_font_lock_fontify_condition_case_unless_deep() {
 
 #[test]
 fn ft_force_face_overlay_face_unmodified_after_noop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face bold char-prop bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -30289,8 +28052,6 @@ fn ft_force_face_overlay_face_unmodified_after_noop() {
 
 #[test]
 fn ft_force_face_face_defined_colors_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (color-defined-p-fbound t color-values-fbound t color-dark-p-fbound t defined-black t defined-white t defined-custom t values-red (65535 0 0) values-blue (0 0 65535) dark-p-black no)""#
     ]];
@@ -30312,8 +28073,6 @@ fn ft_force_face_face_defined_colors_deep() {
 
 #[test]
 fn ft_warp_face_overlay_face_attrs_iterate_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (keys (:foreground :background :weight :slant) values (\"red\" \"blue\" bold italic) cleaned)""#
     ]];
@@ -30342,8 +28101,6 @@ fn ft_warp_face_overlay_face_attrs_iterate_deep() {
 
 #[test]
 fn ft_warp_font_lock_fontify_catch_throw_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (catch-face font-lock-keyword-face throw-face font-lock-keyword-face fontified nil)""#
     ]];
@@ -30364,8 +28121,6 @@ fn ft_warp_font_lock_fontify_catch_throw_deep() {
 
 #[test]
 fn ft_warp_face_overlay_face_no_effect_after_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face-pos3-after-delete nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -30382,8 +28137,6 @@ fn ft_warp_face_overlay_face_no_effect_after_delete() {
 
 #[test]
 fn ft_warp_face_font_lock_set_defaults_twice_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil face font-lock-keyword-face)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -30405,8 +28158,6 @@ fn ft_warp_face_font_lock_set_defaults_twice_deep() {
 
 #[test]
 fn ft_warp_face_text_property_face_then_composition_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face bold composition ((5)) intervals 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -30424,8 +28175,6 @@ fn ft_warp_face_text_property_face_then_composition_deep() {
 
 #[test]
 fn ft_dive_face_overlay_face_on_single_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face bold char bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -30443,8 +28192,6 @@ fn ft_dive_face_overlay_face_on_single_char() {
 
 #[test]
 fn ft_dive_font_lock_fontify_prog2_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (prog2-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -30463,8 +28210,6 @@ fn ft_dive_font_lock_fontify_prog2_deep() {
 
 #[test]
 fn ft_dive_face_overlay_face_to_another_without_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (first-face bold changed-face italic changed-again underline char-prop-after underline cleaned)""#
     ]];
@@ -30486,8 +28231,6 @@ fn ft_dive_face_overlay_face_to_another_without_delete() {
 
 #[test]
 fn ft_dive_face_text_property_face_with_property_range_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (prop-range-fbound t any-bold 1 any-italic 11 any-underline nil not-nil 6 intervals 3)""#
     ]];
@@ -30510,8 +28253,6 @@ fn ft_dive_face_text_property_face_with_property_range_deep() {
 
 #[test]
 fn ft_dive_font_lock_fontify_with_rest_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (and-rest-face font-lock-type-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -30530,8 +28271,6 @@ fn ft_dive_font_lock_fontify_with_rest_args() {
 
 #[test]
 fn ft_smash_face_overlay_face_end_after_content_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (expanded (1 6) face-at-end nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -30551,8 +28290,6 @@ fn ft_smash_face_overlay_face_end_after_content_insert() {
 
 #[test]
 fn ft_smash_font_lock_fontify_save_restriction_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (save-restriction-face font-lock-keyword-face fontified nil)""#
     ]];
@@ -30572,8 +28309,6 @@ fn ft_smash_font_lock_fontify_save_restriction_deep() {
 
 #[test]
 fn ft_smash_face_overlay_face_before_front_advance_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (front-adv t rear-adv nil face bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -30594,8 +28329,6 @@ fn ft_smash_face_overlay_face_before_front_advance_deep() {
 
 #[test]
 fn ft_smash_face_text_property_find_all_bold_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (any-bold-fbound t first-bold 2 from-after-first 6 no-more nil intervals 5)""#
     ]];
@@ -30617,8 +28350,6 @@ fn ft_smash_face_text_property_find_all_bold_deep() {
 
 #[test]
 fn ft_smash_font_lock_fontify_dolist_dotimes_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (dolist-face font-lock-keyword-face dotimes-face font-lock-keyword-face fontified nil)""#
     ]];
@@ -30639,8 +28370,6 @@ fn ft_smash_font_lock_fontify_dolist_dotimes_deep() {
 
 #[test]
 fn ft_burn_face_overlay_face_entirely_removed_after_kill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK bold""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -30657,8 +28386,6 @@ fn ft_burn_face_overlay_face_entirely_removed_after_kill() {
 
 #[test]
 fn ft_burn_font_lock_fontify_progn_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (progn-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -30677,8 +28404,6 @@ fn ft_burn_font_lock_fontify_progn_deep() {
 
 #[test]
 fn ft_burn_face_overlay_face_font_lock_face_interference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (text-prop-face bold font-lock-face-prop nil char-prop-from-overlay italic cleaned)""#
     ]];
@@ -30700,8 +28425,6 @@ fn ft_burn_face_overlay_face_font_lock_face_interference() {
 
 #[test]
 fn ft_burn_face_text_property_face_interval_after_fill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (pre-fill-intervals 5 face-pos-before (bold italic underline) after-fill (#(\"AAAAA BBBBB\\nCCCCC\" 0 5 (face bold) 6 11 (face italic) 12 17 (face underline)) ((0 5 (face bold)) (5 6 nil) (6 11 (face italic)) (11 12 nil) (12 17 (face underline)))))""#
     ]];
@@ -30724,8 +28447,6 @@ fn ft_burn_face_text_property_face_interval_after_fill() {
 
 #[test]
 fn ft_scorch_face_overlay_face_wrap_prefix_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (wrap-prefix \"> \" face bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -30744,8 +28465,6 @@ fn ft_scorch_face_overlay_face_wrap_prefix_deep() {
 
 #[test]
 fn ft_scorch_font_lock_fontify_track_mouse_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (track-mouse-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -30764,8 +28483,6 @@ fn ft_scorch_font_lock_fontify_track_mouse_deep() {
 
 #[test]
 fn ft_scorch_face_overlay_priority_list_sort_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (sorted-highest-first (:foreground \"blue\") change-lowest (:foreground \"green\") cleaned)""#
     ]];
@@ -30786,8 +28503,6 @@ fn ft_scorch_face_overlay_priority_list_sort_deep() {
 
 #[test]
 fn ft_scorch_face_text_property_fontified_and_face_mix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (pos1 (bold t) pos3 (nil nil) pos5 (italic nil) pos6 (italic nil))""#
     ]];
@@ -30810,8 +28525,6 @@ fn ft_scorch_face_text_property_fontified_and_face_mix() {
 
 #[test]
 fn ft_melt_face_overlay_create_delete_create_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (final-face underline char-prop underline cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -30831,8 +28544,6 @@ fn ft_melt_face_overlay_create_delete_create_cycle() {
 
 #[test]
 fn ft_melt_font_lock_fontify_block_comment_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (comment-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -30850,8 +28561,6 @@ fn ft_melt_font_lock_fontify_block_comment_deep() {
 
 #[test]
 fn ft_melt_face_overlay_face_plist_extreme_depths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (len 22 keys-count 11 cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -30869,8 +28578,6 @@ fn ft_melt_face_overlay_face_plist_extreme_depths() {
 
 #[test]
 fn ft_melt_face_text_property_read_multiple_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face-list (bold italic underline) intervals 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -30886,8 +28593,6 @@ fn ft_melt_face_text_property_read_multiple_faces_deep() {
 
 #[test]
 fn ft_nuke_face_overlay_all_properties_enum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (props-length 14 keys-included (face priority category before-string after-string evaporate modification-hooks) values-included ((face bold) (priority 42) (category test-cat) (before-string \"Before\") (after-string \"After\") (evaporate t) (modification-hooks (test-hook))) cleaned)""#
     ]];
@@ -30919,8 +28624,6 @@ fn ft_nuke_face_overlay_all_properties_enum() {
 
 #[test]
 fn ft_nuke_font_lock_fontify_with_temp_buffer_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -30942,8 +28645,6 @@ fn ft_nuke_font_lock_fontify_with_temp_buffer_deep() {
 
 #[test]
 fn ft_nuke_face_overlay_final_faces_snapshot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (pos1-5 bold pos6-10 italic pos11-15 underline cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -30964,8 +28665,6 @@ fn ft_nuke_face_overlay_final_faces_snapshot() {
 
 #[test]
 fn ft_nuke_face_text_property_exhaustive_scan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (scan-results ((1 bold) (2 bold) (3 bold) (4 bold) (5 italic) (6 italic) (7 italic) (8 italic) (9 italic) (10 italic) (11 italic) (12 underline) (13 underline) (14 underline) (15 underline) (16 underline) (17 underline) (18 (:foreground \"red\")) (19 (:foreground \"red\")) (20 (:foreground \"red\")) (21 (:foreground \"red\")) (22 (:foreground \"red\")) (23 (:foreground \"red\")) (24 (:foreground \"red\")) (25 (:foreground \"red\")) (26 (:foreground \"red\"))) intervals 4)""#
     ]];
@@ -30990,8 +28689,6 @@ fn ft_nuke_face_text_property_exhaustive_scan() {
 
 #[test]
 fn ft_ignite_face_overlay_face_property_sort_order_with_same_prio() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (tie-breaker (:foreground \"green\") flip (:foreground \"red\") cleaned)""#
     ]];
@@ -31011,8 +28708,6 @@ fn ft_ignite_face_overlay_face_property_sort_order_with_same_prio() {
 
 #[test]
 fn ft_ignite_font_lock_fontify_with_timer_hooks_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (font-lock-after-change-fbound t font-lock-fontify-fbound t font-lock-unfontify-fbound t font-lock-ensure-fbound t font-lock-flush-fbound t)""#
     ]];
@@ -31031,8 +28726,6 @@ fn ft_ignite_font_lock_fontify_with_timer_hooks_deep() {
 
 #[test]
 fn ft_ignite_face_overlay_insert_in_front_and_behind_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-str \"START-\" after-str \"-END\" face italic cleaned)""#
     ]];
@@ -31062,8 +28755,6 @@ fn ft_ignite_face_overlay_insert_in_front_and_behind_deep() {
 
 #[test]
 fn ft_ignite_face_text_property_global_map_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (text-property-default-nonsticky-fbound nil default-nonsticky ((composition . t) (syntax-table . t) (display . t)) face-sticky-p nil)""#
     ]];
@@ -31081,8 +28772,6 @@ fn ft_ignite_face_text_property_global_map_deep() {
 
 #[test]
 fn ft_ignite_font_lock_fontify_pcase_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (pcase-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -31101,8 +28790,6 @@ fn ft_ignite_font_lock_fontify_pcase_deep() {
 
 #[test]
 fn ft_quake_face_overlay_property_face_get_no_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (no-face-set nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -31118,8 +28805,6 @@ fn ft_quake_face_overlay_property_face_get_no_face_deep() {
 
 #[test]
 fn ft_quake_font_lock_fontify_cl_defun_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (cl-defun-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -31138,8 +28823,6 @@ fn ft_quake_font_lock_fontify_cl_defun_deep() {
 
 #[test]
 fn ft_quake_face_overlay_buffer_invisibility_spec_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (buffer-invisibility-spec-fbound nil invis-spec no add-invis no remove-invis ok)""#
     ]];
@@ -31158,8 +28841,6 @@ fn ft_quake_face_overlay_buffer_invisibility_spec_edge() {
 
 #[test]
 fn ft_quake_face_text_property_fill_gap_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face-at-gap nil intervals 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -31178,8 +28859,6 @@ fn ft_quake_face_text_property_fill_gap_deep() {
 
 #[test]
 fn ft_surge_face_overlay_many_small_overlays_priority_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (pos1 (:background \"red\") pos2 (:background \"green\") pos3 (:background \"blue\") pos4 (:background \"yellow\") pos5 (:background \"cyan\") cleaned)""#
     ]];
@@ -31205,8 +28884,6 @@ fn ft_surge_face_overlay_many_small_overlays_priority_sort() {
 
 #[test]
 fn ft_surge_font_lock_fontify_progv_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (progv-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -31224,8 +28901,6 @@ fn ft_surge_font_lock_fontify_progv_deep() {
 
 #[test]
 fn ft_surge_face_overlay_face_after_typed_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-at-3 bold face-at-4 bold ov-start 3 ov-end 8 cleaned)""#
     ]];
@@ -31249,8 +28924,6 @@ fn ft_surge_face_overlay_face_after_typed_insert() {
 
 #[test]
 fn ft_surge_face_text_property_face_interval_scan_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (scan-all (bold bold bold bold italic italic italic italic italic underline underline underline underline underline (:foreground \"red\") (:foreground \"red\") (:foreground \"red\") (:foreground \"red\") (:foreground \"red\") (:foreground \"red\")) intervals 4)""#
     ]];
@@ -31275,8 +28948,6 @@ fn ft_surge_face_text_property_face_interval_scan_window() {
 
 #[test]
 fn ft_rush_face_overlay_face_zero_length_overlay_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (start 3 end 3 face bold char-prop nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -31296,8 +28967,6 @@ fn ft_rush_face_overlay_face_zero_length_overlay_deep() {
 
 #[test]
 fn ft_rush_font_lock_fontify_with_property_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (plist-get-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -31315,8 +28984,6 @@ fn ft_rush_font_lock_fontify_with_property_list() {
 
 #[test]
 fn ft_rush_face_overlay_face_with_multiple_empty_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-at-start nil face-at-mid nil face-at-end nil cleaned)""#
     ]];
@@ -31338,8 +29005,6 @@ fn ft_rush_face_overlay_face_with_multiple_empty_overlays() {
 
 #[test]
 fn ft_rush_face_text_property_remove_from_middle_of_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (before-gap bold in-gap nil after-gap bold intervals 3)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -31359,8 +29024,6 @@ fn ft_rush_face_text_property_remove_from_middle_of_face() {
 
 #[test]
 fn ft_crush_face_overlay_face_attribute_get_unspecified() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (specified-fg \"red\" unspecified-bg nil unspecified-weight nil cleaned)""#
     ]];
@@ -31381,8 +29044,6 @@ fn ft_crush_face_overlay_face_attribute_get_unspecified() {
 
 #[test]
 fn ft_crush_font_lock_fontify_advice_add_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (advice-add-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -31400,8 +29061,6 @@ fn ft_crush_font_lock_fontify_advice_add_deep() {
 
 #[test]
 fn ft_crush_face_overlay_face_at_beginning_of_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (pos1 bold pos2 bold pos3-after nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -31420,8 +29079,6 @@ fn ft_crush_face_overlay_face_at_beginning_of_buffer() {
 
 #[test]
 fn ft_crush_face_text_property_get_interval_plists_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (interval-count 1 first-interval (0 3 (fontified t face bold)) plist ((fontified t face bold)))""#
     ]];
@@ -31442,8 +29099,6 @@ fn ft_crush_face_text_property_get_interval_plists_deep() {
 
 #[test]
 fn ft_pound_face_overlay_face_display_then_invisible_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (face bold display \"REPLACED\" invisible t cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -31465,8 +29120,6 @@ fn ft_pound_face_overlay_face_display_then_invisible_interaction() {
 
 #[test]
 fn ft_pound_font_lock_fontify_define_minor_mode_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (define-minor-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -31485,8 +29138,6 @@ fn ft_pound_font_lock_fontify_define_minor_mode_deep() {
 
 #[test]
 fn ft_pound_face_overlay_face_get_from_outside_visible() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (get-outside ok face-in-buf bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -31509,8 +29160,6 @@ fn ft_pound_face_overlay_face_get_from_outside_visible() {
 
 #[test]
 fn ft_pound_face_text_property_put_get_many_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (props-count 10 face-in (face bold) font-lock-face-in (font-lock-face italic face bold) mouse-face-in (mouse-face highlight font-lock-face italic face bold) help-echo-in (help-echo \"Hello\" mouse-face highlight font-lock-face italic face bold) pointer-in (pointer arrow help-echo \"Hello\" mouse-face highlight font-lock-face italic face bold) true-count 5)""#
     ]];
@@ -31538,8 +29187,6 @@ fn ft_pound_face_text_property_put_get_many_properties() {
 
 #[test]
 fn ft_drill_face_overlay_face_steal_from_another_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (ov1-face bold ov2-face bold same-face t cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -31559,8 +29206,6 @@ fn ft_drill_face_overlay_face_steal_from_another_overlay() {
 
 #[test]
 fn ft_drill_font_lock_fontify_with_nested_progn_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (outer-progn-face font-lock-keyword-face second-progn-face font-lock-keyword-face third-progn-face font-lock-keyword-face fontified nil)""#
     ]];
@@ -31582,8 +29227,6 @@ fn ft_drill_font_lock_fontify_with_nested_progn_deep() {
 
 #[test]
 fn ft_drill_face_overlay_face_with_readonly_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face bold read-only t cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -31602,8 +29245,6 @@ fn ft_drill_face_overlay_face_with_readonly_property() {
 
 #[test]
 fn ft_drill_face_text_property_prop_stack_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-after-override underline font-lock-still italic mouse-still highlight intervals 1)""#
     ]];
@@ -31624,8 +29265,6 @@ fn ft_drill_face_text_property_prop_stack_deep() {
 
 #[test]
 fn ft_hammer_face_overlay_face_with_fringe_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face bold line-spacing 5 cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -31644,8 +29283,6 @@ fn ft_hammer_face_overlay_face_with_fringe_property() {
 
 #[test]
 fn ft_hammer_font_lock_fontify_char_syntax_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (modify-syntax-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -31663,8 +29300,6 @@ fn ft_hammer_font_lock_fontify_char_syntax_table() {
 
 #[test]
 fn ft_hammer_face_overlay_buffer_substring_face_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (substring \"AAAAA\" substring-face nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -31682,8 +29317,6 @@ fn ft_hammer_face_overlay_buffer_substring_face_props() {
 
 #[test]
 fn ft_hammer_face_text_property_face_overlay_prop_priority_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (text-prop bold char-prop italic overlay-prop italic overlay-wins t cleaned)""#
     ]];
@@ -31706,8 +29339,6 @@ fn ft_hammer_face_text_property_face_overlay_prop_priority_check() {
 
 #[test]
 fn ft_strike_face_overlay_face_multiple_reads_in_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ten-reads (bold bold bold bold bold bold bold bold bold bold) cleaned)""#
     ]];
@@ -31726,8 +29357,6 @@ fn ft_strike_face_overlay_face_multiple_reads_in_loop() {
 
 #[test]
 fn ft_strike_font_lock_fontify_defcustom_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (defcustom-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -31746,8 +29375,6 @@ fn ft_strike_font_lock_fontify_defcustom_deep() {
 
 #[test]
 fn ft_strike_face_overlay_zero_to_one_char_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (expanded-start 1 expanded-end 1 face-pos1 nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -31769,8 +29396,6 @@ fn ft_strike_face_overlay_zero_to_one_char_face() {
 
 #[test]
 fn ft_strike_face_text_property_next_prop_after_removal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (after-remove-pos1 nil next-face-from-pos1 11 face-at-pos12 italic intervals 3)""#
     ]];
@@ -31792,8 +29417,6 @@ fn ft_strike_face_text_property_next_prop_after_removal() {
 
 #[test]
 fn ft_slam_face_overlay_face_compose_all_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:foreground \"cyan\" :weight bold) priority 10 before \"<<\" after \">>\" evaporate t category composed-cat char-prop (:foreground \"cyan\" :weight bold) cleaned)""#
     ]];
@@ -31823,8 +29446,6 @@ fn ft_slam_face_overlay_face_compose_all_properties() {
 
 #[test]
 fn ft_slam_font_lock_fontify_defgroup_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (defgroup-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -31843,8 +29464,6 @@ fn ft_slam_font_lock_fontify_defgroup_deep() {
 
 #[test]
 fn ft_slam_face_overlay_nested_in_overlay_face_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (outer-pos3 bold inner-pos8 italic outer-pos13 bold cleaned)""#
     ]];
@@ -31865,8 +29484,6 @@ fn ft_slam_face_overlay_nested_in_overlay_face_get() {
 
 #[test]
 fn ft_slam_face_text_property_char_property_at_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (edge-pos3-end-bold bold edge-pos4-start-italic italic edge-pos6-end-italic italic edge-pos7-start-underline underline intervals 3)""#
     ]];
@@ -31889,8 +29506,6 @@ fn ft_slam_face_text_property_char_property_at_edge() {
 
 #[test]
 fn ft_vault_face_overlay_face_overlay_at_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (num-overlays-at 1 face-of-first bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -31908,8 +29523,6 @@ fn ft_vault_face_overlay_face_overlay_at_deep() {
 
 #[test]
 fn ft_vault_font_lock_fontify_easy_menu_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (easy-menu-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -31928,8 +29541,6 @@ fn ft_vault_font_lock_fontify_easy_menu_deep() {
 
 #[test]
 fn ft_vault_face_overlay_next_overlay_change_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (next-at-pos3 6 next-at-pos8 11 prev-at-pos8 6 prev-at-pos3 1 cleaned)""#
     ]];
@@ -31951,8 +29562,6 @@ fn ft_vault_face_overlay_next_overlay_change_deep() {
 
 #[test]
 fn ft_vault_face_text_property_face_at_overlay_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (text-pos1 bold txt-pos3-underlay bold char-pos3 italic txt-pos5-underlay bold cleaned)""#
     ]];
@@ -31975,8 +29584,6 @@ fn ft_vault_face_text_property_face_at_overlay_boundary() {
 
 #[test]
 fn ft_vault_font_lock_fontify_with_char_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (string-face font-lock-string-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -31995,8 +29602,6 @@ fn ft_vault_font_lock_fontify_with_char_classes() {
 
 #[test]
 fn ft_climax_face_overlay_face_interleave_text_prop_and_ov_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (txt-only bold txt+ov italic ov-only italic ov+txt2 italic txt2-only underline cleaned)""#
     ]];
@@ -32021,8 +29626,6 @@ fn ft_climax_face_overlay_face_interleave_text_prop_and_ov_face() {
 
 #[test]
 fn ft_climax_font_lock_fontify_defalias_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (defalias-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -32041,8 +29644,6 @@ fn ft_climax_font_lock_fontify_defalias_deep() {
 
 #[test]
 fn ft_climax_face_overlay_face_empty_overlay_iteration_test() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (overlays-at-pos1 ((:foreground \"green\")) overlays-at-pos3 ((:foreground \"green\")) cleaned)""#
     ]];
@@ -32062,8 +29663,6 @@ fn ft_climax_face_overlay_face_empty_overlay_iteration_test() {
 
 #[test]
 fn ft_climax_face_text_property_exhaustive_plist_extract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((:foreground \"red\") (:weight bold) (:slant italic) (:underline t) (:height 1.1) (:extend t))""#
     ]];
@@ -32084,8 +29683,6 @@ fn ft_climax_face_text_property_exhaustive_plist_extract() {
 
 #[test]
 fn ft_zenith_face_overlay_face_all_six_attrs_in_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (family \"Monospace\" foundry \"unknown\" width normal height 100 weight normal slant normal cleaned)""#
     ]];
@@ -32109,8 +29706,6 @@ fn ft_zenith_face_overlay_face_all_six_attrs_in_plist() {
 
 #[test]
 fn ft_zenith_font_lock_fontify_with_vector_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bracket-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -32128,8 +29723,6 @@ fn ft_zenith_font_lock_fontify_with_vector_deep() {
 
 #[test]
 fn ft_zenith_face_overlay_priority_overlay_reordering_under_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (after-insert (:foreground \"green\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -32148,8 +29741,6 @@ fn ft_zenith_face_overlay_priority_overlay_reordering_under_insert() {
 
 #[test]
 fn ft_zenith_face_overlay_face_get_set_get_three_times() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (first-get nil first-set bold second-get bold second-set italic third-get italic cleaned)""#
     ]];
@@ -32171,8 +29762,6 @@ fn ft_zenith_face_overlay_face_get_set_get_three_times() {
 
 #[test]
 fn ft_apex_face_overlay_face_on_every_pos_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-positions ((1 bold) (2 bold) (3 bold) (4 bold) (5 bold) (6 bold) (7 bold) (8 bold) (9 bold)) cleaned)""#
     ]];
@@ -32196,8 +29785,6 @@ fn ft_apex_face_overlay_face_on_every_pos_in_buffer() {
 
 #[test]
 fn ft_apex_font_lock_fontify_with_hash_table_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (make-hash-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -32215,8 +29802,6 @@ fn ft_apex_font_lock_fontify_with_hash_table_deep() {
 
 #[test]
 fn ft_apex_face_overlay_face_priority_when_short_long_mix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (under-short (:background \"red\") under-long-only (:background \"blue\") cleaned)""#
     ]];
@@ -32236,8 +29821,6 @@ fn ft_apex_face_overlay_face_priority_when_short_long_mix() {
 
 #[test]
 fn ft_apex_face_text_property_all_props_at_point_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (props-plist (fontified t face bold) props-length 4 face-val bold fontified-val t)""#
     ]];
@@ -32259,8 +29842,6 @@ fn ft_apex_face_text_property_all_props_at_point_deep() {
 
 #[test]
 fn ft_peak_face_overlay_face_create_during_region_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-inside-ov bold face-after-insert bold ov-start 2 ov-end 7 cleaned)""#
     ]];
@@ -32284,8 +29865,6 @@ fn ft_peak_face_overlay_face_create_during_region_edit() {
 
 #[test]
 fn ft_peak_font_lock_fontify_define_error_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (define-error-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -32304,8 +29883,6 @@ fn ft_peak_font_lock_fontify_define_error_deep() {
 
 #[test]
 fn ft_peak_face_overlay_after_string_face_props_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (after-str #(\"END\" 0 3 (face bold)) face nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -32324,8 +29901,6 @@ fn ft_peak_face_overlay_after_string_face_props_deep() {
 
 #[test]
 fn ft_peak_face_text_property_face_scan_backward_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (prev-prop-from-6 nil prev-prop-from-10 6 next-prop-from-min 6 next-prop-from-1 6 intervals 2)""#
     ]];
@@ -32346,8 +29921,6 @@ fn ft_peak_face_text_property_face_scan_backward_deep() {
 
 #[test]
 fn ft_crest_face_overlay_face_before_after_string_both_sides() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-props #(\"L\" 0 1 (face bold)) after-props #(\"R\" 0 1 (face underline)) ov-face italic cleaned)""#
     ]];
@@ -32370,8 +29943,6 @@ fn ft_crest_face_overlay_face_before_after_string_both_sides() {
 
 #[test]
 fn ft_crest_font_lock_fontify_define_widget_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (define-widget-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -32390,8 +29961,6 @@ fn ft_crest_font_lock_fontify_define_widget_deep() {
 
 #[test]
 fn ft_crest_face_overlay_insert_mid_and_face_preserve() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face-after-undo bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -32412,8 +29981,6 @@ fn ft_crest_face_overlay_insert_mid_and_face_preserve() {
 
 #[test]
 fn ft_crest_face_text_property_properties_on_string_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (len 5 get-face bold get-mouse highlight get-fontified t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -32430,8 +29997,6 @@ fn ft_crest_face_text_property_properties_on_string_deep() {
 
 #[test]
 fn ft_crown_face_overlay_face_check_all_overlay_bounds_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (pos1 bold pos2 italic pos3 underline pos4 underline pos5 underline cleaned)""#
     ]];
@@ -32455,8 +30020,6 @@ fn ft_crown_face_overlay_face_check_all_overlay_bounds_deep() {
 
 #[test]
 fn ft_crown_font_lock_fontify_defface_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (defface-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -32475,8 +30038,6 @@ fn ft_crown_font_lock_fontify_defface_deep() {
 
 #[test]
 fn ft_crown_face_overlay_face_after_buffer_switch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -32496,8 +30057,6 @@ fn ft_crown_face_overlay_face_after_buffer_switch() {
 
 #[test]
 fn ft_crown_face_text_property_fontified_scan_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (scan ((1 t) (2 t) (3 nil) (4 nil) (5 nil) (6 nil) (7 nil) (8 nil)) intervals 3)""#
     ]];
@@ -32520,8 +30079,6 @@ fn ft_crown_face_text_property_fontified_scan_pattern() {
 
 #[test]
 fn ft_prime_face_overlay_text_prop_interleave_check_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (tp-only bold tp-ov italic ov-only italic ov-tp underline tp2-only underline cleaned)""#
     ]];
@@ -32546,8 +30103,6 @@ fn ft_prime_face_overlay_text_prop_interleave_check_deep() {
 
 #[test]
 fn ft_prime_font_lock_fontify_face_remap_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-remap-add-relative-fbound t face-remap-reset-base-fbound t remap-test ok)""#
     ]];
@@ -32569,8 +30124,6 @@ fn ft_prime_font_lock_fontify_face_remap_deep() {
 
 #[test]
 fn ft_prime_face_overlay_face_clear_all_and_reassign() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (current-face underline char-prop underline cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -32593,8 +30146,6 @@ fn ft_prime_face_overlay_face_clear_all_and_reassign() {
 
 #[test]
 fn ft_prime_face_text_property_interval_object_sanity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (intervals-count 1 intervals-t ((0 5 bold)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -32611,8 +30162,6 @@ fn ft_prime_face_text_property_interval_object_sanity() {
 
 #[test]
 fn ft_omega_face_overlay_face_at_invisible_text_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (invis-region t face-invis bold face-visible italic cleaned)""#
     ]];
@@ -32635,8 +30184,6 @@ fn ft_omega_face_overlay_face_at_invisible_text_deep() {
 
 #[test]
 fn ft_omega_font_lock_fontify_gv_define_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (gv-define-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -32655,8 +30202,6 @@ fn ft_omega_font_lock_fontify_gv_define_deep() {
 
 #[test]
 fn ft_omega_face_overlay_face_move_entire_overlay_to_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (new-start 7 new-end 12 face-at-new bold face-at-old nil cleaned)""#
     ]];
@@ -32679,8 +30224,6 @@ fn ft_omega_face_overlay_face_move_entire_overlay_to_end() {
 
 #[test]
 fn ft_omega_face_text_property_composition_region_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (composition-prop ((5)) face bold intervals 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -32698,8 +30241,6 @@ fn ft_omega_face_text_property_composition_region_deep() {
 
 #[test]
 fn ft_alpha_face_overlay_face_properties_alist_vs_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (alist-len 2 assoc-face nil face-val nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -32720,8 +30261,6 @@ fn ft_alpha_face_overlay_face_properties_alist_vs_plist() {
 
 #[test]
 fn ft_alpha_font_lock_fontify_define_symbol_props_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (define-symbol-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -32739,8 +30278,6 @@ fn ft_alpha_font_lock_fontify_define_symbol_props_deep() {
 
 #[test]
 fn ft_alpha_face_overlay_face_at_marker_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face-at-marker bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -32758,8 +30295,6 @@ fn ft_alpha_face_overlay_face_at_marker_positions() {
 
 #[test]
 fn ft_alpha_face_text_property_custom_variables_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-list-fbound t list-faces t face-count 186 custom-face-fbound t default-face-spec-fbound t)""#
     ]];
@@ -32777,8 +30312,6 @@ fn ft_alpha_face_text_property_custom_variables_face_deep() {
 
 #[test]
 fn ft_beyond_face_overlay_face_from_make_overlay_to_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (num-overlays-before 0 create 0 char-no-overlay nil verify-empty 0)""#
     ]];
@@ -32797,8 +30330,6 @@ fn ft_beyond_face_overlay_face_from_make_overlay_to_delete() {
 
 #[test]
 fn ft_beyond_font_lock_fontify_setf_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (setf-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -32816,8 +30347,6 @@ fn ft_beyond_font_lock_fontify_setf_deep() {
 
 #[test]
 fn ft_beyond_face_overlay_text_prop_outside_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (tp-bold bold ov-italic italic tp-underline underline cleaned)""#
     ]];
@@ -32840,8 +30369,6 @@ fn ft_beyond_face_overlay_text_prop_outside_overlay() {
 
 #[test]
 fn ft_beyond_face_text_property_there_then_not_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face italic intervals 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -32859,8 +30386,6 @@ fn ft_beyond_face_text_property_there_then_not_deep() {
 
 #[test]
 fn ft_countless_face_overlay_property_priority_mixed_signs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (winning (:foreground \"green\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -32878,8 +30403,6 @@ fn ft_countless_face_overlay_property_priority_mixed_signs() {
 
 #[test]
 fn ft_countless_font_lock_fontify_setf_with_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (setf-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -32897,8 +30420,6 @@ fn ft_countless_font_lock_fontify_setf_with_plist() {
 
 #[test]
 fn ft_countless_face_overlay_face_get_before_before_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-set nil after-set bold after-nil nil after-non-nil italic cleaned)""#
     ]];
@@ -32919,8 +30440,6 @@ fn ft_countless_face_overlay_face_get_before_before_set() {
 
 #[test]
 fn ft_countless_face_text_property_near_bob_and_eob() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-at-1 bold face-at-2 bold face-at-3 bold interval-count 1 next-from-0 nil prev-from-4 nil)""#
     ]];
@@ -32942,8 +30461,6 @@ fn ft_countless_face_text_property_near_bob_and_eob() {
 
 #[test]
 fn ft_ultimate_face_overlay_face_three_way_priority_tie() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (three-tie (:foreground \"blue\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -32961,8 +30478,6 @@ fn ft_ultimate_face_overlay_face_three_way_priority_tie() {
 
 #[test]
 fn ft_ultimate_font_lock_fontify_with_atomic_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (atomic-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -32981,8 +30496,6 @@ fn ft_ultimate_font_lock_fontify_with_atomic_deep() {
 
 #[test]
 fn ft_ultimate_face_overlay_last_ordered_same_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (last-wins (:foreground \"last\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -32999,8 +30512,6 @@ fn ft_ultimate_face_overlay_last_ordered_same_priority() {
 
 #[test]
 fn ft_ultimate_face_text_property_classify_faces_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (classify ((1 2) (4 5 6) (3)) intervals 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33024,8 +30535,6 @@ fn ft_ultimate_face_text_property_classify_faces_deep() {
 
 #[test]
 fn ft_infinite_face_overlay_face_put_nil_after_non_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face-after-nil nil char-after-nil nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33044,8 +30553,6 @@ fn ft_infinite_face_overlay_face_put_nil_after_non_nil() {
 
 #[test]
 fn ft_infinite_font_lock_fontify_with_special_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (special-form-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33063,8 +30570,6 @@ fn ft_infinite_font_lock_fontify_with_special_form() {
 
 #[test]
 fn ft_infinite_face_overlay_face_compare_two_equal_priorities() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (equal t winning (:foreground \"B\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33082,8 +30587,6 @@ fn ft_infinite_face_overlay_face_compare_two_equal_priorities() {
 
 #[test]
 fn ft_infinite_face_text_property_get_property_with_buffer_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (prop-in-range 1 prop-not-found nil not-all nil not-all-with-object 1)""#
     ]];
@@ -33103,8 +30606,6 @@ fn ft_infinite_face_text_property_get_property_with_buffer_limit() {
 
 #[test]
 fn ft_boundless_face_overlay_face_stepping_nil_bold_italic_underline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (step-nil nil step-bold bold step-nil2 nil step-italic italic step-nil3 nil step-underline underline cleaned)""#
     ]];
@@ -33127,8 +30628,6 @@ fn ft_boundless_face_overlay_face_stepping_nil_bold_italic_underline() {
 
 #[test]
 fn ft_boundless_font_lock_fontify_cl_eval_when_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (cl-eval-when-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33146,8 +30645,6 @@ fn ft_boundless_font_lock_fontify_cl_eval_when_deep() {
 
 #[test]
 fn ft_boundless_face_overlay_face_buffer_string_with_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (buf-str \"AAAAA\" buf-substr \"AAAA\" face-pos3 bold cleaned)""#
     ]];
@@ -33168,8 +30665,6 @@ fn ft_boundless_face_overlay_face_buffer_string_with_props() {
 
 #[test]
 fn ft_boundless_face_text_property_find_face_with_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (first-bold 1 next-bold-after-first 11 no-more-bold 11 italic-at 6 no-underline nil intervals 3)""#
     ]];
@@ -33193,8 +30688,6 @@ fn ft_boundless_face_text_property_find_face_with_predicate() {
 
 #[test]
 fn ft_eternal_face_overlay_face_reading_in_tight_loop_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (all-equal t first-val bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33215,8 +30708,6 @@ fn ft_eternal_face_overlay_face_reading_in_tight_loop_deep() {
 
 #[test]
 fn ft_eternal_font_lock_fontify_functionp_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (functionp-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33234,8 +30725,6 @@ fn ft_eternal_font_lock_fontify_functionp_deep() {
 
 #[test]
 fn ft_eternal_face_overlay_face_priority_string_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A bare non-integer PRIORITY has no GNU contract: `make_sortvec_item'
     // (buffer.c:3285) assigns `priority' only for nil, a fixnum or a cons, and
     // `get_char_property_and_overlay' (textprop.c:638) passes an uninitialized
@@ -33266,8 +30755,6 @@ fn ft_eternal_face_overlay_face_priority_string_comparison() {
 
 #[test]
 fn ft_eternal_face_text_property_iterate_all_intervals_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (interval-count 4 all ((0 4 nil) (4 9 nil) (9 14 nil) (14 20 nil)))""#
     ]];
@@ -33295,8 +30782,6 @@ fn ft_eternal_face_text_property_iterate_all_intervals_deep() {
 
 #[test]
 fn ft_perpetual_face_overlay_face_property_plist_as_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (plist-len 2 face-entry nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33315,8 +30800,6 @@ fn ft_perpetual_face_overlay_face_property_plist_as_alist() {
 
 #[test]
 fn ft_perpetual_font_lock_fontify_subrp_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (subrp-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33334,8 +30817,6 @@ fn ft_perpetual_font_lock_fontify_subrp_deep() {
 
 #[test]
 fn ft_perpetual_face_overlay_after_delete_then_nil_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33352,8 +30833,6 @@ fn ft_perpetual_face_overlay_after_delete_then_nil_face() {
 
 #[test]
 fn ft_perpetual_face_text_property_text_before_property_change_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (no-props-yet (nil nil) after-put (bold bold) intervals 1)""#
     ]];
@@ -33371,8 +30850,6 @@ fn ft_perpetual_face_text_property_text_before_property_change_deep() {
 
 #[test]
 fn ft_relentless_face_overlay_face_text_prop_delete_region_remains() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-delete (bold bold) after-delete-ov-region (buffer #(\"BBBBB\" 0 5 (face italic)) face-at bold) cleaned)""#
     ]];
@@ -33393,8 +30870,6 @@ fn ft_relentless_face_overlay_face_text_prop_delete_region_remains() {
 
 #[test]
 fn ft_relentless_font_lock_fontify_byte_compile_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (byte-compile-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33412,8 +30887,6 @@ fn ft_relentless_font_lock_fontify_byte_compile_deep() {
 
 #[test]
 fn ft_relentless_face_overlay_make_in_empty_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (empty-start 1 empty-end 1 face bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33431,8 +30904,6 @@ fn ft_relentless_face_overlay_make_in_empty_buffer() {
 
 #[test]
 fn ft_relentless_face_text_property_get_unset_reports_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-unset nil fontified-unset nil mouse-face-unset nil after-set bold after-remove nil intervals-after-remove 1)""#
     ]];
@@ -33453,8 +30924,6 @@ fn ft_relentless_face_text_property_get_unset_reports_nil() {
 
 #[test]
 fn ft_unstoppable_face_overlay_face_text_prop_union_intersection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (union-bold-only-pos3 bold intersection-bold-italic-pos8 italic italic-only-pos13 italic underline-only-pos18 underline cleaned)""#
     ]];
@@ -33478,8 +30947,6 @@ fn ft_unstoppable_face_overlay_face_text_prop_union_intersection() {
 
 #[test]
 fn ft_unstoppable_font_lock_fontify_macroexpand_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (macroexpand-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33497,8 +30964,6 @@ fn ft_unstoppable_font_lock_fontify_macroexpand_deep() {
 
 #[test]
 fn ft_unstoppable_face_overlay_face_survive_insert_newline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-before-newline bold face-after-newline bold ov-start 1 ov-end 7 cleaned)""#
     ]];
@@ -33522,8 +30987,6 @@ fn ft_unstoppable_face_overlay_face_survive_insert_newline() {
 
 #[test]
 fn ft_unstoppable_face_text_property_interval_list_empty_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (intervals-empty 0 after-insert 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33537,8 +31000,6 @@ fn ft_unstoppable_face_text_property_interval_list_empty_buffer() {
 
 #[test]
 fn ft_tireless_face_overlay_face_check_every_attr_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (plist-len 22 keys (:foreground :background :weight :slant :underline :overline :strike-through :box :inverse-video :extend :height) num-attrs 11 cleaned)""#
     ]];
@@ -33560,8 +31021,6 @@ fn ft_tireless_face_overlay_face_check_every_attr_deep() {
 
 #[test]
 fn ft_tireless_font_lock_fontify_featurep_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (featurep-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -33580,8 +31039,6 @@ fn ft_tireless_font_lock_fontify_featurep_deep() {
 
 #[test]
 fn ft_tireless_face_overlay_face_with_mixed_face_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (winning (italic underline) cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33599,8 +31056,6 @@ fn ft_tireless_face_overlay_face_with_mixed_face_types() {
 
 #[test]
 fn ft_tireless_face_text_property_zero_len_property_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-pos1 bold face-pos2 bold next-from-1 nil prev-from-3 nil intervals 1)""#
     ]];
@@ -33621,8 +31076,6 @@ fn ft_tireless_face_text_property_zero_len_property_boundary() {
 
 #[test]
 fn ft_ceaseless_face_overlay_short_vs_long_with_priority_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (under-both (:background \"red\") short-ranges (:background \"blue\") long-only (:background \"blue\") cleaned)""#
     ]];
@@ -33643,8 +31096,6 @@ fn ft_ceaseless_face_overlay_short_vs_long_with_priority_deep() {
 
 #[test]
 fn ft_ceaseless_font_lock_fontify_provide_require_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (provide-face font-lock-keyword-face require-face font-lock-keyword-face fontified nil)""#
     ]];
@@ -33665,8 +31116,6 @@ fn ft_ceaseless_font_lock_fontify_provide_require_deep() {
 
 #[test]
 fn ft_ceaseless_face_overlay_face_all_props_enum_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (len 1 has-face (face bold) face-val bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -33687,8 +31136,6 @@ fn ft_ceaseless_face_overlay_face_all_props_enum_deep() {
 
 #[test]
 fn ft_ceaseless_face_text_property_object_equals_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (intervals-str 1 buffer-vs-str t different-obj-intervals-differ nil)""#
     ]];
@@ -33712,8 +31159,6 @@ fn ft_ceaseless_face_text_property_object_equals_deep() {
 
 #[test]
 fn ft_forever_face_overlay_face_priority_increase_decrease_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (init (:foreground \"C\") ov1-to-4 (:foreground \"A\") ov3-to-0 (:foreground \"A\") ov2-to-5 (:foreground \"B\") cleaned)""#
     ]];
@@ -33736,8 +31181,6 @@ fn ft_forever_face_overlay_face_priority_increase_decrease_cycle() {
 
 #[test]
 fn ft_forever_font_lock_fontify_keyword_constant_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (const-name-face font-lock-variable-name-face fontified nil)""#
     ]];
@@ -33757,8 +31200,6 @@ fn ft_forever_font_lock_fontify_keyword_constant_deep() {
 
 #[test]
 fn ft_forever_face_overlay_delete_all_then_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (no-overlays 0 no-face nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33774,8 +31215,6 @@ fn ft_forever_face_overlay_delete_all_then_check() {
 
 #[test]
 fn ft_forever_face_text_property_face_save_restore_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-copy bold copy-has-face (has-face bold intervals 1) original-still-has bold)""#
     ]];
@@ -33797,8 +31236,6 @@ fn ft_forever_face_text_property_face_save_restore_buffer() {
 
 #[test]
 fn ft_endless_face_overlay_face_priority_identical_three_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (three-at-same-prio (:foreground \"blue\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -33817,8 +31254,6 @@ fn ft_endless_face_overlay_face_priority_identical_three_deep() {
 
 #[test]
 fn ft_endless_font_lock_fontify_with_load_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (load-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33836,8 +31271,6 @@ fn ft_endless_font_lock_fontify_with_load_deep() {
 
 #[test]
 fn ft_endless_face_overlay_face_with_just_height() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face (:height 2.0) height-val 2.0 cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33855,8 +31288,6 @@ fn ft_endless_face_overlay_face_with_just_height() {
 
 #[test]
 fn ft_endless_face_text_property_face_with_relation_to_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (window-start-fbound t window-end-fbound t face-at-point nil intervals 1)""#
     ]];
@@ -33876,8 +31307,6 @@ fn ft_endless_face_text_property_face_with_relation_to_window() {
 
 #[test]
 fn ft_unending_face_overlay_face_nil_cycle_five_times() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (s1 bold s2 nil s3 italic s4 nil s5 underline cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -33898,8 +31327,6 @@ fn ft_unending_face_overlay_face_nil_cycle_five_times() {
 
 #[test]
 fn ft_unending_font_lock_fontify_read_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (read-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33917,8 +31344,6 @@ fn ft_unending_font_lock_fontify_read_deep() {
 
 #[test]
 fn ft_unending_face_overlay_start_at_bob_end_at_eob() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (first-line bold second-line bold third-line bold cleaned)""#
     ]];
@@ -33939,8 +31364,6 @@ fn ft_unending_face_overlay_start_at_bob_end_at_eob() {
 
 #[test]
 fn ft_unending_face_text_property_get_char_property_at_point_min() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (at-point-min bold at-point-max bold no-props-pos6 nil intervals 1)""#
     ]];
@@ -33960,8 +31383,6 @@ fn ft_unending_face_text_property_get_char_property_at_point_min() {
 
 #[test]
 fn ft_persistent_face_overlay_buffer_string_properties_preserved() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (buffer-has-face nil string-no-face nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33980,8 +31401,6 @@ fn ft_persistent_face_overlay_buffer_string_properties_preserved() {
 
 #[test]
 fn ft_persistent_font_lock_fontify_getf_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (getf-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33999,8 +31418,6 @@ fn ft_persistent_font_lock_fontify_getf_deep() {
 
 #[test]
 fn ft_persistent_face_overlay_face_priority_check_after_delete_other() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-delete (:foreground \"green\") after-delete (:foreground \"red\") cleaned)""#
     ]];
@@ -34020,8 +31437,6 @@ fn ft_persistent_face_overlay_face_priority_check_after_delete_other() {
 
 #[test]
 fn ft_persistent_face_text_property_face_empty_region_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (after-empty-put nil intervals 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34037,8 +31452,6 @@ fn ft_persistent_face_text_property_face_empty_region_put() {
 
 #[test]
 fn ft_continual_face_overlay_face_survives_multiple_inserts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ov-start 1 ov-end 9 face-pos3 bold face-pos6 bold cleaned)""#
     ]];
@@ -34063,8 +31476,6 @@ fn ft_continual_face_overlay_face_survives_multiple_inserts() {
 
 #[test]
 fn ft_continual_font_lock_fontify_memq_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (memq-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34082,8 +31493,6 @@ fn ft_continual_font_lock_fontify_memq_deep() {
 
 #[test]
 fn ft_continual_face_overlay_face_while_narrowed_then_widened() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-narrowed bold face-widened bold ov-start 1 ov-end 16 cleaned)""#
     ]];
@@ -34106,8 +31515,6 @@ fn ft_continual_face_overlay_face_while_narrowed_then_widened() {
 
 #[test]
 fn ft_continual_face_text_property_filter_by_value_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (bold-positions (1 2 3 4 5) italic-positions (6 7 8 9 10) underline-positions (11 12 13 14 15) intervals 3)""#
     ]];
@@ -34144,8 +31551,6 @@ fn ft_continual_face_text_property_filter_by_value_deep() {
 
 #[test]
 fn ft_1300_face_overlay_face_priority_random_shuffle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (sorted (:foreground \"C\") shuffle (:foreground \"B\") cleaned)""#
     ]];
@@ -34166,8 +31571,6 @@ fn ft_1300_face_overlay_face_priority_random_shuffle() {
 
 #[test]
 fn ft_1300_font_lock_fontify_remq_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (remq-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34185,8 +31588,6 @@ fn ft_1300_font_lock_fontify_remq_deep() {
 
 #[test]
 fn ft_1300_face_overlay_face_total_reset_after_delete_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-delete-all italic after-delete-all nil no-overlays-left 0)""#
     ]];
@@ -34206,8 +31607,6 @@ fn ft_1300_face_overlay_face_total_reset_after_delete_all() {
 
 #[test]
 fn ft_1300_face_text_property_object_intervals_on_static_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (len 5 intervals 1 face-at-0 bold face-at-4 bold fontified-at-2 t)""#
     ]];
@@ -34226,8 +31625,6 @@ fn ft_1300_face_text_property_object_intervals_on_static_string() {
 
 #[test]
 fn ft_ongoing_face_overlay_face_tiebreaker_last_created_wins() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (last-created-wins (:foreground \"last-created\") cleaned)""#
     ]];
@@ -34246,8 +31643,6 @@ fn ft_ongoing_face_overlay_face_tiebreaker_last_created_wins() {
 
 #[test]
 fn ft_ongoing_font_lock_fontify_assq_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (assq-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34265,8 +31660,6 @@ fn ft_ongoing_font_lock_fontify_assq_deep() {
 
 #[test]
 fn ft_ongoing_face_overlay_face_steal_priority_mid_stream() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-steal (:foreground \"green\") after-steal (:foreground \"green\") cleaned)""#
     ]];
@@ -34286,8 +31679,6 @@ fn ft_ongoing_face_overlay_face_steal_priority_mid_stream() {
 
 #[test]
 fn ft_ongoing_face_text_property_face_index_of_prop_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (bold-starts (0 4) bold-end 1 italic-start 5 intervals 2)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -34307,8 +31698,6 @@ fn ft_ongoing_face_text_property_face_index_of_prop_deep() {
 
 #[test]
 fn ft_momentum_face_overlay_face_on_multibyte_content_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face-pos1 bold face-pos3 bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34326,8 +31715,6 @@ fn ft_momentum_face_overlay_face_on_multibyte_content_deep() {
 
 #[test]
 fn ft_momentum_font_lock_fontify_memql_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (memql-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34345,8 +31732,6 @@ fn ft_momentum_font_lock_fontify_memql_deep() {
 
 #[test]
 fn ft_momentum_face_overlay_create_delete_pause_verify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (no-face nil after-create nil after-delete nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34362,8 +31747,6 @@ fn ft_momentum_face_overlay_create_delete_pause_verify() {
 
 #[test]
 fn ft_momentum_face_text_property_get_all_properties_on_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (props-pair-count 1 face-present face face-value bold)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -34382,8 +31765,6 @@ fn ft_momentum_face_text_property_get_all_properties_on_buffer() {
 
 #[test]
 fn ft_drive_face_overlay_face_priority_100_vs_200() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (higher-wins (:foreground \"higher\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34400,8 +31781,6 @@ fn ft_drive_face_overlay_face_priority_100_vs_200() {
 
 #[test]
 fn ft_drive_font_lock_fontify_assoc_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (assoc-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34419,8 +31798,6 @@ fn ft_drive_font_lock_fontify_assoc_deep() {
 
 #[test]
 fn ft_drive_face_overlay_face_put_symbol_then_plist_then_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (symbol bold plist (:foreground \"red\") symbol-again italic cleaned)""#
     ]];
@@ -34440,8 +31817,6 @@ fn ft_drive_face_overlay_face_put_symbol_then_plist_then_symbol() {
 
 #[test]
 fn ft_drive_face_text_property_find_all_property_any_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (first-bold 1 second-bold 9 no-third 9 no-longer nil intervals 3)""#
     ]];
@@ -34463,8 +31838,6 @@ fn ft_drive_face_text_property_find_all_property_any_deep() {
 
 #[test]
 fn ft_advance_face_overlay_face_priority_triple_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (init-c (:foreground \"C\") a-to-4 (:foreground \"A\") c-to-0 (:foreground \"A\") b-to-5 (:foreground \"B\") cleaned)""#
     ]];
@@ -34487,8 +31860,6 @@ fn ft_advance_face_overlay_face_priority_triple_cycle() {
 
 #[test]
 fn ft_advance_font_lock_fontify_rassoc_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (rassoc-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34506,8 +31877,6 @@ fn ft_advance_font_lock_fontify_rassoc_deep() {
 
 #[test]
 fn ft_advance_face_overlay_face_text_prop_within_overlay_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (text-only-pos1 bold overlay-pos1 bold mixed-pos5 (char italic text bold) ov-only-pos8 italic text-only-pos9 nil cleaned)""#
     ]];
@@ -34531,8 +31900,6 @@ fn ft_advance_face_overlay_face_text_prop_within_overlay_check() {
 
 #[test]
 fn ft_advance_face_text_property_text_property_any_on_entire_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (any-bold 1 not-all-nil 1 all-bold nil intervals 1)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -34551,8 +31918,6 @@ fn ft_advance_face_text_property_text_property_any_on_entire_buffer() {
 
 #[test]
 fn ft_sprint_face_overlay_face_high_numeric_vs_symbolic_prio() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (stored (100 high) dropped-symbol numeric-winner (:foreground \"red\") cleaned)""#
     ]];
@@ -34579,8 +31944,6 @@ fn ft_sprint_face_overlay_face_high_numeric_vs_symbolic_prio() {
 
 #[test]
 fn ft_sprint_font_lock_fontify_plist_member_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (plist-member-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34598,8 +31961,6 @@ fn ft_sprint_font_lock_fontify_plist_member_deep() {
 
 #[test]
 fn ft_sprint_face_overlay_face_oob_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (oob-start out oob-end out valid bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34618,8 +31979,6 @@ fn ft_sprint_face_overlay_face_oob_access() {
 
 #[test]
 fn ft_sprint_face_text_property_next_property_on_single_interval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (next-from-1 nil next-from-2 nil next-from-5 nil prev-from-6 nil prev-from-5 nil prev-from-2 nil intervals 1)""#
     ]];
@@ -34642,8 +32001,6 @@ fn ft_sprint_face_text_property_next_property_on_single_interval() {
 
 #[test]
 fn ft_charge_face_overlay_face_multi_step_priority_swap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (init (:foreground \"C\") a-to-4-b-to-1-c-to-2 (:foreground \"A\") reset (:foreground \"C\") cleaned)""#
     ]];
@@ -34665,8 +32022,6 @@ fn ft_charge_face_overlay_face_multi_step_priority_swap() {
 
 #[test]
 fn ft_charge_font_lock_fontify_remhash_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (remhash-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34684,8 +32039,6 @@ fn ft_charge_font_lock_fontify_remhash_deep() {
 
 #[test]
 fn ft_charge_face_overlay_face_typed_insert_verify_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (expanded (2 10) face-pos2 bold face-pos5 bold face-pos-last bold cleaned)""#
     ]];
@@ -34709,8 +32062,6 @@ fn ft_charge_face_overlay_face_typed_insert_verify_propagation() {
 
 #[test]
 fn ft_charge_face_text_property_face_multibyte_boundary_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ascii-before bold multibyte-mid1 bold multibyte-mid2 bold ascii-after bold intervals 1)""#
     ]];
@@ -34731,8 +32082,6 @@ fn ft_charge_face_text_property_face_multibyte_boundary_deep() {
 
 #[test]
 fn ft_surge2_face_overlay_face_exact_same_region_diff_prio() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (green-wins (:foreground \"green\") make-red-higher (:foreground \"red\") cleaned)""#
     ]];
@@ -34752,8 +32101,6 @@ fn ft_surge2_face_overlay_face_exact_same_region_diff_prio() {
 
 #[test]
 fn ft_surge2_font_lock_fontify_gethash_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (gethash-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34771,8 +32118,6 @@ fn ft_surge2_font_lock_fontify_gethash_deep() {
 
 #[test]
 fn ft_surge2_face_overlay_face_remove_text_prop_from_underlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-remove-tp (cp italic tp bold) after-remove-tp (cp italic tp nil) cleaned)""#
     ]];
@@ -34793,8 +32138,6 @@ fn ft_surge2_face_overlay_face_remove_text_prop_from_underlay() {
 
 #[test]
 fn ft_surge2_face_text_property_char_prop_after_delete_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (with-overlay italic after-delete-ov bold text-prop-fallthrough bold)""#
     ]];
@@ -34815,8 +32158,6 @@ fn ft_surge2_face_text_property_char_prop_after_delete_overlay() {
 
 #[test]
 fn ft_surge3_face_overlay_face_reverse_priority_effect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (high-wins (:foreground \"high\") reverse (:foreground \"low\") cleaned)""#
     ]];
@@ -34836,8 +32177,6 @@ fn ft_surge3_face_overlay_face_reverse_priority_effect() {
 
 #[test]
 fn ft_surge3_font_lock_fontify_puthash_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (puthash-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34855,8 +32194,6 @@ fn ft_surge3_font_lock_fontify_puthash_deep() {
 
 #[test]
 fn ft_surge3_face_overlay_face_preserve_face_after_delete_other() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (kept-face bold char-prop bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34874,8 +32211,6 @@ fn ft_surge3_face_overlay_face_preserve_face_after_delete_other() {
 
 #[test]
 fn ft_surge3_face_text_property_get_text_property_bob_eob_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (at-bob bold at-eob nil intervals 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34892,8 +32227,6 @@ fn ft_surge3_face_text_property_get_text_property_bob_eob_deep() {
 
 #[test]
 fn ft_flow_face_overlay_face_priority_same_size_different_layer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (outer-only-pos3 (:background \"outer\") inner-pos10 (:background \"inner\") outer-only-pos18 (:background \"outer\") cleaned)""#
     ]];
@@ -34914,8 +32247,6 @@ fn ft_flow_face_overlay_face_priority_same_size_different_layer() {
 
 #[test]
 fn ft_flow_font_lock_fontify_clrhash_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (clrhash-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34933,8 +32264,6 @@ fn ft_flow_font_lock_fontify_clrhash_deep() {
 
 #[test]
 fn ft_flow_face_overlay_face_set_face_on_zero_width_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (expanded-start 1 expanded-end 1 face-at-pos1 nil cleaned)""#
     ]];
@@ -34956,8 +32285,6 @@ fn ft_flow_face_overlay_face_set_face_on_zero_width_deep() {
 
 #[test]
 fn ft_flow_face_text_property_text_before_and_after_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (A-face bold B-face nil intervals 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -34975,8 +32302,6 @@ fn ft_flow_face_text_property_text_before_and_after_face_deep() {
 
 #[test]
 fn ft_stream_face_overlay_face_nested_priority_3layer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (L1-only (:background \"L1\") L2-region (:background \"L2\") L3-region (:background \"L3\") cleaned)""#
     ]];
@@ -34998,8 +32323,6 @@ fn ft_stream_face_overlay_face_nested_priority_3layer() {
 
 #[test]
 fn ft_stream_font_lock_fontify_maphash_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (maphash-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35017,8 +32340,6 @@ fn ft_stream_font_lock_fontify_maphash_deep() {
 
 #[test]
 fn ft_stream_face_overlay_face_verify_after_front_advance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (start-after 1 end-after 7 face-at-pos bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -35041,8 +32362,6 @@ fn ft_stream_face_overlay_face_verify_after_front_advance() {
 
 #[test]
 fn ft_stream_face_text_property_text_property_search_forward_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (next-bold-from-1 6 next-italic-from-bold-end 11 prev-bold-from-italic-start 6 prev-nothing-from-italic-end 11 intervals 3)""#
     ]];
@@ -35064,8 +32383,6 @@ fn ft_stream_face_text_property_text_property_search_forward_backward() {
 
 #[test]
 fn ft_wave_face_overlay_face_make_3_overlays_cycle_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (cycle1 (:foreground \"C\") cycle2 (:foreground \"C\") cycle3 (:foreground \"B\") cleaned)""#
     ]];
@@ -35087,8 +32404,6 @@ fn ft_wave_face_overlay_face_make_3_overlays_cycle_priority() {
 
 #[test]
 fn ft_wave_font_lock_fontify_hash_table_count_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (hash-table-count-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35106,8 +32421,6 @@ fn ft_wave_font_lock_fontify_hash_table_count_deep() {
 
 #[test]
 fn ft_wave_face_overlay_face_rear_advance_test_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (end-after-insert 6 face-at-end bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35128,8 +32441,6 @@ fn ft_wave_face_overlay_face_rear_advance_test_deep() {
 
 #[test]
 fn ft_wave_face_text_property_multi_face_interval_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (ints ((0 2 nil) (2 4 nil) (4 6 nil)) count 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35148,8 +32459,6 @@ fn ft_wave_face_text_property_multi_face_interval_sort() {
 
 #[test]
 fn ft_current_face_overlay_face_priority_big_values_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (big-wins (:foreground \"big\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35166,8 +32475,6 @@ fn ft_current_face_overlay_face_priority_big_values_deep() {
 
 #[test]
 fn ft_current_font_lock_fontify_copy_sequence_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (copy-seq-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35185,8 +32492,6 @@ fn ft_current_font_lock_fontify_copy_sequence_deep() {
 
 #[test]
 fn ft_current_face_overlay_face_multiple_overlays_and_text_prop_blend() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (char-prop-from-ov italic text-prop-unchanged bold after-delete-ov bold text-still bold)""#
     ]];
@@ -35207,8 +32512,6 @@ fn ft_current_face_overlay_face_multiple_overlays_and_text_prop_blend() {
 
 #[test]
 fn ft_current_face_text_property_property_chain_length_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face-changes 1 intervals 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35231,8 +32534,6 @@ fn ft_current_face_text_property_property_chain_length_deep() {
 
 #[test]
 fn ft_now_face_overlay_face_priority_float_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A bare float PRIORITY is left unassigned by `make_sortvec_item'
     // (buffer.c:3285), so GNU compares stack garbage.  A float car of a cons
     // is defined to read as 0 (buffer.c:3307) and loses to the fixnum 2.
@@ -35252,8 +32553,6 @@ fn ft_now_face_overlay_face_priority_float_comparison() {
 
 #[test]
 fn ft_now_font_lock_fontify_string_to_number_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (string-to-num-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35271,8 +32570,6 @@ fn ft_now_font_lock_fontify_string_to_number_deep() {
 
 #[test]
 fn ft_now_face_overlay_face_string_property_both_sides_rich() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-face #(\"START\" 0 5 (face bold)) after-face #(\"END\" 0 3 (face underline)) core-face italic cleaned)""#
     ]];
@@ -35295,8 +32592,6 @@ fn ft_now_face_overlay_face_string_property_both_sides_rich() {
 
 #[test]
 fn ft_now_face_text_property_find_property_with_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (find-bold 1 find-bold-after-6 nil find-italic 6 find-italic-after-7 7 no-underline nil intervals 2)""#
     ]];
@@ -35319,8 +32614,6 @@ fn ft_now_face_text_property_find_property_with_limit() {
 
 #[test]
 fn ft_go_face_overlay_face_consistency_after_every_operation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((init nil) (set-bold bold) (set-nil nil) (set-italic italic) (deleted ov-deleted))""#
     ]];
@@ -35341,8 +32634,6 @@ fn ft_go_face_overlay_face_consistency_after_every_operation() {
 
 #[test]
 fn ft_go_font_lock_fontify_number_to_string_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (num-to-str-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35360,8 +32651,6 @@ fn ft_go_font_lock_fontify_number_to_string_deep() {
 
 #[test]
 fn ft_go_face_overlay_face_immediate_recreate_after_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (recreated-face italic char-prop italic cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35382,8 +32671,6 @@ fn ft_go_face_overlay_face_immediate_recreate_after_delete() {
 
 #[test]
 fn ft_go_face_text_property_exhaustive_prop_changes_history() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((t0 nil nil nil) (t1 bold bold bold) (t2 nil nil nil))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -35403,8 +32690,6 @@ fn ft_go_face_text_property_exhaustive_prop_changes_history() {
 
 #[test]
 fn ft_fast_face_overlay_face_verify_plist_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (current (:foreground \"blue\") fg \"blue\" cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -35425,8 +32710,6 @@ fn ft_fast_face_overlay_face_verify_plist_cycle() {
 
 #[test]
 fn ft_fast_font_lock_fontify_upcase_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (upcase-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35444,8 +32727,6 @@ fn ft_fast_font_lock_fontify_upcase_deep() {
 
 #[test]
 fn ft_fast_face_overlay_create_read_delete_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (step1 ok step2 ok step3 ok no-ov-left 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35462,8 +32743,6 @@ fn ft_fast_face_overlay_create_read_delete_sequence() {
 
 #[test]
 fn ft_fast_face_text_property_read_modify_read_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold italic underline 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35481,8 +32760,6 @@ fn ft_fast_face_text_property_read_modify_read_cycle() {
 
 #[test]
 fn ft_rapid_face_overlay_face_compare_face_after_reorder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (sorted (:foreground \"C\") reverse (:foreground \"B\") cleaned)""#
     ]];
@@ -35503,8 +32780,6 @@ fn ft_rapid_face_overlay_face_compare_face_after_reorder() {
 
 #[test]
 fn ft_rapid_font_lock_fontify_downcase_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (downcase-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35522,8 +32797,6 @@ fn ft_rapid_font_lock_fontify_downcase_deep() {
 
 #[test]
 fn ft_rapid_face_overlay_text_prop_char_prop_discrepancy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (text-prop bold char-prop italic different t cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -35544,8 +32817,6 @@ fn ft_rapid_face_overlay_text_prop_char_prop_discrepancy() {
 
 #[test]
 fn ft_rapid_face_text_property_object_intervals_with_identical_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (intervals 2 all-bold t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35567,8 +32838,6 @@ fn ft_rapid_face_text_property_object_intervals_with_identical_face() {
 
 #[test]
 fn ft_blitz_face_overlay_face_four_overlay_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (D-wins (:foreground \"D\") rotate (:foreground \"C\") cleaned)""#
     ]];
@@ -35590,8 +32859,6 @@ fn ft_blitz_face_overlay_face_four_overlay_stress() {
 
 #[test]
 fn ft_blitz_font_lock_fontify_capitalize_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (capitalize-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35609,8 +32876,6 @@ fn ft_blitz_font_lock_fontify_capitalize_deep() {
 
 #[test]
 fn ft_blitz_face_overlay_face_prop_inheritance_across_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:inherit bold :slant italic) inherit-val bold slant-val italic cleaned)""#
     ]];
@@ -35631,8 +32896,6 @@ fn ft_blitz_face_overlay_face_prop_inheritance_across_deep() {
 
 #[test]
 fn ft_blitz_face_text_property_get_all_text_props_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (num-pairs 2 face-key-present (face bold) fontified-key-present (fontified t face bold))""#
     ]];
@@ -35653,8 +32916,6 @@ fn ft_blitz_face_text_property_get_all_text_props_deep() {
 
 #[test]
 fn ft_hyper_face_overlay_face_priority_six_levels_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (six-wins (:foreground \"6\") swap-top (:foreground \"1\") cleaned)""#
     ]];
@@ -35678,8 +32939,6 @@ fn ft_hyper_face_overlay_face_priority_six_levels_deep() {
 
 #[test]
 fn ft_hyper_font_lock_fontify_substring_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (substring-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35697,8 +32956,6 @@ fn ft_hyper_font_lock_fontify_substring_deep() {
 
 #[test]
 fn ft_hyper_face_overlay_face_with_negative_height() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK cleaned""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35717,8 +32974,6 @@ fn ft_hyper_face_overlay_face_with_negative_height() {
 
 #[test]
 fn ft_hyper_face_text_property_prop_predicate_scan_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (all-fontified t intervals-face 2 intervals-fontified 2)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -35743,8 +32998,6 @@ fn ft_hyper_face_text_property_prop_predicate_scan_deep() {
 
 #[test]
 fn ft_turbo_face_overlay_face_priority_large_gap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (high-wins (:foreground \"high\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35761,8 +33014,6 @@ fn ft_turbo_face_overlay_face_priority_large_gap() {
 
 #[test]
 fn ft_turbo_font_lock_fontify_match_string_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (match-string-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35780,8 +33031,6 @@ fn ft_turbo_font_lock_fontify_match_string_deep() {
 
 #[test]
 fn ft_turbo_face_overlay_with_property_inheritance_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face (:inherit default :foreground \"red\") inherit default char-prop (:inherit default :foreground \"red\") cleaned)""#
     ]];
@@ -35802,8 +33051,6 @@ fn ft_turbo_face_overlay_with_property_inheritance_edge() {
 
 #[test]
 fn ft_turbo_face_text_property_fast_cycle_put_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (cycle-results (bold italic bold italic bold) intervals 1)""#
     ]];
@@ -35822,8 +33069,6 @@ fn ft_turbo_face_text_property_fast_cycle_put_remove() {
 
 #[test]
 fn ft_mach_face_overlay_face_priority_reverse_top_two() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (C-wins (:foreground \"C\") B-to-40-then-A-to-50 (:foreground \"A\") C-to-0 (:foreground \"A\") cleaned)""#
     ]];
@@ -35845,8 +33090,6 @@ fn ft_mach_face_overlay_face_priority_reverse_top_two() {
 
 #[test]
 fn ft_mach_font_lock_fontify_replace_match_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (replace-match-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35864,8 +33107,6 @@ fn ft_mach_font_lock_fontify_replace_match_deep() {
 
 #[test]
 fn ft_mach_face_overlay_face_reset_face_via_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face underline char-prop underline cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35886,8 +33127,6 @@ fn ft_mach_face_overlay_face_reset_face_via_nil() {
 
 #[test]
 fn ft_mach_face_text_property_multi_prop_interval_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (intervals 3 pos1 (bold t) pos2 (bold t) pos5 (italic nil))""#
     ]];
@@ -35910,8 +33149,6 @@ fn ft_mach_face_text_property_multi_prop_interval_analysis() {
 
 #[test]
 fn ft_velocity_face_overlay_face_five_asymmetric_priorities() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (E-wins (:foreground \"E\") shuffle (:foreground \"A\") cleaned)""#
     ]];
@@ -35934,8 +33171,6 @@ fn ft_velocity_face_overlay_face_five_asymmetric_priorities() {
 
 #[test]
 fn ft_velocity_font_lock_fontify_regexp_quote_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (regexp-quote-face nil fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35953,8 +33188,6 @@ fn ft_velocity_font_lock_fontify_regexp_quote_deep() {
 
 #[test]
 fn ft_velocity_face_text_property_interval_live_updates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35972,8 +33205,6 @@ fn ft_velocity_face_text_property_interval_live_updates() {
 
 #[test]
 fn ft_velocity_face_overlay_face_buffer_kill_sanity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK bold""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35990,8 +33221,6 @@ fn ft_velocity_face_overlay_face_buffer_kill_sanity() {
 
 #[test]
 fn ft_divergence_font_lock_c_mode_regex_bracket() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (fontified nil face-a font-lock-variable-name-face)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -36009,8 +33238,6 @@ fn ft_divergence_font_lock_c_mode_regex_bracket() {
 
 #[test]
 fn ft_divergence_font_lock_cpp_mode_templates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36027,8 +33254,6 @@ fn ft_divergence_font_lock_cpp_mode_templates() {
 
 #[test]
 fn ft_divergence_next_property_change_inf_loop_guard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (next 2 prev 2 intervals 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36045,8 +33270,6 @@ fn ft_divergence_next_property_change_inf_loop_guard() {
 
 #[test]
 fn ft_divergence_font_weight_table_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (weight-table [[0 thin] [40 ultra-light ultralight extra-light extralight] [50 light] [55 semi-light semilight demilight] [80 regular normal unspecified book] [100 medium] [180 semi-bold semibold demibold demi-bold demi] [200 bold] [205 extra-bold extrabold ultra-bold ultrabold] [210 black heavy] [250 ultra-heavy ultraheavy]] width-table [[50 ultra-condensed ultracondensed] [63 extra-condensed extracondensed] [75 condensed compressed narrow] [87 semi-condensed semicondensed demicondensed] [100 normal medium regular unspecified] [113 semi-expanded semiexpanded demiexpanded] [125 expanded] [150 extra-expanded extraexpanded] [200 ultra-expanded ultraexpanded wide]])""#
     ]];
@@ -36063,8 +33286,6 @@ fn ft_divergence_font_weight_table_access() {
 
 #[test]
 fn ft_divergence_face_error_nil_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (copy-nil (error) set-attrib-nil-face (error) face-attrib-nil-face (error) face-font-nil (error))""#
     ]];
@@ -36081,8 +33302,6 @@ fn ft_divergence_face_error_nil_face() {
 
 #[test]
 fn ft_divergence_overlay_props_args_out_of_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (ov-start 1 ov-end 6 face italic)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36100,8 +33319,6 @@ fn ft_divergence_overlay_props_args_out_of_range() {
 
 #[test]
 fn ft_divergence_font_lock_c_mode_conditional_directive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36118,8 +33335,6 @@ fn ft_divergence_font_lock_c_mode_conditional_directive() {
 
 #[test]
 fn ft_divergence_face_copy_nonexistent_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (copy-nonexistent (error) make-face made-face facep-made [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] face-id-made 187)""#
     ]];
@@ -36136,8 +33351,6 @@ fn ft_divergence_face_copy_nonexistent_face() {
 
 #[test]
 fn ft_divergence2_face_internal_face_id_difference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default-id 0 bold-id 1 italic-id 2 underline-id 4 my-id-compare-id 186 non-existent-id no face-equal? t face-diff? nil)""#
     ]];
@@ -36159,8 +33372,6 @@ fn ft_divergence2_face_internal_face_id_difference() {
 
 #[test]
 fn ft_divergence2_font_lock_java_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (fontified nil public-face font-lock-keyword-face)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -36178,8 +33389,6 @@ fn ft_divergence2_font_lock_java_mode_fontify() {
 
 #[test]
 fn ft_divergence2_face_overlay_window_specific_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face bold window-bound t cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36198,8 +33407,6 @@ fn ft_divergence2_face_overlay_window_specific_face() {
 
 #[test]
 fn ft_divergence2_text_property_set_at_eob() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (ok nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36214,8 +33421,6 @@ fn ft_divergence2_text_property_set_at_eob() {
 
 #[test]
 fn ft_divergence2_face_set_face_bold_italic_underline_simul() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (weight bold slant italic underline t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36233,8 +33438,6 @@ fn ft_divergence2_face_set_face_bold_italic_underline_simul() {
 
 #[test]
 fn ft_divergence2_font_lock_python_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil def-face font-lock-keyword-face)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36251,8 +33454,6 @@ fn ft_divergence2_font_lock_python_mode_fontify() {
 
 #[test]
 fn ft_divergence2_face_remap_order_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (remap-add (alist-len 2 done reset))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36271,8 +33472,6 @@ fn ft_divergence2_face_remap_order_nested() {
 
 #[test]
 fn ft_divergence2_overlay_before_string_null_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face bold before-nil nil after-nil nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36293,8 +33492,6 @@ fn ft_divergence2_overlay_before_string_null_edge() {
 
 #[test]
 fn ft_hunt2_face_overlay_invisible_plus_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (face bold invisible t buffer-invis-spec no cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -36315,8 +33512,6 @@ fn ft_hunt2_face_overlay_invisible_plus_face_deep() {
 
 #[test]
 fn ft_hunt2_font_lock_ruby_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil def-face font-lock-keyword-face)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36333,8 +33528,6 @@ fn ft_hunt2_font_lock_ruby_mode_fontify() {
 
 #[test]
 fn ft_hunt2_face_set_face_extend_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (default-extend nil set-extend-t t set-extend-nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -36350,8 +33543,6 @@ fn ft_hunt2_face_set_face_extend_property() {
 
 #[test]
 fn ft_hunt2_text_property_face_on_overlay_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (at-boundary-5-tp bold at-boundary-6-tp italic at-boundary-5-cp bold at-boundary-6-cp italic intervals 2)""#
     ]];
@@ -36373,8 +33564,6 @@ fn ft_hunt2_text_property_face_on_overlay_boundary() {
 
 #[test]
 fn ft_hunt2_font_lock_js_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil func-face font-lock-keyword-face)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36391,8 +33580,6 @@ fn ft_hunt2_font_lock_js_mode_fontify() {
 
 #[test]
 fn ft_hunt2_face_overlay_priority_double_swap_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before (:foreground \"B\") swap1 (:foreground \"A\") swap2 (:foreground \"B\") swap3 (:foreground \"A\") cleaned)""#
     ]];
@@ -36414,8 +33601,6 @@ fn ft_hunt2_face_overlay_priority_double_swap_stress() {
 
 #[test]
 fn ft_chase2_face_overlay_face_delete_mid_insert_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ov-start 1 ov-end 11 face-pos3 bold face-pos7 bold cleaned)""#
     ]];
@@ -36440,8 +33625,6 @@ fn ft_chase2_face_overlay_face_delete_mid_insert_sequence() {
 
 #[test]
 fn ft_chase2_font_lock_sh_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (fontified nil shebang-face font-lock-comment-delimiter-face)""#
     ]];
@@ -36460,8 +33643,6 @@ fn ft_chase2_font_lock_sh_mode_fontify() {
 
 #[test]
 fn ft_chase2_face_overlay_priority_with_nil_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (no-prio-vs-zero-prio (:foreground \"with-prio\") cleaned)""#
     ]];
@@ -36480,8 +33661,6 @@ fn ft_chase2_face_overlay_priority_with_nil_default() {
 
 #[test]
 fn ft_chase2_text_property_face_intervals_object_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36495,8 +33674,6 @@ fn ft_chase2_text_property_face_intervals_object_type() {
 
 #[test]
 fn ft_sweep_face_overlay_buffer_substring_no_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (sub-no-props t len 5 face-by-char bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36516,8 +33693,6 @@ fn ft_sweep_face_overlay_buffer_substring_no_props() {
 
 #[test]
 fn ft_sweep_font_lock_makefile_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36534,8 +33709,6 @@ fn ft_sweep_font_lock_makefile_mode_fontify() {
 
 #[test]
 fn ft_sweep_face_set_face_inherit_multiple_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (inherit (bold italic underline))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36551,8 +33724,6 @@ fn ft_sweep_face_set_face_inherit_multiple_faces() {
 
 #[test]
 fn ft_sweep_text_property_interval_count_with_many_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-intervals 5 mixed-props (count 5 face-pos ((0 2 bold t) (2 3 bold nil) (3 6 bold nil) (6 7 bold nil) (7 10 bold t))))""#
     ]];
@@ -36575,8 +33746,6 @@ fn ft_sweep_text_property_interval_count_with_many_props() {
 
 #[test]
 fn ft_dash_face_overlay_face_priority_inversion_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (B-wins (:foreground \"B\") invert-all (:foreground \"C\") restore (:foreground \"B\") cleaned)""#
     ]];
@@ -36598,8 +33767,6 @@ fn ft_dash_face_overlay_face_priority_inversion_stress() {
 
 #[test]
 fn ft_dash_font_lock_css_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36616,8 +33783,6 @@ fn ft_dash_font_lock_css_mode_fontify() {
 
 #[test]
 fn ft_dash_face_overlay_face_with_cursor_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face bold cursor bar cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36636,8 +33801,6 @@ fn ft_dash_face_overlay_face_with_cursor_prop() {
 
 #[test]
 fn ft_dash_text_property_face_char_after_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (char-before-x bold x-face nil char-after-x bold intervals 3)""#
     ]];
@@ -36659,8 +33822,6 @@ fn ft_dash_text_property_face_char_after_insert() {
 
 #[test]
 fn ft_bolt_face_overlay_face_seven_way_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (winning (:foreground \"7\") promote-o1 (:foreground \"1\") cleaned)""#
     ]];
@@ -36685,8 +33846,6 @@ fn ft_bolt_face_overlay_face_seven_way_priority() {
 
 #[test]
 fn ft_bolt_font_lock_xml_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36704,8 +33863,6 @@ fn ft_bolt_font_lock_xml_mode_fontify() {
 
 #[test]
 fn ft_bolt_face_lazy_face_computation_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (face-after-create nil face-after-no-overlay nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -36723,8 +33880,6 @@ fn ft_bolt_face_lazy_face_computation_deep() {
 
 #[test]
 fn ft_bolt_text_property_intensive_put_remove_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (last-intervals 1 history-last-3 ((0 bold) (1 italic) (2 bold)))""#
     ]];
@@ -36745,8 +33900,6 @@ fn ft_bolt_text_property_intensive_put_remove_cycle() {
 
 #[test]
 fn ft_rocket_face_overlay_face_priority_jump_of_100000() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (initial (:foreground \"step2\") jump (:foreground \"step1\") cleaned)""#
     ]];
@@ -36766,8 +33919,6 @@ fn ft_rocket_face_overlay_face_priority_jump_of_100000() {
 
 #[test]
 fn ft_rocket_font_lock_diff_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36784,8 +33935,6 @@ fn ft_rocket_font_lock_diff_mode_fontify() {
 
 #[test]
 fn ft_rocket_face_overlay_face_put_same_value_twice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face bold char-prop bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36804,8 +33953,6 @@ fn ft_rocket_face_overlay_face_put_same_value_twice() {
 
 #[test]
 fn ft_rocket_text_property_face_read_every_pos_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all ((1 49 bold) (2 50 bold) (3 51 nil) (4 52 italic) (5 53 italic) (6 54 italic) (7 55 nil) (8 56 underline) (9 57 underline) (10 48 underline)) intervals 5)""#
     ]];
@@ -36830,8 +33977,6 @@ fn ft_rocket_text_property_face_read_every_pos_deep() {
 
 #[test]
 fn ft_jet_face_overlay_face_priority_warp_around_test() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (sorted (:foreground \"high\") reverse (:foreground \"low\") cleaned)""#
     ]];
@@ -36852,8 +33997,6 @@ fn ft_jet_face_overlay_face_priority_warp_around_test() {
 
 #[test]
 fn ft_jet_font_lock_perl_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36870,8 +34013,6 @@ fn ft_jet_font_lock_perl_mode_fontify() {
 
 #[test]
 fn ft_jet_face_string_with_props_in_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face italic display \"REPLACEMENT\" cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36890,8 +34031,6 @@ fn ft_jet_face_string_with_props_in_overlay() {
 
 #[test]
 fn ft_jet_text_property_face_set_multiple_regions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (regions (bold nil italic underline) intervals 4)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -36914,8 +34053,6 @@ fn ft_jet_text_property_face_set_multiple_regions() {
 
 #[test]
 fn ft_beam_face_overlay_face_at_point_max_min_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (at-bob bold at-eob nil intervals 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36932,8 +34069,6 @@ fn ft_beam_face_overlay_face_at_point_max_min_cycle() {
 
 #[test]
 fn ft_beam_font_lock_tcl_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -36950,8 +34085,6 @@ fn ft_beam_font_lock_tcl_mode_fontify() {
 
 #[test]
 fn ft_beam_face_overlay_face_plist_remove_key_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (new-face (:foreground \"green\") fg \"green\" bg-missing nil weight-missing nil cleaned)""#
     ]];
@@ -36974,8 +34107,6 @@ fn ft_beam_face_overlay_face_plist_remove_key_deep() {
 
 #[test]
 fn ft_beam_text_property_find_next_prop_across_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (next-bold 3 next-bold-to-italic 4 next-italic-to-underline 8 next-underline-to-nil nil prev-underline-to-italic 8 prev-italic-to-bold 4 prev-bold-to-nil nil intervals 5)""#
     ]];
@@ -37001,8 +34132,6 @@ fn ft_beam_text_property_find_next_prop_across_multiple() {
 
 #[test]
 fn ft_light_face_overlay_face_priority_insert_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (still-A (:foreground \"A\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37020,8 +34149,6 @@ fn ft_light_face_overlay_face_priority_insert_stress() {
 
 #[test]
 fn ft_light_font_lock_fortran_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37038,8 +34165,6 @@ fn ft_light_font_lock_fortran_mode_fontify() {
 
 #[test]
 fn ft_light_face_overlay_get_category_from_ov() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (category test-cat cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37056,8 +34181,6 @@ fn ft_light_face_overlay_get_category_from_ov() {
 
 #[test]
 fn ft_light_text_property_face_get_at_all_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (pos4-end-bold bold pos5-start-italic italic intervals 2 next-from-4 5 prev-from-5 nil)""#
     ]];
@@ -37079,8 +34202,6 @@ fn ft_light_text_property_face_get_at_all_boundaries() {
 
 #[test]
 fn ft_pulse_face_overlay_face_check_after_every_operation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((make 1 6) (set-bold bold bold) (set-prio 1) (deleted ok))""#
     ]];
@@ -37100,8 +34221,6 @@ fn ft_pulse_face_overlay_face_check_after_every_operation() {
 
 #[test]
 fn ft_pulse_font_lock_lisp_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (defun-face font-lock-keyword-face fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -37120,8 +34239,6 @@ fn ft_pulse_font_lock_lisp_mode_fontify() {
 
 #[test]
 fn ft_pulse_face_face_all_attributes_of_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (err error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37134,8 +34251,6 @@ fn ft_pulse_face_face_all_attributes_of_default() {
 
 #[test]
 fn ft_pulse_text_property_intervals_with_overlay_combos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (tp bold cp italic intervals 1 cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37155,8 +34270,6 @@ fn ft_pulse_text_property_intervals_with_overlay_combos() {
 
 #[test]
 fn ft_spark_face_overlay_face_delete_then_check_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (no-overlays-left 0 no-face-at-3 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37174,8 +34287,6 @@ fn ft_spark_face_overlay_face_delete_then_check_point() {
 
 #[test]
 fn ft_spark_font_lock_text_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil face nil intervals 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37195,8 +34306,6 @@ fn ft_spark_font_lock_text_mode_fontify() {
 
 #[test]
 fn ft_spark_face_overlay_priority_check_after_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face bold priority 42 cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37215,8 +34324,6 @@ fn ft_spark_face_overlay_priority_check_after_set() {
 
 #[test]
 fn ft_spark_text_property_reset_all_props_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before (face bold fontified t) after-remove-face nil after-remove-all (nil nil))""#
     ]];
@@ -37236,8 +34343,6 @@ fn ft_spark_text_property_reset_all_props_deep() {
 
 #[test]
 fn ft_flash_face_overlay_face_multi_move_overlay_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (pos1 (1 6 bold) pos2 (6 11 bold) pos3 (11 16 bold) cleaned)""#
     ]];
@@ -37258,8 +34363,6 @@ fn ft_flash_face_overlay_face_multi_move_overlay_deep() {
 
 #[test]
 fn ft_flash_font_lock_conf_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37276,8 +34379,6 @@ fn ft_flash_font_lock_conf_mode_fontify() {
 
 #[test]
 fn ft_flash_face_overlay_face_read_after_overlay_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (inside bold at-boundary bold outside nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -37297,8 +34398,6 @@ fn ft_flash_face_overlay_face_read_after_overlay_end() {
 
 #[test]
 fn ft_flash_text_property_interval_element_type_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (interval-type (integer integer) intervals 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37315,8 +34414,6 @@ fn ft_flash_text_property_interval_element_type_deep() {
 
 #[test]
 fn ft_burst_face_overlay_face_change_then_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (final (:foreground \"red\") char (:foreground \"red\") cleaned)""#
     ]];
@@ -37338,8 +34435,6 @@ fn ft_burst_face_overlay_face_change_then_check() {
 
 #[test]
 fn ft_burst_font_lock_scheme_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37356,8 +34451,6 @@ fn ft_burst_font_lock_scheme_mode_fontify() {
 
 #[test]
 fn ft_burst_face_overlay_line_prefix_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (line-pref \"  \" face bold cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37376,8 +34469,6 @@ fn ft_burst_face_overlay_line_prefix_face_deep() {
 
 #[test]
 fn ft_burst_text_property_face_interval_starts_and_ends() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (count 2 details ((0 4 nil) (4 10 nil)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37395,8 +34486,6 @@ fn ft_burst_text_property_face_interval_starts_and_ends() {
 
 #[test]
 fn ft_zap_face_overlay_face_attribute_mix_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (len 8 fg \"gold\" bg \"navy\" underline (:color \"red\" :style wave) strike t cleaned)""#
     ]];
@@ -37420,8 +34509,6 @@ fn ft_zap_face_overlay_face_attribute_mix_deep() {
 
 #[test]
 fn ft_zap_font_lock_awk_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37438,8 +34525,6 @@ fn ft_zap_font_lock_awk_mode_fontify() {
 
 #[test]
 fn ft_zap_face_overlay_get_all_properties_no_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (no-props nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37455,8 +34540,6 @@ fn ft_zap_face_overlay_get_all_properties_no_face() {
 
 #[test]
 fn ft_zap_text_property_face_single_char_bold_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (face bold intervals 1 next-prop nil prev-prop nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -37475,8 +34558,6 @@ fn ft_zap_text_property_face_single_char_bold_deep() {
 
 #[test]
 fn ft_blaze_face_overlay_face_mix_all_three_face_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (tp bold ov-face (:foreground \"red\") cp (:foreground \"red\") cleaned)""#
     ]];
@@ -37498,8 +34579,6 @@ fn ft_blaze_face_overlay_face_mix_all_three_face_types() {
 
 #[test]
 fn ft_blaze_font_lock_octave_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37516,8 +34595,6 @@ fn ft_blaze_font_lock_octave_mode_fontify() {
 
 #[test]
 fn ft_blaze_face_overlay_face_create_two_read_both() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ov1-face bold ov2-face italic cp-pos2 bold cp-pos5 italic cleaned)""#
     ]];
@@ -37539,8 +34616,6 @@ fn ft_blaze_face_overlay_face_create_two_read_both() {
 
 #[test]
 fn ft_blaze_text_property_merge_adjacent_same_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (intervals 2 pos1-face bold pos6-face bold merged-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -37560,8 +34635,6 @@ fn ft_blaze_text_property_merge_adjacent_same_face() {
 
 #[test]
 fn ft_flare_face_overlay_face_nil_reapply_cycle_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (final italic char italic cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37580,8 +34653,6 @@ fn ft_flare_face_overlay_face_nil_reapply_cycle_deep() {
 
 #[test]
 fn ft_flare_font_lock_sql_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37598,8 +34669,6 @@ fn ft_flare_font_lock_sql_mode_fontify() {
 
 #[test]
 fn ft_flare_face_overlay_face_read_on_non_existent_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK bold""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37615,8 +34684,6 @@ fn ft_flare_face_overlay_face_read_on_non_existent_overlay() {
 
 #[test]
 fn ft_flare_text_property_find_face_any_or_not_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (any-bold 1 not-all-bold nil any-italic nil not-all-italic 1)""#
     ]];
@@ -37636,8 +34703,6 @@ fn ft_flare_text_property_find_face_any_or_not_all() {
 
 #[test]
 fn ft_glow_face_overlay_face_stress_delete_insert_reset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (after-recreate italic char italic cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37658,8 +34723,6 @@ fn ft_glow_face_overlay_face_stress_delete_insert_reset() {
 
 #[test]
 fn ft_glow_font_lock_asm_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37676,8 +34739,6 @@ fn ft_glow_font_lock_asm_mode_fontify() {
 
 #[test]
 fn ft_glow_face_overlay_entire_buffer_single_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (line1 (:foreground \"red\") line2 (:foreground \"red\") line3 (:foreground \"red\") cleaned)""#
     ]];
@@ -37698,8 +34759,6 @@ fn ft_glow_face_overlay_entire_buffer_single_overlay() {
 
 #[test]
 fn ft_glow_text_property_interval_detail_each_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (char1 (bold bold) char2 (italic italic) char3 (italic italic) intervals 2)""#
     ]];
@@ -37720,8 +34779,6 @@ fn ft_glow_text_property_interval_detail_each_char() {
 
 #[test]
 fn ft_ember_face_overlay_priority_ascending_descending_verify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (descending-c (:foreground \"C\") ascending-c-to-5 (:foreground \"B\") ascending-a-to-35 (:foreground \"A\") cleaned)""#
     ]];
@@ -37743,8 +34800,6 @@ fn ft_ember_face_overlay_priority_ascending_descending_verify() {
 
 #[test]
 fn ft_ember_font_lock_verilog_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37761,8 +34816,6 @@ fn ft_ember_font_lock_verilog_mode_fontify() {
 
 #[test]
 fn ft_ember_face_overlay_face_deleted_ov_no_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (no-face nil char-no-face nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37781,8 +34834,6 @@ fn ft_ember_face_overlay_face_deleted_ov_no_props() {
 
 #[test]
 fn ft_ember_text_property_face_find_by_position_scan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (bold-regions (1 2 3 10 11) italic-regions (4 5 6) intervals 4)""#
     ]];
@@ -37814,8 +34865,6 @@ fn ft_ember_text_property_face_find_by_position_scan() {
 
 #[test]
 fn ft_ember2_face_overlay_face_put_large_plist_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (num-attrs 13 fg \"red\" bg \"green\" height 150 width expanded family \"Monospace\" cleaned)""#
     ]];
@@ -37840,8 +34889,6 @@ fn ft_ember2_face_overlay_face_put_large_plist_deep() {
 
 #[test]
 fn ft_ember2_font_lock_pascal_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37858,8 +34905,6 @@ fn ft_ember2_font_lock_pascal_mode_fontify() {
 
 #[test]
 fn ft_ember2_face_overlay_face_identity_nil_then_reset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (nil-check nil bold-set bold nil-again nil char-after-nil nil cleaned)""#
     ]];
@@ -37880,8 +34925,6 @@ fn ft_ember2_face_overlay_face_identity_nil_then_reset() {
 
 #[test]
 fn ft_ember2_text_property_text_properties_at_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-props (fontified t face bold) face-present (face bold) face-value bold fontified-present (fontified t face bold) fontified-value t)""#
     ]];
@@ -37904,8 +34947,6 @@ fn ft_ember2_text_property_text_properties_at_deep() {
 
 #[test]
 fn ft_fire_face_overlay_face_overlap_three_different_sizes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ov1-only (:background \"red\") ov1+ov2 (:background \"green\") ov2+ov3 (:background \"blue\") ov3-only (:background \"blue\") cleaned)""#
     ]];
@@ -37928,8 +34969,6 @@ fn ft_fire_face_overlay_face_overlap_three_different_sizes() {
 
 #[test]
 fn ft_fire_font_lock_icon_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -37946,8 +34985,6 @@ fn ft_fire_font_lock_icon_mode_fontify() {
 
 #[test]
 fn ft_fire_face_overlay_all_nil_props_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-nil nil priority-nil nil category-nil nil before-nil nil after-nil nil cleaned)""#
     ]];
@@ -37969,8 +35006,6 @@ fn ft_fire_face_overlay_all_nil_props_check() {
 
 #[test]
 fn ft_fire_text_property_face_after_kill_line_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (remaining-text #(\"\\nBBBBB\" 1 6 (face italic)) face-pos1 nil intervals 2)""#
     ]];
@@ -37992,8 +35027,6 @@ fn ft_fire_text_property_face_after_kill_line_deep() {
 
 #[test]
 fn ft_1500_face_overlay_face_with_overlays_at_vs_overlays_in() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (overlays-at-pos3 (bold) overlays-at-pos8 (italic) overlays-in-range 2 cleaned)""#
     ]];
@@ -38014,8 +35047,6 @@ fn ft_1500_face_overlay_face_with_overlays_at_vs_overlays_in() {
 
 #[test]
 fn ft_1500_font_lock_simula_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38032,8 +35063,6 @@ fn ft_1500_font_lock_simula_mode_fontify() {
 
 #[test]
 fn ft_1500_face_overlay_face_set_priority_negative_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (zero-wins-over-neg (:foreground \"pos\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -38051,8 +35080,6 @@ fn ft_1500_face_overlay_face_set_priority_negative_deep() {
 
 #[test]
 fn ft_1500_text_property_face_per_char_summary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (summary ((1 65 bold) (2 66 bold) (3 67 italic) (4 68 italic) (5 69 italic) (6 70 underline) (7 71 underline) (8 72 underline)) intervals 3)""#
     ]];
@@ -38075,8 +35102,6 @@ fn ft_1500_text_property_face_per_char_summary() {
 
 #[test]
 fn ft_1490_face_overlay_face_priority_with_text_prop_interact() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (text-prop bold char-prop underline intervals 1 cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -38097,8 +35122,6 @@ fn ft_1490_face_overlay_face_priority_with_text_prop_interact() {
 
 #[test]
 fn ft_1490_font_lock_smalltalk_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38115,8 +35138,6 @@ fn ft_1490_font_lock_smalltalk_mode_fontify() {
 
 #[test]
 fn ft_1490_face_overlay_get_overlay_position_bounds_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ov-start 2 ov-end 5 face-pos2 bold face-pos4 bold face-outside-left nil face-outside-right nil cleaned)""#
     ]];
@@ -38140,8 +35161,6 @@ fn ft_1490_face_overlay_get_overlay_position_bounds_deep() {
 
 #[test]
 fn ft_1490_text_property_face_count_intervals_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (interval-count 3 faces (nil nil nil) prop-changes (bold bold bold italic italic italic underline underline underline underline))""#
     ]];
@@ -38170,8 +35189,6 @@ fn ft_1490_text_property_face_count_intervals_deep() {
 
 #[test]
 fn ft_hit1500_face_overlay_face_priority_range_extremes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (max-wins (:foreground \"max\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38189,8 +35206,6 @@ fn ft_hit1500_face_overlay_face_priority_range_extremes() {
 
 #[test]
 fn ft_hit1500_font_lock_haskell_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38207,8 +35222,6 @@ fn ft_hit1500_font_lock_haskell_mode_fontify() {
 
 #[test]
 fn ft_hit1500_face_overlay_with_local_map_and_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face underline local-map-exists t cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38227,8 +35240,6 @@ fn ft_hit1500_face_overlay_with_local_map_and_face() {
 
 #[test]
 fn ft_hit1500_text_property_face_get_next_property_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((1 bold) (6 italic) (11 underline) (16 (:foreground \"red\"))) 21)""#
     ]];
@@ -38251,8 +35262,6 @@ fn ft_hit1500_text_property_face_get_next_property_chain() {
 
 #[test]
 fn ft_hit1500_face_overlay_face_intervene_between_two() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (sorted-by-prio (:background \"green\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38270,8 +35279,6 @@ fn ft_hit1500_face_overlay_face_intervene_between_two() {
 
 #[test]
 fn ft_hit1500_font_lock_erlang_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38288,8 +35295,6 @@ fn ft_hit1500_font_lock_erlang_mode_fontify() {
 
 #[test]
 fn ft_hit1500_face_overlay_face_read_through_narrowed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK cleaned""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38309,8 +35314,6 @@ fn ft_hit1500_face_overlay_face_read_through_narrowed() {
 
 #[test]
 fn ft_hit1500_text_property_face_get_and_put_in_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-faces (face-0 face-1 face-2 face-3 face-4) current face-4 intervals 1)""#
     ]];
@@ -38332,8 +35335,6 @@ fn ft_hit1500_text_property_face_get_and_put_in_loop() {
 
 #[test]
 fn ft_hit1500_face_overlay_face_steal_from_deleted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (#<overlay in no buffer>)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38353,8 +35354,6 @@ fn ft_hit1500_face_overlay_face_steal_from_deleted() {
 
 #[test]
 fn ft_hit1500_font_lock_latex_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38371,8 +35370,6 @@ fn ft_hit1500_font_lock_latex_mode_fontify() {
 
 #[test]
 fn ft_beyond1500_face_overlay_face_stress_change_while_inside_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (final-face italic char-prop italic cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38391,8 +35388,6 @@ fn ft_beyond1500_face_overlay_face_stress_change_while_inside_loop() {
 
 #[test]
 fn ft_beyond1500_font_lock_bibtex_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38409,8 +35404,6 @@ fn ft_beyond1500_font_lock_bibtex_mode_fontify() {
 
 #[test]
 fn ft_beyond1500_face_overlay_face_self_copy_via_overlay_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (props-len 2 has-face (face italic) face-val italic cleaned)""#
     ]];
@@ -38432,8 +35425,6 @@ fn ft_beyond1500_face_overlay_face_self_copy_via_overlay_properties() {
 
 #[test]
 fn ft_beyond1500_text_property_prop_scan_right_to_left() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (right-to-left ((9 underline) (7 underline)) intervals 3)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -38455,8 +35446,6 @@ fn ft_beyond1500_text_property_prop_scan_right_to_left() {
 
 #[test]
 fn ft_upward_face_overlay_face_text_prop_overlay_ov_priority_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (bottom-tp-face bold top-cp-face (:foreground \"A\") cleaned)""#
     ]];
@@ -38478,8 +35467,6 @@ fn ft_upward_face_overlay_face_text_prop_overlay_ov_priority_sort() {
 
 #[test]
 fn ft_upward_font_lock_cobol_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38496,8 +35483,6 @@ fn ft_upward_font_lock_cobol_mode_fontify() {
 
 #[test]
 fn ft_upward_face_overlay_face_delete_only_one_of_many() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before-delete (:foreground \"C\") after-delete-b (:foreground \"C\") after-delete-c (:foreground \"A\") cleaned)""#
     ]];
@@ -38519,8 +35504,6 @@ fn ft_upward_face_overlay_face_delete_only_one_of_many() {
 
 #[test]
 fn ft_upward_text_property_get_all_properties_as_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-at-3 (mouse-face highlight fontified t face bold) pairs 3)""#
     ]];
@@ -38540,8 +35523,6 @@ fn ft_upward_text_property_get_all_properties_as_list() {
 
 #[test]
 fn ft_onward_face_overlay_face_collapse_five_into_one_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-five (:foreground \"e\") delete-highest-e (:foreground \"d\") delete-highest-d (:foreground \"c\") delete-highest-c (:foreground \"b\") delete-highest-b (:foreground \"a\") delete-last-a cleaned)""#
     ]];
@@ -38567,8 +35548,6 @@ fn ft_onward_face_overlay_face_collapse_five_into_one_check() {
 
 #[test]
 fn ft_onward_font_lock_prolog_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38585,8 +35564,6 @@ fn ft_onward_font_lock_prolog_mode_fontify() {
 
 #[test]
 fn ft_onward_face_overlay_both_evaporate_and_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face underline evap t cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38605,8 +35582,6 @@ fn ft_onward_face_overlay_both_evaporate_and_face() {
 
 #[test]
 fn ft_onward_text_property_face_stress_5_intervals_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (intervals 5 all-faces (nil nil nil nil nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38630,8 +35605,6 @@ fn ft_onward_text_property_face_stress_5_intervals_deep() {
 
 #[test]
 fn ft_climb_face_overlay_face_put_numeric_string_symbol_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (face-symbol bold face-number 42 face-string \"not-a-face\" face-nil nil cleaned)""#
     ]];
@@ -38652,8 +35625,6 @@ fn ft_climb_face_overlay_face_put_numeric_string_symbol_cycle() {
 
 #[test]
 fn ft_climb_font_lock_vera_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38670,8 +35641,6 @@ fn ft_climb_font_lock_vera_mode_fontify() {
 
 #[test]
 fn ft_climb_face_overlay_face_with_no_priority_compare() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (winning (:foreground \"B\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38688,8 +35657,6 @@ fn ft_climb_face_overlay_face_with_no_priority_compare() {
 
 #[test]
 fn ft_climb_text_property_face_with_add_face_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (face (italic bold) intervals 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38706,8 +35673,6 @@ fn ft_climb_text_property_face_with_add_face_deep() {
 
 #[test]
 fn ft_stretch_face_overlay_face_put_unface_then_reface_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (r1 bold r2 nil r3 italic r4 nil r5 underline r6 nil cleaned)""#
     ]];
@@ -38730,8 +35695,6 @@ fn ft_stretch_face_overlay_face_put_unface_then_reface_cycle() {
 
 #[test]
 fn ft_stretch_font_lock_idlwave_mode_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (fontified nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38748,8 +35711,6 @@ fn ft_stretch_font_lock_idlwave_mode_fontify() {
 
 #[test]
 fn ft_stretch_face_overlay_face_compare_overlay_before_after_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (no-face-left nil char-no-face nil cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38768,8 +35729,6 @@ fn ft_stretch_face_overlay_face_compare_overlay_before_after_nil() {
 
 #[test]
 fn ft_stretch_text_property_face_get_positions_with_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (all-positions (1 2 3 4 5 6 7 8) all-not-bold nil not-bold-pos nil)""#
     ]];

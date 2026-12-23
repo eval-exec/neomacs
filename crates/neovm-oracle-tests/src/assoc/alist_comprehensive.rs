@@ -4,8 +4,6 @@
 //! `assoc-default`, `alist-get` with default/testfn/remove, `copy-alist` deep/shallow
 //! semantics, nested multi-level alists, and complex alist building/querying.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_assoc_alist_testfn_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; equal (default) finds string keys by content
   (assoc "key2" '(("key1" . 10) ("key2" . 20) ("key3" . 30)))
@@ -51,8 +47,6 @@ fn oracle_prop_assoc_alist_testfn_variants() {
 
 #[test]
 fn oracle_prop_assoc_alist_assq_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; assq finds symbol keys (interned, identity works)
   (assq 'b '((a . 1) (b . 2) (c . 3)))
@@ -87,8 +81,6 @@ fn oracle_prop_assoc_alist_assq_identity() {
 
 #[test]
 fn oracle_prop_assoc_alist_rassoc_rassq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; rassoc with string values (equal comparison)
   (rassoc "beta" '((1 . "alpha") (2 . "beta") (3 . "gamma")))
@@ -122,8 +114,6 @@ fn oracle_prop_assoc_alist_rassoc_rassq() {
 
 #[test]
 fn oracle_prop_assoc_alist_assoc_default_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic: returns cdr of found pair
   (assoc-default 'b '((a . 10) (b . 20) (c . 30)))
@@ -154,8 +144,6 @@ fn oracle_prop_assoc_alist_assoc_default_params() {
 
 #[test]
 fn oracle_assoc_default_pseudo_alist_and_tail_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU lisp/subr.el:assoc-default walks a pseudo-alist in Lisp: atom
     // elements compare directly with KEY and return DEFAULT when they match,
     // while malformed tails are only touched if no earlier element matches.
@@ -186,8 +174,6 @@ fn oracle_assoc_default_pseudo_alist_and_tail_errors() {
 
 #[test]
 fn oracle_prop_assoc_alist_alist_get_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic alist-get
   (alist-get 'b '((a . 1) (b . 2) (c . 3)))
@@ -221,8 +207,6 @@ fn oracle_prop_assoc_alist_alist_get_comprehensive() {
 
 #[test]
 fn oracle_prop_assoc_alist_copy_alist_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((original '((a . 1) (b . 2) (c . 3))))
   (let ((copied (copy-alist original)))
     (list
@@ -260,8 +244,6 @@ fn oracle_prop_assoc_alist_copy_alist_semantics() {
 
 #[test]
 fn oracle_prop_assoc_alist_copy_alist_deep_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((original '((a . (1 2 3)) (b . (4 5 6)))))
   (let ((copied (copy-alist original)))
     (list
@@ -288,8 +270,6 @@ fn oracle_prop_assoc_alist_copy_alist_deep_values() {
 
 #[test]
 fn oracle_prop_assoc_alist_multi_level_build_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Build a 3-level alist structure: organization > department > person
   (fset 'neovm--deep-get
@@ -353,8 +333,6 @@ fn oracle_prop_assoc_alist_multi_level_build_query() {
 
 #[test]
 fn oracle_prop_assoc_alist_ordered_map_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; alist-keys: extract all keys preserving insertion order
   (fset 'neovm--alist-keys (lambda (al) (mapcar #'car al)))
@@ -418,8 +396,6 @@ fn oracle_prop_assoc_alist_ordered_map_ops() {
 
 #[test]
 fn oracle_prop_assoc_alist_lru_cache() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; LRU cache as alist: most-recently-used at front.
   ;; Cache state: (max-size . alist)

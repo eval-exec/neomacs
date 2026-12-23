@@ -3,11 +3,9 @@
 //! `#N=` / `#N#` (circular/shared), `#[...]` (bytecode).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx240_read_eval_reader_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:err . invalid-read-syntax) (:err . invalid-read-syntax))""#
     ]];
@@ -22,7 +20,6 @@ fn div_cx240_read_eval_reader_macro() {
 
 #[test]
 fn div_cx240_read_skip_reader_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK skipped""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -36,7 +33,6 @@ fn div_cx240_read_skip_reader_macro() {
 
 #[test]
 fn div_cx240_read_record_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (#s(hash-table test eq data (a 1 b 2)) t 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -53,7 +49,6 @@ fn div_cx240_read_record_syntax() {
 
 #[test]
 fn div_cx240_read_shared_reference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"(#1=(1 2 3) #1# #1#)\" (1 2 3) t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -72,7 +67,6 @@ fn div_cx240_read_shared_reference() {
 
 #[test]
 fn div_cx240_read_circular_reference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK (\"#1=(1 2 3 . #1#)\" 1 2 3 t)""##]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -92,7 +86,6 @@ fn div_cx240_read_circular_reference() {
 
 #[test]
 fn div_cx240_read_bytecode_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t 25 25)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -113,7 +106,6 @@ fn div_cx240_read_bytecode_object() {
 
 #[test]
 fn div_cx240_read_radix_integers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK ((\"#x10\" 16 integer) (\"#o17\" 15 integer) (\"#b1010\" 10 integer) (\"#xdeadbeef\" 3735928559 integer) (\"#o777\" 511 integer) (\"#b11111111\" 255 integer) (\"1000000000000000000000\" 1000000000000000000000 integer))""##
     ]];
@@ -131,7 +123,6 @@ fn div_cx240_read_radix_integers() {
 
 #[test]
 fn div_cx240_read_char_syntax_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"?A\" 65 t) (\"?\\\\C-a\" 1 t) (\"?\\\\M-a\" 134217825 t) (\"?\\\\C-M-a\" :err invalid-read-syntax) (\"?\\\\x41\" 65 t) (\"?\\\\u00e9\" 233 t) (\"?\\\\N{LATIN SMALL LETTER E WITH ACUTE}\" 233 t))""#
     ]];
@@ -151,7 +142,6 @@ fn div_cx240_read_char_syntax_variants() {
 
 #[test]
 fn div_cx240_read_string_with_all_escapes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"plain\" \"with \\\"escaped\\\"\" \"with \\\\ backslash\" \"with \t tab and \\n newline\" \"with é unicode\" \"with A hex\")""#
     ]];
@@ -174,7 +164,6 @@ fn div_cx240_read_string_with_all_escapes() {
 
 #[test]
 fn div_cx240_read_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

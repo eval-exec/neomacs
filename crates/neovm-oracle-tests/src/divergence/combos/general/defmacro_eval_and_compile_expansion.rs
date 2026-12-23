@@ -2,12 +2,9 @@
 //! Tests macro expansion semantics with compile-time evaluation.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_defmacro_basic_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (7 (+ 3 4))""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -21,8 +18,6 @@ fn deficiency_defmacro_basic_expansion() {
 
 #[test]
 fn deficiency_defmacro_with_gensym() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (20 10)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -40,8 +35,6 @@ fn deficiency_defmacro_with_gensym() {
 
 #[test]
 fn deficiency_defmacro_nested_quasiquote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 84""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -56,8 +49,6 @@ fn deficiency_defmacro_nested_quasiquote() {
 
 #[test]
 fn deficiency_eval_and_compile_defines_at_compile() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (42 t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -71,8 +62,6 @@ fn deficiency_eval_and_compile_defines_at_compile() {
 
 #[test]
 fn deficiency_macroexpand_does_not_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((+ 1 2) t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -86,8 +75,6 @@ fn deficiency_macroexpand_does_not_eval() {
 
 #[test]
 fn deficiency_defmacro_with_body_wrapping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (g0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -103,8 +90,6 @@ fn deficiency_defmacro_with_body_wrapping() {
 
 #[test]
 fn deficiency_macro_expansion_recursive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (15 (+ 5 (+ 5 5)))""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -118,8 +103,6 @@ fn deficiency_macro_expansion_recursive() {
 
 #[test]
 fn deficiency_defmacro_with_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (invalid-function (closure (t) ((a b) &rest body) (list 'let (list (list a 1) (list b 2)) (cons 'progn body))))""#
     ]];
@@ -136,8 +119,6 @@ fn deficiency_defmacro_with_destructuring() {
 
 #[test]
 fn deficiency_macroexpand_all_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (progn (1+ 5) (1+ (1+ 3)))""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -150,8 +131,6 @@ fn deficiency_macroexpand_all_nested() {
 
 #[test]
 fn deficiency_eval_when_compile_side_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (compiled t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

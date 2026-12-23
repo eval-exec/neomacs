@@ -3,11 +3,8 @@
 //! compiled function, and verify load-history entry.
 //! Uses assert_oracle_parity_with_shared_tempdir_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_byte_compile_file_load_call_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((dir (or (getenv "NEOVM_ORACLE_TEST_TMPDIR") temporary-file-directory))
        (src (expand-file-name "probe-bcf.el" dir))
@@ -31,7 +28,6 @@ fn div_v8_byte_compile_file_load_call_roundtrip() {
 
 #[test]
 fn div_v8_byte_compile_file_macro_defun_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((dir (or (getenv "NEOVM_ORACLE_TEST_TMPDIR") temporary-file-directory))
        (src (expand-file-name "probe-bcm.el" dir))
@@ -56,7 +52,6 @@ fn div_v8_byte_compile_file_macro_defun_roundtrip() {
 
 #[test]
 fn div_v8_load_file_eval_after_load_feature() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((dir (or (getenv "NEOVM_ORACLE_TEST_TMPDIR") temporary-file-directory))
        (src (expand-file-name "probe-lf.el" dir)))

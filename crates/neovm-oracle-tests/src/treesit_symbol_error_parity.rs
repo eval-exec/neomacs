@@ -8,12 +8,9 @@
 //! before the property symbol.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_treesit_symbol_errors_omit_function_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (condition-case e (treesit-parser-create "json") (error e))
   (condition-case e (treesit-parser-create 'json nil nil "tag") (error e))

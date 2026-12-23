@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_i5_calc_eval_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"20\" \"4\" \"1024\" \"5.66666666667\" \"6.66666666667\" \"100\")""#
     ]];
@@ -30,7 +28,6 @@ fn div_i5_calc_eval_arithmetic() {
 
 #[test]
 fn div_i5_calc_eval_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"0\" \"1.\" \"6\" \"30 choose\" \"fib(10)\")""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -47,7 +44,6 @@ fn div_i5_calc_eval_functions() {
 
 #[test]
 fn div_i5_imenu_index_elisp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"*Rescan*\" \"Variables\" \"bar\" \"foo\")""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -64,7 +60,6 @@ fn div_i5_imenu_index_elisp() {
 
 #[test]
 fn div_i5_cc_mode_indent_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"int main() {\\n  if (x) {\\n    return 0;\\n  }\\n}\\n\"""#
     ]];

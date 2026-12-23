@@ -1,10 +1,8 @@
 /// Batch 532: terminal ops, display capabilities, and fontset operations.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx532_terminal_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"initial_terminal\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((term (frame-terminal (selected-frame))))
@@ -16,7 +14,6 @@ fn div_cx532_terminal_name() {
 
 #[test]
 fn div_cx532_terminal_live() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((term (frame-terminal (selected-frame))))
@@ -28,7 +25,6 @@ fn div_cx532_terminal_live() {
 
 #[test]
 fn div_cx532_terminal_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK value""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((term (frame-terminal (selected-frame))))
@@ -41,7 +37,6 @@ fn div_cx532_terminal_params() {
 
 #[test]
 fn div_cx532_device_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 2) 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((term (frame-terminal (selected-frame))))
@@ -53,7 +48,6 @@ fn div_cx532_device_class() {
 
 #[test]
 fn div_cx532_display_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function display-type)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (display-type) (display-supports-face-attributes-p '(:weight bold)))
@@ -64,7 +58,6 @@ fn div_cx532_display_type() {
 
 #[test]
 fn div_cx532_display_visual() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK static-gray""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(display-visual-class)
@@ -75,7 +68,6 @@ fn div_cx532_display_visual() {
 
 #[test]
 fn div_cx532_display_color_cells() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (display-color-cells) (display-color-p))
@@ -86,7 +78,6 @@ fn div_cx532_display_color_cells() {
 
 #[test]
 fn div_cx532_display_pixel_dim() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (80 25)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (display-pixel-width) (display-pixel-height))
@@ -97,7 +88,6 @@ fn div_cx532_display_pixel_dim() {
 
 #[test]
 fn div_cx532_display_mm_dim() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (display-mm-width) (display-mm-height))
@@ -108,7 +98,6 @@ fn div_cx532_display_mm_dim() {
 
 #[test]
 fn div_cx532_display_save_under() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK not-useful""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(display-save-under)
@@ -119,7 +108,6 @@ fn div_cx532_display_save_under() {
 
 #[test]
 fn div_cx532_display_backing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK not-useful""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(display-backing-store)
@@ -130,7 +118,6 @@ fn div_cx532_display_backing() {
 
 #[test]
 fn div_cx532_fontset_font() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK void-function""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -143,7 +130,6 @@ fn div_cx532_fontset_font() {
 
 #[test]
 fn div_cx532_fontset_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"-*-*-*-*-*-*-*-*-*-*-*-*-fontset-default\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -156,7 +142,6 @@ fn div_cx532_fontset_list() {
 
 #[test]
 fn div_cx532_fontset_alias() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK void-function""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -169,7 +154,6 @@ fn div_cx532_fontset_alias() {
 
 #[test]
 fn div_cx532_frame_fontset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"tty\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e

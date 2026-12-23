@@ -3,8 +3,6 @@
 //! satisfiability checks, formula simplification (double negation,
 //! De Morgan's laws), CNF/DNF conversion, and resolution proof method.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_logic_engine_eval_and_truth_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Formulas are s-expressions:
     //   atom: 'p, 'q, 'r (propositional variables), t, nil (constants)
     //   (not F), (and F1 F2), (or F1 F2), (implies F1 F2), (iff F1 F2)
@@ -124,8 +120,6 @@ fn oracle_prop_logic_engine_eval_and_truth_table() {
 
 #[test]
 fn oracle_prop_logic_engine_taut_contra_sat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--logic-eval
     (lambda (formula env)
@@ -262,8 +256,6 @@ fn oracle_prop_logic_engine_taut_contra_sat() {
 
 #[test]
 fn oracle_prop_logic_engine_simplify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Simplify a formula using algebraic laws
   (fset 'neovm--logic-simplify
@@ -379,8 +371,6 @@ fn oracle_prop_logic_engine_simplify() {
 
 #[test]
 fn oracle_prop_logic_engine_cnf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert to CNF: eliminate implies/iff, push NOT inward (NNF),
     // then distribute OR over AND.
     let form = r#"(progn
@@ -505,8 +495,6 @@ fn oracle_prop_logic_engine_cnf() {
 
 #[test]
 fn oracle_prop_logic_engine_dnf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // DNF: distribute AND over OR
     // (and A (or B C)) -> (or (and A B) (and A C))
     let form = r#"(progn
@@ -605,8 +593,6 @@ fn oracle_prop_logic_engine_dnf() {
 
 #[test]
 fn oracle_prop_logic_engine_resolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Resolution: given a set of clauses (lists of literals),
     // repeatedly resolve pairs to derive new clauses.
     // If empty clause is derived, the set is unsatisfiable.
@@ -752,8 +738,6 @@ fn oracle_prop_logic_engine_resolution() {
 
 #[test]
 fn oracle_prop_logic_engine_simplify_verify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simplify formulas and verify the simplified version is logically
     // equivalent to the original by comparing truth tables.
     let form = r#"(progn
@@ -900,8 +884,6 @@ fn oracle_prop_logic_engine_simplify_verify() {
 
 #[test]
 fn oracle_prop_logic_engine_three_var_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test with 3-variable formulas: 8 rows in truth table.
     // Verify specific logical equivalences and properties.
     let form = r#"(progn

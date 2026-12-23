@@ -6,12 +6,9 @@
 //! ignored only when the third argument is non-nil.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_base64_decode_string_url_and_ignore_invalid_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (base64url-encode-string "a+b/" t)
@@ -30,8 +27,6 @@ fn oracle_base64_decode_string_url_and_ignore_invalid_args() {
 
 #[test]
 fn oracle_base64_encode_string_rejects_multibyte_non_ascii_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err

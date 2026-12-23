@@ -5,8 +5,6 @@
 //! negative/positive for mismatch position), nil boundaries, empty substrings,
 //! case-insensitive matching, and multi-step algorithmic usage.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_compare_strings_return_position_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // compare-strings returns:
     //   t           if the substrings are equal
     //   -N          if STR1 < STR2, where N = 1-based position of first difference
@@ -59,8 +55,6 @@ fn oracle_prop_compare_strings_return_position_semantics() {
 
 #[test]
 fn oracle_prop_compare_strings_substring_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
       ;; Both use subranges: "xxABCyy"[2..5] vs "zzABCww"[2..5] -> "ABC" vs "ABC" -> t
       (push (compare-strings "xxABCyy" 2 5 "zzABCww" 2 5) results)
@@ -101,8 +95,6 @@ fn oracle_prop_compare_strings_substring_boundaries() {
 
 #[test]
 fn oracle_prop_compare_strings_case_insensitive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
       ;; Basic case-insensitive equal
       (push (compare-strings "Hello" nil nil "HELLO" nil nil t) results)
@@ -140,8 +132,6 @@ fn oracle_prop_compare_strings_case_insensitive() {
 
 #[test]
 fn oracle_prop_compare_strings_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
       ;; Both empty strings
       (push (compare-strings "" nil nil "" nil nil) results)
@@ -181,8 +171,6 @@ fn oracle_prop_compare_strings_edge_cases() {
 
 #[test]
 fn oracle_prop_compare_strings_common_prefix_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use compare-strings to find the longest common prefix of two strings
     // via binary search on substring length
     let form = r#"(progn
@@ -226,8 +214,6 @@ fn oracle_prop_compare_strings_common_prefix_search() {
 
 #[test]
 fn oracle_prop_compare_strings_sort_by_substring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sort a list of strings by their middle portion using compare-strings
     let form = r#"(progn
   (fset 'neovm--test-substr-less-p
@@ -268,8 +254,6 @@ fn oracle_prop_compare_strings_sort_by_substring() {
 
 #[test]
 fn oracle_prop_compare_strings_pairwise_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a comparison matrix between all pairs, then verify properties:
     // reflexivity (diagonal = t), antisymmetry, transitivity
     let form = r#"(let ((strings '("alpha" "beta" "gamma" "alpha" "delta")))

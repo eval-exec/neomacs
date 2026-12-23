@@ -3,11 +3,8 @@
 //! with priority-sorted ordering, move-overlay, and delete-overlay.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_overlay_put_get_at_in_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "0123456789ABCDEFGHIJ")
@@ -36,7 +33,6 @@ fn div_v8_overlay_put_get_at_in_priority() {
 
 #[test]
 fn div_v8_overlay_move_delete_reinsert_evaporate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "0123456789")
@@ -58,7 +54,6 @@ fn div_v8_overlay_move_delete_reinsert_evaporate() {
 
 #[test]
 fn div_v8_overlay_before_after_string_nested_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "MAIN")

@@ -4,11 +4,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_q4_font_xlfd_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"-*-Monospace-normal-*-*-*-*-*-*-*-*-*-*-*\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -20,7 +18,6 @@ fn div_q4_font_xlfd_name() {
 
 #[test]
 fn div_q4_font_face_attributes_weight_canonicalization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:family \"Monospace\" :weight regular)""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK (:family "Monospace" :weight regular)
@@ -37,7 +34,6 @@ fn div_q4_font_face_attributes_weight_canonicalization() {
 
 #[test]
 fn div_q4_coding_system_plist_introspect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (utf-8 utf-8 iso-8859-1 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -52,7 +48,6 @@ fn div_q4_coding_system_plist_introspect() {
 
 #[test]
 fn div_q4_fontset_info_introspect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

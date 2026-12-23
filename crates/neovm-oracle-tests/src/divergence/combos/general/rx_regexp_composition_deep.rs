@@ -2,12 +2,9 @@
 //! Tests the rx DSL building complex regexps from composable parts.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_rx_basic_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"\\\\`[[:digit:][:alpha:]]+@[[:digit:][:alpha:]]+\\\\.[[:alpha:]]+\\\\'\" 0 nil)""#
     ]];
@@ -24,8 +21,6 @@ fn deficiency_rx_basic_composition() {
 
 #[test]
 fn deficiency_rx_with_group_and_backref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (invalid-regexp \"Invalid back reference\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -41,8 +36,6 @@ fn deficiency_rx_with_group_and_backref() {
 
 #[test]
 fn deficiency_rx_char_classes_and_unicode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 nil \"abc123\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -56,8 +49,6 @@ fn deficiency_rx_char_classes_and_unicode() {
 
 #[test]
 fn deficiency_rx_complement_and_negation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 nil \"key:42\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -71,8 +62,6 @@ fn deficiency_rx_complement_and_negation() {
 
 #[test]
 fn deficiency_rx_or_sequence_alternation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 4 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -86,8 +75,6 @@ fn deficiency_rx_or_sequence_alternation() {
 
 #[test]
 fn deficiency_rx_repeat_operators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -101,8 +88,6 @@ fn deficiency_rx_repeat_operators() {
 
 #[test]
 fn deficiency_rx_line_anchors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -116,8 +101,6 @@ fn deficiency_rx_line_anchors() {
 
 #[test]
 fn deficiency_rx_word_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -131,8 +114,6 @@ fn deficiency_rx_word_boundaries() {
 
 #[test]
 fn deficiency_rx_with_eval_and_variable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable alpha)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -147,8 +128,6 @@ fn deficiency_rx_with_eval_and_variable() {
 
 #[test]
 fn deficiency_rx_composed_search_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

@@ -1,12 +1,9 @@
 //! Divergence tests: rx macro, pcase pattern, pattern-matching edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_rx_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (t t \"\\\\(?:^\\\\)\" \"\\\\(?:$\\\\)\" \"[aeiou]\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -22,8 +19,6 @@ fn divergence_rx_basic() {
 
 #[test]
 fn divergence_rx_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"\\\\(?:foo\\\\(?:bar\\\\)?baz\\\\)\" \"\\\\(?:cat\\\\|dog\\\\)\" \"\\\\(?:[a-z]+\\\\)\" \"\\\\(?:[0-9]*\\\\)\")""#
     ]];
@@ -39,8 +34,6 @@ fn divergence_rx_composition() {
 
 #[test]
 fn divergence_rx_named_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"\\\\(?1:[a-z]+\\\\)\" \"\\\\([0-9]+\\\\)\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -52,8 +45,6 @@ fn divergence_rx_named_groups() {
 
 #[test]
 fn divergence_rx_repeat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"a\\\\{3\\\\}\" \"b\\\\{2,\\\\}\" \"c\\\\{1,5\\\\}\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -67,8 +58,6 @@ fn divergence_rx_repeat() {
 
 #[test]
 fn divergence_pcase_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"Unknown list pattern: (list a b)\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -81,8 +70,6 @@ fn divergence_pcase_basic() {
 
 #[test]
 fn divergence_pcase_guard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable it)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -95,8 +82,6 @@ fn divergence_pcase_guard() {
 
 #[test]
 fn divergence_pcase_or_and() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (match (1 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -109,8 +94,6 @@ fn divergence_pcase_or_and() {
 
 #[test]
 fn divergence_pcase_app_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable x)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -124,8 +107,6 @@ fn divergence_pcase_app_let() {
 
 #[test]
 fn divergence_pcase_pred() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (string int)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -141,8 +122,6 @@ fn divergence_pcase_pred() {
 
 #[test]
 fn divergence_pcase_map_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (vec list)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

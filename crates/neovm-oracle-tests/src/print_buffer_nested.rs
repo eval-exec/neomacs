@@ -16,11 +16,8 @@
 //! accumulator port. Expects are GNU 31.1 answers recorded with
 //! `NEOVM_ORACLE_MODE=refresh UPDATE_EXPECT=1`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_prop_print_buffer_nested_prin1_to_string_leaks_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((print-unreadable-function
        (lambda (obj _escape) (format "CALLED:%s" (prin1-to-string obj)))))
@@ -33,7 +30,6 @@ fn oracle_prop_print_buffer_nested_prin1_to_string_leaks_prefix() {
 
 #[test]
 fn oracle_prop_print_buffer_format_s_nested_print_leaks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (let ((standard-output (current-buffer)))
@@ -49,7 +45,6 @@ fn oracle_prop_print_buffer_format_s_nested_print_leaks() {
 
 #[test]
 fn oracle_prop_print_buffer_nested_prin1_to_string_same_buffer_double() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((print-unreadable-function (lambda (obj _escape) (prin1-to-string obj))))
   (prin1-to-string (make-marker)))
@@ -61,7 +56,6 @@ fn oracle_prop_print_buffer_nested_prin1_to_string_same_buffer_double() {
 
 #[test]
 fn oracle_prop_print_buffer_nested_prin1_to_string_prefixed_result() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((print-unreadable-function
        (lambda (obj _escape) (concat "A" (prin1-to-string obj)))))
@@ -74,7 +68,6 @@ fn oracle_prop_print_buffer_nested_prin1_to_string_prefixed_result() {
 
 #[test]
 fn oracle_prop_print_buffer_hidden_prin1_buffer_is_invisible() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((buf (get-buffer " prin1")))
   (list (and buf t)
@@ -92,7 +85,6 @@ fn oracle_prop_print_buffer_hidden_prin1_buffer_is_invisible() {
 
 #[test]
 fn oracle_prop_print_buffer_guard_constant_callback_prin1_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((print-unreadable-function (lambda (_obj _escape) "ZZZ")))
   (prin1-to-string (make-marker)))
@@ -103,7 +95,6 @@ fn oracle_prop_print_buffer_guard_constant_callback_prin1_to_string() {
 
 #[test]
 fn oracle_prop_print_buffer_guard_constant_callback_direct_prin1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (let ((standard-output (current-buffer)))
@@ -117,7 +108,6 @@ fn oracle_prop_print_buffer_guard_constant_callback_direct_prin1() {
 
 #[test]
 fn oracle_prop_print_buffer_guard_nil_callback_delegates_prin1_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((print-unreadable-function (lambda (_obj _escape) nil)))
   (prin1-to-string (make-marker)))
@@ -128,7 +118,6 @@ fn oracle_prop_print_buffer_guard_nil_callback_delegates_prin1_to_string() {
 
 #[test]
 fn oracle_prop_print_buffer_guard_non_string_callback_prints_nothing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((print-unreadable-function (lambda (_obj _escape) 42)))
   (prin1-to-string (make-marker)))
@@ -139,7 +128,6 @@ fn oracle_prop_print_buffer_guard_non_string_callback_prints_nothing() {
 
 #[test]
 fn oracle_prop_print_buffer_guard_nil_callback_delegates_direct_prin1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (let ((standard-output (current-buffer)))
@@ -160,7 +148,6 @@ fn oracle_prop_print_buffer_guard_nil_callback_delegates_direct_prin1() {
 // answer #1 here.
 #[test]
 fn oracle_prop_print_buffer_error_render_continuues_shared_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let* ((print-circle t)
        (print-continuous-numbering t)
@@ -181,7 +168,6 @@ fn oracle_prop_print_buffer_error_render_continuues_shared_index() {
 // each error-data prin1, so the label restarts at #1.
 #[test]
 fn oracle_prop_print_buffer_error_render_resets_without_continuous() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let* ((print-circle t)
        (outer (list 9))
@@ -205,7 +191,6 @@ fn oracle_prop_print_buffer_error_render_resets_without_continuous() {
 // print_number_index relocation must ship with the accumulator.
 #[test]
 fn oracle_prop_print_buffer_thread_continuous_numbering_shared_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((print-circle t)
       (print-continuous-numbering t)
@@ -233,7 +218,6 @@ fn oracle_prop_print_buffer_thread_continuous_numbering_shared_index() {
 // six bytes (`("éé`, no closing quote or space).
 #[test]
 fn oracle_prop_print_buffer_nested_leak_multibyte_partial_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((print-unreadable-function
        (lambda (obj _escape) (prin1-to-string obj))))
@@ -246,7 +230,6 @@ fn oracle_prop_print_buffer_nested_leak_multibyte_partial_restore() {
 
 #[test]
 fn oracle_prop_print_buffer_nested_leak_multibyte_short_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((print-unreadable-function
        (lambda (obj _escape) (prin1-to-string obj))))
@@ -262,7 +245,6 @@ fn oracle_prop_print_buffer_nested_leak_multibyte_short_prefix() {
 // accumulator restored: a later print starts clean.
 #[test]
 fn oracle_prop_print_buffer_throw_out_of_callback_restores() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (let ((standard-output (current-buffer)))
@@ -278,7 +260,6 @@ fn oracle_prop_print_buffer_throw_out_of_callback_restores() {
 
 #[test]
 fn oracle_prop_print_buffer_signal_out_of_callback_restores() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (let ((standard-output (current-buffer)))
@@ -301,7 +282,6 @@ fn oracle_prop_print_buffer_signal_out_of_callback_restores() {
 // 5-byte `inner`, so every byte the outer later inserts is deterministic.
 #[test]
 fn oracle_prop_print_buffer_thread_yield_nested_print_leaks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((print-unreadable-function
        (lambda (obj _escape)
@@ -322,7 +302,6 @@ fn oracle_prop_print_buffer_thread_yield_nested_print_leaks() {
 // labels survive, and only the accumulator leak is visible.
 #[test]
 fn oracle_prop_print_buffer_circle_table_reset_by_nested_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((print-circle t)
       (print-unreadable-function
@@ -336,7 +315,6 @@ fn oracle_prop_print_buffer_circle_table_reset_by_nested_print() {
 
 #[test]
 fn oracle_prop_print_buffer_circle_table_retained_under_continuous_numbering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((print-circle t)
       (print-continuous-numbering t)
@@ -357,7 +335,6 @@ fn oracle_prop_print_buffer_circle_table_retained_under_continuous_numbering() {
 // outer prin1 appends at the left-over position: buffer `"\nZ\nC"`.
 #[test]
 fn oracle_prop_print_buffer_terpri_in_callback_takes_accumulator_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (let ((standard-output (current-buffer)))
@@ -375,7 +352,6 @@ fn oracle_prop_print_buffer_terpri_in_callback_takes_accumulator_path() {
 
 #[test]
 fn oracle_prop_print_buffer_write_char_in_callback_takes_accumulator_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (let ((standard-output (current-buffer)))

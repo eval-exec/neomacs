@@ -2,7 +2,6 @@
 //! in-buffer binary search, longest common subsequence, multi-buffer
 //! aggregation, fixed-width record parsing, and circular buffer simulation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_bufadv_binary_search_sorted_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insert sorted numeric lines into a buffer, then perform binary search
     // by line number to find a target value.
     let form = r#"(progn
@@ -63,8 +60,6 @@ fn oracle_prop_bufadv_binary_search_sorted_lines() {
 
 #[test]
 fn oracle_prop_bufadv_longest_common_subsequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute LCS of two strings using DP in a buffer-local vector table
     let form = r#"(progn
   (fset 'neovm--lcs
@@ -120,8 +115,6 @@ fn oracle_prop_bufadv_longest_common_subsequence() {
 
 #[test]
 fn oracle_prop_bufadv_multi_buffer_aggregation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create 3 temp buffers, each with different data. Parse each one,
     // then combine results in a fourth buffer.
     let form = r#"(let ((buf-a (generate-new-buffer " *neovm-agg-a*"))
@@ -188,8 +181,6 @@ fn oracle_prop_bufadv_multi_buffer_aggregation() {
 
 #[test]
 fn oracle_prop_bufadv_fixed_width_records() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a fixed-width record format:
     //   Name:  10 chars (padded with spaces)
     //   Age:    3 chars (zero-padded integer)
@@ -247,8 +238,6 @@ fn oracle_prop_bufadv_fixed_width_records() {
 
 #[test]
 fn oracle_prop_bufadv_circular_buffer_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a circular/ring buffer of capacity N using a temp buffer.
     // The buffer holds fixed-width slots. We track head/tail via markers.
     let form = r#"(progn
@@ -322,8 +311,6 @@ fn oracle_prop_bufadv_circular_buffer_simulation() {
 
 #[test]
 fn oracle_prop_bufadv_run_length_encoding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // RLE encode a string: "AAABBBCCDDDDDE" -> "3A3B2C5D1E"
     // Then decode back and verify roundtrip
     let form = r#"(progn

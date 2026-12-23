@@ -2,12 +2,9 @@
 //! Tests read-only text property interactions with buffer modifications.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_readonly_textprop_marker_overlay_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -42,8 +39,6 @@ fn combo_readonly_textprop_marker_overlay_narrow() {
 
 #[test]
 fn combo_readonly_undo_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -80,8 +75,6 @@ fn combo_readonly_undo_marker_overlay() {
 
 #[test]
 fn combo_readonly_narrow_overlay_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -115,8 +108,6 @@ fn combo_readonly_narrow_overlay_textprop() {
 
 #[test]
 fn combo_readonly_clone_marker_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -154,8 +145,6 @@ fn combo_readonly_clone_marker_undo() {
 
 #[test]
 fn combo_readonly_multiple_zones_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

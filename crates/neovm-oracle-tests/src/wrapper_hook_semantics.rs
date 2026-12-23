@@ -6,12 +6,9 @@
 //! a local hook containing `t` splices in the global hook tail.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_wrapper_hook_macroexpansion_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (macroexpand
  '(subr--with-wrapper-hook-no-warnings neovm--wwh-hook (x y)
@@ -26,8 +23,6 @@ fn oracle_wrapper_hook_macroexpansion_shape() {
 
 #[test]
 fn oracle_wrapper_hook_order_reentry_and_replacement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((log nil))
   (let ((hook
@@ -69,8 +64,6 @@ fn oracle_wrapper_hook_order_reentry_and_replacement() {
 
 #[test]
 fn oracle_wrapper_hook_local_t_splices_global_hook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neovm--wwh-hook nil)

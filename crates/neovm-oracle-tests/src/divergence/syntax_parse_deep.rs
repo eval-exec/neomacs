@@ -1,12 +1,9 @@
 //! Divergence tests: syntax table, parse-partial, scan-lists deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_syntax_table_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -21,8 +18,6 @@ fn divergence_syntax_table_functions() {
 
 #[test]
 fn divergence_char_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (119 32 40 41 34 60)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -38,8 +33,6 @@ fn divergence_char_syntax() {
 
 #[test]
 fn divergence_parse_partial_sexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (scan-error \"Unbalanced parentheses\" 1 21)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -54,8 +47,6 @@ fn divergence_parse_partial_sexp() {
 
 #[test]
 fn divergence_forward_sexps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 21 11 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -73,8 +64,6 @@ fn divergence_forward_sexps() {
 
 #[test]
 fn divergence_scan_lists_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (scan-error \"Unbalanced parentheses\" 1 26)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -89,8 +78,6 @@ fn divergence_scan_lists_deep() {
 
 #[test]
 fn divergence_forward_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil 18 nil 18)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -105,8 +92,6 @@ fn divergence_forward_comment() {
 
 #[test]
 fn divergence_syntax_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments aref 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((st (syntax-table)))
@@ -121,8 +106,6 @@ fn divergence_syntax_class() {
 
 #[test]
 fn divergence_indent_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t (1 1 17 nil nil nil 0 nil nil (1) nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -136,8 +119,6 @@ fn divergence_indent_parse() {
 
 #[test]
 fn divergence_matching_paren() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 41 40 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -152,8 +133,6 @@ fn divergence_matching_paren() {
 
 #[test]
 fn divergence_syntax_ppss() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

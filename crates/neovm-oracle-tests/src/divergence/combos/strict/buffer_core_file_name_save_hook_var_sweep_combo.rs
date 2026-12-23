@@ -3,11 +3,8 @@
 //! GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_buffer_file_name_truename_coding_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'buffer-file-name)
       (boundp 'buffer-file-truename)
@@ -29,7 +26,6 @@ fn div_v8_buffer_file_name_truename_coding_var_sweep() {
 
 #[test]
 fn div_v8_save_hook_format_write_file_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'before-save-hook)
       (boundp 'after-save-hook)
@@ -49,7 +45,6 @@ fn div_v8_save_hook_format_write_file_var_sweep() {
 
 #[test]
 fn div_v8_buffer_name_list_default_directory_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'default-directory)
       (boundp 'buffer-list)

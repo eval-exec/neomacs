@@ -3,11 +3,8 @@
 //! and loop with multiple accumulators over hash tables.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_loop_hash_keys_values_using() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (let ((h (make-hash-table :test 'equal)))
@@ -29,7 +26,6 @@ fn div_v8_cl_loop_hash_keys_values_using() {
 
 #[test]
 fn div_v8_cl_loop_for_as_then_repeat_sum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-loop for x = 1 then (* x 2) repeat 5 collect x)
@@ -47,7 +43,6 @@ fn div_v8_cl_loop_for_as_then_repeat_sum() {
 
 #[test]
 fn div_v8_cl_loop_nested_dolist_accumulate_conditional() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-loop for x in '((1 2) (3 4) (5 6))

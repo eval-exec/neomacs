@@ -2,11 +2,8 @@
 //! variable sweep. Any nil-in-Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_menu_bar_final_items_update_hook_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'menu-bar-mode)
       (boundp 'menu-bar-final-items)
@@ -27,7 +24,6 @@ fn div_v8_menu_bar_final_items_update_hook_var_sweep() {
 
 #[test]
 fn div_v8_menu_item_shortcut_checkbox_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'menu-item)
       (boundp 'easy-menu-define)
@@ -48,7 +44,6 @@ fn div_v8_menu_item_shortcut_checkbox_var_sweep() {
 
 #[test]
 fn div_v8_popup_menu_dialog_box_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'popup-menu)
       (boundp 'x-popup-dialog)

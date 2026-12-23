@@ -8,11 +8,10 @@
 //! with plain lists included, org-table-with-header-sort,
 //! and org-babel with :colnames and :rownames header args.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn combo61_refile_actual_copy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:refile-error t) (:headline-count 4))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -38,7 +37,6 @@ fn combo61_refile_actual_copy() {
 
 #[test]
 fn combo61_footnote_action_delete_renumber() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-footnote-renumber-fn-n)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -67,7 +65,6 @@ fn combo61_footnote_action_delete_renumber() {
 
 #[test]
 fn combo61_babel_results_raw_org() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"<p>raw html output</p>\" \"* org headline\\n** subheading\" (:result-count 0) (:buffer \"#+begin_src emacs-lisp :results raw\\n\\\"<p>raw html output</p>\\\"\\n#+end_src\\n\\n#+RESULTS:\\n<p>raw html output</p>\\n\\n#+begin_src emacs-lisp :results org\\n\\\"* org headline\\\\n** subheading\\\"\\n#+end_src\\n\\n#+RESULTS:\\n#+begin_src org\\n,* org headline\\n,** subheading\\n#+end_src\\n\"))""##
     ]];
@@ -92,7 +89,6 @@ fn combo61_babel_results_raw_org() {
 
 #[test]
 fn combo61_element_affiliated_all_blocks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:ex-caption (((#(\"Block caption\" 0 13 (:parent (#(\"Block caption\" 0 13 (:parent #7))))))))) (:ex-name \"my-block\") (:ex-attr-html (\":class special\")) (:ex-attr-latex (\":environment fancyenv\")) (:src-caption (((#(\"Src caption\" 0 11 (:parent (#(\"Src caption\" 0 11 (:parent #7))))))))) (:src-attr-html (\":width 100%\")) (:src-lang \"emacs-lisp\"))""#
     ]];
@@ -129,7 +125,6 @@ fn combo61_element_affiliated_all_blocks() {
 
 #[test]
 fn combo61_cycle_local_plain_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:heading-invis nil) (:after-fold-invis nil) (:after-children-invis nil) (:items-visible 3) (:items-all 5))""#
     ]];
@@ -159,7 +154,6 @@ fn combo61_cycle_local_plain_lists() {
 
 #[test]
 fn combo61_babel_colnames_rownames() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((\"Name\" \"Score\") hline (\"Alice\" nil) (\"Bob\" nil)) (:result-count 0))""#
     ]];
@@ -184,7 +178,6 @@ fn combo61_babel_colnames_rownames() {
 
 #[test]
 fn combo61_babel_epilogue_header_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"ob-sh\")""#
     ]];
@@ -207,7 +200,6 @@ fn combo61_babel_epilogue_header_arg() {
 
 #[test]
 fn combo61_clock_effort_property_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:effort \"1:00\") (:clock-sum 0) (:effort-minutes 60.0))""#
     ]];
@@ -233,7 +225,6 @@ fn combo61_clock_effort_property_interaction() {
 
 #[test]
 fn combo61_sort_by_clock_sum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :sort-error""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -259,7 +250,6 @@ fn combo61_sort_by_clock_sum() {
 
 #[test]
 fn combo61_org_toggle_inline_images() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:toggle-fbound t) (:toggled t) (:link-count 1))""#]];
     crate::common::assert_oracle_parity_expect(

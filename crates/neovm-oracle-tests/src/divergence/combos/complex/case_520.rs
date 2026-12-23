@@ -1,10 +1,8 @@
 /// Batch 520: regexp replace with count, string-trim with predicate, string-join deep.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx520_regexp_replace_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"XX XXX XXX\" \"X XXX XXX\" \"XX XXX\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (replace-regexp-in-string "a" "X" "aaa aaa aaa" nil nil nil 1)
@@ -17,7 +15,6 @@ fn div_cx520_regexp_replace_count() {
 
 #[test]
 fn div_cx520_regexp_replace_subexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"bacbac\" \"bcbac\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (replace-regexp-in-string "\\(a\\)\\(b\\)" "\\2\\1" "abcabc")
@@ -29,7 +26,6 @@ fn div_cx520_regexp_replace_subexp() {
 
 #[test]
 fn div_cx520_regexp_replace_literal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"XXX\" \"XXX\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (replace-regexp-in-string "." "X" "abc" nil t)
@@ -41,7 +37,6 @@ fn div_cx520_regexp_replace_literal() {
 
 #[test]
 fn div_cx520_string_trim_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello\" \"hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-trim "  hello  ")
@@ -53,7 +48,6 @@ fn div_cx520_string_trim_predicates() {
 
 #[test]
 fn div_cx520_string_join_multi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"a, b, c\" \"x\" \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-join '("a" "b" "c") ", ")
@@ -66,7 +60,6 @@ fn div_cx520_string_join_multi() {
 
 #[test]
 fn div_cx520_string_fill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello\\nworld\" \"hello world\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-fill "hello world" 5)
@@ -78,7 +71,6 @@ fn div_cx520_string_fill() {
 
 #[test]
 fn div_cx520_string_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hel\" \"llo\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-limit "hello" 3) (string-limit "hello" 3 t))
@@ -89,7 +81,6 @@ fn div_cx520_string_boundary() {
 
 #[test]
 fn div_cx520_string_title_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function string-titleize)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'subr-x)
@@ -101,7 +92,6 @@ fn div_cx520_string_title_case() {
 
 #[test]
 fn div_cx520_string_ellipsis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function string-ellipsis)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'subr-x)
@@ -113,7 +103,6 @@ fn div_cx520_string_ellipsis() {
 
 #[test]
 fn div_cx520_string_pad_left_right() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello     \" \"     hello\" \"hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-pad "hello" 10)
@@ -126,7 +115,6 @@ fn div_cx520_string_pad_left_right() {
 
 #[test]
 fn div_cx520_string_truncate_left() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument sequencep 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'subr-x)
@@ -139,7 +127,6 @@ fn div_cx520_string_truncate_left() {
 
 #[test]
 fn div_cx520_string_search_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 nil 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-search "world" "hello world")
@@ -152,7 +139,6 @@ fn div_cx520_string_search_deep() {
 
 #[test]
 fn div_cx520_string_repeat_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function string-repeat)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-repeat "ab" 3) (string-repeat "x" 0) (string-repeat "" 5))
@@ -163,7 +149,6 @@ fn div_cx520_string_repeat_deep() {
 
 #[test]
 fn div_cx520_format_field_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"   hi\" \"hi   \" \"00042\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (format "%5s" "hi") (format "%-5s" "hi") (format "%05d" 42))
@@ -174,7 +159,6 @@ fn div_cx520_format_field_width() {
 
 #[test]
 fn div_cx520_format_decimal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"42\" \"-42\" \"377\" \"ff\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (format "%d" 42) (format "%d" -42) (format "%o" 255) (format "%x" 255))

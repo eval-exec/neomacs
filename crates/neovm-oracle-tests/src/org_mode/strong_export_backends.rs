@@ -2,11 +2,10 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn eb_html_export_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 368 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -24,7 +23,6 @@ fn eb_html_export_basic() {
 
 #[test]
 fn eb_latex_export_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 41 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -42,7 +40,6 @@ fn eb_latex_export_basic() {
 
 #[test]
 fn eb_ascii_export_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 23 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -60,7 +57,6 @@ fn eb_ascii_export_basic() {
 
 #[test]
 fn eb_html_export_with_options() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil 283)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -78,7 +74,6 @@ fn eb_html_export_with_options() {
 
 #[test]
 fn eb_html_export_with_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -95,7 +90,6 @@ fn eb_html_export_with_attributes() {
 
 #[test]
 fn eb_html_export_link_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (25 59)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -112,7 +106,6 @@ fn eb_html_export_link_types() {
 
 #[test]
 fn eb_html_export_inline_markup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 16 30 70)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -131,7 +124,6 @@ fn eb_html_export_inline_markup() {
 
 #[test]
 fn eb_html_export_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 169 174)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -149,7 +141,6 @@ fn eb_html_export_table() {
 
 #[test]
 fn eb_html_export_src_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (32 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -166,7 +157,6 @@ fn eb_html_export_src_block() {
 
 #[test]
 fn eb_html_export_footnote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (344 20)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -183,7 +173,6 @@ fn eb_html_export_footnote() {
 
 #[test]
 fn eb_html_export_image() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (51 131)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -200,7 +189,6 @@ fn eb_html_export_image() {
 
 #[test]
 fn eb_latex_export_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (22 23)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -217,7 +205,6 @@ fn eb_latex_export_table() {
 
 #[test]
 fn eb_latex_export_src_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (7 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -234,7 +221,6 @@ fn eb_latex_export_src_block() {
 
 #[test]
 fn eb_ascii_export_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -251,7 +237,6 @@ fn eb_ascii_export_table() {
 
 #[test]
 fn eb_export_backend_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (html)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -264,7 +249,6 @@ fn eb_export_backend_properties() {
 
 #[test]
 fn eb_export_with_filters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#(\"Test\" 0 4 (:parent (#(\"Test\" 0 4 (:parent #4)))))) (\"H1\" \"H2\"))""#
     ]];
@@ -285,7 +269,6 @@ fn eb_export_with_filters() {
 
 #[test]
 fn eb_export_plist_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#(\"Test\" 0 4 (:parent (#(\"Test\" 0 4 (:parent #4)))))))""#
     ]];
@@ -303,7 +286,6 @@ fn eb_export_plist_merge() {
 
 #[test]
 fn eb_export_collect_all_options() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#(\"T\" 0 1 (:parent (#(\"T\" 0 1 (:parent #4)))))) (#(\"A\" 0 1 (:parent (#(\"A\" 0 1 (:parent #4)))))) \"e\" (#(\"d\" 0 1 (:parent (#(\"d\" 0 1 (:parent #4)))))) \"en\")""#
     ]];
@@ -323,7 +305,6 @@ fn eb_export_collect_all_options() {
 
 #[test]
 fn eb_export_element_map_with_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"H1\" \"H2\" \"H3\") \"H1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -342,7 +323,6 @@ fn eb_export_element_map_with_filter() {
 
 #[test]
 fn eb_export_element_map_no_recurse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((\"H2a\" \"H3\" \"H2b\") (\"H2a\" \"H3\" \"H2b\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -363,7 +343,6 @@ fn eb_export_element_map_no_recurse() {
 
 #[test]
 fn eb_export_element_map_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (org-data headline plain-text section paragraph plain-text plain-list item paragraph plain-text table table-row table-cell plain-text src-block)""#
     ]];
@@ -380,7 +359,6 @@ fn eb_export_element_map_types() {
 
 #[test]
 fn eb_export_element_map_with_info() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"H2\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -401,7 +379,6 @@ fn eb_export_element_map_with_info() {
 
 #[test]
 fn sb_export_element_contents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (headline)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -417,7 +394,6 @@ fn sb_export_element_contents() {
 
 #[test]
 fn sb_export_element_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (paragraph section headline)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -436,7 +412,6 @@ fn sb_export_element_parent() {
 
 #[test]
 fn sb_export_element_type_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -457,7 +432,6 @@ fn sb_export_element_type_predicates() {
 
 #[test]
 fn sb_export_element_property_inherited() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -475,7 +449,6 @@ fn sb_export_element_property_inherited() {
 
 #[test]
 fn sb_export_element_ancestor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (paragraph section headline headline)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -497,7 +470,6 @@ fn sb_export_element_ancestor() {
 
 #[test]
 fn sb_export_element_lineage() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (section headline headline headline org-data)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -514,7 +486,6 @@ fn sb_export_element_lineage() {
 
 #[test]
 fn sb_export_element_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"P\" \"T1\" \"S1\") 4 \"SS1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

@@ -3,11 +3,8 @@
 //! and the resulting line count + content shape.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_occur_build_buffer_line_numbers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((src (get-buffer-create " *probe-occur-src*")))
   (with-current-buffer src
@@ -33,7 +30,6 @@ fn div_v8_occur_build_buffer_line_numbers() {
 
 #[test]
 fn div_v8_occur_context_lines_surrounding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((src (get-buffer-create " *probe-occur-ctx*")))
   (with-current-buffer src
@@ -58,7 +54,6 @@ fn div_v8_occur_context_lines_surrounding() {
 
 #[test]
 fn div_v8_occur_no_matches_empty_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((src (get-buffer-create " *probe-occur-nm*")))
   (with-current-buffer src

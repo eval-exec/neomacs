@@ -7,12 +7,10 @@
 //! make-network-process + make-pipe-process + process-id.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// display column + invisible overlay + display prop combo.
 #[test]
 fn div_cx438_display_column_invisible_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (12 8 11)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -30,7 +28,6 @@ fn div_cx438_display_column_invisible_overlay() {
 /// eight-bit recovered + string-bytes + md5 + format.
 #[test]
 fn div_cx438_eightbit_coding_md5() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (6 6 \"8c81cf83035c66d51e7f7939b838ac17\" \"8c81cf83035c66d51e7f7939b838ac17\" \"\\\"\\\\200\\\\377\\\\351\\\"\" \"\\\"\\\\200\\\\377\\\\351\\\"\")""#
     ]];
@@ -51,7 +48,6 @@ fn div_cx438_eightbit_coding_md5() {
 /// overlay-lists: create + delete + create cycle.
 #[test]
 fn div_cx438_overlay_lists_create_delete_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -70,7 +66,6 @@ fn div_cx438_overlay_lists_create_delete_cycle() {
 /// set-buffer-multibyte + save-restriction + marker preservation.
 #[test]
 fn div_cx438_set_buf_multibyte_save_restriction_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Changing multibyteness in a narrowed buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -94,7 +89,6 @@ fn div_cx438_set_buf_multibyte_save_restriction_marker() {
 /// case-fold: char-equal across full CF/D1 ranges.
 #[test]
 fn div_cx438_char_equal_casefold_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t t t t t t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((case-fold-search t))
@@ -114,7 +108,6 @@ fn div_cx438_char_equal_casefold_full() {
 /// string-equal-ignore-case with Greek.
 #[test]
 fn div_cx438_string_equal_ignore_case_greek() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-equal-ignore-case "πρστυ" "ΠΡΣΤΥ")
@@ -126,7 +119,6 @@ fn div_cx438_string_equal_ignore_case_greek() {
 /// string-collate with locale-coding-system interaction.
 #[test]
 fn div_cx438_string_collate_locale_interact() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-collate-lessp "ä" "z")
@@ -139,7 +131,6 @@ fn div_cx438_string_collate_locale_interact() {
 /// encode-time + time-add + format-time-string timezone edge.
 #[test]
 fn div_cx438_time_add_format_tz() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"2024-06-16 12:00:00 -0400\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -154,7 +145,6 @@ fn div_cx438_time_add_format_tz() {
 /// process: make-network-process + make-pipe-process stubs.
 #[test]
 fn div_cx438_process_stubs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (#<process n> #<process p>)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (condition-case e (make-network-process :name "n" :server t :service 0) (error (car e)))
@@ -166,7 +156,6 @@ fn div_cx438_process_stubs() {
 /// detect-coding-string + find-coding-system + coding-system-p.
 #[test]
 fn div_cx438_coding_detect_find() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function find-coding-system)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (detect-coding-string "hello")
@@ -180,7 +169,6 @@ fn div_cx438_coding_detect_find() {
 /// buffer-local-variables with local and permanent locals.
 #[test]
 fn div_cx438_buffer_local_vars_locals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 21""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -196,7 +184,6 @@ fn div_cx438_buffer_local_vars_locals() {
 /// make-frame in batch: error type differs.
 #[test]
 fn div_cx438_make_frame_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK error""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -209,7 +196,6 @@ fn div_cx438_make_frame_batch() {
 /// split-char + charset-after + char-charset combo.
 #[test]
 fn div_cx438_split_char_charset_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (ascii (ascii 65) unicode-bmp (unicode-bmp 78 22))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -224,7 +210,6 @@ fn div_cx438_split_char_charset_combo() {
 /// apropos with missing metadata test.
 #[test]
 fn div_cx438_apropos_metadata() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 9""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'apropos)
@@ -240,7 +225,6 @@ fn div_cx438_apropos_metadata() {
 /// time-convert + float-time + seconds-to-time combo.
 #[test]
 fn div_cx438_time_convert_float_seconds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1704085200 error (26002 18128 0 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((t1 (encode-time 0 0 0 1 1 2024 nil)))

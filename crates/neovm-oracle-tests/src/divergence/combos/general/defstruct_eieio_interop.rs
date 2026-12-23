@@ -1,12 +1,9 @@
 //! Divergence tests: defstruct + EIEIO interop + print + equal combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_eieio_with_defstruct_slot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -39,8 +36,6 @@ fn divergence_eieio_with_defstruct_slot() {
 
 #[test]
 fn divergence_eieio_equal_nested_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t t t 42 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -64,8 +59,6 @@ fn divergence_eieio_equal_nested_objects() {
 
 #[test]
 fn divergence_eieio_print_read_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function test-pr-obj-xxx-a)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -88,8 +81,6 @@ fn divergence_eieio_print_read_object() {
 
 #[test]
 fn divergence_defstruct_in_eieio_method_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -118,8 +109,6 @@ fn divergence_defstruct_in_eieio_method_dispatch() {
 
 #[test]
 fn divergence_eieio_with_closure_factory() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 t 11 t 12 13 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -145,8 +134,6 @@ fn divergence_eieio_with_closure_factory() {
 
 #[test]
 fn divergence_eieio_cl_print_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t 3 nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -170,8 +157,6 @@ fn divergence_eieio_cl_print_object() {
 
 #[test]
 fn divergence_eieio_class_hierarchy_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil t t nil t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -197,8 +182,6 @@ fn divergence_eieio_class_hierarchy_predicates() {
 
 #[test]
 fn deficiency_defstruct_print_read_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -220,8 +203,6 @@ fn deficiency_defstruct_print_read_roundtrip() {
 
 #[test]
 fn divergence_eieio_object_with_hash_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (100 t 200 t 2 t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -246,8 +227,6 @@ fn divergence_eieio_object_with_hash_key() {
 
 #[test]
 fn divergence_eieio_slot_type_checking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (invalid-slot-type test-tc-xxx num number \"not-a-number\")""#
     ]];

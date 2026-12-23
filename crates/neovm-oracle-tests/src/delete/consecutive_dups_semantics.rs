@@ -5,12 +5,9 @@
 //! first and last elements as adjacent.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_delete_consecutive_dups_basic_runs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (delete-consecutive-dups (list 'a 'a 'b 'b 'b 'a 'a 'c))
@@ -26,8 +23,6 @@ fn oracle_prop_delete_consecutive_dups_basic_runs() {
 
 #[test]
 fn oracle_prop_delete_consecutive_dups_is_destructive_and_keeps_first() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((first (list 'k))
        (second (list 'k))
@@ -50,8 +45,6 @@ fn oracle_prop_delete_consecutive_dups_is_destructive_and_keeps_first() {
 
 #[test]
 fn oracle_prop_delete_consecutive_dups_only_removes_adjacent_equal_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((xs (list "a" "b" "a" "a" "b" "b" "a")))
   (list (delete-consecutive-dups xs)
@@ -66,8 +59,6 @@ fn oracle_prop_delete_consecutive_dups_only_removes_adjacent_equal_values() {
 
 #[test]
 fn oracle_prop_delete_consecutive_dups_circular_option() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((non-circular (list 'a 'a 'b 'c 'a 'a))
        (circular (list 'a 'a 'b 'c 'a 'a))
@@ -87,8 +78,6 @@ fn oracle_prop_delete_consecutive_dups_circular_option() {
 
 #[test]
 fn oracle_delete_consecutive_dups_improper_tail_errors_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (let ((xs (cons 'a 'tail)))

@@ -1,14 +1,10 @@
 //! Oracle parity tests for core special-form semantics that are easy to miss:
 //! `quote`, `function`, `defconst`, `save-current-buffer`, `interactive`, and `inline`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::eval_oracle_and_neovm;
 
 #[test]
 fn oracle_prop_special_forms_semantics_quote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (quote (a b c))
   '(1 . 2)
@@ -23,8 +19,6 @@ fn oracle_prop_special_forms_semantics_quote() {
 
 #[test]
 fn oracle_prop_special_forms_semantics_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (funcall (function (lambda (x) (+ x 1))) 41)
   (funcall (function car) '(9 8 7))
@@ -38,8 +32,6 @@ fn oracle_prop_special_forms_semantics_function() {
 
 #[test]
 fn oracle_prop_special_forms_semantics_defconst() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (makunbound 'neovm--oracle-special-defconst)
   (let ((first (progn
@@ -58,8 +50,6 @@ fn oracle_prop_special_forms_semantics_defconst() {
 
 #[test]
 fn oracle_prop_special_forms_semantics_save_current_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((orig (current-buffer))
       (a (generate-new-buffer " *neovm-oracle-scb-a*"))
       (b (generate-new-buffer " *neovm-oracle-scb-b*")))
@@ -91,8 +81,6 @@ fn oracle_prop_special_forms_semantics_save_current_buffer() {
 
 #[test]
 fn oracle_prop_special_forms_semantics_interactive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--oracle-interactive-cmd
         (lambda (n)
@@ -112,8 +100,6 @@ fn oracle_prop_special_forms_semantics_interactive() {
 
 #[test]
 fn oracle_prop_special_forms_semantics_inline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (condition-case err
       (progn (inline foo) 'ok)
@@ -130,8 +116,6 @@ fn oracle_prop_special_forms_semantics_inline() {
 
 #[test]
 fn oracle_prop_special_forms_semantics_progn_prog1_eval_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((log nil))
   (list
@@ -156,8 +140,6 @@ fn oracle_prop_special_forms_semantics_progn_prog1_eval_order() {
 
 #[test]
 fn oracle_prop_special_forms_semantics_quote_function_arity_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -182,8 +164,6 @@ fn oracle_prop_special_forms_semantics_quote_function_arity_errors() {
 
 #[test]
 fn oracle_prop_eval_lexical_environment_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (eval 'x '((x . 42)))
@@ -208,8 +188,6 @@ fn oracle_prop_eval_lexical_environment_semantics() {
 
 #[test]
 fn oracle_prop_eval_invalid_function_position_does_not_evaluate_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((log nil))
   (list

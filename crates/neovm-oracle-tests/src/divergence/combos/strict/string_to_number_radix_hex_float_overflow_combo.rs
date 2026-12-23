@@ -4,11 +4,8 @@
 //! integers/floats/negative-zero/bignum.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_string_to_number_radix_hex_junk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (string-to-number "42")
       (string-to-number "ff" 16)
@@ -33,7 +30,6 @@ fn div_v8_string_to_number_radix_hex_junk() {
 
 #[test]
 fn div_v8_number_to_string_int_float_bignum_negzero() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (number-to-string 42)
       (number-to-string -42)
@@ -54,7 +50,6 @@ fn div_v8_number_to_string_int_float_bignum_negzero() {
 
 #[test]
 fn div_v8_number_format_to_string_overflow_inf_nan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (format "%d" 42)
       (format "%d" (1+ most-positive-fixnum))

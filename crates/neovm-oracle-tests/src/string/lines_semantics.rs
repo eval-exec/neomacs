@@ -1,11 +1,9 @@
 //! Oracle parity tests for GNU `subr.el` `string-lines`.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_subr_string_lines_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el:string-lines special-cases the empty string, can preserve
     // newline characters, suppresses empty newline-only results when both
     // OMIT-EMPTY and KEEP-NEWLINES are non-nil, and returns the original string

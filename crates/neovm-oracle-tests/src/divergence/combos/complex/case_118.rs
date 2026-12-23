@@ -2,11 +2,9 @@
 //! undo-amalgamating-change, undo limits, and chunking of undo entries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx118_undo_list_basic_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 nil \"alpha beta\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_cx118_undo_list_basic_capture() {
 
 #[test]
 fn div_cx118_undo_boundary_creates_nil_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 3 (t . 0) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -47,7 +44,6 @@ fn div_cx118_undo_boundary_creates_nil_marker() {
 
 #[test]
 fn div_cx118_undo_after_insert_and_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"o world\" \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -66,7 +62,6 @@ fn div_cx118_undo_after_insert_and_delete() {
 
 #[test]
 fn div_cx118_undo_chain_multiple_steps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"123\" \"1\" \"1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -90,7 +85,6 @@ fn div_cx118_undo_chain_multiple_steps() {
 
 #[test]
 fn div_cx118_undo_amalgamating_change_combines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -112,7 +106,6 @@ fn div_cx118_undo_amalgamating_change_combines() {
 
 #[test]
 fn div_cx118_undo_only_recent_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 1 \"pre no-undo-1  post\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -134,7 +127,6 @@ fn div_cx118_undo_only_recent_changes() {
 
 #[test]
 fn div_cx118_undo_in_region_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"AAAA  CCCC\" \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +147,6 @@ fn div_cx118_undo_in_region_basic() {
 
 #[test]
 fn div_cx118_undo_with_text_property_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((face nil) nil \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -174,7 +165,6 @@ fn div_cx118_undo_with_text_property_changes() {
 
 #[test]
 fn div_cx118_undo_limit_setting_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -190,7 +180,6 @@ fn div_cx118_undo_limit_setting_query() {
 
 #[test]
 fn div_cx118_undo_after_multiple_unrelated_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -211,7 +200,6 @@ fn div_cx118_undo_after_multiple_unrelated_changes() {
 
 #[test]
 fn div_cx118_undo_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

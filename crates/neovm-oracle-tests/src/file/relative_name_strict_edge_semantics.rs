@@ -6,12 +6,9 @@
 //! different remote identifiers.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_file_relative_name_local_remote_and_type_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((dir (make-temp-file "neomacs-oracle-relative-name-" t))
        (a (expand-file-name "a" dir))
@@ -83,8 +80,6 @@ fn oracle_file_relative_name_local_remote_and_type_edges() {
 /// property-drop contract and the company-shaped chain on both editors.
 #[test]
 fn oracle_file_name_primitives_drop_input_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((dir "/tmp/neomacs-oracle-fnprops/")
        (candidate (propertize "sub/concept.hpp" 'directory dir))

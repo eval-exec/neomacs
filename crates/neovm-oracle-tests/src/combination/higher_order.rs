@@ -3,8 +3,6 @@
 //! fold/reduce with complex accumulators, trampolining for mutual
 //! recursion, Church encoding, and fixed-point combinators.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_compose_pipe_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build compose (right-to-left) and pipe (left-to-right) combinators
     // and chain multiple transformations
     let form = "(let ((compose2
@@ -53,8 +49,6 @@ fn oracle_prop_compose_pipe_chain() {
 
 #[test]
 fn oracle_prop_currying_partial_application() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Manual currying: convert multi-arg function to chain of single-arg
     // Also partial application with arbitrary arg count
     let form = "(let ((curry2
@@ -96,8 +90,6 @@ fn oracle_prop_currying_partial_application() {
 
 #[test]
 fn oracle_prop_fold_complex_accumulators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use fold with accumulators that are structured data (alists, plists, lists)
     let form = r#"(let ((foldl (lambda (f init lst)
                         (let ((acc init))
@@ -145,8 +137,6 @@ fn oracle_prop_fold_complex_accumulators() {
 
 #[test]
 fn oracle_prop_trampoline_mutual_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a trampoline to avoid stack overflow in mutual recursion.
     // is-even? and is-odd? call each other via thunks.
     let form = "(let ((trampoline
@@ -182,8 +172,6 @@ fn oracle_prop_trampoline_mutual_recursion() {
 
 #[test]
 fn oracle_prop_church_encoding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Church booleans and Church numerals in Elisp lambdas
     let form = "(let (;; Church booleans
                       (ch-true  (lambda (a b) a))
@@ -236,8 +224,6 @@ fn oracle_prop_church_encoding() {
 
 #[test]
 fn oracle_prop_y_combinator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Z combinator (applicative-order Y combinator for strict languages).
     // Z = lambda f. (lambda x. f (lambda v. x x v)) (lambda x. f (lambda v. x x v))
     let form = "(let ((Z (lambda (f)
@@ -282,8 +268,6 @@ fn oracle_prop_y_combinator() {
 
 #[test]
 fn oracle_prop_higher_order_toolkit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a small functional toolkit (juxt, complement, constantly, iterate)
     // and combine them
     let form = "(let ((juxt
@@ -334,8 +318,6 @@ fn oracle_prop_higher_order_toolkit() {
 
 #[test]
 fn oracle_prop_endomorphism_monoid() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Functions from a type to itself form a monoid under composition.
     // Build an endo wrapper with compose and identity, then fold a list
     // of transformations.

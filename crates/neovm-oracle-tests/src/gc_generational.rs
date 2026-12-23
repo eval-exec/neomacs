@@ -11,8 +11,6 @@
 //! FREE, and SIZE parity is outside this battery: Neomacs currently reports
 //! cumulative USED and zero FREE, and its object layouts differ from GNU's.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 const GENERATIONAL_MODES: &[&[(&str, &str)]] = &[&[], &[("NEOVM_GC_MAJOR_MAX_MINORS", "0")]];
 
 fn check_case(label: &str, form: &str, expected: expect_test::Expect) {
@@ -76,8 +74,6 @@ fn old_weak_entries_form(weakness: &str) -> String {
 
 #[test]
 fn gc_generational_contract_and_old_lifecycle_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Case 1: preserve the GNU return contract without disguising the
     // pre-existing cumulative-USED/zero-FREE statistics divergence.
     check_case(
@@ -347,8 +343,6 @@ fn gc_generational_contract_and_old_lifecycle_match_gnu() {
 /// across two collections after their strong references are dropped.
 #[test]
 fn oracle_unreachable_weak_table_does_not_retain_values_or_resurrect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     check_case(
         "unreachable_weak_table_ephemeron_semantics",
         r#"

@@ -2,11 +2,8 @@
 //! macrolet / cl-multiple-value-setq deep.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_locally_destructuring_return_lexical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-locally (defun probe-loc () 'local) (probe-loc))
@@ -23,7 +20,6 @@ fn div_v8_cl_locally_destructuring_return_lexical() {
 
 #[test]
 fn div_v8_cl_remf_remprop_getf_symbol_macrolet() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (let ((p (copy-list '(a 1 b 2 c 3))))
@@ -41,7 +37,6 @@ fn div_v8_cl_remf_remprop_getf_symbol_macrolet() {
 
 #[test]
 fn div_v8_cl_the_check_type_assert_with_message() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-the integer 5)

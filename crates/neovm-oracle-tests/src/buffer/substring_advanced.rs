@@ -4,8 +4,6 @@
 //! delete-and-extract-region, boundary conditions, diff-like comparison,
 //! region reconstruction, and buffer-string equivalence.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_buffer_substring_properties_vs_no_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insert text with properties, then compare substring with and without them
     let form = r#"(with-temp-buffer
                     (insert "hello world")
@@ -44,8 +40,6 @@ fn oracle_prop_buffer_substring_properties_vs_no_properties() {
 
 #[test]
 fn oracle_prop_buffer_substring_narrowed_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Narrow buffer and verify buffer-substring works within narrowed bounds
     let form = r#"(with-temp-buffer
                     (insert "ABCDEFGHIJKLMNOP")
@@ -76,8 +70,6 @@ fn oracle_prop_buffer_substring_narrowed_region() {
 
 #[test]
 fn oracle_prop_buffer_substring_multibyte_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multibyte characters: positions are character-based, not byte-based
     let form = r#"(with-temp-buffer
                     (insert "café日本語xyz")
@@ -109,8 +101,6 @@ fn oracle_prop_buffer_substring_multibyte_chars() {
 
 #[test]
 fn oracle_prop_buffer_substring_delete_and_extract_vs_manual() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify delete-and-extract-region is equivalent to
     // buffer-substring followed by delete-region
     let form = r#"(let ((text "the quick brown fox jumps over the lazy dog"))
@@ -143,8 +133,6 @@ fn oracle_prop_buffer_substring_delete_and_extract_vs_manual() {
 
 #[test]
 fn oracle_prop_buffer_substring_boundary_conditions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test edge cases: point-min, point-max, equal positions, reversed args
     let form = r#"(with-temp-buffer
                     (insert "abcdef")
@@ -179,8 +167,6 @@ fn oracle_prop_buffer_substring_boundary_conditions() {
 
 #[test]
 fn oracle_prop_buffer_substring_line_diff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Split two texts into lines, compare line-by-line, report differences
     let form = r#"(let ((split-lines
                          (lambda (text)
@@ -231,8 +217,6 @@ fn oracle_prop_buffer_substring_line_diff() {
 
 #[test]
 fn oracle_prop_buffer_substring_extract_reconstruct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract non-overlapping regions, reverse their order, reconstruct buffer
     let form = r#"(with-temp-buffer
                     (insert "AABBCCDDEE")
@@ -265,8 +249,6 @@ fn oracle_prop_buffer_substring_extract_reconstruct() {
 
 #[test]
 fn oracle_prop_buffer_string_vs_substring_full_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // buffer-string should equal buffer-substring of the full range,
     // tested in various buffer states
     let form = r#"(let ((results nil))

@@ -8,12 +8,9 @@
 //! `locate-file` call where suffixes defaults to nil.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_locate_file_suffix_path_predicate_and_arity_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((root (make-temp-file "neomacs-oracle-locate-file-" t))
        (d1 (expand-file-name "d1" root))
@@ -75,8 +72,6 @@ fn oracle_locate_file_suffix_path_predicate_and_arity_edges() {
 
 #[test]
 fn oracle_load_and_locate_file_expand_tilde_from_dynamic_home() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((root (make-temp-file "neomacs-oracle-tilde-home-" t))
        (dot-emacs (expand-file-name ".emacs.d" root))

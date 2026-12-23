@@ -3,11 +3,8 @@
 //! textprop+indent, buffer-swap-text + undo + markers, and format-spec
 //! with eval entries. Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_t9_window_pixel_after_text_scale() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-tscale*")))
   (unwind-protect
@@ -34,7 +31,6 @@ fn div_t9_window_pixel_after_text_scale() {
 
 #[test]
 fn div_t9_combo_syntax_fontlock_textprop_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((log nil))
   (with-temp-buffer
@@ -61,7 +57,6 @@ fn div_t9_combo_syntax_fontlock_textprop_indent() {
 
 #[test]
 fn div_t9_buffer_swap_text_undo_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((a (generate-new-buffer " *probe-swap-a*"))
       (b (generate-new-buffer " *probe-swap-b*"))
@@ -97,7 +92,6 @@ fn div_t9_buffer_swap_text_undo_markers() {
 
 #[test]
 fn div_t9_format_spec_with_eval_and_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (format-spec "%a-%b-%c" '((?a . "x") (?b . "y") (?c . "z")))
       (format-spec "100%%" '((?x . "y")))
@@ -116,7 +110,6 @@ fn div_t9_format_spec_with_eval_and_nested() {
 
 #[test]
 fn div_t9_number_range_and_predicate_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (<= most-negative-fixnum most-positive-fixnum)
       (< (1- most-negative-fixnum) most-negative-fixnum)

@@ -1,8 +1,6 @@
 //! Oracle parity tests for `regexp-quote`, `replace-regexp-in-string`,
 //! `looking-at`, `replace-match`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,8 +9,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_regexp_quote_special_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"foo\\\\.bar\"""#]];
     // regexp-quote escapes special regex characters
     crate::common::assert_oracle_parity_expect(r#"(regexp-quote "foo.bar")"#, expect);
@@ -30,8 +26,6 @@ fn oracle_prop_regexp_quote_special_chars() {
 
 #[test]
 fn oracle_prop_regexp_quote_plain_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     // Plain strings should pass through unchanged
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(regexp-quote "hello")"#, expect);
@@ -40,8 +34,6 @@ fn oracle_prop_regexp_quote_plain_string() {
 
 #[test]
 fn oracle_prop_regexp_quote_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // After quoting, the string should match literally
     let form = r####"(let ((literal "foo.bar*baz"))
                     (string-match-p (regexp-quote literal) literal))"####;
@@ -52,8 +44,6 @@ fn oracle_prop_regexp_quote_roundtrip() {
 
 #[test]
 fn oracle_prop_regexp_quote_used_in_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Without quoting, "." matches any char; with quoting, only literal "."
     let form = r####"(list
                     (string-match-p "foo.bar" "fooXbar")
@@ -69,8 +59,6 @@ fn oracle_prop_regexp_quote_used_in_search() {
 
 #[test]
 fn oracle_prop_replace_regexp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"fooNUMbarNUM\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(replace-regexp-in-string "[0-9]+" "NUM" "foo123bar456")"#,
@@ -81,8 +69,6 @@ fn oracle_prop_replace_regexp_basic() {
 
 #[test]
 fn oracle_prop_replace_regexp_no_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello world\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(replace-regexp-in-string "xyz" "ABC" "hello world")"#,
@@ -93,8 +79,6 @@ fn oracle_prop_replace_regexp_no_match() {
 
 #[test]
 fn oracle_prop_replace_regexp_with_backreference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use \1 backreference in replacement
     let form = r####"(replace-regexp-in-string
                     "\\([a-z]+\\)-\\([0-9]+\\)"
@@ -106,8 +90,6 @@ fn oracle_prop_replace_regexp_with_backreference() {
 
 #[test]
 fn oracle_prop_replace_regexp_with_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // REP can be a function that receives the matched string
     let form = r####"(replace-regexp-in-string
                     "[0-9]+"
@@ -120,8 +102,6 @@ fn oracle_prop_replace_regexp_with_function() {
 
 #[test]
 fn oracle_prop_replace_regexp_fixedcase() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // FIXEDCASE parameter (4th arg)
     let form = r####"(replace-regexp-in-string
                     "hello" "world" "Hello hello HELLO" t)"####;
@@ -131,8 +111,6 @@ fn oracle_prop_replace_regexp_fixedcase() {
 
 #[test]
 fn oracle_prop_replace_regexp_literal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // LITERAL parameter (5th arg) — don't interpret \ in replacement
     let form = r####"(replace-regexp-in-string
                     "foo" "\\&bar" "foo" nil t)"####;
@@ -142,8 +120,6 @@ fn oracle_prop_replace_regexp_literal() {
 
 #[test]
 fn oracle_prop_replace_regexp_start_pos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // START parameter (6th arg)
     let form = r####"(replace-regexp-in-string
                     "[0-9]+" "X" "a1b2c3d4" nil nil 4)"####;
@@ -154,8 +130,6 @@ fn oracle_prop_replace_regexp_start_pos() {
 
 #[test]
 fn oracle_prop_replace_regexp_complex_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Complex: strip HTML-like tags
     let form = r####"(replace-regexp-in-string
                     "<[^>]+>" "" "<b>bold</b> and <i>italic</i>")"####;
@@ -170,8 +144,6 @@ fn oracle_prop_replace_regexp_complex_pattern() {
 
 #[test]
 fn oracle_prop_looking_at_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "hello world")
                     (goto-char (point-min))
@@ -182,8 +154,6 @@ fn oracle_prop_looking_at_basic() {
 
 #[test]
 fn oracle_prop_looking_at_at_middle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "hello world")
                     (goto-char 7)
@@ -194,8 +164,6 @@ fn oracle_prop_looking_at_at_middle() {
 
 #[test]
 fn oracle_prop_looking_at_no_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "hello world")
                     (goto-char (point-min))
@@ -206,8 +174,6 @@ fn oracle_prop_looking_at_no_match() {
 
 #[test]
 fn oracle_prop_looking_at_sets_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "abc-123-def")
                     (goto-char (point-min))
@@ -225,8 +191,6 @@ fn oracle_prop_looking_at_sets_match_data() {
 
 #[test]
 fn oracle_prop_replace_match_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "hello world")
                     (goto-char (point-min))
@@ -240,8 +204,6 @@ fn oracle_prop_replace_match_basic() {
 
 #[test]
 fn oracle_prop_replace_match_with_backreference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "foo-123")
                     (goto-char (point-min))
@@ -254,8 +216,6 @@ fn oracle_prop_replace_match_with_backreference() {
 
 #[test]
 fn oracle_prop_replace_match_fixedcase_and_literal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // replace-match FIXEDCASE (2nd arg), LITERAL (3rd arg)
     let form = r####"(with-temp-buffer
                     (insert "Hello World")
@@ -269,8 +229,6 @@ fn oracle_prop_replace_match_fixedcase_and_literal() {
 
 #[test]
 fn oracle_prop_replace_match_on_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // replace-match can operate on a string (4th arg)
     let form = r####"(progn
                     (string-match "\\([a-z]+\\)" "hello world")
@@ -285,8 +243,6 @@ fn oracle_prop_replace_match_on_string() {
 
 #[test]
 fn oracle_prop_regexp_search_replace_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multi-pass search and replace in a buffer
     let form = r####"(with-temp-buffer
                     (insert "price: $10, discount: $3, total: $7")
@@ -305,8 +261,6 @@ fn oracle_prop_regexp_search_replace_pipeline() {
 
 #[test]
 fn oracle_prop_regexp_global_replace_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "cat sat on the mat with a cat")
                     (goto-char (point-min))

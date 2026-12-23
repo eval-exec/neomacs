@@ -7,8 +7,6 @@
 //! (Gaussian elimination), matrix equality with epsilon for floats,
 //! Hadamard product, Kronecker product, matrix power.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -17,8 +15,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_matrix_creation_and_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; make-matrix: create rows x cols matrix filled with init
   (fset 'neovm--mc-make
@@ -99,8 +95,6 @@ fn oracle_prop_matrix_creation_and_access() {
 
 #[test]
 fn oracle_prop_matrix_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--mc-map2
     (lambda (f a b)
@@ -168,8 +162,6 @@ fn oracle_prop_matrix_arithmetic() {
 
 #[test]
 fn oracle_prop_matrix_transpose_and_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--mc-transpose
     (lambda (mat)
@@ -233,8 +225,6 @@ fn oracle_prop_matrix_transpose_and_identity() {
 
 #[test]
 fn oracle_prop_matrix_mult_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--mc-transpose
     (lambda (mat)
@@ -327,8 +317,6 @@ fn oracle_prop_matrix_mult_comprehensive() {
 
 #[test]
 fn oracle_prop_matrix_determinant_general() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Minor: matrix with row r and column c removed
   (fset 'neovm--mc-minor
@@ -405,8 +393,6 @@ fn oracle_prop_matrix_determinant_general() {
 
 #[test]
 fn oracle_prop_matrix_trace_and_hadamard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Trace: sum of diagonal
   (fset 'neovm--mc-trace
@@ -475,8 +461,6 @@ fn oracle_prop_matrix_trace_and_hadamard() {
 
 #[test]
 fn oracle_prop_matrix_kronecker_product() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Kronecker product: A (mxn) kron B (pxq) = (mp x nq) matrix
   ;; Each element a_ij of A is replaced by a_ij * B
@@ -537,8 +521,6 @@ fn oracle_prop_matrix_kronecker_product() {
 
 #[test]
 fn oracle_prop_matrix_row_echelon() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Deep copy a matrix
   (fset 'neovm--mc-copy
@@ -633,8 +615,6 @@ fn oracle_prop_matrix_row_echelon() {
 
 #[test]
 fn oracle_prop_matrix_equality_epsilon() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Approximate matrix equality: all elements within epsilon
   (fset 'neovm--mc-approx-equal
@@ -689,8 +669,6 @@ fn oracle_prop_matrix_equality_epsilon() {
 
 #[test]
 fn oracle_prop_matrix_power() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--mc-transpose
     (lambda (mat)
@@ -791,8 +769,6 @@ fn oracle_prop_matrix_power() {
 
 #[test]
 fn oracle_prop_matrix_linear_solver() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--mc-copy (lambda (mat) (mapcar #'copy-sequence mat)))
   (fset 'neovm--mc-get (lambda (mat r c) (nth c (nth r mat))))
@@ -874,8 +850,6 @@ fn oracle_prop_matrix_linear_solver() {
 
 #[test]
 fn oracle_prop_matrix_from_list_and_frobenius() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Create matrix from flat list: (from-list '(1 2 3 4 5 6) 2 3) => ((1 2 3) (4 5 6))
   (fset 'neovm--mc-from-list
@@ -949,8 +923,6 @@ fn oracle_prop_matrix_from_list_and_frobenius() {
 
 #[test]
 fn oracle_prop_matrix_integration_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Utility functions for integration tests
   (fset 'neovm--mc-minor

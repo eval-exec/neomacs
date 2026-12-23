@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-babel-get-src-block-info
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn uf57_babel_info() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"emacs-lisp\" ((:colname-names) (:rowname-names) (:result-params \"value\" \"replace\") (:result-type . value) (:results . \"value replace\") (:exports . \"code\") (:lexical . \"no\") (:tangle . \"no\") (:hlines . \"no\") (:noweb . \"no\") (:cache . \"no\") (:session . \"none\")))""#
     ]];
@@ -31,7 +30,6 @@ fn uf57_babel_info() {
 
 #[test]
 fn uf57_babel_lang() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-get-src-block-lang)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -50,7 +48,6 @@ fn uf57_babel_lang() {
 
 #[test]
 fn uf57_babel_expand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"(let ((x '1)\\n      (y '2))\\n(+ x y)\\n)\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -68,7 +65,6 @@ fn uf57_babel_expand() {
 
 #[test]
 fn uf57_babel_goto() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK \"#+BEGIN_SRC emacs-lisp\"""##]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -89,7 +85,6 @@ fn uf57_babel_goto() {
 
 #[test]
 fn uf57_babel_mark() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (24 36)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -110,7 +105,6 @@ fn uf57_babel_mark() {
 
 #[test]
 fn uf57_babel_demarcate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK \"#+BEGIN_SRC emacs-lisp\\n  (+ 1)\\n#+END_SRC\\n\\n#+BEGIN_SRC emacs-lisp\\n  (+ 2)\\n  (+ 3)\\n#+END_SRC\\n\"""##
     ]];
@@ -133,7 +127,6 @@ fn uf57_babel_demarcate() {
 
 #[test]
 fn uf57_babel_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK \"#+BEGIN_SRC emacs-lisp\\n(+ 1)\\n#+END_SRC\\n\\n#+RESULTS:\\n: 42\\n\"""##
     ]];
@@ -154,7 +147,6 @@ fn uf57_babel_insert() {
 
 #[test]
 fn uf57_babel_to_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-result-to-file)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-result-to-file "test.png" "desc" '("figure"))"##,
@@ -168,7 +160,6 @@ fn uf57_babel_to_file() {
 
 #[test]
 fn uf57_babel_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-merge-params)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-merge-params '((:results . "value")) '((:results . "output")))"##,
@@ -182,7 +173,6 @@ fn uf57_babel_merge() {
 
 #[test]
 fn uf57_babel_var() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (void-function org-babel-variable-assignments:emacs-lisp)""#
     ]];
@@ -198,7 +188,6 @@ fn uf57_babel_var() {
 
 #[test]
 fn uf57_babel_result_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-result-params)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -216,7 +205,6 @@ fn uf57_babel_result_params() {
 
 #[test]
 fn uf57_babel_params_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (((:results . \"value\")) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -234,7 +222,6 @@ fn uf57_babel_params_props() {
 
 #[test]
 fn uf57_babel_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-parse-src-block-match)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -252,7 +239,6 @@ fn uf57_babel_parse() {
 
 #[test]
 fn uf57_babel_exec_buf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"(with-temp-buffer
   (org-mode)
@@ -268,7 +254,6 @@ fn uf57_babel_exec_buf() {
 
 #[test]
 fn uf57_babel_exec_sub() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"(with-temp-buffer
   (org-mode)
@@ -285,7 +270,6 @@ fn uf57_babel_exec_sub() {
 
 #[test]
 fn uf57_src_at() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -305,7 +289,6 @@ fn uf57_src_at() {
 
 #[test]
 fn uf57_src_tab() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -325,7 +308,6 @@ fn uf57_src_tab() {
 
 #[test]
 fn uf57_map_src() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"emacs-lisp\" \":results value\" \"(+ 1)\\n\") (\"python\" \":results output\" \"print(1)\\n\"))""#
     ]];

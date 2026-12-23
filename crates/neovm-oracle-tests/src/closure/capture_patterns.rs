@@ -3,8 +3,6 @@
 //! closures returning closures, rest arguments in closures, iterator
 //! implementations, memoization, and event handler registration.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_closure_capture_lexical_deep_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three levels of let-binding with shadowing; closures capture from
     // different levels and we verify each sees the correct binding.
     let form = r#"(let ((a 1) (b 2) (c 3))
@@ -47,8 +43,6 @@ fn oracle_prop_closure_capture_lexical_deep_nesting() {
 
 #[test]
 fn oracle_prop_closure_shared_mutable_variable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A log system: multiple closures (add, get, clear, search) share
     // the same mutable log list. Mutations from one closure are visible
     // to all others.
@@ -96,8 +90,6 @@ fn oracle_prop_closure_shared_mutable_variable() {
 
 #[test]
 fn oracle_prop_closure_mutation_accumulator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An accumulator closure that tracks running sum, count, min, and max.
     let form = r#"(let ((total 0) (count 0) (lo nil) (hi nil))
       (let ((add (lambda (x)
@@ -129,8 +121,6 @@ fn oracle_prop_closure_mutation_accumulator() {
 
 #[test]
 fn oracle_prop_closure_nested_composition_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a pipeline of transformations using closures that return closures.
     // compose returns a closure that applies g then f.
     // pipe chains multiple transformations.
@@ -180,8 +170,6 @@ fn oracle_prop_closure_nested_composition_pipeline() {
 
 #[test]
 fn oracle_prop_closure_rest_and_optional_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test closures with various argument patterns including &rest
     // and &optional, combined with captured variables.
     let form = r#"(let ((prefix ">>")
@@ -244,8 +232,6 @@ fn oracle_prop_closure_rest_and_optional_args() {
 
 #[test]
 fn oracle_prop_closure_iterator_implementation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement stateful iterators using closures. Each call to the
     // iterator returns the next value or 'done.
     let form = r#"(progn
@@ -353,8 +339,6 @@ fn oracle_prop_closure_iterator_implementation() {
 
 #[test]
 fn oracle_prop_closure_memoization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement memoization: a closure wraps a function, caching results
     // in a hash table captured in its environment.
     let form = r#"(progn
@@ -412,8 +396,6 @@ fn oracle_prop_closure_memoization() {
 
 #[test]
 fn oracle_prop_closure_event_handler_registration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An event bus: register handlers (closures) for named events,
     // then dispatch events. Each handler captures its own context.
     let form = r#"(let ((handlers nil)
@@ -473,8 +455,6 @@ fn oracle_prop_closure_event_handler_registration() {
 
 #[test]
 fn oracle_prop_closure_capture_loop_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A common gotcha: closures created in a loop should each capture
     // their own copy of the loop variable (with let binding each iteration).
     let form = r#"(let ((closures nil))

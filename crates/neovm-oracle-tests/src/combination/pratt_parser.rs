@@ -6,8 +6,6 @@
 //! prefix operators (unary minus/plus), parenthesized expressions,
 //! and full parse-and-evaluate of arithmetic expressions.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_pratt_parser_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--pp-is-digit
     (lambda (ch) (and (>= ch ?0) (<= ch ?9))))
@@ -78,8 +74,6 @@ fn oracle_prop_pratt_parser_tokenizer() {
 
 #[test]
 fn oracle_prop_pratt_parser_basic_precedence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full Pratt parser: tokenize + parse into AST + evaluate.
     // Precedence: +/- (1), */% (2), ^ (3, right-assoc)
     // Prefix: unary -, unary +
@@ -217,8 +211,6 @@ fn oracle_prop_pratt_parser_basic_precedence() {
 
 #[test]
 fn oracle_prop_pratt_parser_prefix_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--pp-is-digit
     (lambda (ch) (and (>= ch ?0) (<= ch ?9))))
@@ -333,8 +325,6 @@ fn oracle_prop_pratt_parser_prefix_ops() {
 
 #[test]
 fn oracle_prop_pratt_parser_parens() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--pp-is-digit
     (lambda (ch) (and (>= ch ?0) (<= ch ?9))))
@@ -448,8 +438,6 @@ fn oracle_prop_pratt_parser_parens() {
 
 #[test]
 fn oracle_prop_pratt_parser_evaluate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--pp-is-digit
     (lambda (ch) (and (>= ch ?0) (<= ch ?9))))
@@ -604,8 +592,6 @@ fn oracle_prop_pratt_parser_evaluate() {
 
 #[test]
 fn oracle_prop_pratt_parser_pretty_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--pp-is-digit
     (lambda (ch) (and (>= ch ?0) (<= ch ?9))))
@@ -751,8 +737,6 @@ fn oracle_prop_pratt_parser_pretty_print() {
 
 #[test]
 fn oracle_prop_pratt_parser_modulo_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--pp-is-digit
     (lambda (ch) (and (>= ch ?0) (<= ch ?9))))

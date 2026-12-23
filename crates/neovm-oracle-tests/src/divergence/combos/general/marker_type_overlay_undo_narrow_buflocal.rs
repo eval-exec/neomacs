@@ -6,12 +6,9 @@
 //! operations in a single evaluation chain.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_marker_types_overlay_undo_narrow_regex_bufswitch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -77,8 +74,6 @@ fn combo_marker_types_overlay_undo_narrow_regex_bufswitch() {
 
 #[test]
 fn combo_marker_types_multi_insert_delete_undo_evaporate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((#(\"AAAA-TEXTAAAAAAAAAAAAAAAAAAA\" 0 4 (half left) 9 14 (half left) 14 28 (half right)) 5 10 15 20 25 left ((1 4 0) (5 5 1) (5 12 2) (13 16 3) (17 20 4) (21 24 5) (25 28 6))) (#(\"AAAAAAAAAINSERTED-TEXTAAAAAAAAAAAAAAAAAAA\" 0 4 (half left) 4 9 (half left) 22 27 (half left) 27 41 (half right)) 5 23 28 33 38 left nil))""#
     ]];
@@ -132,8 +127,6 @@ fn combo_marker_types_multi_insert_delete_undo_evaporate() {
 
 #[test]
 fn combo_marker_types_narrow_regex_match_data_prop_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((#(\"beta\" 0 4 (word beta)) #(\"200\" 0 2 (word beta)) 11 19) (#(\"gamma\" 0 5 (word gamma)) #(\"300\" 0 1 (word gamma) 2 3 (word delta)) 20 29)) (1 10 19 28 37) (t nil t nil t) (10 36) alpha epsilon)""#
     ]];
@@ -188,8 +181,6 @@ fn combo_marker_types_narrow_regex_match_data_prop_chain() {
 
 #[test]
 fn combo_marker_types_cross_buffer_copy_props_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -231,8 +222,6 @@ fn combo_marker_types_cross_buffer_copy_props_overlay_undo() {
 
 #[test]
 fn combo_marker_types_let_binding_buffer_local_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

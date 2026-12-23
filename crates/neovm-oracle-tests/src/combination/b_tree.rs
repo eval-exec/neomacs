@@ -8,8 +8,6 @@
 //! Implements search, insert with node splitting, in-order traversal,
 //! bulk insert, and range queries.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -18,8 +16,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_btree_search_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; B-tree order 3: each node holds at most 2 keys, at least 1 (except root)
   ;; Node: (keys children leaf-p)
@@ -103,8 +99,6 @@ fn oracle_prop_btree_search_basic() {
 
 #[test]
 fn oracle_prop_btree_insert_with_splitting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Order-3 B-tree: max 2 keys per node, split when 3.
 
@@ -270,8 +264,6 @@ fn oracle_prop_btree_insert_with_splitting() {
 
 #[test]
 fn oracle_prop_btree_inorder_traversal_sorted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Redefine the full B-tree implementation inline for this test
   (fset 'neovm--bt3-make-leaf (lambda (keys) (list keys nil t)))
@@ -395,8 +387,6 @@ fn oracle_prop_btree_inorder_traversal_sorted() {
 
 #[test]
 fn oracle_prop_btree_bulk_insert_sorted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--bt4-make-leaf (lambda (keys) (list keys nil t)))
   (fset 'neovm--bt4-make-node (lambda (keys children leaf-p) (list keys children leaf-p)))
@@ -506,8 +496,6 @@ fn oracle_prop_btree_bulk_insert_sorted() {
 
 #[test]
 fn oracle_prop_btree_range_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--bt5-make-leaf (lambda (keys) (list keys nil t)))
   (fset 'neovm--bt5-make-node (lambda (keys children leaf-p) (list keys children leaf-p)))
@@ -624,8 +612,6 @@ fn oracle_prop_btree_range_query() {
 
 #[test]
 fn oracle_prop_btree_height_and_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--bt6-make-leaf (lambda (keys) (list keys nil t)))
   (fset 'neovm--bt6-make-node (lambda (keys children leaf-p) (list keys children leaf-p)))

@@ -6,8 +6,6 @@
 //! within narrowed regions, line-number-at-pos in narrowed buffers, and
 //! buffer-substring interaction with narrowing.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_narrow_widen_boundary_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "0123456789ABCDEF")
   ;; Buffer is 16 chars, positions 1..17
@@ -69,8 +65,6 @@ fn oracle_prop_narrow_widen_boundary_cases() {
 
 #[test]
 fn oracle_prop_narrow_widen_restore_full_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "The quick brown fox jumps over the lazy dog")
   (let ((full-text (buffer-string))
@@ -111,8 +105,6 @@ fn oracle_prop_narrow_widen_restore_full_buffer() {
 
 #[test]
 fn oracle_prop_narrow_triple_nested_save_restriction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "AABBCCDDEEFFFFGGHH")
   ;; 18 chars, positions 1..19
@@ -150,8 +142,6 @@ fn oracle_prop_narrow_triple_nested_save_restriction() {
 
 #[test]
 fn oracle_prop_narrow_search_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "cat dog cat bird cat fish cat")
   (let ((results nil))
@@ -199,8 +189,6 @@ fn oracle_prop_narrow_search_operations() {
 
 #[test]
 fn oracle_prop_narrow_insert_delete_within() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "XXXXX-YYYYY-ZZZZZ")
   ;; 18 chars, positions 1..19
@@ -249,8 +237,6 @@ fn oracle_prop_narrow_insert_delete_within() {
 
 #[test]
 fn oracle_prop_narrow_line_number_at_pos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "Line1\nLine2\nLine3\nLine4\nLine5\nLine6\nLine7\n")
   (let ((results nil))
@@ -290,8 +276,6 @@ fn oracle_prop_narrow_line_number_at_pos() {
 
 #[test]
 fn oracle_prop_narrow_buffer_substring_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "abcdefghijklmnopqrstuvwxyz")
   ;; 26 chars, positions 1..27
@@ -342,8 +326,6 @@ fn oracle_prop_narrow_buffer_substring_interaction() {
 
 #[test]
 fn oracle_prop_narrow_accumulate_section_stats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r###"(with-temp-buffer
   (insert "## Section A\nword1 word2 word3\nfoo bar\n")
   (insert "## Section B\nhello world\ntest data more words here\n")

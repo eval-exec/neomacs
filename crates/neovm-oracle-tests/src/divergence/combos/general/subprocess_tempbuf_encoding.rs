@@ -1,12 +1,9 @@
 //! Divergence tests: subprocess + temp buffer + encoding + multibyte combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_process_multibyte_to_temp_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 5 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -34,8 +31,6 @@ fn divergence_process_multibyte_to_temp_buffer() {
 
 #[test]
 fn divergence_temp_file_write_read_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil 21 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -60,8 +55,6 @@ fn divergence_temp_file_write_read_multibyte() {
 
 #[test]
 fn divergence_encode_decode_in_temp_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil 6 6 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -83,8 +76,6 @@ fn divergence_encode_decode_in_temp_buffer() {
 
 #[test]
 fn divergence_shell_command_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 t 0 t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -101,8 +92,6 @@ fn divergence_shell_command_multibyte() {
 
 #[test]
 fn divergence_call_process_with_multibyte_input() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil 11)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -120,8 +109,6 @@ fn divergence_call_process_with_multibyte_input() {
 
 #[test]
 fn divergence_temp_buffer_with_overlays_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((#(\"AAAAXXX-BBBB-CCCC-DDDD\" 0 3 (type start)) 5 12 temp 13 start) nil t t t)""#
     ]];
@@ -152,8 +139,6 @@ fn divergence_temp_buffer_with_overlays_markers() {
 
 #[test]
 fn divergence_process_coding_system_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -180,8 +165,6 @@ fn divergence_process_coding_system_conversion() {
 
 #[test]
 fn divergence_temp_file_with_rename() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t \"content1\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -208,8 +191,6 @@ fn divergence_temp_file_with_rename() {
 
 #[test]
 fn divergence_buffer_file_name_temp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -232,8 +213,6 @@ fn divergence_buffer_file_name_temp() {
 
 #[test]
 fn divergence_process_sentinel_with_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -6,8 +6,6 @@
 //! matrix multiplication using nested lists, Newton's method for cube root,
 //! and polynomial evaluation with derivative (Horner's method extended).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_numpat_gcd_lcm_multi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GCD and LCM over lists of numbers, using fold (reduce) pattern
     let form = "(progn
   (fset 'neovm--test-gcd2
@@ -75,8 +71,6 @@ fn oracle_prop_numpat_gcd_lcm_multi() {
 
 #[test]
 fn oracle_prop_numpat_modular_exponentiation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute (base^exp) mod m using binary exponentiation
     // Avoids overflow by taking mod at each step
     let form = "(progn
@@ -120,8 +114,6 @@ fn oracle_prop_numpat_modular_exponentiation() {
 
 #[test]
 fn oracle_prop_numpat_sieve_and_factorize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build sieve, collect primes, then use them for trial-division factorization
     let form = "(progn
   (fset 'neovm--test-sieve
@@ -192,8 +184,6 @@ fn oracle_prop_numpat_sieve_and_factorize() {
 
 #[test]
 fn oracle_prop_numpat_base_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert decimal to base-N string and back, supporting bases 2-36
     let form = r#"(progn
   (fset 'neovm--test-digits "0123456789abcdefghijklmnopqrstuvwxyz")
@@ -258,8 +248,6 @@ fn oracle_prop_numpat_base_conversion() {
 
 #[test]
 fn oracle_prop_numpat_matrix_multiply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiply two matrices represented as lists of row-lists
     let form = "(progn
   (fset 'neovm--test-mat-rows (lambda (m) (length m)))
@@ -343,8 +331,6 @@ fn oracle_prop_numpat_matrix_multiply() {
 
 #[test]
 fn oracle_prop_numpat_newton_cube_root() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Newton's method for cube root: x_{n+1} = (2*x_n + S/x_n^2) / 3
     let form = "(progn
   (fset 'neovm--test-cbrt-newton
@@ -383,8 +369,6 @@ fn oracle_prop_numpat_newton_cube_root() {
 
 #[test]
 fn oracle_prop_numpat_horner_with_derivative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extended Horner's method that simultaneously computes p(x) and p'(x)
     // using the relation: p'(x) = sum of (coeff * degree * x^(degree-1))
     // Efficient single-pass: track both value and derivative
@@ -449,8 +433,6 @@ fn oracle_prop_numpat_horner_with_derivative() {
 
 #[test]
 fn oracle_prop_numpat_integer_partitions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count integer partitions using dynamic programming
     // p(n) = number of ways to write n as sum of positive integers
     let form = "(progn

@@ -3,8 +3,6 @@
 //! key-value protocol (Redis-like) command parser,
 //! simple email parser, and HTTP response builder.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_protocol_mime_header_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((raw-headers "Content-Type: text/html; charset=utf-8\nContent-Length: 1234\nX-Custom-Header: some value\nContent-Disposition: attachment; filename=\"report.pdf\"\nAccept: text/html, application/json; q=0.9")
          ;; Parse headers into alist of (name . value)
          (lines (split-string raw-headers "\n"))
@@ -94,8 +90,6 @@ fn oracle_prop_protocol_mime_header_parser() {
 
 #[test]
 fn oracle_prop_protocol_url_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((parse-url
        (lambda (url)
          (let ((scheme nil) (host nil) (port nil) (path nil) (query nil) (fragment nil)
@@ -162,8 +156,6 @@ fn oracle_prop_protocol_url_parser() {
 
 #[test]
 fn oracle_prop_protocol_sexp_pretty_printer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((pp-sexp
        (lambda (expr indent-level)
          (let ((indent (make-string (* indent-level 2) ? )))
@@ -222,8 +214,6 @@ fn oracle_prop_protocol_sexp_pretty_printer() {
 
 #[test]
 fn oracle_prop_protocol_kv_command_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((store nil)
         (parse-command
          (lambda (cmd-str)
@@ -314,8 +304,6 @@ fn oracle_prop_protocol_kv_command_parser() {
 
 #[test]
 fn oracle_prop_protocol_email_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((parse-email
        (lambda (raw)
          (let* ((parts (split-string raw "\n\n" t))
@@ -381,8 +369,6 @@ fn oracle_prop_protocol_email_parser() {
 
 #[test]
 fn oracle_prop_protocol_http_response_builder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((status-messages
          '((200 . "OK") (201 . "Created") (204 . "No Content")
            (301 . "Moved Permanently") (302 . "Found")

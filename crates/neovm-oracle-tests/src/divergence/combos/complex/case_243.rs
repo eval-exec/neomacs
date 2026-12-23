@@ -2,11 +2,9 @@
 //! `input-decode-map` / `local-function-key-map` / `key-translation-map`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx243_keyboard_translate_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -21,7 +19,6 @@ fn div_cx243_keyboard_translate_table() {
 
 #[test]
 fn div_cx243_function_key_map_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -36,7 +33,6 @@ fn div_cx243_function_key_map_query() {
 
 #[test]
 fn div_cx243_input_decode_map_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -49,7 +45,6 @@ fn div_cx243_input_decode_map_query() {
 
 #[test]
 fn div_cx243_key_translation_map_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -62,7 +57,6 @@ fn div_cx243_key_translation_map_query() {
 
 #[test]
 fn div_cx243_define_key_in_input_decode_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ([24] t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -78,7 +72,6 @@ fn div_cx243_define_key_in_input_decode_map() {
 
 #[test]
 fn div_cx243_define_key_in_key_translation_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\u{3}\u{3}\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -94,7 +87,6 @@ fn div_cx243_define_key_in_key_translation_map() {
 
 #[test]
 fn div_cx243_local_function_key_map_per_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (help other)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -120,7 +112,6 @@ fn div_cx243_local_function_key_map_per_buffer() {
 
 #[test]
 fn div_cx243_listify_key_sequence_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((24 6) (134217848) (f5) (M-down))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -135,7 +126,6 @@ fn div_cx243_listify_key_sequence_basic() {
 
 #[test]
 fn div_cx243_events_to_keys_and_back() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\u{3}\u{1}\u{2}\u{3}\" (3 1 2 3) 4 \"C-c C-a C-b C-c\" t)""#
     ]];
@@ -154,7 +144,6 @@ fn div_cx243_events_to_keys_and_back() {
 
 #[test]
 fn div_cx243_keymap_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

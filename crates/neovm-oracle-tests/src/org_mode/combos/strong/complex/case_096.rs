@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo96_org_priorities_beyond_ABC() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -13,7 +12,6 @@ fn combo96_org_priorities_beyond_ABC() {
 }
 #[test]
 fn combo96_org_table_higher_order_formula() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p \"d\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -27,7 +25,6 @@ fn combo96_org_table_higher_order_formula() {
 }
 #[test]
 fn combo96_org_agenda_time_grid_settings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:time-grid-fbound t :time-leading-fbound t :weekend-fbound t)""#
     ]];
@@ -40,7 +37,6 @@ fn combo96_org_agenda_time_grid_settings() {
 }
 #[test]
 fn combo96_org_duration_custom_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:hmm \"1:30\" :default \"1:00\" :roundtrip \"1:15\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -53,7 +49,6 @@ fn combo96_org_duration_custom_format() {
 }
 #[test]
 fn combo96_org_mode_hooks_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:mode-load-hook nil :mode-hook t :before-save-hook t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -65,7 +60,6 @@ fn combo96_org_mode_hooks_check() {
 }
 #[test]
 fn combo96_org_local_variables_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -77,7 +71,6 @@ fn combo96_org_local_variables_iteration() {
 }
 #[test]
 fn combo96_org_entities_all_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp \"* Letters\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-entities) (list
@@ -87,7 +80,6 @@ fn combo96_org_entities_all_symbols() {
 }
 #[test]
 fn combo96_org_image_resolutions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:image-fbound t :display-attr-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (list
@@ -97,7 +89,6 @@ fn combo96_org_image_resolutions() {
 }
 #[test]
 fn combo96_agenda_sequence_and_org_mode_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:todos (\"X\")) (:dones (\"Y\")))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-agenda)
@@ -110,7 +101,6 @@ fn combo96_agenda_sequence_and_org_mode_loop() {
 }
 #[test]
 fn combo96_org_shift_tab_global_cycle_complete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:overview-invis nil) (:contents-invis nil) (:all-invis nil))""#
     ]];

@@ -6,11 +6,9 @@
 //! are also unenforced.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_combo_ro_upcase_region_into_readonly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK text-read-only""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_combo_ro_upcase_region_into_readonly() {
 
 #[test]
 fn div_combo_ro_downcase_region_into_readonly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK text-read-only""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -40,7 +37,6 @@ fn div_combo_ro_downcase_region_into_readonly() {
 
 #[test]
 fn div_combo_ro_capitalize_region_into_readonly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK text-read-only""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -55,7 +51,6 @@ fn div_combo_ro_capitalize_region_into_readonly() {
 
 #[test]
 fn div_combo_ro_transpose_chars_into_readonly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK text-read-only""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -71,7 +66,6 @@ fn div_combo_ro_transpose_chars_into_readonly() {
 
 #[test]
 fn div_combo_ro_subst_char_in_readonly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK text-read-only""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -86,7 +80,6 @@ fn div_combo_ro_subst_char_in_readonly() {
 
 #[test]
 fn div_combo_ro_replace_string_into_readonly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK text-read-only""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -102,7 +95,6 @@ fn div_combo_ro_replace_string_into_readonly() {
 
 #[test]
 fn div_combo_ro_self_insert_into_readonly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK text-read-only""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -118,7 +110,6 @@ fn div_combo_ro_self_insert_into_readonly() {
 
 #[test]
 fn div_combo_ro_delete_region_spanning_readonly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK text-read-only""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -133,7 +124,6 @@ fn div_combo_ro_delete_region_spanning_readonly() {
 
 #[test]
 fn div_combo_ro_insert_at_boundary_allowed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK #(\"Xabcdef\" 2 4 (read-only t))""#]];
     // Insert just BEFORE the read-only region (at its start) should be allowed.
     crate::common::assert_oracle_parity_expect(
@@ -150,7 +140,6 @@ fn div_combo_ro_insert_at_boundary_allowed() {
 
 #[test]
 fn div_combo_ro_buffer_read_only_variable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK buffer-read-only""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -166,7 +155,6 @@ fn div_combo_ro_buffer_read_only_variable() {
 
 #[test]
 fn div_combo_ro_store_substring_into_readonly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (97 90 99 100 101)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -182,7 +170,6 @@ fn div_combo_ro_store_substring_into_readonly() {
 
 #[test]
 fn div_combo_ro_undo_through_readonly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK user-error""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

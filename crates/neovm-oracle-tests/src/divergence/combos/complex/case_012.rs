@@ -4,11 +4,9 @@
 //! recursion, buffer-local lifecycle.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx12_font_info_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-type-argument)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -23,7 +21,6 @@ fn div_cx12_font_info_basic() {
 
 #[test]
 fn div_cx12_fontset_info() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -37,7 +34,6 @@ fn div_cx12_fontset_info() {
 
 #[test]
 fn div_cx12_match_data_vector_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument arrayp (0 3 0 1 1 2 2 3))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -53,7 +49,6 @@ fn div_cx12_match_data_vector_format() {
 
 #[test]
 fn div_cx12_char_table_parent_inherit_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:child1-a :parent-b :child1-a :parent-a #^[nil #^[nil nil cx12 #^^[3 0 nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil :parent-a :parent-b nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] #^^[1 0 #^^[2 0 #^^[3 0 nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil :parent-a :parent-b nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] cx12 #^^[3 0 nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil :child1-a nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] #^^[1 0 #^^[2 0 #^^[3 0 nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil :child1-a nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] #^[nil nil cx12 #^^[3 0 nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil :parent-a :parent-b nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] #^^[1 0 #^^[2 0 #^^[3 0 nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil :parent-a :parent-b nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil])""#
     ]];
@@ -74,7 +69,6 @@ fn div_cx12_char_table_parent_inherit_override() {
 
 #[test]
 fn div_cx12_window_point_marker_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 5 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -96,7 +90,6 @@ fn div_cx12_window_point_marker_restore() {
 
 #[test]
 fn div_cx12_looking_at_looking_back_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t 12 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -114,7 +107,6 @@ fn div_cx12_looking_at_looking_back_consistency() {
 
 #[test]
 fn div_cx12_with_silent_modifications() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -132,7 +124,6 @@ fn div_cx12_with_silent_modifications() {
 
 #[test]
 fn div_cx12_max_unicode_codepoint() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\u{10ffff}\" 1 4 1114111 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -149,7 +140,6 @@ fn div_cx12_max_unicode_codepoint() {
 
 #[test]
 fn div_cx12_circular_hash_table_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 3""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -164,7 +154,6 @@ fn div_cx12_circular_hash_table_print() {
 
 #[test]
 fn div_cx12_cl_labels_mutual_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-labels)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -178,7 +167,6 @@ fn div_cx12_cl_labels_mutual_recursion() {
 
 #[test]
 fn div_cx12_buffer_local_lifecycle_default_kill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (global :local :new-default :new-default)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -200,7 +188,6 @@ fn div_cx12_buffer_local_lifecycle_default_kill() {
 
 #[test]
 fn div_cx12_cl_coerce_chain_vector_list_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-coerce)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -215,7 +202,6 @@ fn div_cx12_cl_coerce_chain_vector_list_string() {
 
 #[test]
 fn div_cx12_set_match_data_restore_after_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 9 \"lo wo\" \"lo wo\" \"lo wo\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -239,7 +225,6 @@ fn div_cx12_set_match_data_restore_after_search() {
 
 #[test]
 fn div_cx12_overlay_keymap_lookup_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((keymap (120 . overlay-action)) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -259,7 +244,6 @@ fn div_cx12_overlay_keymap_lookup_at_point() {
 
 #[test]
 fn div_cx12_field_property_beginning_of_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument integerp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -279,7 +263,6 @@ fn div_cx12_field_property_beginning_of_line() {
 
 #[test]
 fn div_cx12_string_match_p_vs_string_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 (0 3) 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -293,7 +276,6 @@ fn div_cx12_string_match_p_vs_string_match() {
 
 #[test]
 fn div_cx12_read_without_circle_circular() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . invalid-read-syntax)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -306,7 +288,6 @@ fn div_cx12_read_without_circle_circular() {
 
 #[test]
 fn div_cx12_unwind_protpect_gc_cons_threshold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -322,7 +303,6 @@ fn div_cx12_unwind_protpect_gc_cons_threshold() {
 
 #[test]
 fn div_cx12_process_coding_system_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t utf-8-unix utf-8-unix)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -338,7 +318,6 @@ fn div_cx12_process_coding_system_default() {
 
 #[test]
 fn div_cx12_text_property_sticky_with_rear_nonsticky() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -358,7 +337,6 @@ fn div_cx12_text_property_sticky_with_rear_nonsticky() {
 
 #[test]
 fn div_cx12_format_percent_s_of_overlay_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"2\" \"3\" 33)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -2,11 +2,9 @@
 //! combining 12+ subsystems for maximum divergence surface coverage.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx208_mega_1_full_subsystem_chaos_coding_eieio_clloop_advice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -77,7 +75,6 @@ fn div_cx208_mega_1_full_subsystem_chaos_coding_eieio_clloop_advice() {
 
 #[test]
 fn div_cx208_mega_2_process_buflocal_undo_textprop_overlay_narrow_timer_env() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -125,7 +122,6 @@ fn div_cx208_mega_2_process_buflocal_undo_textprop_overlay_narrow_timer_env() {
 
 #[test]
 fn div_cx208_mega_3_pcase_rx_syntax_search_replace_format_time_register_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -171,7 +167,6 @@ fn div_cx208_mega_3_pcase_rx_syntax_search_replace_format_time_register_window()
 
 #[test]
 fn div_cx208_mega_4_keymap_command_loop_eval_macro_closure_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -213,7 +208,6 @@ fn div_cx208_mega_4_keymap_command_loop_eval_macro_closure_marker_overlay_undo()
 
 #[test]
 fn div_cx208_mega_5_all_subsystem_final_chaos_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

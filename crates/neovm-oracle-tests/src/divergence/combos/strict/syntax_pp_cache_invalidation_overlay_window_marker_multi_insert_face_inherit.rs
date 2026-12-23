@@ -4,11 +4,8 @@
 //! qualifier.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v0_syntax_pp_cache_after_modifications() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (emacs-lisp-mode)
@@ -31,7 +28,6 @@ fn div_v0_syntax_pp_cache_after_modifications() {
 
 #[test]
 fn div_v0_overlay_window_parameter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-owp*")))
   (unwind-protect
@@ -66,7 +62,6 @@ fn div_v0_overlay_window_parameter() {
 
 #[test]
 fn div_v0_marker_insertion_type_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((m-before (make-marker))
       (m-after (make-marker)))
@@ -95,7 +90,6 @@ fn div_v0_marker_insertion_type_multiple() {
 
 #[test]
 fn div_v0_face_inherit_chain_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (make-face 'probe-f1)
@@ -120,7 +114,6 @@ fn div_v0_face_inherit_chain_depth() {
 
 #[test]
 fn div_v0_cl_defmethod_extra_qualifier() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((log nil))
   (cl-defgeneric probe-eq (obj))

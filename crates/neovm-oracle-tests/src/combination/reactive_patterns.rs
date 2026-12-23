@@ -4,8 +4,6 @@
 //! two-way data binding, event stream filtering/mapping, debounced updates,
 //! and dependency graph with topological update ordering.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_reactive_observable_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An observable cell: get/set value, subscribe to changes, listeners
     // receive old and new values.
     let form = r#"
@@ -123,8 +119,6 @@ fn oracle_prop_reactive_observable_value() {
 
 #[test]
 fn oracle_prop_reactive_computed_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Computed cells depend on source cells. When a source changes,
     // all dependent computed cells are recalculated.
     let form = r#"
@@ -230,8 +224,6 @@ fn oracle_prop_reactive_computed_values() {
 
 #[test]
 fn oracle_prop_reactive_two_way_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two-way binding: when A changes, B is updated via a transform,
     // and when B changes, A is updated via the inverse transform.
     // Guards prevent infinite update loops.
@@ -351,8 +343,6 @@ fn oracle_prop_reactive_two_way_binding() {
 
 #[test]
 fn oracle_prop_reactive_event_stream() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a composable event stream processing pipeline with
     // filter, map, reduce, and take operations.
     let form = r#"
@@ -487,8 +477,6 @@ fn oracle_prop_reactive_event_stream() {
 
 #[test]
 fn oracle_prop_reactive_debounce() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate debouncing: given a stream of (tick . value) pairs,
     // only emit the value if no new value arrives within N ticks.
     let form = r#"
@@ -572,8 +560,6 @@ fn oracle_prop_reactive_debounce() {
 
 #[test]
 fn oracle_prop_reactive_dependency_graph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a dependency graph of reactive cells. When a source changes,
     // compute the topological order of dependent cells and update them
     // in the correct order (dependencies before dependents).

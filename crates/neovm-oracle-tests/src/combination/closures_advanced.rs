@@ -2,8 +2,6 @@
 //! protocols, callback patterns, loop capture semantics, generator patterns,
 //! closure-based object systems, and memoizing closures.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_closure_counter_factory() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make-counter
                          (lambda (&optional start step)
                            (let ((n (or start 0))
@@ -59,8 +55,6 @@ fn oracle_prop_closure_counter_factory() {
 
 #[test]
 fn oracle_prop_closure_iterator_protocol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make-list-iter
                          (lambda (lst)
                            (let ((remaining lst))
@@ -113,8 +107,6 @@ fn oracle_prop_closure_iterator_protocol() {
 
 #[test]
 fn oracle_prop_closure_callback_higher_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((my-filter
                          (lambda (pred lst)
                            (let ((result nil))
@@ -164,8 +156,6 @@ fn oracle_prop_closure_callback_higher_order() {
 
 #[test]
 fn oracle_prop_closure_loop_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // In lexical binding, each iteration of `let` creates a fresh binding,
     // so closures capture distinct copies.
     let form = r#"(let ((closures nil))
@@ -184,8 +174,6 @@ fn oracle_prop_closure_loop_capture() {
 
 #[test]
 fn oracle_prop_closure_loop_capture_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each closure captures its own mutable binding
     let form = r#"(let ((closures nil))
                     (dotimes (i 3)
@@ -215,8 +203,6 @@ fn oracle_prop_closure_loop_capture_mutation() {
 
 #[test]
 fn oracle_prop_closure_generator_fibonacci() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make-fib-gen
                          (lambda ()
                            (let ((a 0) (b 1))
@@ -238,8 +224,6 @@ fn oracle_prop_closure_generator_fibonacci() {
 
 #[test]
 fn oracle_prop_closure_generator_collatz() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generator that yields the Collatz sequence starting from n
     let form = r#"(let ((make-collatz-gen
                          (lambda (start)
@@ -277,8 +261,6 @@ fn oracle_prop_closure_generator_collatz() {
 
 #[test]
 fn oracle_prop_closure_object_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make-stack
                          (lambda ()
                            (let ((items nil))
@@ -333,8 +315,6 @@ fn oracle_prop_closure_object_system() {
 
 #[test]
 fn oracle_prop_closure_memoize_with_stats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Memoizer that also tracks cache hits/misses
     let form = r#"(let ((make-memoizer
                          (lambda (fn)
@@ -388,8 +368,6 @@ fn oracle_prop_closure_memoize_with_stats() {
 
 #[test]
 fn oracle_prop_closure_event_emitter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make-emitter
                          (lambda ()
                            (let ((listeners (make-hash-table :test 'eq)))

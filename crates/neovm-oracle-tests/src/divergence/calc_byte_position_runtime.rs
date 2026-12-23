@@ -4,12 +4,9 @@
 //! multibyte case-fold, set-buffer-multibyte toggle).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn buffer_byte_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 6 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -22,8 +19,6 @@ fn buffer_byte_positions() {
 
 #[test]
 fn calc_eval_base() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"255\" \"10\" \"511\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'calc)
@@ -34,8 +29,6 @@ fn calc_eval_base() {
 
 #[test]
 fn calc_eval_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"14\" \"20\" \"512\" \"93326215443944152681699238856266700490715968264381621468592963895217599993229915608941463976156518286253697920827223758251185210916864000000000000000000000000\" \"36\")""#
     ]];
@@ -49,8 +42,6 @@ fn calc_eval_complex() {
 
 #[test]
 fn calc_eval_frac() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"1:2\" \"1:2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'calc)
@@ -62,8 +53,6 @@ fn calc_eval_frac() {
 
 #[test]
 fn calc_eval_round_funcs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"4\" \"3\" \"4\" \"5\" \"12\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'calc)
@@ -75,8 +64,6 @@ fn calc_eval_round_funcs() {
 
 #[test]
 fn calc_eval_trig() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"0\" \"1\" \"1\" \"0\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'calc)
@@ -88,8 +75,6 @@ fn calc_eval_trig() {
 
 #[test]
 fn char_equal_multibyte_fold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((case-fold-search t))
@@ -101,8 +86,6 @@ fn char_equal_multibyte_fold() {
 
 #[test]
 fn multibyte_buffer_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function buffer-multibyte-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -118,8 +101,6 @@ fn multibyte_buffer_toggle() {
 
 #[test]
 fn position_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 4 7 8 1 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -132,8 +113,6 @@ fn position_bytes() {
 
 #[test]
 fn string_bytes_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 4 3 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-bytes "aé日") (string-width "aé日") (length "aé日")

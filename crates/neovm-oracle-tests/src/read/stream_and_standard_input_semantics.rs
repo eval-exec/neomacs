@@ -13,7 +13,6 @@
 //! compared output), so any mismatch is a genuine reader divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ---------------------------------------------------------------------------
 // read from a buffer stream: successive forms + point advancement
@@ -21,8 +20,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_read_buffer_stream_successive_forms_and_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"
 (with-temp-buffer
   (insert "(a b c) 42 \"hi\" [1 2] foo")
@@ -41,8 +38,6 @@ fn oracle_prop_read_buffer_stream_successive_forms_and_point() {
 
 #[test]
 fn oracle_prop_read_buffer_stream_various_syntaxes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"
 (with-temp-buffer
   (insert "?A ?\\n #'car '(quoted) `(bq ,x ,@y) -3.5 #x1F ##")
@@ -61,8 +56,6 @@ fn oracle_prop_read_buffer_stream_various_syntaxes() {
 
 #[test]
 fn oracle_prop_read_standard_input_bound_to_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"
 (with-temp-buffer
   (insert "111 222 333")
@@ -76,8 +69,6 @@ fn oracle_prop_read_standard_input_bound_to_buffer() {
 
 #[test]
 fn oracle_prop_read_standard_input_bound_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"
 (list
   (read "(x . y)")
@@ -103,8 +94,6 @@ fn oracle_prop_read_standard_input_bound_to_string() {
 
 #[test]
 fn oracle_prop_read_end_of_file_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"
 (list
   ;; Empty string stream.
@@ -127,8 +116,6 @@ fn oracle_prop_read_end_of_file_boundaries() {
 
 #[test]
 fn oracle_prop_internal_load_stream_name_is_not_forgeable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU removes its internal `get-file-char` symbol from the obarray and
     // recognizes it by object identity.  Ordinary interned symbols bearing
     // either GNU's printed name or neomacs's former sentinel name must remain
@@ -151,8 +138,6 @@ fn oracle_prop_internal_load_stream_name_is_not_forgeable() {
 
 #[test]
 fn oracle_prop_read_from_string_start_end_and_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"
 (list
   (read-from-string "(1 2 3)")
@@ -175,8 +160,6 @@ fn oracle_prop_read_from_string_start_end_and_index() {
 
 #[test]
 fn oracle_prop_read_inside_eval_buffer_consumes_next_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU `Feval_buffer' binds `standard-input' to the buffer being evaluated,
     // so form 1's `(read)' reads form 2 and the loop skips it.  Result is
     // `((defvar oracle179eb-skipped 'was-skipped) nil resumed)' in both.
@@ -195,8 +178,6 @@ fn oracle_prop_read_inside_eval_buffer_consumes_next_form() {
 
 #[test]
 fn oracle_prop_read_inside_load_consumes_next_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Same contract via `load' of a real file (the readevalloop path).  This
     // is chemacs2's crashing pattern: `(read)' with `standard-input' = the
     // load stream reads the next top-level form.
@@ -219,8 +200,6 @@ fn oracle_prop_read_inside_load_consumes_next_form() {
 
 #[test]
 fn oracle_prop_read_multiple_reads_accumulate_from_load_stream() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A form that reads several following forms itself, then the loop resumes
     // after the last one it consumed.  Exercises repeated advancement of the
     // shared load cursor.

@@ -5,8 +5,6 @@
 //! and conversion to dense representation. Tests with matrices that have
 //! mostly zero entries.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_sparse_matrix_basic_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sparse matrix represented as (rows cols entries) where entries is an
     // alist of ((row . col) . value) pairs. Only non-zero values stored.
     let form = r#"(progn
@@ -110,8 +106,6 @@ fn oracle_prop_sparse_matrix_basic_operations() {
 
 #[test]
 fn oracle_prop_sparse_matrix_addition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Add two sparse matrices: merge entries, summing values at shared positions.
     // Remove entries where sum is zero.
     let form = r#"(progn
@@ -208,8 +202,6 @@ fn oracle_prop_sparse_matrix_addition() {
 
 #[test]
 fn oracle_prop_sparse_matrix_scale_and_transpose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Scalar multiplication: multiply all values by scalar.
     // Transpose: swap row/col indices for every entry.
     let form = r#"(progn
@@ -315,8 +307,6 @@ fn oracle_prop_sparse_matrix_scale_and_transpose() {
 
 #[test]
 fn oracle_prop_sparse_matrix_vector_multiply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiply sparse matrix (m x n) by dense vector (n x 1) -> dense vector (m x 1).
     // Only iterate over non-zero entries.
     let form = r#"(progn
@@ -423,8 +413,6 @@ fn oracle_prop_sparse_matrix_vector_multiply() {
 
 #[test]
 fn oracle_prop_sparse_matrix_dense_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert sparse to dense (list of rows), and dense to sparse.
     // Verify round-trip preserves values.
     let form = r#"(progn
@@ -532,8 +520,6 @@ fn oracle_prop_sparse_matrix_dense_conversion() {
 
 #[test]
 fn oracle_prop_sparse_matrix_multiplication() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiply two sparse matrices: C[i,j] = sum_k A[i,k] * B[k,j].
     // Only iterate over non-zero entries of A and B.
     let form = r#"(progn
@@ -659,8 +645,6 @@ fn oracle_prop_sparse_matrix_multiplication() {
 
 #[test]
 fn oracle_prop_sparse_matrix_row_col_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract rows/columns, compute row sums, column sums,
     // and sparsity ratio for a large sparse matrix.
     let form = r#"(progn

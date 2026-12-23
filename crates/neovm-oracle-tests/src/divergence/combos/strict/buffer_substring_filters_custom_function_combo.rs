@@ -3,11 +3,8 @@
 //! format-write onto substring, and filter-buffer-substring with NO-PROPS.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_filter_buffer_substring_custom_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "Hello World")
@@ -30,7 +27,6 @@ fn div_v8_filter_buffer_substring_custom_function() {
 
 #[test]
 fn div_v8_buffer_substring_filters_default_invisible() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "visible HIDDEN visible")
@@ -46,7 +42,6 @@ fn div_v8_buffer_substring_filters_default_invisible() {
 
 #[test]
 fn div_v8_format_propertize_face_extract_from_substring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((s1 (format-propertize "hello" 'face 'bold))
       (s2 (propertize "world" 'face 'italic 'font-lock-face 'underline)))

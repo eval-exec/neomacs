@@ -5,11 +5,8 @@
 //! byte-encoded buffer.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_coding_encode_decode_roundtrip_common() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (decode-coding-string (encode-coding-string "héllo wörld" 'utf-8) 'utf-8)
       (decode-coding-string (encode-coding-string "café" 'latin-1) 'latin-1)
@@ -29,7 +26,6 @@ fn div_v8_coding_encode_decode_roundtrip_common() {
 
 #[test]
 fn div_v8_coding_system_predicates_check_charset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (coding-system-p 'utf-8)
       (coding-system-p 'latin-1)
@@ -49,7 +45,6 @@ fn div_v8_coding_system_predicates_check_charset() {
 
 #[test]
 fn div_v8_coding_east_asian_detect_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((enc (encode-coding-string "日本" 'utf-8)))
   (list (length enc)

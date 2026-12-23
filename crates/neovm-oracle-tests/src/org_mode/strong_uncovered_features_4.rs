@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-shifttab cycling
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn uf4_shifttab_cycling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:after-shifttab org-fold-outline org-fold-outline))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -35,7 +34,6 @@ fn uf4_shifttab_cycling() {
 
 #[test]
 fn uf4_meta_return_heading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"H1\" \"New\" \"H2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -53,7 +51,6 @@ fn uf4_meta_return_heading() {
 
 #[test]
 fn uf4_meta_return_item() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"A\" \"New\" \"B\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -77,7 +74,6 @@ fn uf4_meta_return_item() {
 
 #[test]
 fn uf4_shiftmeta_right_left() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((1 \"H1\") (2 \"H2\") (1 \"H3\")) ((1 \"H1\") (1 \"H2\") (1 \"H3\")))""#
     ]];
@@ -106,7 +102,6 @@ fn uf4_shiftmeta_right_left() {
 
 #[test]
 fn uf4_shiftmeta_up_down() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"A\" \"B\" \"C\") (\"A\" \"C\" \"B\") (\"A\" \"B\" \"C\"))""#
     ]];
@@ -135,7 +130,6 @@ fn uf4_shiftmeta_up_down() {
 
 #[test]
 fn uf4_meta_right_left_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((\"- \" nil) (\"- \" nil) (\"- \" nil)) ((\"- \" nil) (\"- \" nil) (\"- \" nil)))""#
     ]];
@@ -164,7 +158,6 @@ fn uf4_meta_right_left_list() {
 
 #[test]
 fn uf4_meta_up_down_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"A\" \"B\" \"C\") (\"A\" \"C\" \"B\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -192,7 +185,6 @@ fn uf4_meta_up_down_list() {
 
 #[test]
 fn uf4_return_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"item\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -215,7 +207,6 @@ fn uf4_return_at_point() {
 
 #[test]
 fn uf4_element_context() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:h headline) (:bold bold))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -237,7 +228,6 @@ fn uf4_element_context() {
 
 #[test]
 fn uf4_get_category() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:h1 \"custom\") (:h2 \"custom\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -260,7 +250,6 @@ fn uf4_get_category() {
 
 #[test]
 fn uf4_entry_get_item() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"Heading\" \"TODO\" \"A\" \":tag:\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -281,7 +270,6 @@ fn uf4_entry_get_item() {
 
 #[test]
 fn uf4_entry_get_planning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"<2026-01-15>\" nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -301,7 +289,6 @@ fn uf4_entry_get_planning() {
 
 #[test]
 fn uf4_entry_get_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"myid\" \"2h\" \"test\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -321,7 +308,6 @@ fn uf4_entry_get_custom() {
 
 #[test]
 fn uf4_entry_properties_standard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"CATEGORY\" . \"???\") (\"B\" . \"2\") (\"A\" . \"1\"))""#
     ]];
@@ -341,7 +327,6 @@ fn uf4_entry_properties_standard() {
 
 #[test]
 fn uf4_entry_put_get_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"1\" \"2\" nil \"2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -364,7 +349,6 @@ fn uf4_entry_put_get_delete() {
 
 #[test]
 fn uf4_get_repeat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"+1w\" \"+1m\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -386,7 +370,6 @@ fn uf4_get_repeat() {
 
 #[test]
 fn uf4_clock_sum_current() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-clock-sum-current-entry)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -404,7 +387,6 @@ fn uf4_clock_sum_current() {
 
 #[test]
 fn uf4_columns_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-columns-get-format)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -422,7 +404,6 @@ fn uf4_columns_format() {
 
 #[test]
 fn uf4_refile_targets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"P1\" \"P2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -439,7 +420,6 @@ fn uf4_refile_targets() {
 
 #[test]
 fn uf4_map_entries_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -457,7 +437,6 @@ fn uf4_map_entries_match() {
 
 #[test]
 fn uf4_id_get_create() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"‘org-id-get’ expects a file-visiting buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -479,7 +458,6 @@ fn uf4_id_get_create() {
 
 #[test]
 fn uf4_store_link() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -498,7 +476,6 @@ fn uf4_store_link() {
 
 #[test]
 fn uf4_list_struct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 (0 \"- \" nil nil nil 19)) (5 (2 \"- \" nil nil nil 12)) (12 (2 \"- \" nil nil nil 19)) (19 (0 \"- \" nil nil nil 29)) (23 (2 \"- \" nil nil nil 29)))""#
     ]];
@@ -518,7 +495,6 @@ fn uf4_list_struct() {
 
 #[test]
 fn uf4_element_lineage() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (section headline headline headline org-data)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -539,7 +515,6 @@ fn uf4_element_lineage() {
 
 #[test]
 fn uf4_element_contents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (section)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -559,7 +534,6 @@ fn uf4_element_contents() {
 
 #[test]
 fn uf4_element_type_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -584,7 +558,6 @@ fn uf4_element_type_p() {
 
 #[test]
 fn uf4_element_map_no_recurse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((\"H2a\" \"H3\" \"H2b\") (\"H2a\" \"H3\" \"H2b\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -609,7 +582,6 @@ fn uf4_element_map_no_recurse() {
 
 #[test]
 fn uf4_element_map_first_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"H1\" \"H2\" \"H3\") \"H1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -632,7 +604,6 @@ fn uf4_element_map_first_match() {
 
 #[test]
 fn uf4_element_parent_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (paragraph section headline headline headline)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

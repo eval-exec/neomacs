@@ -2,8 +2,6 @@
 //! interactions, `boundp`, `default-value`, `symbol-value`,
 //! `set`, `makunbound`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_dynamic_let_rebinding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // defvar makes a variable dynamically scoped
     let form = "(progn
                   (defvar neovm--test-dyn-var 10)
@@ -31,8 +27,6 @@ fn oracle_prop_dynamic_let_rebinding() {
 
 #[test]
 fn oracle_prop_dynamic_nested_rebinding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defvar neovm--test-stack-var 0)
                   (unwind-protect
@@ -50,8 +44,6 @@ fn oracle_prop_dynamic_nested_rebinding() {
 
 #[test]
 fn oracle_prop_dynamic_restore_on_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Dynamic binding must restore on non-local exit
     let form = "(progn
                   (defvar neovm--test-restore-var 'original)
@@ -73,8 +65,6 @@ fn oracle_prop_dynamic_restore_on_error() {
 
 #[test]
 fn oracle_prop_symbol_value_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defvar neovm--test-sv-var 42)
                   (unwind-protect
@@ -87,8 +77,6 @@ fn oracle_prop_symbol_value_basic() {
 
 #[test]
 fn oracle_prop_set_and_symbol_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defvar neovm--test-set-var nil)
                   (unwind-protect
@@ -105,8 +93,6 @@ fn oracle_prop_set_and_symbol_value() {
 
 #[test]
 fn oracle_prop_makunbound_then_boundp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defvar neovm--test-mkub-var 1)
                   (let ((before (boundp 'neovm--test-mkub-var)))
@@ -122,8 +108,6 @@ fn oracle_prop_makunbound_then_boundp() {
 
 #[test]
 fn oracle_prop_dynamic_callback_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Common Emacs pattern: dynamically bind a variable to customize
     // behavior of called function
     let form = "(progn
@@ -153,8 +137,6 @@ fn oracle_prop_dynamic_callback_pattern() {
 
 #[test]
 fn oracle_prop_dynamic_with_multiple_vars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple dynamic variables bound simultaneously
     let form = "(progn
                   (defvar neovm--test-mv-a 1)
@@ -185,8 +167,6 @@ fn oracle_prop_dynamic_with_multiple_vars() {
 
 #[test]
 fn oracle_prop_dynamic_context_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a context stack using dynamic binding
     let form = "(progn
                   (defvar neovm--test-indent-level 0)

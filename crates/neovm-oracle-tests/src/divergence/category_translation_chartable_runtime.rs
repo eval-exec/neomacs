@@ -4,12 +4,9 @@
 //! inheritance + subtype parity.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn category_define_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"my test category\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -26,8 +23,6 @@ fn category_define_modify() {
 
 #[test]
 fn category_set_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\".Lalr\" \".HLchj|\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -39,8 +34,6 @@ fn category_set_ops() {
 
 #[test]
 fn char_table_parent_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (grandparent parent nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((gp (make-char-table 'test)) (p (make-char-table 'test)) (c (make-char-table 'test)))
@@ -55,8 +48,6 @@ fn char_table_parent_chain() {
 
 #[test]
 fn char_table_range_inherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (lower def lower)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((p (make-char-table 'test 'def)) (c (make-char-table 'test)))
@@ -69,8 +60,6 @@ fn char_table_range_inherit() {
 
 #[test]
 fn make_char_table_subtype() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (case-table t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ct (make-char-table 'case-table)))
@@ -81,8 +70,6 @@ fn make_char_table_subtype() {
 
 #[test]
 fn standard_category_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function current-category-table)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (category-table-p (standard-category-table))
@@ -94,8 +81,6 @@ fn standard_category_table() {
 
 #[test]
 fn translation_from_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"XYcXYc\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((tt (make-translation-table-from-alist '((?a . ?X) (?b . ?Y)))))
@@ -109,8 +94,6 @@ fn translation_from_alist() {
 
 #[test]
 fn translation_from_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp [65 66 67])""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((tt (make-translation-table (vector ?A ?B ?C))))
@@ -124,8 +107,6 @@ fn translation_from_vector() {
 
 #[test]
 fn copy_category_table_coalesces_eq_runs_and_isolates_source() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil 19238 19238 nil t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let* ((std (standard-category-table))
@@ -152,8 +133,6 @@ fn copy_category_table_coalesces_eq_runs_and_isolates_source() {
 
 #[test]
 fn copy_category_table_preserves_parent_and_copies_inherited_runs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t t nil t nil t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let* ((std (standard-category-table))
@@ -185,8 +164,6 @@ fn copy_category_table_preserves_parent_and_copies_inherited_runs() {
 
 #[test]
 fn copy_category_table_copies_non_boolvec_sequences_and_rejects_non_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((t nil) (wrong-type-argument sequencep 42) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ct1 (make-category-table))

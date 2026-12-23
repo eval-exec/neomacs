@@ -3,11 +3,9 @@
 //! cl-stable-sort with predicate, cl-positions, cl-adjoin.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx85_cl_mapcar_and_cl_map_multiple_seqs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-mapcar)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx85_cl_mapcar_and_cl_map_multiple_seqs() {
 
 #[test]
 fn div_cx85_cl_reduce_with_initial_and_from_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-reduce)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -42,7 +39,6 @@ fn div_cx85_cl_reduce_with_initial_and_from_end() {
 
 #[test]
 fn div_cx85_cl_some_every_notany_notevery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-some)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -61,7 +57,6 @@ fn div_cx85_cl_some_every_notany_notevery() {
 
 #[test]
 fn div_cx85_cl_coerce_between_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-coerce)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -81,7 +76,6 @@ fn div_cx85_cl_coerce_between_types() {
 
 #[test]
 fn div_cx85_cl_merge_stable_with_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-merge)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -99,7 +93,6 @@ fn div_cx85_cl_merge_stable_with_predicate() {
 
 #[test]
 fn div_cx85_cl_sort_stable_sort_with_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-sort)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -116,7 +109,6 @@ fn div_cx85_cl_sort_stable_sort_with_key() {
 
 #[test]
 fn div_cx85_cl_positions_and_find_with_start_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-position)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -136,7 +128,6 @@ fn div_cx85_cl_positions_and_find_with_start_end() {
 
 #[test]
 fn div_cx85_cl_adjoin_pushnew_with_test_and_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-adjoin)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -161,7 +152,6 @@ fn div_cx85_cl_adjoin_pushnew_with_test_and_key() {
 
 #[test]
 fn div_cx85_cl_subseq_setf_on_list_vector_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-subseq)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -181,7 +171,6 @@ fn div_cx85_cl_subseq_setf_on_list_vector_string() {
 
 #[test]
 fn div_cx85_cl_copy_list_copy_seq_copy_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function copy-list)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -203,7 +192,6 @@ fn div_cx85_cl_copy_list_copy_seq_copy_tree() {
 
 #[test]
 fn div_cx85_cl_set_difference_union_intersection_with_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-union)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -220,7 +208,6 @@ fn div_cx85_cl_set_difference_union_intersection_with_key() {
 
 #[test]
 fn div_cx85_cl_associated_rassoc_assq_with_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-find-if)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -239,7 +226,6 @@ fn div_cx85_cl_associated_rassoc_assq_with_default() {
 
 #[test]
 fn div_cx85_cl_seq_ops_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-sort)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

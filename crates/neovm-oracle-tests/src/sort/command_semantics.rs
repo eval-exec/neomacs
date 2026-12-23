@@ -5,12 +5,9 @@
 //! narrowing, field keys, numeric bases, line reversal, and duplicate removal.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_sort_lines_respects_region_and_fold_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'sort)
@@ -30,8 +27,6 @@ fn oracle_prop_sort_lines_respects_region_and_fold_case() {
 
 #[test]
 fn oracle_prop_sort_fields_positive_and_negative_field_numbers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'sort)
@@ -55,8 +50,6 @@ fn oracle_prop_sort_fields_positive_and_negative_field_numbers() {
 
 #[test]
 fn oracle_prop_sort_numeric_fields_base_detection_and_blank_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'sort)
@@ -73,8 +66,6 @@ fn oracle_prop_sort_numeric_fields_base_detection_and_blank_lines() {
 
 #[test]
 fn oracle_prop_reverse_region_uses_only_full_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'sort)
@@ -92,8 +83,6 @@ fn oracle_prop_reverse_region_uses_only_full_lines() {
 
 #[test]
 fn oracle_prop_delete_duplicate_lines_modes_and_return_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'sort)

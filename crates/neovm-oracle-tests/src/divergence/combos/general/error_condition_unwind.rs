@@ -1,12 +1,9 @@
 //! Divergence tests: error + condition-case + unwind-protect + signal deep combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_nested_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((caught args-out-of-range \"re-signaled\") (void void-variable))""#
     ]];
@@ -32,8 +29,6 @@ fn divergence_nested_condition_case() {
 
 #[test]
 fn divergence_unwind_protify_cleanup_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -54,8 +49,6 @@ fn divergence_unwind_protify_cleanup_order() {
 
 #[test]
 fn divergence_error_propagates_through_closures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((caught \"from closure\") (caught-apply \"from closure\") (caught-map \"from closure\"))""#
     ]];
@@ -81,8 +74,6 @@ fn divergence_error_propagates_through_closures() {
 
 #[test]
 fn divergence_unwind_protect_insert_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"START\" t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -107,8 +98,6 @@ fn divergence_unwind_protect_insert_undo() {
 
 #[test]
 fn divergence_signal_user_data_preserved() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"Invalid error symbol\" test-sig-xxx)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -128,8 +117,6 @@ fn divergence_signal_user_data_preserved() {
 
 #[test]
 fn divergence_condition_case_no_error_val() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 30 t 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -150,8 +137,6 @@ fn divergence_condition_case_no_error_val() {
 
 #[test]
 fn divergence_defining_condition_handlers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 t div-error t 0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -171,8 +156,6 @@ fn divergence_defining_condition_handlers() {
 
 #[test]
 fn divergence_unwind_after_buffer_modification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"test\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -197,8 +180,6 @@ fn divergence_unwind_after_buffer_modification() {
 
 #[test]
 fn divergence_error_while_narrowed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (error \"narrowed error\" t t \"-BBBB-CCCC\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -219,8 +200,6 @@ fn divergence_error_while_narrowed() {
 
 #[test]
 fn divergence_debugger_ignored_with_handler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((before (handled \"test\")) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

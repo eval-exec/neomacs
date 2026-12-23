@@ -4,11 +4,8 @@
 //! window-system-dependent parameters and make-frame which needs a display.)
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_frame_selected_framep_livep_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((f (selected-frame)))
   (list (framep f)
@@ -26,7 +23,6 @@ fn div_v8_frame_selected_framep_livep_list() {
 
 #[test]
 fn div_v8_frame_parameters_subset_terminal_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((f (selected-frame)))
   (list (stringp (frame-parameter f 'name))
@@ -44,7 +40,6 @@ fn div_v8_frame_parameters_subset_terminal_name() {
 
 #[test]
 fn div_v8_frame_modify_restore_parameter_visible() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((f (selected-frame))
       (saved (frame-parameter nil 'title)))

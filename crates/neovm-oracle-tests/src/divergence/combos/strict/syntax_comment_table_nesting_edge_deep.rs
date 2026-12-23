@@ -5,11 +5,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_s2_syntax_comment_classes_forward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function syntax-pp)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"
@@ -30,7 +28,6 @@ fn div_s2_syntax_comment_classes_forward() {
 
 #[test]
 fn div_s2_syntax_table_text_property_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function syntax-pp)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"
@@ -49,7 +46,6 @@ fn div_s2_syntax_table_text_property_override() {
 
 #[test]
 fn div_s2_syntax_nesting_depth_and_list_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function syntax-pp)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"
@@ -74,7 +70,6 @@ fn div_s2_syntax_nesting_depth_and_list_navigation() {
 
 #[test]
 fn div_s2_syntax_string_fence_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function syntax-pp)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"

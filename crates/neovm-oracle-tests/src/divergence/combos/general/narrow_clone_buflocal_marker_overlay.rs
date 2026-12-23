@@ -2,12 +2,9 @@
 //! Tests complex narrow+clone+buflocal interactions with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_narrow_clone_buflocal_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -53,8 +50,6 @@ fn combo_narrow_clone_buflocal_marker_overlay_undo() {
 
 #[test]
 fn combo_narrow_clone_buflocal_replace_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -100,8 +95,6 @@ fn combo_narrow_clone_buflocal_replace_undo() {
 
 #[test]
 fn combo_narrow_clone_buflocal_textprop_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -146,8 +139,6 @@ fn combo_narrow_clone_buflocal_textprop_undo() {
 
 #[test]
 fn combo_narrow_clone_buflocal_setf_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -192,8 +183,6 @@ fn combo_narrow_clone_buflocal_setf_undo() {
 
 #[test]
 fn combo_narrow_clone_buflocal_multi_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

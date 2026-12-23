@@ -1,10 +1,8 @@
 //! Issue #600's configuration must preserve the bitmap and the space character.
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn fill_column_indicator_preserves_author_stipple_configuration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(progn
              (require 'display-fill-column-indicator)

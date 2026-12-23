@@ -3,11 +3,8 @@
 //! face-remap-add-relative stacking, and display-line-numbers effect.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_t6_char_fold_table_customization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((old-table (copy-tree char-fold-table)))
   (set-char-table-range char-fold-table ?a "áàâä")
@@ -23,7 +20,6 @@ fn div_t6_char_fold_table_customization() {
 
 #[test]
 fn div_t6_syntax_table_string_syntax_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((table (make-syntax-table)))
   (modify-syntax-entry ?\" "\"" table)
@@ -45,7 +41,6 @@ fn div_t6_syntax_table_string_syntax_variants() {
 
 #[test]
 fn div_t6_cl_struct_type_vector_and_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (cl-defstruct (probe-vec-struct (:type vector) :named) a b c)
@@ -69,7 +64,6 @@ fn div_t6_cl_struct_type_vector_and_list() {
 
 #[test]
 fn div_t6_face_remap_add_relative_stacking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((b (get-buffer-create " *probe-frs*")))
   (unwind-protect
@@ -91,7 +85,6 @@ fn div_t6_face_remap_add_relative_stacking() {
 
 #[test]
 fn div_t6_cl_coerce_type_conversions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (list (cl-coerce 65 'character)
       (cl-coerce "abc" 'list)

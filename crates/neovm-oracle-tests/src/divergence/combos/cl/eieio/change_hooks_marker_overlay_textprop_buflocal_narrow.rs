@@ -2,12 +2,9 @@
 //! Tests change hooks with EIEIO objects tracking buffer modifications.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_before_after_change_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -80,8 +77,6 @@ fn combo_eieio_before_after_change_insert() {
 
 #[test]
 fn combo_eieio_change_hooks_delete_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -140,8 +135,6 @@ fn combo_eieio_change_hooks_delete_text() {
 
 #[test]
 fn combo_eieio_change_hooks_replace_with_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (cl-no-applicable-method re-op (propchange yellow))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -201,8 +194,6 @@ fn combo_eieio_change_hooks_replace_with_props() {
 
 #[test]
 fn combo_eieio_change_hooks_narrow_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -266,8 +257,6 @@ fn combo_eieio_change_hooks_narrow_interaction() {
 
 #[test]
 fn combo_eieio_change_hooks_overlay_modification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (cl-no-applicable-method oe-beg (after-delete 5 14 6))""#]];
     crate::common::assert_oracle_parity_expect(

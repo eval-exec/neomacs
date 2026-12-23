@@ -2,11 +2,9 @@
 //! `help` / `apropos` / `info-lookup` availability and queries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx133_proced_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx133_proced_availability() {
 
 #[test]
 fn div_cx133_ibuffer_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -42,7 +39,6 @@ fn div_cx133_ibuffer_availability() {
 
 #[test]
 fn div_cx133_info_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -60,7 +56,6 @@ fn div_cx133_info_availability() {
 
 #[test]
 fn div_cx133_woman_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -78,7 +73,6 @@ fn div_cx133_woman_availability() {
 
 #[test]
 fn div_cx133_help_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -99,7 +93,6 @@ fn div_cx133_help_availability() {
 
 #[test]
 fn div_cx133_apropos_basic_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (excessive-lisp-nesting 1601)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -116,7 +109,6 @@ fn div_cx133_apropos_basic_search() {
 
 #[test]
 fn div_cx133_info_lookup_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -132,7 +124,6 @@ fn div_cx133_info_lookup_symbol() {
 
 #[test]
 fn div_cx133_describe_function_in_temp_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -148,7 +139,6 @@ fn div_cx133_describe_function_in_temp_buffer() {
 
 #[test]
 fn div_cx133_apropos_with_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t (marker marker-buffer marker-insertion-type marker-last-position marker-position markerp move-marker number-or-marker number-or-marker-p point-marker point-max-marker point-min-marker project-vc-extra-root-markers set-marker set-marker-insertion-type xref-location-marker xref-marker-stack-empty-p xref-pop-marker-stack) (set-marker set-marker-insertion-type xref-location-marker xref-marker-stack-empty-p xref-pop-marker-stack))""#
     ]];
@@ -167,7 +157,6 @@ fn div_cx133_apropos_with_predicate() {
 
 #[test]
 fn div_cx133_help_echo_via_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"this is help text\" nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -184,7 +173,6 @@ fn div_cx133_help_echo_via_property() {
 
 #[test]
 fn div_cx133_help_symbol_complete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -201,7 +189,6 @@ fn div_cx133_help_symbol_complete() {
 
 #[test]
 fn div_cx133_help_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments mapconcat 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

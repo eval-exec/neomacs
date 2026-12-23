@@ -1,12 +1,9 @@
 //! Oracle parity tests for the full bootstrapped runtime surface.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm_expect};
 
 #[test]
 fn oracle_prop_full_bootstrap_core_surface() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (not (null (get 'float 'cl--class)))
   (not (null (get 'integer 'cl--class)))
@@ -26,8 +23,6 @@ fn oracle_prop_full_bootstrap_core_surface() {
 /// no other interned `rx--`/`pcase--` names.
 #[test]
 fn oracle_bootstrap_does_not_intern_rx_and_pcase_internals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (featurep 'rx)
   (featurep 'pcase)
@@ -53,8 +48,6 @@ fn oracle_bootstrap_does_not_intern_rx_and_pcase_internals() {
 /// `lisp/mwheel.el` add the remaining standard scroll commands.
 #[test]
 fn oracle_bootstrap_scroll_command_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let (all)
   (mapatoms (lambda (s)
               (when (get s 'scroll-command)

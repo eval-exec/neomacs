@@ -3,8 +3,6 @@
 //! message in loops collecting results, format-message with curly quotes,
 //! multi-arg message calls, and message-based logging systems.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_message_return_value_and_format_message() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `message` returns the formatted string (same as format).
     // `format-message` converts grave-accent quotes to curved quotes.
     // Verify return values, format specifiers, and quoting behavior.
@@ -57,8 +53,6 @@ fn oracle_prop_message_return_value_and_format_message() {
 
 #[test]
 fn oracle_prop_message_complex_formatting_pipelines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build complex strings through chains of message/format calls,
     // including nested formatting, conditional messages, and dynamic
     // format string construction.
@@ -110,8 +104,6 @@ fn oracle_prop_message_complex_formatting_pipelines() {
 
 #[test]
 fn oracle_prop_message_in_loops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use message/format-message inside loops to generate formatted sequences.
     // Collect the return values and verify consistency.
     let form = r#"
@@ -171,8 +163,6 @@ fn oracle_prop_message_in_loops() {
 
 #[test]
 fn oracle_prop_format_message_curly_quotes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // format-message converts `...' to curly quotes (when text-quoting-style
     // allows). Test various patterns of quoting, nesting, and edge cases.
     let form = r#"
@@ -208,8 +198,6 @@ fn oracle_prop_format_message_curly_quotes() {
 
 #[test]
 fn oracle_prop_format_message_quoting_style_branches() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU `format-message` uses `text-quoting-style` from src/doc.c and
     // the quote-rewriting branch in src/editfns.c `styled_format`.
     let form = r#"
@@ -243,8 +231,6 @@ fn oracle_prop_format_message_quoting_style_branches() {
 
 #[test]
 fn oracle_prop_message_logging_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a structured logging system using message/format-message that
     // collects log entries, filters by level, and formats output.
     let form = r#"
@@ -334,8 +320,6 @@ fn oracle_prop_message_logging_system() {
 
 #[test]
 fn oracle_prop_format_message_numeric_presentation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Advanced numeric formatting through format-message: percentages,
     // progress bars, aligned columns, hex dumps, and summary statistics.
     let form = r#"
@@ -415,8 +399,6 @@ fn oracle_prop_format_message_numeric_presentation() {
 
 #[test]
 fn oracle_prop_message_conditional_error_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Patterns commonly used in Emacs: conditional messages based on
     // plurality, error message formatting with context, and recursive
     // structure description.

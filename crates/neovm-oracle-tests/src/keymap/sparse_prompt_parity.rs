@@ -6,12 +6,9 @@
 //! such as `t` or a symbol.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_make_sparse_keymap_keeps_non_string_prompt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (make-sparse-keymap t)
       (cdr (make-sparse-keymap 'menu))
       (cdr (make-sparse-keymap 1))

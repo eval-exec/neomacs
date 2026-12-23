@@ -2,11 +2,9 @@
 //! package availability, hook semantics, and command loop dispatch.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx99_comint_availability_and_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx99_comint_availability_and_creation() {
 
 #[test]
 fn div_cx99_compile_buffer_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -44,7 +41,6 @@ fn div_cx99_compile_buffer_availability() {
 
 #[test]
 fn div_cx99_eww_browser_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -62,7 +58,6 @@ fn div_cx99_eww_browser_availability() {
 
 #[test]
 fn div_cx99_shell_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -80,7 +75,6 @@ fn div_cx99_shell_mode_availability() {
 
 #[test]
 fn div_cx99_ielm_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -97,7 +91,6 @@ fn div_cx99_ielm_availability() {
 
 #[test]
 fn div_cx99_run_hooks_with_buffer_local_and_global() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -122,7 +115,6 @@ fn div_cx99_run_hooks_with_buffer_local_and_global() {
 
 #[test]
 fn div_cx99_run_hook_with_args_through_two_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:h2 :a :b :c) (:h1 :a :b :c))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -142,7 +134,6 @@ fn div_cx99_run_hook_with_args_through_two_hooks() {
 
 #[test]
 fn div_cx99_run_hook_with_args_until_success() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:success (:h3 :h2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -165,7 +156,6 @@ fn div_cx99_run_hook_with_args_until_success() {
 
 #[test]
 fn div_cx99_run_hook_with_args_until_failure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil (:h3))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -188,7 +178,6 @@ fn div_cx99_run_hook_with_args_until_failure() {
 
 #[test]
 fn div_cx99_run_hook_wrapped_with_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:wrap-enter :normal :wrap-exit)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -210,7 +199,6 @@ fn div_cx99_run_hook_wrapped_with_override() {
 
 #[test]
 fn div_cx99_define_minor_mode_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -237,7 +225,6 @@ fn div_cx99_define_minor_mode_basic() {
 
 #[test]
 fn div_cx99_hooks_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

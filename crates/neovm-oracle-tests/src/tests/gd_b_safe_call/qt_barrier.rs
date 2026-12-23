@@ -1,9 +1,7 @@
 use super::ENVS;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_gd_b_safe_call_qt_barrier_blocks_outer_handlers_and_preserves_signal_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar gd-b-safe-events nil)
   (defvar gd-b-safe-hooks nil)

@@ -3,11 +3,8 @@
 //! process-decode/encode-coding-system, and set-process-filter/sentinel reset.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_process_coding_system_set_decode_encode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((buf (generate-new-buffer " *probe-pcs*"))
        (proc (make-process :name "probe-pcs"
@@ -29,7 +26,6 @@ fn div_v8_process_coding_system_set_decode_encode() {
 
 #[test]
 fn div_v8_process_filter_sentinel_reset_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((buf (generate-new-buffer " *probe-pfsr*"))
        (filt (lambda (p s) nil))
@@ -55,7 +51,6 @@ fn div_v8_process_filter_sentinel_reset_identity() {
 
 #[test]
 fn div_v8_process_send_string_region_query_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((buf (generate-new-buffer " *probe-send*"))
        (proc (make-process :name "probe-send"

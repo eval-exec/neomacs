@@ -5,13 +5,11 @@
 //! characters — the surfaces where the eight-bit handling bugs reappear.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- buffer-substring with eight-bit chars ----------------------------------
 
 #[test]
 fn div_utf8_buffer_substring_with_recovered_eightbit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"A\\310\\311B\" \"\\310\\311\" (65 4194248 4194249 66))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -28,7 +26,6 @@ fn div_utf8_buffer_substring_with_recovered_eightbit() {
 
 #[test]
 fn div_utf8_buffer_substring_constructed_eightbit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((65 4194248 4194249 66) (4194248 4194249))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -45,7 +42,6 @@ fn div_utf8_buffer_substring_constructed_eightbit() {
 
 #[test]
 fn div_utf8_insert_buffer_substring_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"café世界\" 6 (99 97 102 233 19990 30028))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -64,7 +60,6 @@ fn div_utf8_insert_buffer_substring_multibyte() {
 
 #[test]
 fn div_utf8_insert_buffer_substring_eightbit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((4194249) 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -86,7 +81,6 @@ fn div_utf8_insert_buffer_substring_eightbit() {
 
 #[test]
 fn div_utf8_delete_char_over_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"a界b\" 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -102,7 +96,6 @@ fn div_utf8_delete_char_over_multibyte() {
 
 #[test]
 fn div_utf8_delete_backward_char_over_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"a世b\" 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -118,7 +111,6 @@ fn div_utf8_delete_backward_char_over_multibyte() {
 
 #[test]
 fn div_utf8_transpose_chars_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"éabç\" 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -134,7 +126,6 @@ fn div_utf8_transpose_chars_multibyte() {
 
 #[test]
 fn div_utf8_transpose_words_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"thé café world\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -152,7 +143,6 @@ fn div_utf8_transpose_words_multibyte() {
 
 #[test]
 fn div_utf8_encode_coding_region_utf16_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 (4194302 4194303 0 65 0 66))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -167,7 +157,6 @@ fn div_utf8_encode_coding_region_utf16_in_buffer() {
 
 #[test]
 fn div_utf8_encode_coding_region_with_signature_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 (4194287 4194235 4194239 97 98 99))""#]];
     // encode-coding-region 'utf-8-with-signature' — does it emit BOM?
     crate::common::assert_oracle_parity_expect(

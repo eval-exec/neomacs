@@ -1,7 +1,5 @@
 //! Oracle parity tests for `string-equal`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{
@@ -10,8 +8,6 @@ use crate::common::{
 
 #[test]
 fn oracle_prop_string_equal_wrong_arity_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments string-equal 1)""#]];
     let (oracle, neovm) =
         crate::common::eval_oracle_and_neovm_expect(r#"(string-equal "a")"#, expect);
@@ -20,8 +16,6 @@ fn oracle_prop_string_equal_wrong_arity_error() {
 
 #[test]
 fn oracle_prop_string_equal_wrong_type_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument stringp 1)""#]];
     let (oracle, neovm) =
         crate::common::eval_oracle_and_neovm_expect(r#"(string-equal "a" 1)"#, expect);
@@ -30,8 +24,6 @@ fn oracle_prop_string_equal_wrong_type_error() {
 
 #[test]
 fn oracle_prop_string_equal_alias_smoke() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(r#"(string= "abc" "abc")"#, expect);
 }
@@ -44,8 +36,6 @@ proptest! {
         a in proptest::string::string_regex(r"[A-Za-z0-9 _-]{0,24}").expect("regex should compile"),
         b in proptest::string::string_regex(r"[A-Za-z0-9 _-]{0,24}").expect("regex should compile"),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let expected = if a == b { "t" } else { "nil" };
         let form = format!("(string-equal {:?} {:?})", a, b);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
@@ -57,8 +47,6 @@ proptest! {
         a in proptest::string::string_regex(r"[A-Za-z0-9 _-]{0,24}").expect("regex should compile"),
         b in proptest::string::string_regex(r"[A-Za-z0-9 _-]{0,24}").expect("regex should compile"),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let expected = if a == b { "t" } else { "nil" };
         let form = format!("(string= {:?} {:?})", a, b);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);

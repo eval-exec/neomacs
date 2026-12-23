@@ -3,11 +3,8 @@
 //! and thread-last-error.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_all_threads_list_contains_created() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (condition-case err
     (let* ((before (length (all-threads)))
@@ -26,7 +23,6 @@ fn div_v8_all_threads_list_contains_created() {
 
 #[test]
 fn div_v8_thread_signal_named_blocker_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (condition-case err
     (let ((result nil))
@@ -46,7 +42,6 @@ fn div_v8_thread_signal_named_blocker_deep() {
 
 #[test]
 fn div_v8_thread_current_main_self_identity_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (condition-case err
     (list (eq (current-thread) (current-thread))

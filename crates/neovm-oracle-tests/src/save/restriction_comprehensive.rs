@@ -6,8 +6,6 @@
 //! modification, point-min/point-max inside narrowing, buffer-narrowed-p, and
 //! narrowing with markers.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_save_restriction_comp_preserves_narrowing_on_normal_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // After save-restriction body completes normally, the original
     // narrowing state must be exactly restored.
     let form = r#"
@@ -42,8 +38,6 @@ fn oracle_prop_save_restriction_comp_preserves_narrowing_on_normal_exit() {
 
 #[test]
 fn oracle_prop_save_restriction_comp_preserves_on_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // save-restriction must restore narrowing even when body signals error.
     let form = r#"
 (with-temp-buffer
@@ -69,8 +63,6 @@ fn oracle_prop_save_restriction_comp_preserves_on_error() {
 
 #[test]
 fn oracle_prop_save_restriction_comp_narrow_various_ranges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test narrowing with swapped args, zero-width, at buffer boundaries.
     let form = r#"
 (with-temp-buffer
@@ -111,8 +103,6 @@ fn oracle_prop_save_restriction_comp_narrow_various_ranges() {
 
 #[test]
 fn oracle_prop_save_restriction_comp_widen_reveals_full_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Widen inside save-restriction reveals full buffer content;
     // after save-restriction, old narrowing is back.
     let form = r#"
@@ -139,8 +129,6 @@ fn oracle_prop_save_restriction_comp_widen_reveals_full_buffer() {
 
 #[test]
 fn oracle_prop_save_restriction_comp_triple_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three nested save-restriction, each narrowing differently,
     // each restored correctly on exit.
     let form = r#"
@@ -177,8 +165,6 @@ fn oracle_prop_save_restriction_comp_triple_nested() {
 
 #[test]
 fn oracle_prop_save_restriction_comp_with_save_excursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // save-excursion inside save-restriction: point is restored
     // but within the current narrowing context.
     let form = r#"
@@ -213,8 +199,6 @@ fn oracle_prop_save_restriction_comp_with_save_excursion() {
 
 #[test]
 fn oracle_prop_save_restriction_comp_point_clamped_by_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Point is clamped within narrowed region boundaries.
     // goto-char outside bounds is clamped; forward-char stops at boundary.
     let form = r#"
@@ -250,8 +234,6 @@ fn oracle_prop_save_restriction_comp_point_clamped_by_narrowing() {
 
 #[test]
 fn oracle_prop_save_restriction_comp_insert_delete_affects_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insertions inside narrowed region expand point-max;
     // deletions shrink it. Verify the full buffer after widen.
     let form = r#"
@@ -288,8 +270,6 @@ fn oracle_prop_save_restriction_comp_insert_delete_affects_bounds() {
 
 #[test]
 fn oracle_prop_save_restriction_comp_point_min_max_transitions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Track point-min and point-max through a sequence of narrow/widen.
     let form = r#"
 (with-temp-buffer
@@ -319,8 +299,6 @@ fn oracle_prop_save_restriction_comp_point_min_max_transitions() {
 
 #[test]
 fn oracle_prop_save_restriction_comp_buffer_narrowed_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // buffer-narrowed-p returns t when narrowed, nil when widened.
     let form = r#"
 (with-temp-buffer
@@ -350,8 +328,6 @@ fn oracle_prop_save_restriction_comp_buffer_narrowed_p() {
 
 #[test]
 fn oracle_prop_save_restriction_comp_markers_through_narrow_widen() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Markers track absolute positions; verify they survive narrowing
     // and are accessible regardless of current restriction.
     let form = r#"
@@ -394,8 +370,6 @@ fn oracle_prop_save_restriction_comp_markers_through_narrow_widen() {
 
 #[test]
 fn oracle_prop_save_restriction_comp_csv_field_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse a CSV-like line by narrowing to each field delimited by commas.
     let form = r#"
 (with-temp-buffer
@@ -424,8 +398,6 @@ fn oracle_prop_save_restriction_comp_csv_field_extraction() {
 
 #[test]
 fn oracle_prop_save_restriction_comp_nested_narrow_with_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Nested narrowing: outer narrows to a paragraph, inner narrows to
     // each sentence for transformation, then verify full buffer.
     let form = r#"

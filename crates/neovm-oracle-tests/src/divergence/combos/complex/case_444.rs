@@ -5,12 +5,10 @@
 //! tq-create/tq-enqueue, printenv.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// widget-create: basic widget creation.
 #[test]
 fn div_cx444_widget_create() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'wid-edit)
@@ -25,7 +23,6 @@ fn div_cx444_widget_create() {
 /// custom-set-variables: setting customization options.
 #[test]
 fn div_cx444_custom_set_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"customized\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -40,7 +37,6 @@ fn div_cx444_custom_set_variables() {
 /// setenv / getenv deep with multibyte values.
 #[test]
 fn div_cx444_setenv_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"multibyte-世界\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((process-environment process-environment))
@@ -54,7 +50,6 @@ fn div_cx444_setenv_deep() {
 /// substitute-in-file-name: tilde and env var expansion.
 #[test]
 fn div_cx444_substitute_in_file_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"[ORACLE-HOME]/test\" \"~\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (substitute-in-file-name "$HOME/test")
@@ -67,7 +62,6 @@ fn div_cx444_substitute_in_file_name() {
 /// find-file-name-handler: handler detection.
 #[test]
 fn div_cx444_find_file_name_handler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil tramp-autoload-file-name-handler)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (find-file-name-handler "/tmp/test.el" 'file-exists-p)
@@ -80,7 +74,6 @@ fn div_cx444_find_file_name_handler() {
 /// read-file-name in batch mode.
 #[test]
 fn div_cx444_read_file_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"(condition-case e
     (read-file-name "test: " "/tmp" nil t "default")
@@ -92,7 +85,6 @@ fn div_cx444_read_file_name() {
 /// minibuffer-depth / minibuffer-depth-indicate-mode.
 #[test]
 fn div_cx444_minibuffer_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (minibuffer-depth)
@@ -105,7 +97,6 @@ fn div_cx444_minibuffer_depth() {
 /// ewoc-create / ewoc-enter-first / ewoc-enter-last.
 #[test]
 fn div_cx444_ewoc_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function ewoc-empty-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ewoc)
@@ -126,7 +117,6 @@ fn div_cx444_ewoc_ops() {
 /// tq-create / tq-enqueue: task queue.
 #[test]
 fn div_cx444_tq_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'tq)
@@ -139,7 +129,6 @@ fn div_cx444_tq_ops() {
 /// printenv: printing environment.
 #[test]
 fn div_cx444_printenv() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"[ORACLE-HOME]\" \"exec\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (getenv "HOME") (getenv "USER"))
@@ -151,7 +140,6 @@ fn div_cx444_printenv() {
 /// format-seconds with sub-second precision.
 #[test]
 fn div_cx444_format_seconds_sub() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"1:1:1\" \"1:1:1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (format-seconds "%h:%m:%s" 3661.5)
@@ -164,7 +152,6 @@ fn div_cx444_format_seconds_sub() {
 /// split-string with multibyte and field separators.
 #[test]
 fn div_cx444_split_string_fields() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"one\" \"two\" \"three\") (\"a\" \"\" \"b\" \"c\") (\"αβγ\" \"δε\" \"ζ\"))""#
     ]];
@@ -180,7 +167,6 @@ fn div_cx444_split_string_fields() {
 /// string-to-char / char-to-string edge.
 #[test]
 fn div_cx444_string_char_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (97 0 \"a\" \"世\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-to-char "abc")
@@ -195,7 +181,6 @@ fn div_cx444_string_char_edge() {
 /// user-initials / user-variant / user-emacs-directory.
 #[test]
 fn div_cx444_user_info_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function user-initials)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (user-initials)
@@ -210,7 +195,6 @@ fn div_cx444_user_info_deep() {
 /// decode-time / encode-time with decoded-time structure.
 #[test]
 fn div_cx444_decode_encode_time_struct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2024 integer)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((dt (decoded-time-year (decode-time (encode-time 0 0 0 1 1 2024 nil)))))

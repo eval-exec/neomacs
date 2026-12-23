@@ -2,11 +2,9 @@
 //! API availability, `image-size` queries, and `image-type-available-p`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx98_image_type_availability_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_cx98_image_type_availability_matrix() {
 
 #[test]
 fn div_cx98_image_metadata_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t image png \"non-existent.png\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -44,7 +41,6 @@ fn div_cx98_image_metadata_creation() {
 
 #[test]
 fn div_cx98_image_size_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -62,7 +58,6 @@ fn div_cx98_image_size_query() {
 
 #[test]
 fn div_cx98_fringe_bitmap_availability_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((left-arrow 3) (right-arrow 4) (up-arrow 5) (down-arrow 6) (filled-square 20) (hollow-square 21) (left-triangle 10) (right-triangle 11) (question-mark 1) (exclamation-mark 2))""#
     ]];
@@ -82,7 +77,6 @@ fn div_cx98_fringe_bitmap_availability_matrix() {
 
 #[test]
 fn div_cx98_fringe_bitmaps_at_pos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -103,7 +97,6 @@ fn div_cx98_fringe_bitmaps_at_pos() {
 
 #[test]
 fn div_cx98_svg_creation_simple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t image svg)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -124,7 +117,6 @@ fn div_cx98_svg_creation_simple() {
 
 #[test]
 fn div_cx98_image_scale_factor_and_multipliers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -140,7 +132,6 @@ fn div_cx98_image_scale_factor_and_multipliers() {
 
 #[test]
 fn div_cx98_image_format_available_p_per_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -158,7 +149,6 @@ fn div_cx98_image_format_available_p_per_format() {
 
 #[test]
 fn div_cx98_put_text_property_with_image_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((image :type png :file \"non-existent.png\" :scale default) nil nil)""#
     ]];
@@ -178,7 +168,6 @@ fn div_cx98_put_text_property_with_image_display() {
 
 #[test]
 fn div_cx98_image_animated_p_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t :err)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -194,7 +183,6 @@ fn div_cx98_image_animated_p_predicate() {
 
 #[test]
 fn div_cx98_image_with_marker_overlay_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -5,8 +5,6 @@
 //! with hash tables, topological sort (Kahn's algorithm), and matrix
 //! operations (transpose, multiply) using nested vectors.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_iteralgo_sieve_with_prime_gaps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute primes up to 100, then find the largest prime gap
     // (difference between consecutive primes).
     let form = r#"(let ((limit 100))
@@ -71,8 +67,6 @@ fn oracle_prop_iteralgo_sieve_with_prime_gaps() {
 
 #[test]
 fn oracle_prop_iteralgo_binary_search_insertion_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Binary search that returns (found . index) or (nil . insertion-point).
     let form = r#"(let ((bsearch
          (lambda (vec target)
@@ -110,8 +104,6 @@ fn oracle_prop_iteralgo_binary_search_insertion_point() {
 
 #[test]
 fn oracle_prop_iteralgo_rpn_calculator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Evaluate RPN expressions using a list as a stack.
     // Supports +, -, *, / and dup.
     let form = r#"(progn
@@ -158,8 +150,6 @@ fn oracle_prop_iteralgo_rpn_calculator() {
 
 #[test]
 fn oracle_prop_iteralgo_rle_with_frequency_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // RLE encode, then build a frequency table of run lengths using hash-table.
     let form = r#"(let ((rle-encode
          (lambda (lst)
@@ -207,8 +197,6 @@ fn oracle_prop_iteralgo_rle_with_frequency_table() {
 
 #[test]
 fn oracle_prop_iteralgo_topological_sort_kahn() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Topological sort of a DAG using Kahn's algorithm with hash tables
     // for adjacency lists and in-degree counts.
     let form = r#"(let ((edges '((a b) (a c) (b d) (c d) (d e) (b e) (f c))))
@@ -262,8 +250,6 @@ fn oracle_prop_iteralgo_topological_sort_kahn() {
 
 #[test]
 fn oracle_prop_iteralgo_matrix_transpose_multiply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Matrix represented as vector of row-vectors.
     // Implement transpose and multiply, verify (A^T)^T = A and
     // A * I = A.

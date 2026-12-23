@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_i6_python_mode_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"def foo():\\nif x:\\nreturn 1\\nprint(x)\\nfor i in r:\\npass\\n\"""#
     ]];
@@ -29,7 +27,6 @@ fn div_i6_python_mode_indent() {
 
 #[test]
 fn div_i6_sh_mode_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"if [ $x ]; then\\n    echo hi\\n    for i in 1 2; do\\n\techo $i\\n    done\\nfi\\n\"""#
     ]];
@@ -48,7 +45,6 @@ fn div_i6_sh_mode_indent() {
 
 #[test]
 fn div_i6_ruby_mode_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"def foo\\n  if x\\n    return 1\\n  end\\nend\\n\"""#]];
     crate::common::assert_oracle_parity_with_load_expect(
@@ -66,7 +62,6 @@ fn div_i6_ruby_mode_indent() {
 
 #[test]
 fn div_i6_python_nested_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"class C:\\ndef m(self):\\nif self.x:\\nreturn [i\\nfor i in self.y\\nif i > 0]\\n\"""#
     ]];

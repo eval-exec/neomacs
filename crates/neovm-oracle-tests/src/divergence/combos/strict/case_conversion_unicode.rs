@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_n2_case_ascii_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<buffer *scratch*> 1 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_n2_case_ascii_basic() {
 
 #[test]
 fn div_n2_case_unicode_latin_greek() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"éàçü\" \"ÉÀÇÜ\" \"Éàçü Ñoño\" \"αβγδε\" \"ΑΒΓΔΕ\" \"Αβγ Αβγ\")""#
     ]];
@@ -45,7 +42,6 @@ fn div_n2_case_unicode_latin_greek() {
 
 #[test]
 fn div_n2_case_cyrillic_and_sharp_s() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"женя\" \"ЖЕНЯ\" \"Женя Москва\" \"SSSTRASSE\" \"strasse\")""#
     ]];
@@ -62,7 +58,6 @@ fn div_n2_case_cyrillic_and_sharp_s() {
 
 #[test]
 fn div_n2_case_region_and_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"HELLO World\" \"Hello World\" \"hellO\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -85,7 +80,6 @@ fn div_n2_case_region_and_buffer() {
 
 #[test]
 fn div_n2_case_table_introspect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

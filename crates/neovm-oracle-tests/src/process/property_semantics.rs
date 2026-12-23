@@ -5,12 +5,10 @@
 //! `process-live-p` returns nil for non-process objects, while plist accessors
 //! signal `wrong-type-argument processp`.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_process_live_p_non_processes_return_nil_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (process-live-p nil)
@@ -27,8 +25,6 @@ fn oracle_prop_process_live_p_non_processes_return_nil_like_gnu() {
 
 #[test]
 fn oracle_prop_process_plist_get_put_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((program (or (executable-find "cat") "cat")))
   (let ((p (start-process "neomacs-oracle-process-plist" nil program)))
@@ -56,8 +52,6 @@ fn oracle_prop_process_plist_get_put_contracts() {
 
 #[test]
 fn oracle_prop_process_plist_accessors_signal_on_non_process() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err (process-plist nil) (error err))

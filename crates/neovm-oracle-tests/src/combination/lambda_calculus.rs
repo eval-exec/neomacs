@@ -3,8 +3,6 @@
 //! Church numerals (zero, succ, plus, mult, pred, is-zero),
 //! pairs, lists, Y combinator for recursion, evaluation/reduction.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_church_booleans() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Church booleans: TRUE = (lambda (t f) t), FALSE = (lambda (t f) f)
     // Logical operations built from these.
     let form = r#"(let ((TRUE  (lambda (x) (lambda (y) x)))
@@ -69,8 +65,6 @@ fn oracle_prop_church_booleans() {
 
 #[test]
 fn oracle_prop_church_numerals_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Church numeral N = (lambda (f) (lambda (x) (f (f ... (f x)))))
     // applied N times.
     let form = r#"(let (;; Zero: apply f zero times
@@ -134,8 +128,6 @@ fn oracle_prop_church_numerals_basic() {
 
 #[test]
 fn oracle_prop_church_pred_iszero() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Predecessor using the pair trick (Kleene's method):
     // Build pairs (0,0), (0,1), (1,2), (2,3), ... and take first.
     let form = r#"(let ((ZERO (lambda (f) (lambda (x) x)))
@@ -203,8 +195,6 @@ fn oracle_prop_church_pred_iszero() {
 
 #[test]
 fn oracle_prop_church_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Church lists: NIL = (lambda (c n) n), CONS = (lambda (h t) (lambda (c n) (c h (t c n))))
     // fold-right is built into the list representation.
     let form = r#"(let ((TRUE  (lambda (x) (lambda (y) x)))
@@ -279,8 +269,6 @@ fn oracle_prop_church_lists() {
 
 #[test]
 fn oracle_prop_y_combinator_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Z combinator (applicative-order Y combinator) for strict languages:
     // Z = (lambda (f) ((lambda (x) (f (lambda (v) ((x x) v))))
     //                   (lambda (x) (f (lambda (v) ((x x) v))))))
@@ -335,8 +323,6 @@ fn oracle_prop_y_combinator_recursion() {
 
 #[test]
 fn oracle_prop_church_exponentiation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // EXP = (lambda (m n) (funcall n m)) -- n applied to m
     // SUB = (lambda (m n) (funcall (funcall n PRED) m)) -- apply pred n times
     let form = r#"(let ((ZERO (lambda (f) (lambda (x) x)))
@@ -410,8 +396,6 @@ fn oracle_prop_church_exponentiation() {
 
 #[test]
 fn oracle_prop_lambda_calculus_evaluator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A simple lambda calculus evaluator operating on symbolic expressions.
     // Syntax: (var x), (lam x body), (app f arg), (lit n)
     // Supports substitution-based beta reduction.

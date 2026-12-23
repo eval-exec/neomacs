@@ -6,7 +6,6 @@
 //! and number-at-point extraction. All implemented using buffer operations
 //! in pure Elisp.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_thing_word_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract word at various positions using forward-word/backward-word
     let form = r#"(with-temp-buffer
       (insert "hello world foo-bar baz_qux")
@@ -57,8 +54,6 @@ fn oracle_prop_thing_word_boundaries() {
 
 #[test]
 fn oracle_prop_thing_symbol_via_skip_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "  my-variable-name  another_symbol  third.one  ")
       ;; Skip to first non-space, then grab symbol chars
@@ -89,8 +84,6 @@ fn oracle_prop_thing_symbol_via_skip_chars() {
 
 #[test]
 fn oracle_prop_thing_skip_syntax_word_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "hello, world! (test) [array] {block}")
       (goto-char (point-min))
@@ -133,8 +126,6 @@ fn oracle_prop_thing_skip_syntax_word_boundaries() {
 
 #[test]
 fn oracle_prop_thing_line_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "first line\nsecond line\nthird line\nfourth line")
       ;; Extract each line by navigating to it
@@ -170,8 +161,6 @@ fn oracle_prop_thing_line_extraction() {
 
 #[test]
 fn oracle_prop_thing_sexp_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "(defun foo (x y) (+ x y))")
       ;; forward-sexp from beginning should skip the whole form
@@ -208,8 +197,6 @@ fn oracle_prop_thing_sexp_parsing() {
 
 #[test]
 fn oracle_prop_thing_backward_sexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "(a (b c) (d (e f)) g)")
       ;; Go to end, then backward-sexp to navigate
@@ -250,8 +237,6 @@ fn oracle_prop_thing_backward_sexp() {
 
 #[test]
 fn oracle_prop_thing_number_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "x = 42, y = -17, z = 3.14, w = 1e5")
       (goto-char (point-min))
@@ -270,8 +255,6 @@ fn oracle_prop_thing_number_extraction() {
 
 #[test]
 fn oracle_prop_thing_sentence_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "This is sentence one.  This is sentence two.  And three.")
       (goto-char (point-min))
@@ -299,8 +282,6 @@ fn oracle_prop_thing_sentence_navigation() {
 
 #[test]
 fn oracle_prop_thing_url_pattern_matching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "Visit https://example.com/path?q=1 or http://foo.bar/baz#frag for info.")
       (goto-char (point-min))
@@ -320,8 +301,6 @@ fn oracle_prop_thing_url_pattern_matching() {
 
 #[test]
 fn oracle_prop_thing_paragraph_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "First paragraph line one.\nFirst paragraph line two.\n\nSecond paragraph.\n\nThird paragraph\nwith multiple lines\nhere.")
       (goto-char (point-min))
@@ -352,8 +331,6 @@ fn oracle_prop_thing_paragraph_boundaries() {
 
 #[test]
 fn oracle_prop_thing_defun_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (emacs-lisp-mode)
       (insert "(defun foo ()\n  (message \"foo\"))\n\n(defun bar (x)\n  (1+ x))\n\n(defun baz ()\n  nil)\n")
@@ -380,8 +357,6 @@ fn oracle_prop_thing_defun_boundaries() {
 
 #[test]
 fn oracle_prop_thing_multi_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "(let ((x 42)\n      (y \"hello world\"))\n  (+ x (length y)))")
       (goto-char (point-min))
@@ -418,8 +393,6 @@ fn oracle_prop_thing_multi_extraction() {
 
 #[test]
 fn oracle_prop_thing_email_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "Contact us at foo@example.com or bar.baz@test.org for help.")
       (goto-char (point-min))
@@ -437,8 +410,6 @@ fn oracle_prop_thing_email_pattern() {
 
 #[test]
 fn oracle_prop_thing_whitespace_bounded() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "  alpha   beta\tgamma\n  delta   ")
       (goto-char (point-min))
@@ -460,8 +431,6 @@ fn oracle_prop_thing_whitespace_bounded() {
 
 #[test]
 fn oracle_prop_thing_balanced_brackets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "a[1] + b[2][3] + c(x, y)")
       (goto-char (point-min))

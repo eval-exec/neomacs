@@ -9,12 +9,10 @@
 //! Eszett matches its uppercase partner in literals and sets, but GNU's
 //! byte-extent backreference comparison rejects the unequal-length pair.
 
-use crate::common::{assert_oracle_parity_expect, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity_expect;
 
 #[test]
 fn oracle_prop_regexp_unicode_case_fold_paths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pair rows record folded literal/backref/set results, their nil controls,
     // and plain/regexp forward/backward searches after a long candidate skip.
     // The other tables cover ranges, BOL/whole-string anchors, and high raw
@@ -99,8 +97,6 @@ fn oracle_prop_regexp_unicode_case_fold_paths() {
 
 #[test]
 fn oracle_prop_regexp_folded_backrefs_preserve_gap_byte_extents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU duplicate compares one common byte span per physical text segment
     // (regex-emacs.c:4677-4707). bcmp_translate also requires both decoded
     // walks to finish at their span endpoints (:5301-5326). The compensating
@@ -141,8 +137,6 @@ fn oracle_prop_regexp_folded_backrefs_preserve_gap_byte_extents() {
 
 #[test]
 fn oracle_prop_regexp_installed_standard_and_buffer_local_case_canon() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU search.c uses the installed case-canon table even when the
     // downcase object is also the standard table (casetab.c:set_case_table).
     // Cover its identity fast path, local tables, simple vs expanding folds,

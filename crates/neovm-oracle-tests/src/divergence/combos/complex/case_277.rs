@@ -4,11 +4,9 @@
 //! `:noquery` flag, and `process-list` ordering.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx277_make_process_with_environment_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"Process neo-cx277-env finished\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -31,7 +29,6 @@ fn div_cx277_make_process_with_environment_override() {
 
 #[test]
 fn div_cx277_process_connection_type_pipe() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"via-pipe\\n\\nProcess neo-cx277-pipe finished\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -53,7 +50,6 @@ fn div_cx277_process_connection_type_pipe() {
 
 #[test]
 fn div_cx277_process_stderr_to_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-type-argument)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -78,7 +74,6 @@ fn div_cx277_process_stderr_to_filter() {
 
 #[test]
 fn div_cx277_process_noquery_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"neo-cx277-noquery\" exit)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -97,7 +92,6 @@ fn div_cx277_process_noquery_flag() {
 
 #[test]
 fn div_cx277_process_list_ordering_after_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t (#<process neo-cx277-order-2> #<process neo-cx277-order-1> #<process neo-cx277-order-0>) (#<process neo-cx277-order-1> #<process neo-cx277-order-0>) (#<process neo-cx277-order-0>))""#
     ]];
@@ -122,7 +116,6 @@ fn div_cx277_process_list_ordering_after_multiple() {
 
 #[test]
 fn div_cx277_set_process_thread_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -138,7 +131,6 @@ fn div_cx277_set_process_thread_availability() {
 
 #[test]
 fn div_cx277_process_file_with_input() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +147,6 @@ fn div_cx277_process_file_with_input() {
 
 #[test]
 fn div_cx277_make_pipe_process_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -181,7 +172,6 @@ fn div_cx277_make_pipe_process_lifecycle() {
 
 #[test]
 fn div_cx277_process_filter_default_appends_to_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"default-filter\\n\\nProcess neo-cx277-defflt finished\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -208,7 +198,6 @@ fn div_cx277_process_filter_default_appends_to_buffer() {
 
 #[test]
 fn div_cx277_process_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments widen 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

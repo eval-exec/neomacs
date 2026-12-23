@@ -3,8 +3,6 @@
 //! persistent vector (path-copying), structural sharing verification,
 //! undo history with persistent snapshots.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_persistent_data_list_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Persistent list operations: prepend, drop, take, split, reverse.
     // Each operation returns a new list; originals are unmodified.
     // Verify structural sharing with `eq`.
@@ -115,8 +111,6 @@ fn oracle_prop_persistent_data_list_operations() {
 
 #[test]
 fn oracle_prop_persistent_data_alist_versioned() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Persistent alist where each update creates a new version.
     // Supports: put (shadow), get (most recent), delete (rebuild without key),
     // merge (combine two alists), diff (find keys that differ).
@@ -227,8 +221,6 @@ fn oracle_prop_persistent_data_alist_versioned() {
 
 #[test]
 fn oracle_prop_persistent_data_vector_path_copy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Persistent vector backed by a binary tree of fixed-size leaf arrays.
     // Updates use path-copying: only nodes on the path from root to target
     // leaf are copied; siblings are shared.
@@ -374,8 +366,6 @@ fn oracle_prop_persistent_data_vector_path_copy() {
 
 #[test]
 fn oracle_prop_persistent_data_sharing_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create many versions from the same base list and verify that
     // shared tails remain `eq` across all versions
     let form = r#"(let* ((base '(a b c d e f g h i j))
@@ -434,8 +424,6 @@ fn oracle_prop_persistent_data_sharing_stress() {
 
 #[test]
 fn oracle_prop_persistent_data_undo_history() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An undo system that keeps full history as persistent snapshots.
     // Supports undo, redo, branching (undo then new edit creates new branch),
     // and inspection of entire history tree.
@@ -563,8 +551,6 @@ fn oracle_prop_persistent_data_undo_history() {
 
 #[test]
 fn oracle_prop_persistent_data_sorted_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A persistent sorted map backed by an alist kept in sorted order.
     // Supports: insert, lookup, delete, merge, range-query.
     // All operations return new maps without mutating originals.
@@ -686,8 +672,6 @@ fn oracle_prop_persistent_data_sorted_map() {
 
 #[test]
 fn oracle_prop_persistent_data_zipper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A zipper for persistent navigation of a binary tree.
     // The zipper allows moving up/down/left/right and editing at the focus,
     // all producing new zippers that share unmodified structure.

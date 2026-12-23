@@ -1,12 +1,9 @@
 //! Divergence tests: stress tests with large data, deep recursion, many objects.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_large_buffer_many_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-evenp)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -27,8 +24,6 @@ fn divergence_large_buffer_many_overlays() {
 
 #[test]
 fn divergence_deep_recursive_accumulator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5050 125250 t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -44,8 +39,6 @@ fn divergence_deep_recursive_accumulator() {
 
 #[test]
 fn divergence_many_interleaved_textprops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-evenp)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -71,8 +64,6 @@ fn divergence_many_interleaved_textprops() {
 
 #[test]
 fn divergence_large_list_map_filter_reduce() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-evenp)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((nums (number-sequence 1 1000))
@@ -91,8 +82,6 @@ fn divergence_large_list_map_filter_reduce() {
 
 #[test]
 fn divergence_many_nested_let_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 3 4 5 6 7 8 9 10 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((a 1))
@@ -114,8 +103,6 @@ fn divergence_many_nested_let_bindings() {
 
 #[test]
 fn divergence_many_hash_table_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (200 1764 t missing t nil 0)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((ht (make-hash-table :test 'equal :size 500)))
@@ -134,8 +121,6 @@ fn divergence_many_hash_table_ops() {
 
 #[test]
 fn divergence_large_string_search_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (200 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -155,8 +140,6 @@ fn divergence_large_string_search_replace() {
 
 #[test]
 fn divergence_deep_catch_throw_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 7)""#]];
     crate::common::assert_oracle_parity_expect(
         "(catch 'done
@@ -171,8 +154,6 @@ fn divergence_deep_catch_throw_chain() {
 
 #[test]
 fn divergence_many_buffer_ops_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (101 t t 2055)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -195,8 +176,6 @@ fn divergence_many_buffer_ops_sequence() {
 
 #[test]
 fn divergence_many_undo_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"BASE-0-1-2-3-4-5-6-7-8-9\" \"BASE-0-1-2-3-4-5-6-7-8\" \"BASE-0-1-2-3-4-5-6-7-8\")""#
     ]];

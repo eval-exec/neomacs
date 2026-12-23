@@ -5,8 +5,6 @@
 //! `with-eval-after-load`, feature dependency chains, conditional
 //! feature loading patterns, and interaction with `unload-feature`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_provide_require_basic_feature_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; provide adds to features, featurep checks membership
   (unwind-protect
@@ -47,8 +43,6 @@ fn oracle_prop_provide_require_basic_feature_lifecycle() {
 
 #[test]
 fn oracle_prop_provide_require_already_provided() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; When a feature is already provided, require is a no-op
   (unwind-protect
@@ -72,8 +66,6 @@ fn oracle_prop_provide_require_already_provided() {
 
 #[test]
 fn oracle_prop_provide_require_multiple_features_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; provide multiple features, check they are all present and ordered
   (unwind-protect
@@ -113,8 +105,6 @@ fn oracle_prop_provide_require_multiple_features_ordering() {
 
 #[test]
 fn oracle_prop_provide_require_featurep_subfeature() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; featurep can take an optional subfeature argument
   ;; (featurep FEATURE SUBFEATURE) checks if SUBFEATURE is in the
@@ -141,8 +131,6 @@ fn oracle_prop_provide_require_featurep_subfeature() {
 
 #[test]
 fn oracle_prop_provide_reprovide_subfeature_replacement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fprovide only writes the `subfeatures' property when the
     // second argument is non-nil.  Re-providing an already-present feature with
     // nil subfeatures therefore preserves the previous subfeature list, while
@@ -185,8 +173,6 @@ fn oracle_prop_provide_reprovide_subfeature_replacement() {
 
 #[test]
 fn oracle_prop_featurep_subfeatures_use_equal_member() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Ffeaturep checks subfeatures with `member', not `memq'.
     // The subfeature argument can therefore match non-symbol objects by
     // structural `equal' even though `provide' documents symbol subfeatures.
@@ -219,8 +205,6 @@ fn oracle_prop_featurep_subfeatures_use_equal_member() {
 
 #[test]
 fn oracle_prop_provide_require_eval_after_load_immediate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; eval-after-load runs the form immediately if the file/feature
   ;; is already loaded. We simulate by providing first.
@@ -252,8 +236,6 @@ fn oracle_prop_provide_require_eval_after_load_immediate() {
 
 #[test]
 fn oracle_prop_provide_require_with_eval_after_load() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; with-eval-after-load is the macro form that wraps body in a lambda
   (defvar neovm--test-weal-result nil)
@@ -284,8 +266,6 @@ fn oracle_prop_provide_require_with_eval_after_load() {
 
 #[test]
 fn oracle_prop_provide_require_dependency_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Simulate a dependency chain: C depends on B, B depends on A.
   ;; We provide them in order and verify correct resolution.
@@ -334,8 +314,6 @@ fn oracle_prop_provide_require_dependency_chain() {
 
 #[test]
 fn oracle_prop_provide_require_conditional_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Common Elisp patterns: (when (featurep 'x) ...), (require 'x nil t)
   (unwind-protect
@@ -381,8 +359,6 @@ fn oracle_prop_provide_require_conditional_patterns() {
 
 #[test]
 fn oracle_prop_provide_require_eval_after_load_deferred() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; eval-after-load registered BEFORE the feature is provided
   ;; should fire when provide is eventually called
@@ -423,8 +399,6 @@ fn oracle_prop_provide_require_eval_after_load_deferred() {
 
 #[test]
 fn oracle_prop_provide_require_features_list_manipulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Directly manipulating the features list (delq) to "unload"
   (unwind-protect

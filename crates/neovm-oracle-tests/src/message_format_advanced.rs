@@ -2,8 +2,6 @@
 //! message return value, all format specifiers (%s, %d, %f, %c, %o, %x, %e, %g),
 //! field width and padding, mixed arg types, and complex formatting pipelines.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_message_returns_formatted_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `message` returns the formatted string as its value.
     let form = r#"(list
       (message "hello")
@@ -35,8 +31,6 @@ fn oracle_prop_message_returns_formatted_string() {
 
 #[test]
 fn oracle_prop_format_all_specifiers_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; %s - princ representation
       (format "%s" "hello")
@@ -93,8 +87,6 @@ fn oracle_prop_format_all_specifiers_comprehensive() {
 
 #[test]
 fn oracle_prop_format_field_width_padding_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; Right-aligned strings
       (format "%10s" "hi")
@@ -149,8 +141,6 @@ fn oracle_prop_format_field_width_padding_combinations() {
 
 #[test]
 fn oracle_prop_format_mixed_type_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; Mix string, int, float
       (format "%s: %d items at $%.2f each" "Order" 5 9.99)
@@ -180,8 +170,6 @@ fn oracle_prop_format_mixed_type_args() {
 
 #[test]
 fn oracle_prop_format_log_message_builder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-format-log
     (lambda (level timestamp module msg &rest args)
@@ -228,8 +216,6 @@ fn oracle_prop_format_log_message_builder() {
 
 #[test]
 fn oracle_prop_format_aligned_table_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((headers '("ID" "Name" "Score" "Grade" "Pct"))
             (data '((1 "Alice"   95.5 "A"  0.955)
                     (2 "Bob"     87.2 "B+" 0.872)
@@ -277,8 +263,6 @@ fn oracle_prop_format_aligned_table_complex() {
 
 #[test]
 fn oracle_prop_format_number_base_conversions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-num-display
     (lambda (n)
@@ -319,8 +303,6 @@ fn oracle_prop_format_number_base_conversions() {
 
 #[test]
 fn oracle_prop_format_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; Empty format string
       (format "")

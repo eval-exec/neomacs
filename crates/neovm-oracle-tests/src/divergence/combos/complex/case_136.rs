@@ -2,11 +2,9 @@
 //! / `kubernetes` remote file methods availability and predicates.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx136_tramp_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx136_tramp_availability() {
 
 #[test]
 fn div_cx136_remote_file_predicate_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -38,7 +35,6 @@ fn div_cx136_remote_file_predicate_local() {
 
 #[test]
 fn div_cx136_remote_file_predicate_method_host() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"ssh\" \"host\" \"user\" \"/remote/path\" \"localhost\")""#
     ]];
@@ -56,7 +52,6 @@ fn div_cx136_remote_file_predicate_method_host() {
 
 #[test]
 fn div_cx136_ange_ftp_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -74,7 +69,6 @@ fn div_cx136_ange_ftp_availability() {
 
 #[test]
 fn div_cx136_tramp_completion_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -89,7 +83,6 @@ fn div_cx136_tramp_completion_availability() {
 
 #[test]
 fn div_cx136_tramp_method_list_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-variable)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -108,7 +101,6 @@ fn div_cx136_tramp_method_list_query() {
 
 #[test]
 fn div_cx136_docker_tramp_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -124,7 +116,6 @@ fn div_cx136_docker_tramp_method() {
 
 #[test]
 fn div_cx136_k8s_tramp_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -139,7 +130,6 @@ fn div_cx136_k8s_tramp_method() {
 
 #[test]
 fn div_cx136_tramp_get_connection_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +145,6 @@ fn div_cx136_tramp_get_connection_property() {
 
 #[test]
 fn div_cx136_remote_directory_files_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"/ssh:fake-host:\" \"ssh\" \"fake-host\" \"/tmp/\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -174,7 +163,6 @@ fn div_cx136_remote_directory_files_format() {
 
 #[test]
 fn div_cx136_tramp_persistency_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -190,7 +178,6 @@ fn div_cx136_tramp_persistency_availability() {
 
 #[test]
 fn div_cx136_tramp_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

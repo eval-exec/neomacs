@@ -2,8 +2,6 @@
 //! mutable state, shared environments, factory patterns, nested
 //! closures, rest args, and closure-based object dispatch.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_closure_capture_with_shadowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Closure captures from the correct lexical scope when there are
     // multiple levels of shadowing.
     let form = r#"(let ((x 1) (y 10))
@@ -32,8 +28,6 @@ fn oracle_prop_closure_capture_with_shadowing() {
 
 #[test]
 fn oracle_prop_closure_mutable_counter_with_reset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Counter object with increment, decrement, get, and reset.
     let form = r#"(let ((count 0))
       (let ((inc   (lambda (&optional n) (setq count (+ count (or n 1)))))
@@ -59,8 +53,6 @@ fn oracle_prop_closure_mutable_counter_with_reset() {
 
 #[test]
 fn oracle_prop_closures_shared_environment_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A stack implemented with push/pop/peek closures sharing one list.
     let form = r#"(let ((stack nil))
       (let ((push  (lambda (x) (setq stack (cons x stack))))
@@ -93,8 +85,6 @@ fn oracle_prop_closures_shared_environment_stack() {
 
 #[test]
 fn oracle_prop_closure_mapcar_complex_callback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a pipeline of transformations using closures as callbacks
     // in mapcar chains.
     let form = r#"(let ((multiplier 3)
@@ -122,8 +112,6 @@ fn oracle_prop_closure_mapcar_complex_callback() {
 
 #[test]
 fn oracle_prop_closure_factory_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Factory functions that return configured closures.
     // Each closure captures its own independent parameters.
     let form = r#"(let ((make-validator
@@ -155,8 +143,6 @@ fn oracle_prop_closure_factory_pattern() {
 
 #[test]
 fn oracle_prop_closure_nested_returning_closure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A closure returns another closure, forming a chain of captured
     // environments at different levels.
     let form = r#"(let ((make-curried-add
@@ -185,8 +171,6 @@ fn oracle_prop_closure_nested_returning_closure() {
 
 #[test]
 fn oracle_prop_closure_rest_args_advanced() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Closures with &rest that process variable arguments in non-trivial ways.
     let form = r#"(let ((make-logger
                      (lambda (tag)
@@ -229,8 +213,6 @@ fn oracle_prop_closure_rest_args_advanced() {
 
 #[test]
 fn oracle_prop_closure_object_system_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate an object system using closures: a "bank account" object
     // that responds to messages.
     let form = r#"(let ((make-account

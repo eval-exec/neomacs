@@ -4,8 +4,6 @@
 //! and variable binding, single-step and multi-step rewriting to fixpoint,
 //! algebraic expression simplification, and boolean expression normalization.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_term_rewriting_pattern_matching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement pattern matching where symbols starting with ? are variables.
     // A pattern matches a term by binding variables to sub-terms.
     let form = r#"(progn
@@ -93,8 +89,6 @@ fn oracle_prop_term_rewriting_pattern_matching() {
 
 #[test]
 fn oracle_prop_term_rewriting_single_step() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A rule is (pattern . replacement). Single-step applies the first
     // matching rule to the top-level term, or recursively to sub-terms.
     let form = r#"(progn
@@ -199,8 +193,6 @@ fn oracle_prop_term_rewriting_single_step() {
 
 #[test]
 fn oracle_prop_term_rewriting_fixpoint() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Repeatedly apply single-step rewriting until no more rules apply
     // (fixpoint reached) or a step limit is hit.
     let form = r#"(progn
@@ -312,8 +304,6 @@ fn oracle_prop_term_rewriting_fixpoint() {
 
 #[test]
 fn oracle_prop_term_rewriting_algebra_simplify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // More sophisticated algebraic simplification rules including
     // identity, absorption, idempotency, and distribution.
     let form = r#"(progn
@@ -434,8 +424,6 @@ fn oracle_prop_term_rewriting_algebra_simplify() {
 
 #[test]
 fn oracle_prop_term_rewriting_boolean_normalize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Boolean expression simplification rules: double negation elimination,
     // De Morgan's laws, identity/absorption/idempotency laws.
     let form = r#"(progn
@@ -561,8 +549,6 @@ fn oracle_prop_term_rewriting_boolean_normalize() {
 
 #[test]
 fn oracle_prop_term_rewriting_conditional_rules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extend the rewriting system with conditional rules: a rule only
     // applies if a guard predicate is satisfied by the bindings.
     // Rules are (pattern guard-fn . replacement).

@@ -4,12 +4,9 @@
 //! base64url encode/decode, buffer-hash, benchmark-run shape.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn base64_url_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function base64url-decode-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (base64url-encode-string "subjects?_d" t)
@@ -21,8 +18,6 @@ fn base64_url_variants() {
 
 #[test]
 fn benchmark_run() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (numberp (car (benchmark-run 1 (+ 1 2))))
@@ -33,8 +28,6 @@ fn benchmark_run() {
 
 #[test]
 fn buffer_hash_fn() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (insert "content")
@@ -45,8 +38,6 @@ fn buffer_hash_fn() {
 
 #[test]
 fn json_builtin_fns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (fboundp 'json-serialize) (fboundp 'json-parse-string)
@@ -57,8 +48,6 @@ fn json_builtin_fns() {
 
 #[test]
 fn module_features() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (booleanp (featurep 'dynamic-setting))
@@ -70,8 +59,6 @@ fn module_features() {
 
 #[test]
 fn secure_hash_algos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (56 96 128 \"d41d8cd98f00b204e9800998ecf8427e\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (length (secure-hash 'sha224 "x"))
@@ -84,8 +71,6 @@ fn secure_hash_algos() {
 
 #[test]
 fn sqlite_available() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (fboundp 'sqlite-available-p)
@@ -96,8 +81,6 @@ fn sqlite_available() {
 
 #[test]
 fn treesit_available() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (fboundp 'treesit-available-p)

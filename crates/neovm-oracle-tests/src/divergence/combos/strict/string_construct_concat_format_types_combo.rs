@@ -4,11 +4,8 @@
 //! records/vectors/markers.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_string_construct_concat_list_vector_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (string ?a ?b ?c)
       (apply #'string '(?x ?y ?z))
@@ -28,7 +25,6 @@ fn div_v8_string_construct_concat_list_vector_chars() {
 
 #[test]
 fn div_v8_format_s_over_records_vectors_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "marker-test")
@@ -52,7 +48,6 @@ fn div_v8_format_s_over_records_vectors_markers() {
 
 #[test]
 fn div_v8_concat_mixed_unibyte_multibyte_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (multibyte-string-p "abc")
       (multibyte-string-p "日本")

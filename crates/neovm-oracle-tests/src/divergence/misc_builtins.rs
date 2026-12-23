@@ -1,12 +1,9 @@
 //! Divergence tests: miscellaneous Emacs Lisp builtins not yet covered.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_yes_or_no_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -19,8 +16,6 @@ fn deficiency_yes_or_no_p() {
 
 #[test]
 fn divergence_random_numbers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -34,8 +29,6 @@ fn divergence_random_numbers() {
 
 #[test]
 fn divergence_copy_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (((a . 1) (b . 2) (c . 3)) ((a . 1) (b . 99) (c . 3)))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -49,8 +42,6 @@ fn divergence_copy_alist() {
 
 #[test]
 fn divergence_copy_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((orig '(1 2 3))
@@ -64,8 +55,6 @@ fn divergence_copy_sequence() {
 
 #[test]
 fn divergence_copy_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((orig '(a (b (c d)) e))
@@ -78,8 +67,6 @@ fn divergence_copy_tree() {
 
 #[test]
 fn deficiency_equal_including_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -96,8 +83,6 @@ fn deficiency_equal_including_props() {
 
 #[test]
 fn divergence_plist_member() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((b 2 c 3) nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((pl '(a 1 b 2 c 3)))
@@ -110,8 +95,6 @@ fn divergence_plist_member() {
 
 #[test]
 fn divergence_format_mode_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -124,8 +107,6 @@ fn divergence_format_mode_line() {
 
 #[test]
 fn divergence_accessible_keymaps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -138,8 +119,6 @@ fn divergence_accessible_keymaps() {
 
 #[test]
 fn divergence_local_key_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

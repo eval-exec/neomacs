@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_prop_gde_overlay_multibyte_unibyte_raw_byte_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let (out)
   (dolist (text (list "aж😀中z" (unibyte-string 65 128 255 66)
                       (concat "a" (string-as-multibyte (unibyte-string 128 255)) "ж😀z")))

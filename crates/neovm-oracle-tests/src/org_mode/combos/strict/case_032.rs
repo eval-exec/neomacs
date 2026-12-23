@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn strict_org_inactive_timestamp_with_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-timestamp-parser)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -13,7 +12,6 @@ fn strict_org_inactive_timestamp_with_time() {
 }
 #[test]
 fn strict_org_italic_at_line_start() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -25,7 +23,6 @@ fn strict_org_italic_at_line_start() {
 }
 #[test]
 fn strict_org_verbatim_with_special() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -39,7 +36,6 @@ fn strict_org_verbatim_with_special() {
 }
 #[test]
 fn strict_org_strikethrough_preserve() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -51,7 +47,6 @@ fn strict_org_strikethrough_preserve() {
 }
 #[test]
 fn strict_org_underline_then_normal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -63,7 +58,6 @@ fn strict_org_underline_then_normal() {
 }
 #[test]
 fn strict_org_horizontal_rule() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -75,7 +69,6 @@ fn strict_org_horizontal_rule() {
 }
 #[test]
 fn strict_org_diary_sexp_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -87,7 +80,6 @@ fn strict_org_diary_sexp_parse() {
 }
 #[test]
 fn strict_org_table_hlines_separator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -100,7 +92,6 @@ fn strict_org_table_hlines_separator() {
 }
 #[test]
 fn strict_org_babel_named_src_goto() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:found t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ob-core)
@@ -112,7 +103,6 @@ fn strict_org_babel_named_src_goto() {
 }
 #[test]
 fn strict_org_macro_templates_default_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:templates-bound t :templates-count 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)

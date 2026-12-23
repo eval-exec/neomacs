@@ -6,11 +6,9 @@
 //! like markup but isn't.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn strict_babel_results_list_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((a b c d e) ((1 2) (3 4)) (:table-count 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33,7 +31,6 @@ fn strict_babel_results_list_table() {
 
 #[test]
 fn strict_timestamp_from_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:from-time-ok (active 2026 t)) (:format-short \"15/03\" :format-iso \"2024-03-15\" :format-long \"March 15, 2024 Friday\"))""#
     ]];
@@ -60,7 +57,6 @@ fn strict_timestamp_from_time() {
 
 #[test]
 fn strict_plot_data_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:plot-fbound t :table-plot-info-fbound nil :plot-presets-bound t :gnuplot-available :not-found)""#
     ]];
@@ -79,7 +75,6 @@ fn strict_plot_data_extraction() {
 
 #[test]
 fn strict_babel_cache_invalidation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (30 (:after1 \"#+begin_src emacs-lisp :results value :cache yes\\n(+ 10 20)\\n#+end_src\\n\\n#+RESULTS[f1b888f20db84f8f395f324acf22e29bdc33ed3c]:\\n: 30\\n\") 30 (:after2 \"#+begin_src emacs-lisp :results value :cache yes\\n(+ 10 20)\\n#+end_src\\n\\n#+RESULTS[f1b888f20db84f8f395f324acf22e29bdc33ed3c]:\\n: 30\\n\") (:result-count 0))""##
     ]];
@@ -107,7 +102,6 @@ fn strict_babel_cache_invalidation() {
 
 #[test]
 fn strict_macro_no_args_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:has-heart 22) (:interpreted-length t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -129,7 +123,6 @@ fn strict_macro_no_args_expansion() {
 
 #[test]
 fn strict_element_text_looks_like_markup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:bold-count 1) (:italic-count 1) (:verbatim-count 0))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -157,7 +150,6 @@ fn strict_element_text_looks_like_markup() {
 
 #[test]
 fn strict_babel_session_value_persistence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"ob-emacs-lisp backend does not support sessions\")""#
     ]];
@@ -181,7 +173,6 @@ fn strict_babel_session_value_persistence() {
 
 #[test]
 fn strict_element_parse_secondary_string_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:type cons :length 1) (:has-bold t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -203,7 +194,6 @@ fn strict_element_parse_secondary_string_text() {
 
 #[test]
 fn strict_org_table_hline_movement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:move-hline-fbound t) (:kill-row-fbound t) (:insert-hline-fbound t) (:row-count 4))""#
     ]];
@@ -230,7 +220,6 @@ fn strict_org_table_hline_movement() {
 
 #[test]
 fn strict_org_agenda_custom_commands() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:custom-commands-bound t :sticky-fbound t :span-fbound t :start-day-fbound t)""#
     ]];

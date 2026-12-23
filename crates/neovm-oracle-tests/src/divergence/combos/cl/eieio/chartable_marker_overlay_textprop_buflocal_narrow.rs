@@ -4,12 +4,9 @@
 //! interactions with overlays, markers, and editing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_chartable_syntax_class_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -74,8 +71,6 @@ fn combo_eieio_chartable_syntax_class_lookup() {
 
 #[test]
 fn combo_eieio_chartable_category_table_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"Category ‘y’ is already defined\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -143,8 +138,6 @@ fn combo_eieio_chartable_category_table_ops() {
 
 #[test]
 fn combo_eieio_chartable_with_syntax_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -207,8 +200,6 @@ fn combo_eieio_chartable_with_syntax_textprop() {
 
 #[test]
 fn combo_eieio_chartable_case_table_with_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -271,8 +262,6 @@ fn combo_eieio_chartable_case_table_with_overlay() {
 
 #[test]
 fn combo_eieio_chartable_translate_region_with_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments make-string 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

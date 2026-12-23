@@ -3,8 +3,6 @@
 //! handler (t), :success handler, nested condition-case, retry logic,
 //! error classification, user-defined error types, and error chain unwinding.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_ccpat_adv_exhaustive_error_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test catching all common built-in error symbols individually
     let form = r#"(list
   ;; arith-error: division by zero
@@ -51,8 +47,6 @@ fn oracle_prop_ccpat_adv_exhaustive_error_symbols() {
 
 #[test]
 fn oracle_prop_ccpat_adv_handler_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When multiple handlers could match, the FIRST matching one wins.
     // arith-error is a child of error, so listing arith-error first means
     // it catches division-by-zero; the generic (error ...) handler never fires.
@@ -86,8 +80,6 @@ fn oracle_prop_ccpat_adv_handler_priority() {
 
 #[test]
 fn oracle_prop_ccpat_adv_default_handler_t() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A handler with symbol t catches ANY condition, including non-error signals
     let form = r#"(list
   ;; t catches arith-error
@@ -119,8 +111,6 @@ fn oracle_prop_ccpat_adv_default_handler_t() {
 
 #[test]
 fn oracle_prop_ccpat_adv_nested_different_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Inner and outer condition-case handle different error types
     let form = r#"(let ((log nil))
   ;; Outer catches arith-error, inner catches wrong-type-argument
@@ -161,8 +151,6 @@ fn oracle_prop_ccpat_adv_nested_different_types() {
 
 #[test]
 fn oracle_prop_ccpat_adv_retry_logic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a retry mechanism: try an operation up to N times,
     // catching errors each time, before giving up.
     let form = r#"(let ((attempt 0)
@@ -203,8 +191,6 @@ fn oracle_prop_ccpat_adv_retry_logic() {
 
 #[test]
 fn oracle_prop_ccpat_adv_error_classification_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a dispatch table that classifies errors by category
     // and applies different recovery strategies
     let form = r#"(let ((results nil))
@@ -247,8 +233,6 @@ fn oracle_prop_ccpat_adv_error_classification_dispatch() {
 
 #[test]
 fn oracle_prop_ccpat_adv_error_chain_unwinding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a call stack where each level wraps errors with context
     let form = r#"(progn
   (fset 'neovm--ccpa-level3
@@ -296,8 +280,6 @@ fn oracle_prop_ccpat_adv_error_chain_unwinding() {
 
 #[test]
 fn oracle_prop_ccpat_adv_no_error_passthrough() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When the body completes without error, condition-case returns
     // the body's value and no handler runs
     let form = r#"(list
@@ -336,8 +318,6 @@ fn oracle_prop_ccpat_adv_no_error_passthrough() {
 
 #[test]
 fn oracle_prop_ccpat_adv_error_data_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract detailed error data from various error types
     let form = r#"(list
   ;; arith-error data
@@ -377,8 +357,6 @@ fn oracle_prop_ccpat_adv_error_data_extraction() {
 
 #[test]
 fn oracle_prop_ccpat_adv_cleanup_ordering_with_unwind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that unwind-protect cleanup runs BEFORE the condition-case handler,
     // and that the handler sees the post-cleanup state
     let form = r#"(let ((execution-order nil))

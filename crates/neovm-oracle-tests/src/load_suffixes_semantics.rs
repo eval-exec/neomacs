@@ -4,7 +4,7 @@
 //! compressed representations listed in `jka-compr-load-suffixes` are skipped
 //! for module suffixes, while still being tried for `.elc` and `.el`.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 use std::path::PathBuf;
 
 fn load_suffix_fixture_root() -> PathBuf {
@@ -13,8 +13,6 @@ fn load_suffix_fixture_root() -> PathBuf {
 
 #[test]
 fn oracle_get_load_suffixes_skips_compressed_module_representations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((module module-file-suffix)
        (load-suffixes (list module ".elc" ".el"))
@@ -38,8 +36,6 @@ fn oracle_get_load_suffixes_skips_compressed_module_representations() {
 }
 #[test]
 fn oracle_require_honors_live_load_suffix_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((load-suffixes '(".preferred" ".fallback"))
       (load-file-rep-suffixes '("")))

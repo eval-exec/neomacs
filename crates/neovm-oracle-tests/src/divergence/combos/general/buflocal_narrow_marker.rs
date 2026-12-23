@@ -1,12 +1,9 @@
 //! Divergence tests: buffer-local state + narrowing + marker deep combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_buflocal_var_narrow_widen_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((buf-val global-val buf-val) (narrowed-val global-val) \"ABCDEFGHIJ\")""#
     ]];
@@ -29,8 +26,6 @@ fn divergence_buflocal_var_narrow_widen_propagation() {
 
 #[test]
 fn divergence_markers_spanning_narrow_boundary_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((1 6 15 20 25) 1 6 11 16 21 \"AAAA-XXBB-CCCC-DDDD-EEEE\")""#
     ]];
@@ -61,8 +56,6 @@ fn divergence_markers_spanning_narrow_boundary_edit() {
 
 #[test]
 fn divergence_multi_buffer_markers_switch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (5 5 \"BUF2YYY-CONTENTXXX\" \"BUF2YYY-CONTENTXXX\" t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -92,8 +85,6 @@ fn divergence_multi_buffer_markers_switch() {
 
 #[test]
 fn divergence_save_excursion_restriction_window_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((21 \"LINE-3\" \"LINE-1\\nLINE-2\\nLINE-3\\nLINE-4\\nLINE-5\") 15 8 25 \"LINE-2\\nLINE-3\\nLIN\")""#
     ]];
@@ -119,8 +110,6 @@ fn divergence_save_excursion_restriction_window_nested() {
 
 #[test]
 fn divergence_buflocal_tab_width_indent_in_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (18 18 8 8 \"ne\ttwo\tth\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -139,8 +128,6 @@ fn divergence_buflocal_tab_width_indent_in_narrow() {
 
 #[test]
 fn divergence_overlay_narrow_marker_reconcile() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((5 11 9 \"XX-BBBB-CCC\") 5 11 9 \"AAAAXX-BBBB-CCCC-DDDD\" bold)""#
     ]];
@@ -167,8 +154,6 @@ fn divergence_overlay_narrow_marker_reconcile() {
 
 #[test]
 fn divergence_kill_buffer_with_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 #<killed buffer> t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((buf (generate-new-buffer "*test-kill-mk*"))
@@ -186,8 +171,6 @@ fn divergence_kill_buffer_with_markers() {
 
 #[test]
 fn divergence_buffer_locals_list_after_multiple_setq_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((test-bvl1-xxx . 1) (test-bvl2-xxx . 2) (test-bvl3-xxx . 3) t test-bvl2-xxx nil)""#
     ]];
@@ -209,8 +192,6 @@ fn divergence_buffer_locals_list_after_multiple_setq_local() {
 
 #[test]
 fn divergence_undo_with_buffer_locals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (changed-again changed-again \"text\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -230,8 +211,6 @@ fn divergence_undo_with_buffer_locals() {
 
 #[test]
 fn divergence_with_temp_buffer_narrow_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (13 \"XXX-BBBB-CCCC-DDDD\" 13 \"AAAAXXX-BBBB-CCCC-DDDD-EEEE-FFFF\")""#
     ]];

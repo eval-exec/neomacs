@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_fold_indirect_deep_edit_font_lock_regression_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable visibility)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -180,8 +177,6 @@ fn org_fold_indirect_deep_edit_font_lock_regression_combo() {
 
 #[test]
 fn org_fold_startup_content_drawer_deep_cycle_hidden_edit_regression_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument integer-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -353,8 +348,6 @@ fn org_fold_startup_content_drawer_deep_cycle_hidden_edit_regression_combo() {
 
 #[test]
 fn org_fold_indirect_buffer_decouple_edit_font_regression_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (nil nil nil \"* TODO Root\\nRoot body.\\n** TODO Alpha\\nAlpha body.\\n*** TODO Alpha child\\nAlpha child body.\\n**** TODO Alpha L4\\nAlpha L4 body.\\n***** DONE Alpha L5\\n***** TODO Inserted under hidden L5\\nInserted body.\\n\\nAlpha L5 body.\\n** TODO Beta\\nBeta body.\\n* Tail\\nTail body.\\n\" \"* TODO Root\\nRoot body.\\n** TODO Alpha\\nAlpha body.\\n*** TODO Alpha child\\nAlpha child body.\\n**** TODO Alpha L4\\nAlpha L4 body.\\n***** DONE Alpha L5\\n***** TODO Inserted under hidden L5\\nInserted body.\\n\\nAlpha L5 body.\\n** TODO Beta\\nBeta body.\\n* Tail\\nTail body.\\n\")""#
     ]];

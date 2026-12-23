@@ -2,12 +2,9 @@
 //! Tests string/encoding boundary conditions across character sets.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_string_as_multibyte_unibyte_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 3 6 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -24,8 +21,6 @@ fn deficiency_string_as_multibyte_unibyte_roundtrip() {
 
 #[test]
 fn deficiency_string_make_multibyte_with_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable \\\"xe2x82xacxe2x82xa4\\\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -43,8 +38,6 @@ fn deficiency_string_make_multibyte_with_ascii() {
 
 #[test]
 fn deficiency_encode_decode_coding_string_utf8() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 6 3 t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -63,8 +56,6 @@ fn deficiency_encode_decode_coding_string_utf8() {
 
 #[test]
 fn deficiency_substring_with_multibyte_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"abc\" \"é\" \"édef\" \"ghi\" 11 13)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -81,8 +72,6 @@ fn deficiency_substring_with_multibyte_boundaries() {
 
 #[test]
 fn deficiency_regexp_with_multibyte_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 \"hello\" 6 10 \"world\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -98,8 +87,6 @@ fn deficiency_regexp_with_multibyte_classes() {
 
 #[test]
 fn deficiency_format_with_multibyte_and_numbers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable \\\"%s)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -115,8 +102,6 @@ fn deficiency_format_with_multibyte_and_numbers() {
 
 #[test]
 fn deficiency_split_string_with_regexp_on_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable \\\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -133,8 +118,6 @@ fn deficiency_split_string_with_regexp_on_multibyte() {
 
 #[test]
 fn deficiency_string_properties_with_text_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold highlight nil 5 \"hel\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -150,8 +133,6 @@ fn deficiency_string_properties_with_text_props() {
 
 #[test]
 fn deficiency_concat_with_mix_of_multibyte_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable \\\"-\\\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -169,8 +150,6 @@ fn deficiency_concat_with_mix_of_multibyte_unibyte() {
 
 #[test]
 fn deficiency_mapcar_over_string_with_aref_codepoints() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n(let ((s \"A\\u00e9B\\u00e0C\\u00fc\"))\n(let ((codes (mapcar (lambda (i) (aref s i))\n(number-sequence 0 (1- (length s))))))\n(list codes\n(length codes)\n(cl-loop for c in codes\nwhen (> c 127)\ncollect c)))))",

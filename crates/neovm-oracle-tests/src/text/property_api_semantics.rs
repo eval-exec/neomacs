@@ -5,12 +5,9 @@
 //! buffer/string indexing differences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_replace_region_contents_does_not_inherit_adjoining_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU 31 editfns.c:Freplace_region_contents passes `false` as
     // replace_range's property-inheritance flag in both the minimal-diff and
     // fallback paths.  Its optional INHERIT argument is passed in the separate
@@ -43,8 +40,6 @@ fn oracle_replace_region_contents_does_not_inherit_adjoining_properties() {
 
 #[test]
 fn oracle_text_property_mutator_return_values_and_empty_ranges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s (copy-sequence "abcd")))
   (list
@@ -66,8 +61,6 @@ fn oracle_text_property_mutator_return_values_and_empty_ranges() {
 
 #[test]
 fn oracle_text_properties_at_end_and_range_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s (propertize "abc" 'face 'bold)))
   (list
@@ -96,8 +89,6 @@ fn oracle_text_properties_at_end_and_range_errors() {
 
 #[test]
 fn oracle_remove_text_properties_odd_plist_is_noop_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs src/textprop.c:Fremove_text_properties only uses property
     // names from PROPERTIES.  An odd trailing property name with no value is
     // ignored and returns nil if nothing was removed.
@@ -120,8 +111,6 @@ fn oracle_remove_text_properties_odd_plist_is_noop_like_gnu() {
 
 #[test]
 fn oracle_remove_list_of_text_properties_allows_dotted_tail_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs src/textprop.c:Fremove_list_of_text_properties scans property
     // names with the interval helpers and does not require LIST-OF-PROPERTIES
     // to be a proper list when no listed property remains to remove.
@@ -142,8 +131,6 @@ fn oracle_remove_list_of_text_properties_allows_dotted_tail_like_gnu() {
 
 #[test]
 fn oracle_text_property_search_uses_eq_not_equal_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs src/textprop.c:Ftext_property_any and
     // Ftext_property_not_all compare property values with EQ, not equal.
     let form = r#"
@@ -163,8 +150,6 @@ fn oracle_text_property_search_uses_eq_not_equal_like_gnu() {
 
 #[test]
 fn oracle_set_text_properties_reports_noop_on_unpropertized_string_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs src/textprop.c:set_text_properties returns nil when removing
     // all properties from a whole string that has no intervals to remove.
     let form = r#"
@@ -183,8 +168,6 @@ fn oracle_set_text_properties_reports_noop_on_unpropertized_string_like_gnu() {
 
 #[test]
 fn oracle_add_face_text_property_preserves_dotted_face_list_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs src/textprop.c:add_properties treats a cons face value as a
     // face list unless it is an anonymous face plist, so prepending conses onto
     // even a dotted face list instead of wrapping that dotted list as one face.
@@ -201,8 +184,6 @@ fn oracle_add_face_text_property_preserves_dotted_face_list_like_gnu() {
 
 #[test]
 fn oracle_add_face_text_property_append_rejects_dotted_face_list_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The append branch in GNU Emacs src/textprop.c:add_properties calls
     // append on the existing face list.  Improper face lists therefore signal
     // a listp error instead of being wrapped as a single face value.
@@ -220,8 +201,6 @@ fn oracle_add_face_text_property_append_rejects_dotted_face_list_like_gnu() {
 
 #[test]
 fn oracle_add_face_text_property_same_face_is_noop_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs src/textprop.c:add_properties checks EQ before merge-list
     // handling.  Adding the same face value again must not manufacture a
     // duplicate face list.
@@ -243,8 +222,6 @@ fn oracle_add_face_text_property_same_face_is_noop_like_gnu() {
 
 #[test]
 fn oracle_next_previous_property_change_limit_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s (concat (propertize "ab" 'face 'bold)
                  (propertize "cd" 'face 'italic)
@@ -268,8 +245,6 @@ fn oracle_next_previous_property_change_limit_edges() {
 
 #[test]
 fn oracle_buffer_text_property_positions_are_one_based() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcd")
@@ -293,8 +268,6 @@ fn oracle_buffer_text_property_positions_are_one_based() {
 
 #[test]
 fn oracle_text_property_search_positions_are_character_based_for_multibyte_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs src/textprop.c stores and returns interval positions in
     // character coordinates: string APIs use 0-based character indexes, while
     // buffer APIs use 1-based buffer positions.  These cases catch accidental
@@ -343,8 +316,6 @@ fn oracle_text_property_search_positions_are_character_based_for_multibyte_objec
 
 #[test]
 fn oracle_text_property_change_limits_accept_markers_and_return_character_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU's next/previous property-change functions coerce marker LIMIT
     // arguments with CHECK_FIXNUM_COERCE_MARKER and still return character
     // positions.  Marker start/end arguments are likewise buffer positions,
@@ -373,8 +344,6 @@ fn oracle_text_property_change_limits_accept_markers_and_return_character_positi
 
 #[test]
 fn oracle_insert_and_inherit_sticky_property_merge_matrix_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs src/intervals.c:merge_properties_sticky documents the 16
     // combinations of left/right front/rear stickiness and merges properties
     // property-by-property.  Use the same matrix names as GNU's comment and
@@ -411,8 +380,6 @@ fn oracle_insert_and_inherit_sticky_property_merge_matrix_matches_gnu() {
 
 #[test]
 fn oracle_insert_and_inherit_category_front_sticky_suppresses_explicit_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs src/intervals.c:merge_properties_sticky omits an explicit
     // front-sticky property in the merged plist when the inherited category
     // symbol itself has front-sticky=t.  The observable property values still

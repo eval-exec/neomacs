@@ -4,8 +4,6 @@
 //! line-number-at-pos at various positions, ABSOLUTE parameter,
 //! narrowed buffers, and building a line index table.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_count_lines_between_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count lines across various sub-ranges of a multi-line buffer.
     // Verify boundary behavior: count-lines counts newlines between START and END.
     let form = r####"(with-temp-buffer
@@ -46,8 +42,6 @@ fn oracle_prop_count_lines_between_positions() {
 
 #[test]
 fn oracle_prop_count_lines_empty_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An empty buffer has point-min = point-max = 1, so count-lines should be 0.
     let form = r####"(with-temp-buffer
                     (list
@@ -65,8 +59,6 @@ fn oracle_prop_count_lines_empty_buffer() {
 
 #[test]
 fn oracle_prop_count_lines_trailing_newline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Trailing newline affects count-lines: "a\nb\n" has 2 newlines,
     // "a\nb" has 1 newline. Verify the difference.
     let form = r####"(let ((results nil))
@@ -96,8 +88,6 @@ fn oracle_prop_count_lines_trailing_newline() {
 
 #[test]
 fn oracle_prop_line_number_at_pos_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // line-number-at-pos returns 1-based line number at given position.
     // Test at beginning, end, and various interior points.
     let form = r####"(with-temp-buffer
@@ -127,8 +117,6 @@ fn oracle_prop_line_number_at_pos_various() {
 
 #[test]
 fn oracle_prop_line_number_at_pos_absolute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When buffer is not narrowed, ABSOLUTE parameter should not change result.
     // Verify that both nil and t produce the same results in a non-narrowed buffer,
     // then verify they differ in a narrowed buffer.
@@ -166,8 +154,6 @@ fn oracle_prop_line_number_at_pos_absolute() {
 
 #[test]
 fn oracle_prop_line_number_at_pos_narrowed_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Narrow to different regions of the same buffer and check
     // that line-number-at-pos adjusts correctly each time.
     let form = r####"(with-temp-buffer
@@ -226,8 +212,6 @@ fn oracle_prop_line_number_at_pos_narrowed_multiple() {
 
 #[test]
 fn oracle_prop_count_lines_build_line_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a complete index: for each line, record its number, start position,
     // end position, length, and content. Then use count-lines to verify
     // consistency, and use line-number-at-pos to cross-check.
@@ -287,8 +271,6 @@ fn oracle_prop_count_lines_build_line_index() {
 
 #[test]
 fn oracle_prop_count_lines_constructed_content() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build buffer content dynamically with varying line lengths,
     // then verify count-lines across non-trivial sub-ranges and
     // compare with line-number-at-pos differences.

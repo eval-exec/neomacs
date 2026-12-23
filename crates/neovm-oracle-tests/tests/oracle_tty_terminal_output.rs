@@ -15,7 +15,6 @@ use crate::common;
 #[path = "../src/tty_test_terminal.rs"]
 mod tty_test_terminal;
 
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 use tty_test_terminal::TestTerminal;
 
 /// A terminal frame on the test PTY named by `TERMINAL_OUTPUT_TEST_TTY`.
@@ -39,7 +38,6 @@ const TERMINAL_SUPPORT: &str = r##"
 /// block (`CSI 2 SP q`) on every frame.
 #[test]
 fn tty_default_box_cursor_writes_no_cursor_style_control() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = format!(
         r##"(progn {TERMINAL_SUPPORT}
   (goto-char (point-min))
@@ -79,7 +77,6 @@ fn tty_default_box_cursor_writes_no_cursor_style_control() {
 /// is not past 30) and `ORIGINAL` becomes `REPLACED` (position 36 is).
 #[test]
 fn tty_one_when_spec_on_two_spans_is_evaluated_at_each_with_its_own_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = format!(
         r##"(progn {TERMINAL_SUPPORT}
   (defvar to-seen nil)
@@ -151,7 +148,6 @@ fn when_terminal() -> (TestTerminal, Vec<(String, String)>) {
 /// GNU's pass structure.  Pinned so a change of either side is noticed.
 #[test]
 fn tty_when_form_evaluations_per_redisplay_are_gnu_pass_count_declared() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = format!(
         r##"(progn {TERMINAL_SUPPORT} {WHEN_SUPPORT}
   (setq to-n 0)
@@ -183,7 +179,6 @@ fn tty_when_form_evaluations_per_redisplay_are_gnu_pass_count_declared() {
 /// called directly.)
 #[test]
 fn tty_when_form_evaluations_in_display_queries_are_gnu_pass_count_declared() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = format!(
         r##"(progn {TERMINAL_SUPPORT} {WHEN_SUPPORT}
   (forward-line 4)
@@ -212,7 +207,6 @@ fn tty_when_form_evaluations_in_display_queries_are_gnu_pass_count_declared() {
 /// form writes between the two redisplays.
 #[test]
 fn tty_cursor_motion_reuses_rows_without_evaluating_their_when_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = format!(
         r##"(progn {TERMINAL_SUPPORT} {WHEN_SUPPORT}
   (redisplay t)
@@ -249,7 +243,6 @@ fn tty_cursor_motion_reuses_rows_without_evaluating_their_when_forms() {
 /// `menu-bar-lines` and `tab-bar-lines` (both `0` in `--batch -Q`).
 #[test]
 fn tty_erase_char_is_nil_in_noninteractive_make_terminal_frame() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::with_size(24, 80);
     let form = r##"(progn
   (setq tty-erase-char 99)

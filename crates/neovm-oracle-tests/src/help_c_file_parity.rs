@@ -9,12 +9,9 @@
 //!   (`lisp/help-fns.el:359-393`) and returns the defining C file.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_help_c_file_name_reads_doc_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   internal-doc-file-name
   (and (consp build-files) (stringp (car build-files)))

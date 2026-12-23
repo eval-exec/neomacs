@@ -16,11 +16,8 @@
 //! local binding, and a default-read control. The expects are GNU 31.1
 //! answers recorded with NEOVM_ORACLE_MODE=refresh UPDATE_EXPECT=1.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_prop_casing_textprop_default_nonsticky_setq_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (setq-local text-property-default-nonsticky '((syntax-table . nil)))
@@ -37,7 +34,6 @@ fn oracle_prop_casing_textprop_default_nonsticky_setq_local() {
 
 #[test]
 fn oracle_prop_casing_textprop_default_nonsticky_dynamic_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (setq-local text-property-default-nonsticky '((syntax-table . t)))
@@ -55,7 +51,6 @@ fn oracle_prop_casing_textprop_default_nonsticky_dynamic_let() {
 
 #[test]
 fn oracle_prop_casing_textprop_default_nonsticky_default_control() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (insert "ß")
@@ -71,7 +66,6 @@ fn oracle_prop_casing_textprop_default_nonsticky_default_control() {
 
 #[test]
 fn oracle_prop_casing_char_property_alias_alist_setq_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (setq-local char-property-alias-alist '((front-sticky my-front)))
@@ -93,7 +87,6 @@ fn oracle_prop_casing_char_property_alias_alist_setq_local() {
 
 #[test]
 fn oracle_prop_casing_char_property_alias_alist_dynamic_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (setq-local char-property-alias-alist nil)
@@ -116,7 +109,6 @@ fn oracle_prop_casing_char_property_alias_alist_dynamic_let() {
 
 #[test]
 fn oracle_prop_casing_char_property_alias_alist_default_control() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (insert "ßx")
@@ -137,7 +129,6 @@ fn oracle_prop_casing_char_property_alias_alist_default_control() {
 
 #[test]
 fn oracle_prop_casing_default_text_properties_setq_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (setq-local default-text-properties '(front-sticky t))
@@ -158,7 +149,6 @@ fn oracle_prop_casing_default_text_properties_setq_local() {
 
 #[test]
 fn oracle_prop_casing_default_text_properties_dynamic_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (setq-local default-text-properties nil)
@@ -185,7 +175,6 @@ fn oracle_prop_casing_default_text_properties_dynamic_let() {
 
 #[test]
 fn oracle_prop_defvaralias_base_buffer_local_void_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (setq gdm-alias-new 'v)
@@ -203,7 +192,6 @@ fn oracle_prop_defvaralias_base_buffer_local_void_default() {
 
 #[test]
 fn oracle_prop_defvaralias_base_let_over_buffer_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (defvar gdm-alias2-base)
@@ -222,7 +210,6 @@ fn oracle_prop_defvaralias_base_let_over_buffer_local() {
 
 #[test]
 fn oracle_prop_single_char_property_change_filtered_overlays_and_aliases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (list
   ;; 1. Dense unrelated face overlays + text props, absent target prop
@@ -361,7 +348,6 @@ fn oracle_prop_single_char_property_change_filtered_overlays_and_aliases() {
 
 #[test]
 fn oracle_prop_single_char_property_change_streaming_overlays_and_categories() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (list
   ;; 1. Overlapping same-value overlays: must NOT stop at internal edges

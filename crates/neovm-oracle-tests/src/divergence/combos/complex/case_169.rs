@@ -2,11 +2,9 @@
 //! with destructive mutation, multiple accumulators, finally return.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx169_cl_loop_with_multiple_accumulators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx169_cl_loop_with_multiple_accumulators() {
 
 #[test]
 fn div_cx169_cl_loop_with_destructuring_hash_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_cx169_cl_loop_with_destructuring_hash_iteration() {
 
 #[test]
 fn div_cx169_cl_loop_for_with_destructuring_and_multiple_into() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -61,7 +57,6 @@ fn div_cx169_cl_loop_for_with_destructuring_and_multiple_into() {
 
 #[test]
 fn div_cx169_cl_loop_with_for_hash_and_collect_with_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -80,7 +75,6 @@ fn div_cx169_cl_loop_with_for_hash_and_collect_with_destructuring() {
 
 #[test]
 fn div_cx169_cl_loop_with_iterate_through_vector_indices() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -95,7 +89,6 @@ fn div_cx169_cl_loop_with_iterate_through_vector_indices() {
 
 #[test]
 fn div_cx169_cl_loop_with_for_in_string_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -110,7 +103,6 @@ fn div_cx169_cl_loop_with_for_in_string_iteration() {
 
 #[test]
 fn div_cx169_cl_loop_with_complex_initially_finally() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -130,7 +122,6 @@ fn div_cx169_cl_loop_with_complex_initially_finally() {
 
 #[test]
 fn div_cx169_cl_loop_with_while_until_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -150,7 +141,6 @@ fn div_cx169_cl_loop_with_while_until_combined() {
 
 #[test]
 fn div_cx169_cl_loop_maximize_minimize_with_into_and_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -167,7 +157,6 @@ fn div_cx169_cl_loop_maximize_minimize_with_into_and_filter() {
 
 #[test]
 fn div_cx169_cl_loop_with_complex_when_unless_branching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -183,7 +172,6 @@ fn div_cx169_cl_loop_with_complex_when_unless_branching() {
 
 #[test]
 fn div_cx169_cl_loop_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

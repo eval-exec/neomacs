@@ -3,7 +3,6 @@
 //! combined with match data, capturing groups in buffer searches, search+replace
 //! loops, multi-line regexp patterns, and search with narrowing.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,7 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_re_search_forward_count_param() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "aa-11 bb-22 cc-33 dd-44 ee-55 ff-66")
   (goto-char (point-min))
@@ -43,7 +41,6 @@ fn oracle_prop_re_search_forward_count_param() {
 
 #[test]
 fn oracle_prop_re_search_forward_bound_param() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "apple:100 banana:200 cherry:300 date:400 elderberry:500")
   ;; Search with BOUND that stops before "cherry"
@@ -73,7 +70,6 @@ fn oracle_prop_re_search_forward_bound_param() {
 
 #[test]
 fn oracle_prop_re_search_capturing_groups_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "func add(x int, y int) int { return x + y }")
   ;; Parse function signature with multiple capture groups
@@ -119,7 +115,6 @@ fn oracle_prop_re_search_capturing_groups_match_data() {
 
 #[test]
 fn oracle_prop_re_search_replace_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "price: $10, discount: $5, total: $15, tax: $2, fee: $3")
   ;; Replace every $N with N*100 cents representation
@@ -144,7 +139,6 @@ fn oracle_prop_re_search_replace_loop() {
 
 #[test]
 fn oracle_prop_re_search_multiline_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "BEGIN\nline one\nline two\nEND\nBEGIN\nalpha\nbeta\ngamma\nEND\ntrailing")
   ;; Collect all content between BEGIN and END blocks
@@ -176,7 +170,6 @@ fn oracle_prop_re_search_multiline_patterns() {
 
 #[test]
 fn oracle_prop_re_search_with_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "header: SKIP\ndata: ALPHA=1\ndata: BETA=2\ndata: GAMMA=3\nfooter: SKIP")
   ;; Find all data entries using narrowing
@@ -221,7 +214,6 @@ fn oracle_prop_re_search_with_narrowing() {
 
 #[test]
 fn oracle_prop_re_search_csv_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-parse-csv-line
     (lambda (line)
@@ -296,7 +288,6 @@ Diana,28,Boston"))
 
 #[test]
 fn oracle_prop_re_search_interleaved_save_excursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "[section-A]\nkey1=val1\nkey2=val2\n[section-B]\nkey3=val3\nkey4=val4\n[section-C]\nkey5=val5")
   ;; Parse INI-like sections: collect section headers and their key=value pairs

@@ -4,12 +4,9 @@
 //! and binary-coding filter string shape.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn accept_output_just_exited() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil exit)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (start-process "neo-aje-xxx" nil "true")))
@@ -22,8 +19,6 @@ fn accept_output_just_exited() {
 
 #[test]
 fn datagram_udp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"ping-udp\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((srv nil) (recv nil))
@@ -42,8 +37,6 @@ fn datagram_udp() {
 }
 
 crate::common::platform_twin_test!(TwinHost::Linux, local_seqpacket_roundtrip, {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (listen open t \"ping-seqpacket\")""#]];
     crate::common::assert_oracle_parity_with_case_workdir_expect(
         r##"(let* ((dir (or (getenv "NEOVM_ORACLE_TEST_TMPDIR") temporary-file-directory))
@@ -105,8 +98,6 @@ crate::common::platform_twin_test!(TwinHost::Linux, local_seqpacket_roundtrip, {
 
 #[test]
 fn proc_buffer_reassign() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((b1 (generate-new-buffer " neo-pb1-xxx")) (b2 (generate-new-buffer " neo-pb2-xxx")))
@@ -121,8 +112,6 @@ fn proc_buffer_reassign() {
 
 #[test]
 fn proc_filter_sentinel_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (make-process :name "neo-fsg-xxx" :command '("cat") :connection-type 'pipe :noquery t)))
@@ -136,8 +125,6 @@ fn proc_filter_sentinel_get() {
 
 #[test]
 fn proc_query_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (start-process "neo-qf-xxx" nil "sleep" "5")))
@@ -158,8 +145,6 @@ fn proc_query_flag() {
 /// the test does not race against child exit.
 #[test]
 fn proc_send_after_eof() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"eof-seen\" run nil sent)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -193,8 +178,6 @@ fn proc_send_after_eof() {
 /// `(error "Process <name> not running: finished\n")`.
 #[test]
 fn proc_send_after_eof_exited_child() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ERR exit error (\"Process neo-sae-exit not running: finished\\n\"))""#
     ]];
@@ -220,8 +203,6 @@ fn proc_send_after_eof_exited_child() {
 
 #[test]
 fn divergence_proc_binary_filter_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 nil (0 1 2 255 254 10))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((acc ""))
@@ -241,8 +222,6 @@ fn divergence_proc_binary_filter_multibyte() {
 
 #[test]
 fn proc_waiting_input() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (booleanp (waiting-for-user-input-p))
@@ -256,8 +235,6 @@ fn proc_waiting_input() {
 // supported").  Neo matches (measured live).  The Linux roundtrip test is
 // cfg(linux).
 crate::common::platform_twin_test!(TwinHost::Macos, local_seqpacket_unsupported_on_macos, {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"
 (let* ((dir (or (getenv "NEOVM_ORACLE_TEST_TMPDIR") temporary-file-directory))
        (default-directory (file-name-as-directory dir))
@@ -284,8 +261,6 @@ crate::common::platform_twin_test!(TwinHost::Macos, local_seqpacket_unsupported_
 
 #[test]
 fn proc_filter_t_suspend_resume_and_exit_parity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs 31.1 (`src/process.c:1391-1397, 7897-7930`):
     // - While `filter == t` on a live pipe child, output stays unread in the
     //   kernel pipe until `(set-process-filter p nil)` re-adds the read fd.

@@ -1,7 +1,5 @@
 //! Oracle parity tests for `forward-char`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{
@@ -10,8 +8,6 @@ use crate::common::{
 
 #[test]
 fn oracle_prop_forward_char_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 3""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         "(progn (erase-buffer) (insert \"abcd\") (goto-char 1) (forward-char 2) (point))",
@@ -22,8 +18,6 @@ fn oracle_prop_forward_char_basics() {
 
 #[test]
 fn oracle_prop_forward_char_error_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument fixnump \"x\")""#]];
     let (type_oracle, type_neovm) =
         crate::common::eval_oracle_and_neovm_expect(r#"(forward-char "x")"#, expect);
@@ -51,8 +45,6 @@ proptest! {
     fn oracle_prop_forward_char_parity_with_normalized_error(
         n in -8i64..8i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (erase-buffer)

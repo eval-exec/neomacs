@@ -5,8 +5,6 @@
 //! trampoline for stack-safe CPS, one-pass CPS transformation, and selective CPS
 //! (only transform effectful subexpressions).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cps_arithmetic_expression_converter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a CPS transformer that takes a direct-style arithmetic AST
     // and produces CPS-style code, then evaluate both.
     let form = r#"(progn
@@ -94,8 +90,6 @@ fn oracle_prop_cps_arithmetic_expression_converter() {
 
 #[test]
 fn oracle_prop_cps_if_lambda_application() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; CPS evaluator for a richer language:
   ;; num, var, (+ e1 e2), (* e1 e2), (if0 test then else),
@@ -176,8 +170,6 @@ fn oracle_prop_cps_if_lambda_application() {
 
 #[test]
 fn oracle_prop_cps_administrative_beta_reduction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Administrative beta reduction removes trivial continuations:
     // ((lambda (x) (k x)) v) => (k v)
     // Here we implement a CPS transformer and a simplifier.
@@ -248,8 +240,6 @@ fn oracle_prop_cps_administrative_beta_reduction() {
 
 #[test]
 fn oracle_prop_cps_defunctionalization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Instead of using lambda for continuations, represent them as tagged data.
     // A dispatch function applies the right code based on the tag.
     let form = r#"(progn
@@ -325,8 +315,6 @@ fn oracle_prop_cps_defunctionalization() {
 
 #[test]
 fn oracle_prop_cps_multiple_return_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; CPS functions that "return" multiple values via continuation
   ;; Continuation receives a list of values
@@ -402,8 +390,6 @@ fn oracle_prop_cps_multiple_return_values() {
 
 #[test]
 fn oracle_prop_cps_abort_resume_continuations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Abort continuation: immediately escape to a handler
   ;; Resume continuation: provide a replacement value and continue
@@ -509,8 +495,6 @@ fn oracle_prop_cps_abort_resume_continuations() {
 
 #[test]
 fn oracle_prop_cps_trampoline_advanced() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Trampoline: iterate thunks until non-function value
   (fset 'neovm--cps-adv-bounce
@@ -604,8 +588,6 @@ fn oracle_prop_cps_trampoline_advanced() {
 
 #[test]
 fn oracle_prop_cps_one_pass_transform() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // One-pass CPS: atoms are trivial (don't need continuation),
     // compound expressions are serious. Only serious exprs get continuations.
     let form = r#"(progn
@@ -681,8 +663,6 @@ fn oracle_prop_cps_one_pass_transform() {
 
 #[test]
 fn oracle_prop_cps_selective_effectful() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // "Effects" in our tiny language: (read-val KEY) accesses a mutable store.
     // Pure subexpressions are evaluated directly; only effectful ones use CPS.
     let form = r#"(progn
@@ -785,8 +765,6 @@ fn oracle_prop_cps_selective_effectful() {
 
 #[test]
 fn oracle_prop_cps_state_monad() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; State-CPS: each function takes (state k) where k receives (value new-state)
 

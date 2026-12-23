@@ -4,12 +4,9 @@
 //! xor/not/count/ash over 2^100), ash/lsh, number predicates, expt overflow.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn bignum_bit_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 1267650600228229401496703205377 64 -1 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((big (ash 1 100)))
@@ -21,8 +18,6 @@ fn bignum_bit_ops() {
 
 #[test]
 fn cl_coerce_char_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (120 \"ab\" \"xy\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -34,8 +29,6 @@ fn cl_coerce_char_string() {
 
 #[test]
 fn cl_coerce_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ([1 2 3] (1 2 3) (97 98 99) 65 5.0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -47,8 +40,6 @@ fn cl_coerce_types() {
 
 #[test]
 fn cl_deftype_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -60,8 +51,6 @@ fn cl_deftype_custom() {
 
 #[test]
 fn cl_typep_array() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"Bad type spec: (vector * 2)\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -73,8 +62,6 @@ fn cl_typep_array() {
 
 #[test]
 fn cl_typep_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -87,8 +74,6 @@ fn cl_typep_complex() {
 
 #[test]
 fn expt_overflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t 1 1 0.01 1024.0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (= (expt 2 62) (ash 1 62)) (integerp (expt 2 70))
@@ -99,8 +84,6 @@ fn expt_overflow() {
 
 #[test]
 fn logical_shift_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1024 -16 16 -16 16 8 14 6 -6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (ash 1 10) (ash -1 4) (ash 256 -4) (ash -256 -4)
@@ -111,8 +94,6 @@ fn logical_shift_ops() {
 
 #[test]
 fn number_predicates_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-plusp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (integerp 5) (floatp 1.5) (numberp 3) (natnump 0)
@@ -124,8 +105,6 @@ fn number_predicates_full() {
 
 #[test]
 fn type_of_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (integer float string integer symbol symbol vector cons hash-table marker interpreted-function subr)""#
     ]];

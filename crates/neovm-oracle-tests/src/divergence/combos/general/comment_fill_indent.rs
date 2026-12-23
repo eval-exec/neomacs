@@ -1,12 +1,9 @@
 //! Divergence tests: comment + fill + indentation + region combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_comment_region_uncomment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     crate::common::assert_oracle_parity(
         r#"(progn
   (insert "line1\nline2\nline3\n")
@@ -24,8 +21,6 @@ fn divergence_comment_region_uncomment() {
 
 #[test]
 fn divergence_indent_rigidly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"    line1\\n      line2\\n\tline3\\n\" \"  line1\\n    line2\\n      line3\\n\" 0 10 0 8)""#
     ]];
@@ -47,8 +42,6 @@ fn divergence_indent_rigidly() {
 
 #[test]
 fn divergence_delete_indentation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"  hello world\" nil 2 8 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -66,8 +59,6 @@ fn divergence_delete_indentation() {
 
 #[test]
 fn divergence_thing_at_point_line_sentence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"Second sentence.\" (18 . 34) t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -88,8 +79,6 @@ fn divergence_thing_at_point_line_sentence() {
 
 #[test]
 fn divergence_justify_current_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"This is a short test line\" t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -105,8 +94,6 @@ fn divergence_justify_current_line() {
 
 #[test]
 fn divergence_comment_kill_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     crate::common::assert_oracle_parity(
         r#"(progn
   (insert ";; a comment\ncode here\n;; another comment\n")
@@ -124,8 +111,6 @@ fn divergence_comment_kill_comment() {
 
 #[test]
 fn divergence_indent_line_to() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"    hello\\n\tworld\\ntest\\n\" 0 nil 17)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -146,8 +131,6 @@ fn divergence_indent_line_to() {
 
 #[test]
 fn divergence_move_to_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 5 nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -168,8 +151,6 @@ fn divergence_move_to_column() {
 
 #[test]
 fn divergence_comment_pad() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\";\" \"\") t t \"code\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -186,8 +167,6 @@ fn divergence_comment_pad() {
 
 #[test]
 fn divergence_region_active_mark() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 8 t t \"CDEFG\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

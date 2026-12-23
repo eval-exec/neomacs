@@ -5,11 +5,9 @@
 //! `set-window-buffer` preserving point, `window-point` persistence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx249_window_text_width_height_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -27,7 +25,6 @@ fn div_cx249_window_text_width_height_consistency() {
 
 #[test]
 fn div_cx249_window_pixel_edges_precision() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -45,7 +42,6 @@ fn div_cx249_window_pixel_edges_precision() {
 
 #[test]
 fn div_cx249_window_body_width_pixels_vs_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -65,7 +61,6 @@ fn div_cx249_window_body_width_pixels_vs_chars() {
 
 #[test]
 fn div_cx249_window_resize_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -81,7 +76,6 @@ fn div_cx249_window_resize_availability() {
 
 #[test]
 fn div_cx249_set_window_buffer_preserving_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 5 3 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -106,7 +100,6 @@ fn div_cx249_set_window_buffer_preserving_point() {
 
 #[test]
 fn div_cx249_window_point_vs_buffer_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (10 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -125,7 +118,6 @@ fn div_cx249_window_point_vs_buffer_point() {
 
 #[test]
 fn div_cx249_window_start_set_and_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (100 200 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -146,7 +138,6 @@ fn div_cx249_window_start_set_and_query() {
 
 #[test]
 fn div_cx249_window_fringes_margins_scrollbar_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -163,7 +154,6 @@ fn div_cx249_window_fringes_margins_scrollbar_query() {
 
 #[test]
 fn div_cx249_window_max_chars_per_line_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -179,7 +169,6 @@ fn div_cx249_window_max_chars_per_line_query() {
 
 #[test]
 fn div_cx249_window_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

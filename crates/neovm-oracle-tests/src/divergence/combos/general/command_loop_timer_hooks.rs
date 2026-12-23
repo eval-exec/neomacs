@@ -11,7 +11,6 @@
 //! Goal: surface unknown divergences, not just guard known fixes.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ---------------------------------------------------------------------------
 // this-command lifecycle across command-execute chains
@@ -19,8 +18,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_this_command_chain_through_command_execute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((before-execute cmd-alpha cmd-alpha cmd-prev) (after-execute cmd-alpha cmd-alpha cmd-prev) (after-last-transfer cmd-alpha cmd-alpha cmd-alpha))""#
     ]];
@@ -48,8 +45,6 @@ fn combo_this_command_chain_through_command_execute() {
 
 #[test]
 fn combo_this_command_after_multiple_command_execute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (end-of-buffer)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -74,8 +69,6 @@ fn combo_this_command_after_multiple_command_execute() {
 
 #[test]
 fn combo_prefix_arg_transition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((initial nil nil nil) (after-set-prefix (4) nil nil) (after-command-execute nil (4) nil))""#
     ]];
@@ -97,8 +90,6 @@ fn combo_prefix_arg_transition() {
 
 #[test]
 fn combo_prefix_arg_numeric_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((nil nil 1) (1 1 1) ((4) (4) 4) ((16) (16) 16) ((64) (64) 64) (-1 -1 -1) ((-1) (-1) -1))""#
     ]];
@@ -120,8 +111,6 @@ fn combo_prefix_arg_numeric_values() {
 
 #[test]
 fn combo_prefix_arg_survives_until_command_execute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument commandp capture-prefix)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -143,8 +132,6 @@ fn combo_prefix_arg_survives_until_command_execute() {
 
 #[test]
 fn combo_pre_post_command_hooks_fire_around_command_execute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -168,8 +155,6 @@ fn combo_pre_post_command_hooks_fire_around_command_execute() {
 
 #[test]
 fn combo_pre_command_hook_sees_old_this_command() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -196,8 +181,6 @@ fn combo_pre_command_hook_sees_old_this_command() {
 
 #[test]
 fn combo_post_command_hook_runs_after_this_command_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -222,8 +205,6 @@ fn combo_post_command_hook_runs_after_this_command_set() {
 
 #[test]
 fn combo_post_command_hook_modifies_last_command() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((final nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -244,8 +225,6 @@ fn combo_post_command_hook_modifies_last_command() {
 
 #[test]
 fn combo_pre_command_hook_sets_prefix_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument commandp snap-prefix)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -269,8 +248,6 @@ fn combo_pre_command_hook_sets_prefix_arg() {
 
 #[test]
 fn combo_timer_callback_reads_this_command_during_sit_for() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (some-cmd some-cmd nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -290,8 +267,6 @@ fn combo_timer_callback_reads_this_command_during_sit_for() {
 
 #[test]
 fn combo_timer_mutates_this_command_during_sit_for() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK timer-set-it""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -309,8 +284,6 @@ fn combo_timer_mutates_this_command_during_sit_for() {
 
 #[test]
 fn combo_idle_timer_reads_this_command_during_sit_for() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -334,8 +307,6 @@ fn combo_idle_timer_reads_this_command_during_sit_for() {
 
 #[test]
 fn combo_multiple_timers_see_mutated_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((t1 initial) (t2 from-t1) (t3 from-t2) (final from-t2))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -366,8 +337,6 @@ fn combo_multiple_timers_see_mutated_state() {
 
 #[test]
 fn combo_timer_fires_during_accept_process_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t \"TIMER-RAN\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -395,8 +364,6 @@ fn combo_timer_fires_during_accept_process_output() {
 
 #[test]
 fn combo_command_remapping_sets_this_original_command() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (end-of-buffer)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -420,8 +387,6 @@ fn combo_command_remapping_sets_this_original_command() {
 
 #[test]
 fn combo_command_remapping_through_call_interactively() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -449,8 +414,6 @@ fn combo_command_remapping_through_call_interactively() {
 
 #[test]
 fn combo_command_execute_error_preserves_partial_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((caught (wrong-type-argument commandp (closure (t) nil (error \"test-error\"))) before-error before-error) (after before-error before-error nil))""#
     ]];
@@ -470,8 +433,6 @@ fn combo_command_execute_error_preserves_partial_state() {
 
 #[test]
 fn combo_post_command_hook_after_error_in_command() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -498,8 +459,6 @@ fn combo_post_command_hook_after_error_in_command() {
 
 #[test]
 fn combo_this_command_keys_after_various_invocations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((initial \"\" []) (after-command-execute \"\" []) (after-call-interactively \"\" []) (after-funcall \"\" []))""#
     ]];
@@ -528,8 +487,6 @@ fn combo_this_command_keys_after_various_invocations() {
 
 #[test]
 fn combo_clear_this_command_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -548,8 +505,6 @@ fn combo_clear_this_command_keys() {
 
 #[test]
 fn combo_hooks_timers_prefix_arg_this_command_full_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((timer nil nil nil (4)))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -590,8 +545,6 @@ fn combo_hooks_timers_prefix_arg_this_command_full_stack() {
 
 #[test]
 fn combo_nested_command_execute_through_funcall() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument commandp outer-cmd)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -617,8 +570,6 @@ fn combo_nested_command_execute_through_funcall() {
 
 #[test]
 fn combo_last_command_real_last_command_transition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (end-of-buffer)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -652,8 +603,6 @@ fn combo_last_command_real_last_command_transition() {
 
 #[test]
 fn combo_called_interactively_in_post_command_hook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -673,8 +622,6 @@ fn combo_called_interactively_in_post_command_hook() {
 
 #[test]
 fn combo_called_interactively_in_timer_callback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -698,8 +645,6 @@ fn combo_called_interactively_in_timer_callback() {
 
 #[test]
 fn combo_timer_list_management_interleaved() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 2 3 2 t nil t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -730,8 +675,6 @@ fn combo_timer_list_management_interleaved() {
 
 #[test]
 fn combo_repeating_timer_cancellation_from_callback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 (1 2 3))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -757,8 +700,6 @@ fn combo_repeating_timer_cancellation_from_callback() {
 
 #[test]
 fn combo_repeating_idle_timer_cancel_from_own_callback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -784,8 +725,6 @@ fn combo_repeating_idle_timer_cancel_from_own_callback() {
 
 #[test]
 fn combo_timer_modifies_buffer_during_command_execution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"INITIAL-TIMER\"""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -812,8 +751,6 @@ fn combo_timer_modifies_buffer_during_command_execution() {
 
 #[test]
 fn combo_post_command_hook_modifies_buffer_and_timer_reads_it() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"START\"""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -848,8 +785,6 @@ fn combo_post_command_hook_modifies_buffer_and_timer_reads_it() {
 
 #[test]
 fn combo_echo_keystrokes_value_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -866,8 +801,6 @@ fn combo_echo_keystrokes_value_bounds() {
 
 #[test]
 fn combo_echo_keystrokes_help_bound_and_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

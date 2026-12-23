@@ -3,8 +3,6 @@
 //! environment chains, tail-call optimization pattern, multi-level
 //! scoping, and error handling in the interpreted language.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_interp2_closures_lexical_env() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An interpreter with explicit environment chains. Closures capture
     // their defining environment. Supports nested let, lambda, and
     // mutual references through a shared environment frame.
@@ -182,8 +178,6 @@ fn oracle_prop_interp2_closures_lexical_env() {
 
 #[test]
 fn oracle_prop_interp2_recursive_algorithms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--i2-eval
     (lambda (expr env)
@@ -294,8 +288,6 @@ fn oracle_prop_interp2_recursive_algorithms() {
 
 #[test]
 fn oracle_prop_interp2_trampoline_tco() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a trampoline-based TCO. Functions return either a final
     // value or a thunk (list 'thunk closure). The trampoline loop
     // keeps calling thunks until a final value is produced.
@@ -394,8 +386,6 @@ fn oracle_prop_interp2_trampoline_tco() {
 
 #[test]
 fn oracle_prop_interp2_error_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An interpreter with try/catch error handling. Errors are represented
     // as (error tag message). try-catch catches errors by tag.
     let form = r#"(progn
@@ -585,8 +575,6 @@ fn oracle_prop_interp2_error_handling() {
 
 #[test]
 fn oracle_prop_interp2_scoping_and_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--i2-eval
     (lambda (expr env)
@@ -725,8 +713,6 @@ fn oracle_prop_interp2_scoping_and_capture() {
 
 #[test]
 fn oracle_prop_interp2_mutation_and_sequencing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--m-eval
     (lambda (expr env)

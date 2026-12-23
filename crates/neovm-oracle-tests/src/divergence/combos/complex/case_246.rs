@@ -3,11 +3,9 @@
 //! `gui-selection-owner-p` deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx246_interprogram_cut_paste_functions_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -22,7 +20,6 @@ fn div_cx246_interprogram_cut_paste_functions_query() {
 
 #[test]
 fn div_cx246_gui_selection_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -41,7 +38,6 @@ fn div_cx246_gui_selection_availability() {
 
 #[test]
 fn div_cx246_x_selection_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -59,7 +55,6 @@ fn div_cx246_x_selection_availability() {
 
 #[test]
 fn div_cx246_selection_coding_system_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -74,7 +69,6 @@ fn div_cx246_selection_coding_system_query() {
 
 #[test]
 fn div_cx246_clipboard_functions_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -89,7 +83,6 @@ fn div_cx246_clipboard_functions_availability() {
 
 #[test]
 fn div_cx246_kill_ring_and_clipboard_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"test-string-2\" \"test-string-1\") \"test-string-2\" \"test-string-1\" \"test-string-2\")""#
     ]];
@@ -109,7 +102,6 @@ fn div_cx246_kill_ring_and_clipboard_interaction() {
 
 #[test]
 fn div_cx246_x_select_request_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -124,7 +116,6 @@ fn div_cx246_x_select_request_type() {
 
 #[test]
 fn div_cx246_register_clipboard_connection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"clipboard test content\") \"clipboard test content\" \"clipboard test content\")""#
     ]];
@@ -142,7 +133,6 @@ fn div_cx246_register_clipboard_connection() {
 
 #[test]
 fn div_cx246_clipboard_manager_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -156,7 +146,6 @@ fn div_cx246_clipboard_manager_hooks() {
 
 #[test]
 fn div_cx246_clipboard_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

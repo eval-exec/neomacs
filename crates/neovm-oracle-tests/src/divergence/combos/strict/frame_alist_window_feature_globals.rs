@@ -5,11 +5,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_f9_frame_alist_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 nil nil 0 ((width . 80) (height . 2)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_f9_frame_alist_defaults() {
 
 #[test]
 fn div_f9_window_system_and_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil void-function gnu/linux t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_f9_window_system_and_type() {
 
 #[test]
 fn div_f9_window_system_is_a_dynamic_defvar_kboard_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t w32)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -60,7 +56,6 @@ fn div_f9_window_system_is_a_dynamic_defvar_kboard_binding() {
 
 #[test]
 fn div_f9_buffer_local_variables_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil t (buffer-read-only))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -78,7 +73,6 @@ fn div_f9_buffer_local_variables_set() {
 
 #[test]
 fn div_f9_featurep_and_feature_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t (emacs) t nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -96,7 +90,6 @@ fn div_f9_featurep_and_feature_list() {
 
 #[test]
 fn div_f9_featurep_x() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // The concrete value is backend-dependent: the reference GNU is built
     // with X11, while Neomacs uses winit/WGPU.  The portable contract is that
     // `featurep' agrees with membership in `features'.
@@ -112,7 +105,6 @@ fn div_f9_featurep_x() {
 
 #[test]
 fn div_f9_global_ring_and_mode_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -126,7 +118,6 @@ fn div_f9_global_ring_and_mode_string() {
 
 #[test]
 fn div_f9_standard_alists_and_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (268 41 nil 8 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

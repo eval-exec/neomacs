@@ -2,11 +2,8 @@
 //! variable sweep. Any nil-in-Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_multibyte_enable_language_environment_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'default-enable-multibyte-characters)
       (boundp 'enable-multibyte-characters)
@@ -27,7 +24,6 @@ fn div_v8_multibyte_enable_language_environment_var_sweep() {
 
 #[test]
 fn div_v8_charset_unify_translation_dos_codepage_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'charset-list)
       (boundp 'charset-history)
@@ -48,7 +44,6 @@ fn div_v8_charset_unify_translation_dos_codepage_var_sweep() {
 
 #[test]
 fn div_v8_charset_priority_coding_detect_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'charset-priority-list)
       (boundp 'coding-priority)

@@ -2,11 +2,8 @@
 //! filter + sentinel + coding-system + buffer-local, all interacting.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_combo_process_filter_coding_buffer_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((buf (generate-new-buffer " *probe-combo-proc*"))
        (acc nil)
@@ -39,7 +36,6 @@ fn div_v8_combo_process_filter_coding_buffer_local() {
 
 #[test]
 fn div_v8_combo_call_process_region_call_process_coding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((out-buf (generate-new-buffer " *probe-combo-call-out*"))
        (region-text "5\n3\n1\n4\n2"))
@@ -61,7 +57,6 @@ fn div_v8_combo_call_process_region_call_process_coding() {
 
 #[test]
 fn div_v8_combo_async_process_kill_buffer_marker_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((buf (generate-new-buffer " *probe-combo-kill*"))
        (proc (make-process :name "combo-kill"

@@ -6,11 +6,9 @@
 //! thread-last with functions, encode-time decoded-time extended.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx451_string_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"hello\" \"world\" \"third\") (\"\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'subr-x)
@@ -22,14 +20,12 @@ fn div_cx451_string_lines() {
 
 #[test]
 fn div_cx451_string_split() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"one\" \"two\" \"three\")""#]];
     crate::common::assert_oracle_parity_expect(r##"(string-split "one two three" " " t)"##, expect);
 }
 
 #[test]
 fn div_cx451_string_pad() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello   \" \"   hello\" \"hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'subr-x)
@@ -42,7 +38,6 @@ fn div_cx451_string_pad() {
 
 #[test]
 fn div_cx451_string_chop_newline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello\" \"hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'subr-x)
@@ -54,7 +49,6 @@ fn div_cx451_string_chop_newline() {
 
 #[test]
 fn div_cx451_string_clean_whitespace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hello world\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'subr-x)
@@ -65,7 +59,6 @@ fn div_cx451_string_clean_whitespace() {
 
 #[test]
 fn div_cx451_file_size_human() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"1k\" \"1M\" \"1G\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (file-size-human-readable 1024)
@@ -77,7 +70,6 @@ fn div_cx451_file_size_human() {
 
 #[test]
 fn div_cx451_file_modes_symbolic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Parse error in modes near ‘rw-r--r--’\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -90,7 +82,6 @@ fn div_cx451_file_modes_symbolic() {
 
 #[test]
 fn div_cx451_file_modes_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 384""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-temp-file "neo-cx451-fm-")))
@@ -104,7 +95,6 @@ fn div_cx451_file_modes_set() {
 
 #[test]
 fn div_cx451_backtrace_get_frames() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function backtrace-get-frames)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((frames (backtrace-get-frames)))
@@ -116,7 +106,6 @@ fn div_cx451_backtrace_get_frames() {
 
 #[test]
 fn div_cx451_mapbacktrace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 17""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((count 0))
@@ -128,7 +117,6 @@ fn div_cx451_mapbacktrace() {
 
 #[test]
 fn div_cx451_text_property_search_forward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -143,7 +131,6 @@ fn div_cx451_text_property_search_forward() {
 
 #[test]
 fn div_cx451_thread_first_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function thread-first)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(thread-first 5
@@ -156,7 +143,6 @@ fn div_cx451_thread_first_functions() {
 
 #[test]
 fn div_cx451_thread_last_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function thread-last)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(thread-last "hello world"
@@ -168,7 +154,6 @@ fn div_cx451_thread_last_functions() {
 
 #[test]
 fn div_cx451_encode_time_decoded_time_ext() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((0 0 12 16 6 2024 0 t -14400) 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -181,7 +166,6 @@ fn div_cx451_encode_time_decoded_time_ext() {
 
 #[test]
 fn div_cx451_directory_empty_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((d (make-temp-file "neo-cx451-dep-" t)))

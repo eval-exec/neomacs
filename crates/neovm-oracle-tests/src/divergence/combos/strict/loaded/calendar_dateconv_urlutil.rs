@@ -5,11 +5,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_o6_calendar_gregorian_absolute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((11 2 2018) 739417 0 \"Sunday\" \"June\")""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_o6_calendar_gregorian_absolute() {
 
 #[test]
 fn div_o6_calendar_other_calendars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function calendar-islamic-from-absolute)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -44,7 +41,6 @@ fn div_o6_calendar_other_calendars() {
 
 #[test]
 fn div_o6_url_hexify_unhex_encode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"hello%20world%20%26%20stuff\" \"hello\" \"caf%C3%A9\" \"http://host/path%20with%20spaces\" \"round trip 123\")""#
     ]];

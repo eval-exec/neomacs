@@ -3,8 +3,6 @@
 //! hash-table, marker, subr (built-in), compiled-function (byte-code),
 //! nil, t, buffer, and complex type-based dispatch patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_type_of_numeric_types_exhaustive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Integers: zero, positive, negative, large
   (type-of 0)
@@ -53,8 +49,6 @@ fn oracle_prop_type_of_numeric_types_exhaustive() {
 
 #[test]
 fn oracle_prop_type_of_compound_types_exhaustive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Strings
   (type-of "hello")
@@ -87,8 +81,6 @@ fn oracle_prop_type_of_compound_types_exhaustive() {
 
 #[test]
 fn oracle_prop_type_of_symbol_nil_t() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Symbols
   (type-of 'foo)
@@ -122,8 +114,6 @@ fn oracle_prop_type_of_symbol_nil_t() {
 
 #[test]
 fn oracle_prop_type_of_specialized_containers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Bool vectors
   (type-of (make-bool-vector 8 nil))
@@ -155,8 +145,6 @@ fn oracle_prop_type_of_specialized_containers() {
 
 #[test]
 fn oracle_prop_type_of_marker_and_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "hello world")
   (let* ((m (point-marker))
@@ -186,8 +174,6 @@ fn oracle_prop_type_of_marker_and_buffer() {
 
 #[test]
 fn oracle_prop_type_of_subr_and_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Built-in functions (subrs)
   (type-of (symbol-function '+))
@@ -219,8 +205,6 @@ fn oracle_prop_type_of_subr_and_functions() {
 
 #[test]
 fn oracle_prop_type_of_dispatch_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Build a type dispatcher: maps type-of result to handler
   (fset 'neovm--type-describe
@@ -281,8 +265,6 @@ fn oracle_prop_type_of_dispatch_system() {
 
 #[test]
 fn oracle_prop_type_of_serializer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Serializer: encode Elisp values to tagged s-expressions
   (fset 'neovm--serialize
@@ -354,8 +336,6 @@ fn oracle_prop_type_of_serializer() {
 
 #[test]
 fn oracle_prop_type_of_heterogeneous_collection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((items (list 1 2.0 "three" 'four '(5 6) [7 8]
                            (make-hash-table) (make-bool-vector 3 t)
                            nil t :keyword (cons 'a 'b)))

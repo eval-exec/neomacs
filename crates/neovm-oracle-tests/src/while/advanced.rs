@@ -2,8 +2,6 @@
 //! while with multiple state variables, while as iterator,
 //! while with complex termination conditions, and nested while.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_while_fibonacci_generator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate Fibonacci numbers up to limit
     let form = "(let ((a 0) (b 1) (result nil) (limit 100))
                   (while (<= a limit)
@@ -27,8 +23,6 @@ fn oracle_prop_while_fibonacci_generator() {
 
 #[test]
 fn oracle_prop_while_collatz_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Collatz conjecture sequence
     let form = "(let ((n 27) (steps nil))
                   (while (/= n 1)
@@ -48,8 +42,6 @@ fn oracle_prop_while_collatz_sequence() {
 
 #[test]
 fn oracle_prop_while_running_statistics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute running statistics in single pass
     let form = "(let ((data '(4 8 15 16 23 42))
                       (remaining nil)
@@ -76,8 +68,6 @@ fn oracle_prop_while_running_statistics() {
 
 #[test]
 fn oracle_prop_while_nested_multiplication_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((result nil) (i 1))
                   (while (<= i 4)
                     (let ((row nil) (j 1))
@@ -93,8 +83,6 @@ fn oracle_prop_while_nested_multiplication_table() {
 
 #[test]
 fn oracle_prop_while_nested_find_pairs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find all pairs summing to target
     let form = "(let ((nums '(1 2 3 4 5 6 7 8 9))
                       (target 10)
@@ -120,8 +108,6 @@ fn oracle_prop_while_nested_find_pairs() {
 
 #[test]
 fn oracle_prop_while_newton_sqrt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Newton's method for square root
     let form = "(let ((n 2.0)
                       (guess 1.0)
@@ -139,8 +125,6 @@ fn oracle_prop_while_newton_sqrt() {
 
 #[test]
 fn oracle_prop_while_converge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Iterate until convergence
     let form = "(let ((x 100.0) (prev nil) (steps 0))
                   (while (or (null prev)
@@ -161,8 +145,6 @@ fn oracle_prop_while_converge() {
 
 #[test]
 fn oracle_prop_while_buffer_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "alpha=1 beta=2 gamma=3")
                     (goto-char (point-min))

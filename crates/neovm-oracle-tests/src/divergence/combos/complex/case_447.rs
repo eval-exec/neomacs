@@ -3,12 +3,10 @@
 //! life, rot13, studly, zone, doctor/eliza.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// calc basic operations.
 #[test]
 fn div_cx447_calc_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"5\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'calc)
@@ -21,7 +19,6 @@ fn div_cx447_calc_basic() {
 /// info-lookup-symbol: looking up symbol documentation.
 #[test]
 fn div_cx447_info_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'info-look)
@@ -34,7 +31,6 @@ fn div_cx447_info_lookup() {
 /// woman: browse manual pages without man.
 #[test]
 fn div_cx447_woman_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'woman)
@@ -46,7 +42,6 @@ fn div_cx447_woman_basic() {
 /// ediff basics: file comparison.
 #[test]
 fn div_cx447_ediff_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ediff)
@@ -58,7 +53,6 @@ fn div_cx447_ediff_basic() {
 /// diff: comparing buffer regions.
 #[test]
 fn div_cx447_diff_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (diff-mode diff-mode)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'diff)
@@ -73,7 +67,6 @@ fn div_cx447_diff_basic() {
 /// vc: version control basics.
 #[test]
 fn div_cx447_vc_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'vc)
@@ -85,7 +78,6 @@ fn div_cx447_vc_basic() {
 /// copyright: copyright update.
 #[test]
 fn div_cx447_copyright_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'copyright)
@@ -97,7 +89,6 @@ fn div_cx447_copyright_basic() {
 /// time-stamp: time stamp formatting.
 #[test]
 fn div_cx447_time_stamp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'time-stamp)
@@ -109,7 +100,6 @@ fn div_cx447_time_stamp() {
 /// hanoi: towers of Hanoi.
 #[test]
 fn div_cx447_hanoi_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'hanoi)
@@ -121,7 +111,6 @@ fn div_cx447_hanoi_basic() {
 /// life: game of life.
 #[test]
 fn div_cx447_life_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'life)
@@ -133,7 +122,6 @@ fn div_cx447_life_basic() {
 /// rot13: rotation cipher.
 #[test]
 fn div_cx447_rot13_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"uryyb jbeyq\" \"hello world\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (rot13 "hello world")
@@ -145,7 +133,6 @@ fn div_cx447_rot13_basic() {
 /// studly: studly caps transformation.
 #[test]
 fn div_cx447_studly_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function studlify-region-or-word)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'studly)
@@ -157,7 +144,6 @@ fn div_cx447_studly_basic() {
 /// zone: zone out effect.
 #[test]
 fn div_cx447_zone_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'zone)
@@ -169,7 +155,6 @@ fn div_cx447_zone_basic() {
 /// doctor: emacs psychiatrist.
 #[test]
 fn div_cx447_doctor_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'doctor)
@@ -181,7 +166,6 @@ fn div_cx447_doctor_basic() {
 /// dunnet: emacs adventure game.
 #[test]
 fn div_cx447_dunnet_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'dunnet)

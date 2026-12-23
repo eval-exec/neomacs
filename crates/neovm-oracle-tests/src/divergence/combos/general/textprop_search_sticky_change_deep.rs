@@ -2,12 +2,9 @@
 //! Tests property boundary traversal and insertion behavior with stickiness.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_next_single_property_change_across_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -30,8 +27,6 @@ fn deficiency_next_single_property_change_across_boundaries() {
 
 #[test]
 fn deficiency_previous_single_property_change_backwards() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -54,8 +49,6 @@ fn deficiency_previous_single_property_change_backwards() {
 
 #[test]
 fn deficiency_text_property_stickiness_front_rear() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -80,8 +73,6 @@ fn deficiency_text_property_stickiness_front_rear() {
 
 #[test]
 fn deficiency_next_property_change_with_nil_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -101,8 +92,6 @@ fn deficiency_next_property_change_with_nil_default() {
 
 #[test]
 fn deficiency_get_text_property_at_boundary_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -128,8 +117,6 @@ fn deficiency_get_text_property_at_boundary_positions() {
 
 #[test]
 fn deficiency_text_property_not_all_with_nested_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -152,8 +139,6 @@ fn deficiency_text_property_not_all_with_nested_props() {
 
 #[test]
 fn deficiency_add_text_properties_merges_intervals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -179,8 +164,6 @@ fn deficiency_add_text_properties_merges_intervals() {
 
 #[test]
 fn deficiency_remove_text_properties_partial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -203,8 +186,6 @@ fn deficiency_remove_text_properties_partial() {
 
 #[test]
 fn deficiency_set_text_properties_replaces_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -227,8 +208,6 @@ fn deficiency_set_text_properties_replaces_all() {
 
 #[test]
 fn deficiency_property_search_with_overlay_and_prop_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

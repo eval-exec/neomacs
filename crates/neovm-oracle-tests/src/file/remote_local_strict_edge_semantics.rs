@@ -8,12 +8,9 @@
 //! nil for directly accessible local files.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_file_remote_and_local_name_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((local "/tmp/neomacs-oracle-local.txt")
       (remote "/ssh:user@host:/tmp/remote.txt")

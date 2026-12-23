@@ -4,11 +4,8 @@
 //! create/cancel cycles.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_u5_process_adaptive_read_buffering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((proc (make-process :name "probe-adaptive"
                           :command (list shell-file-name shell-command-switch "true"))))
@@ -27,7 +24,6 @@ fn div_u5_process_adaptive_read_buffering() {
 
 #[test]
 fn div_u5_kill_buffer_query_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (generate-new-buffer " *probe-kbq*"))
       (log nil))
@@ -46,7 +42,6 @@ fn div_u5_kill_buffer_query_functions() {
 
 #[test]
 fn div_u5_window_scroll_functions_hook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-wsf*"))
       (log nil))
@@ -75,7 +70,6 @@ fn div_u5_window_scroll_functions_hook() {
 
 #[test]
 fn div_u5_timer_create_cancel_reorder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Printing raw `memq` tails would embed live timer vectors whose
     // HIGH/LOW/USEC/PSEC fields are wall-clock readings and can never match
     // across two processes; normalize membership to booleans and check the
@@ -113,7 +107,6 @@ fn div_u5_timer_create_cancel_reorder() {
 
 #[test]
 fn div_u5_condition_case_with_unwind_protect_cleanup_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((log nil))
   (catch 'done

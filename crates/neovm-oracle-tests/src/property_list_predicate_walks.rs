@@ -5,11 +5,8 @@
 //! number of predicate calls. Refresh GNU expectations with
 //! NEOVM_ORACLE_MODE=refresh UPDATE_EXPECT=1.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_plist_predicate_walks_reread_the_value_cell_after_the_call() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list
               (let* ((pl (list 'a 1 'b 2))
                      (r (plist-get pl 'a (lambda (x y)
@@ -53,7 +50,6 @@ fn oracle_plist_predicate_walks_reread_the_value_cell_after_the_call() {
 
 #[test]
 fn oracle_plist_predicate_walks_on_circular_plists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Each entry: (plist-put plist-member plist-get) results for a plist of
     // N pairs whose last cdr points back at the head. A signal reports the
     // index of the tail it carries and the predicate call count.
@@ -93,7 +89,6 @@ fn oracle_plist_predicate_walks_on_circular_plists() {
 
 #[test]
 fn oracle_list_walks_detect_cycles_entered_late() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU's FOR_EACH_TAIL Brent counter `q` is an unsigned short: cycles
     // entered past ~131K steps must still be found, by the same tail after
     // the same number of steps. Covers the PREDICATE and eq plist walks,

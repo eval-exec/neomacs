@@ -2,12 +2,9 @@
 //! Tests character and string width calculations with EIEIO objects and editing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_char_width_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -64,8 +61,6 @@ fn combo_eieio_char_width_basic() {
 
 #[test]
 fn combo_eieio_string_width_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -125,8 +120,6 @@ fn combo_eieio_string_width_edit() {
 
 #[test]
 fn combo_eieio_char_width_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -187,8 +180,6 @@ fn combo_eieio_char_width_narrow() {
 
 #[test]
 fn combo_eieio_char_width_overlay_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -256,8 +247,6 @@ fn combo_eieio_char_width_overlay_display() {
 
 #[test]
 fn combo_eieio_char_width_undo_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

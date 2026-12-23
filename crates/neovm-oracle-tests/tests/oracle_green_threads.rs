@@ -13,8 +13,6 @@
 
 use crate::common;
 
-use common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// Green threads with the default JIT enabled (round 3d2).
 const GREEN_THREADS: &[(&str, &str)] = &[("NEOVM_THREADS", "green")];
 
@@ -24,7 +22,6 @@ fn assert_green_oracle(form: &str, expected: expect_test::Expect) {
 
 #[test]
 fn green_thread_identity_name_liveness_and_self_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let ((worker
@@ -48,7 +45,6 @@ fn green_thread_identity_name_liveness_and_self_join() {
 
 #[test]
 fn green_ping_pong_dynamic_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -85,7 +81,6 @@ fn green_ping_pong_dynamic_bindings() {
 
 #[test]
 fn green_new_thread_sees_global_values_not_its_creators_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -106,7 +101,6 @@ fn green_new_thread_sees_global_values_not_its_creators_let() {
 
 #[test]
 fn green_parked_binding_survives_worker_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -137,7 +131,6 @@ fn green_parked_binding_survives_worker_gc() {
 
 #[test]
 fn green_join_internal_error_is_last_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -156,7 +149,6 @@ fn green_join_internal_error_is_last_error() {
 
 #[test]
 fn green_recursive_mutex_across_yields() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((mutex (make-mutex "g3d-recursive"))
@@ -190,7 +182,6 @@ fn green_recursive_mutex_across_yields() {
 
 #[test]
 fn green_mutex_unlock_by_another_thread_is_an_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let ((mutex (make-mutex)))
@@ -209,7 +200,6 @@ fn green_mutex_unlock_by_another_thread_is_an_error() {
 
 #[test]
 fn green_condition_wait_notify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((mutex (make-mutex "g3d-condition-mutex"))
@@ -251,7 +241,6 @@ fn green_condition_wait_notify() {
 
 #[test]
 fn green_condition_wait_keeps_the_recursive_count_and_notify_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((mutex (make-mutex))
@@ -286,7 +275,6 @@ fn green_condition_wait_keeps_the_recursive_count_and_notify_all() {
 
 #[test]
 fn green_signal_parked_thread() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((ready nil)
@@ -319,7 +307,6 @@ fn green_signal_parked_thread() {
 
 #[test]
 fn green_signal_ends_waits_for_a_mutex_and_a_condition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((held (make-mutex))
@@ -357,7 +344,6 @@ fn green_signal_ends_waits_for_a_mutex_and_a_condition() {
 
 #[test]
 fn green_signal_before_a_thread_runs_waits_for_its_first_switch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((log nil)
@@ -386,7 +372,6 @@ fn green_signal_before_a_thread_runs_waits_for_its_first_switch() {
 
 #[test]
 fn green_signal_to_the_main_thread_raises_nothing_in_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (list (thread-join (make-thread (lambda ()
@@ -401,7 +386,6 @@ fn green_signal_to_the_main_thread_raises_nothing_in_batch() {
 
 #[test]
 fn green_waits_let_other_threads_run() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let ((ran nil))
@@ -419,7 +403,6 @@ fn green_waits_let_other_threads_run() {
 
 #[test]
 fn green_killed_current_buffer_moves_and_signals_the_thread() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((buffer (get-buffer-create "g3d-killed"))
@@ -456,7 +439,6 @@ fn green_killed_current_buffer_moves_and_signals_the_thread() {
 
 #[test]
 fn green_buffer_disposition_t_keeps_and_silently_hides() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((kept (get-buffer-create "g3d-kept"))
@@ -490,7 +472,6 @@ fn green_buffer_disposition_t_keeps_and_silently_hides() {
 
 #[test]
 fn green_eight_threads_yield_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -528,7 +509,6 @@ fn green_eight_threads_yield_gc() {
 
 #[test]
 fn green_byte_compiled_parked_frames_survive_other_threads_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -562,7 +542,6 @@ fn green_byte_compiled_parked_frames_survive_other_threads_gc() {
 
 #[test]
 fn green_a_process_made_by_one_thread_is_every_threads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let ((proc (thread-join
@@ -582,7 +561,6 @@ fn green_a_process_made_by_one_thread_is_every_threads() {
 
 #[test]
 fn green_registers_abbrevs_and_kmacros_set_by_a_thread_are_mains() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -602,7 +580,6 @@ fn green_registers_abbrevs_and_kmacros_set_by_a_thread_are_mains() {
 
 #[test]
 fn green_a_minor_mode_and_a_face_defined_by_a_thread_are_mains() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -627,7 +604,6 @@ fn green_a_minor_mode_and_a_face_defined_by_a_thread_are_mains() {
 
 #[test]
 fn green_the_echo_area_and_the_time_zone_are_one_for_every_thread() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -645,7 +621,6 @@ fn green_the_echo_area_and_the_time_zone_are_one_for_every_thread() {
 
 #[test]
 fn green_memory_use_counts_include_every_threads_consing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let ((before (car (memory-use-counts))))
@@ -658,7 +633,6 @@ fn green_memory_use_counts_include_every_threads_consing() {
 
 #[test]
 fn green_a_profiler_started_by_a_thread_runs_for_every_thread() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -674,7 +648,6 @@ fn green_a_profiler_started_by_a_thread_runs_for_every_thread() {
 
 #[test]
 fn green_after_change_calls_a_thread_deferred_run_from_main() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let ((buffer (generate-new-buffer "g3w-combine"))
@@ -708,7 +681,6 @@ fn green_after_change_calls_a_thread_deferred_run_from_main() {
 
 #[test]
 fn green_alias_of_another_owners_binding_follows_the_new_base() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -743,7 +715,6 @@ fn green_alias_of_another_owners_binding_follows_the_new_base() {
 
 #[test]
 fn green_nested_alias_bindings_merge_with_the_targets_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -791,7 +762,6 @@ fn green_nested_alias_bindings_merge_with_the_targets_bindings() {
 
 #[test]
 fn green_alias_to_a_void_base_materializes_its_owner_slot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -825,7 +795,6 @@ fn green_alias_to_a_void_base_materializes_its_owner_slot() {
 
 #[test]
 fn green_alias_binding_follows_the_default_of_a_localized_target() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -862,7 +831,6 @@ fn green_alias_binding_follows_the_default_of_a_localized_target() {
 
 #[test]
 fn green_kill_and_remake_local_during_backtrace_exchange() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -894,7 +862,6 @@ fn green_kill_and_remake_local_during_backtrace_exchange() {
 /// the documented parallel-Lisp deviation (design-r3 section 9).
 #[test]
 fn green_backtrace_exchange_keeps_the_suspended_binding_owner_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_deviation_with_env_expect(
         r##"
 (progn
@@ -920,7 +887,6 @@ fn green_backtrace_exchange_keeps_the_suspended_binding_owner_local() {
 
 #[test]
 fn green_cleanup_switches_publish_every_carried_flow_to_peer_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -961,7 +927,6 @@ fn green_cleanup_switches_publish_every_carried_flow_to_peer_gc() {
 
 #[test]
 fn green_alias_to_a_constant_signals_in_the_resuming_owner() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -997,7 +962,6 @@ fn green_alias_to_a_constant_signals_in_the_resuming_owner() {
 
 #[test]
 fn green_alias_to_a_constant_signals_again_when_its_binding_pops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1034,7 +998,6 @@ fn green_alias_to_a_constant_signals_again_when_its_binding_pops() {
 
 #[test]
 fn green_alias_to_a_constant_retakes_the_condition_mutex_before_signalling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1074,7 +1037,6 @@ fn green_alias_to_a_constant_retakes_the_condition_mutex_before_signalling() {
 /// active binding's saved restore, preserving the older suspended binding.
 #[test]
 fn green_kill_and_remake_a_local_rebound_inside_backtrace_exchange() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1107,7 +1069,6 @@ fn green_kill_and_remake_a_local_rebound_inside_backtrace_exchange() {
 /// boundary itself is covered by the selection unit rows.
 #[test]
 fn green_worker_selection_calls_keep_gnu_batch_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((get (make-thread (lambda () (gui-get-selection 'PRIMARY))))
@@ -1126,7 +1087,6 @@ fn green_worker_selection_calls_keep_gnu_batch_values() {
 // (eval.c:2584-2592, data.c:1645-1657).
 #[test]
 fn green_thread_local_let_does_not_cross_threads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1145,7 +1105,6 @@ fn green_thread_local_let_does_not_cross_threads() {
 
 #[test]
 fn green_cross_thread_setq_exposes_the_latest_global_after_unlet() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1168,7 +1127,6 @@ fn green_cross_thread_setq_exposes_the_latest_global_after_unlet() {
 
 #[test]
 fn green_cross_thread_set_default_exposes_the_latest_global_after_unlet() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1193,7 +1151,6 @@ fn green_cross_thread_set_default_exposes_the_latest_global_after_unlet() {
 
 #[test]
 fn green_local_void_stays_local_and_the_worker_sees_global() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1222,7 +1179,6 @@ fn green_local_void_stays_local_and_the_worker_sees_global() {
 /// mirror would let A recurse past the new limit.
 #[test]
 fn green_a_parked_thread_obeys_another_threads_max_lisp_eval_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1251,7 +1207,6 @@ fn green_a_parked_thread_obeys_another_threads_max_lisp_eval_depth() {
 /// fix the limit kept the killed local 200.
 #[test]
 fn green_kill_local_variable_restores_the_default_max_lisp_eval_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1269,7 +1224,6 @@ fn green_kill_local_variable_restores_the_default_max_lisp_eval_depth() {
 /// src/buffer.c:1136-1245).
 #[test]
 fn green_kill_all_local_variables_restores_the_default_max_lisp_eval_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1289,7 +1243,6 @@ fn green_kill_all_local_variables_restores_the_default_max_lisp_eval_depth() {
 /// canonical default.
 #[test]
 fn green_kill_all_local_variables_in_a_thread_keeps_its_own_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1314,7 +1267,6 @@ fn green_kill_all_local_variables_in_a_thread_keeps_its_own_let() {
 /// parked across it obeys the new limit.
 #[test]
 fn green_a_parked_thread_obeys_another_threads_toplevel_max_lisp_eval_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1348,7 +1300,6 @@ fn green_a_parked_thread_obeys_another_threads_toplevel_max_lisp_eval_depth() {
 /// default when the old buffer is shown again (Option S r2, lead #21940).
 #[test]
 fn green_select_window_makes_the_depth_limit_follow_the_window_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1380,7 +1331,6 @@ fn green_select_window_makes_the_depth_limit_follow_the_window_buffer() {
 /// default limit.
 #[test]
 fn green_a_buffer_switch_makes_the_depth_limit_follow_the_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1406,7 +1356,6 @@ fn green_a_buffer_switch_makes_the_depth_limit_follow_the_buffer() {
 /// through busy-yield sync).
 #[test]
 fn green_main_claims_a_quit_flag_set_under_another_threads_inhibit_quit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((m (make-mutex))
@@ -1441,7 +1390,6 @@ fn green_main_claims_a_quit_flag_set_under_another_threads_inhibit_quit() {
 /// when it runs again). Both sides hold `inhibit-quit`, so nobody quits.
 #[test]
 fn green_a_parked_thread_sees_a_quit_flag_stored_while_it_waited() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((m (make-mutex))
@@ -1477,7 +1425,6 @@ fn green_a_parked_thread_sees_a_quit_flag_stored_while_it_waited() {
 /// clears it, and the parked thread sees the clear when it runs again.
 #[test]
 fn green_a_parked_thread_sees_its_quit_flag_cleared_while_it_waited() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((m (make-mutex))
@@ -1517,7 +1464,6 @@ fn green_a_parked_thread_sees_its_quit_flag_cleared_while_it_waited() {
 /// limit is the new local right away (Option S r2, lead #21940 item 5).
 #[test]
 fn green_set_buffer_local_toplevel_value_sets_the_current_buffers_depth_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1542,7 +1488,6 @@ fn green_set_buffer_local_toplevel_value_sets_the_current_buffers_depth_limit() 
 /// past the limit (bytecode.c:788). Option S r3 (lead #22094).
 #[test]
 fn green_a_local_in_a_third_buffer_leaves_other_switches_at_the_global_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1576,7 +1521,6 @@ fn green_a_local_in_a_third_buffer_leaves_other_switches_at_the_global_limit() {
 /// `maybe_quit` reads it, eval.c:1890). Option S r3 (lead #22079 item 4).
 #[test]
 fn green_a_buffer_local_inhibit_quit_follows_the_current_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let ((x (generate-new-buffer " gr-q")))
@@ -1605,7 +1549,6 @@ fn green_a_buffer_local_inhibit_quit_follows_the_current_buffer() {
 /// (lead #22248 B1). RED at b367aaf453: `(error error)`.
 #[test]
 fn green_an_uninterned_namesakes_kill_local_keeps_the_depth_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1633,7 +1576,6 @@ fn green_an_uninterned_namesakes_kill_local_keeps_the_depth_limit() {
 /// the other buffer keeps the default. Option S r4 (lead #22248 M2).
 #[test]
 fn green_an_automatic_local_depth_limit_follows_the_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1659,7 +1601,6 @@ fn green_an_automatic_local_depth_limit_follows_the_buffer() {
 /// (lead #22248 M3).
 #[test]
 fn green_kill_all_keeps_a_permanent_local_depth_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1687,7 +1628,6 @@ fn green_kill_all_keeps_a_permanent_local_depth_limit() {
 /// base's local limit. Option S r4 (lead #22248 M4).
 #[test]
 fn green_an_indirect_clone_has_its_bases_depth_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (progn
@@ -1713,7 +1653,6 @@ fn green_an_indirect_clone_has_its_bases_depth_limit() {
 /// quit. Attested against GNU Emacs 31.1 (`linux-gtk3`).
 #[test]
 fn green_condition_wait_quit_restores_mutex_and_lock_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((m (make-mutex))
@@ -1779,7 +1718,6 @@ fn green_condition_wait_quit_restores_mutex_and_lock_count() {
 /// :3842-3858). The body counter reads 2.
 #[test]
 fn green_b9_a_concurrent_require_of_a_loading_feature_loads_it_again() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((dir (make-temp-file "neovm-b9a" t)))
@@ -1815,7 +1753,6 @@ fn green_b9_a_concurrent_require_of_a_loading_feature_loads_it_again() {
 /// LOCAL-ISSUES entry.
 #[test]
 fn green_b9_b_cross_requires_reach_the_recursive_require_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((dir (make-temp-file "neovm-b9b" t)))
@@ -1848,7 +1785,6 @@ fn green_b9_b_cross_requires_reach_the_recursive_require_limit() {
 /// finishes, then A finishes X.
 #[test]
 fn green_b9_c_a_load_that_joins_a_requiring_thread_finishes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((dir (make-temp-file "neovm-b9c" t)))
@@ -1879,7 +1815,6 @@ fn green_b9_c_a_load_that_joins_a_requiring_thread_finishes() {
 /// list and all five loaded.
 #[test]
 fn green_b9_d_recursive_load_counts_across_threads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((dir (make-temp-file "neovm-b9d" t)))
@@ -1926,7 +1861,6 @@ that returned."
 /// 3cf5386bac: the four other threads counted only their own loads.
 #[test]
 fn green_b9_e_a_nested_load_parked_in_condition_wait_keeps_its_entry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((dir (make-temp-file "neovm-b9e" t))
@@ -1988,7 +1922,6 @@ that returned."
 /// fit exactly four, as in row (d).
 #[test]
 fn green_b9_f_throw_and_quit_out_of_a_load_restore_the_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((dir (make-temp-file "neovm-b9f" t))
@@ -2038,7 +1971,6 @@ that returned."
 /// entry and fit four. Every step is a mutex/condvar handshake.
 #[test]
 fn green_b9_g_an_interleaved_unwind_leaves_the_entry_gnu_leaves() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let* ((dir (make-temp-file "neovm-b9g" t))
@@ -2090,7 +2022,6 @@ fn green_b9_g_an_interleaved_unwind_leaves_the_entry_gnu_leaves() {
 /// asserts the owner was parallel and ran on the serial VM.
 #[test]
 fn green_debug_on_exit_from_a_thread_function_and_its_callee() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         DEBUG_ON_EXIT_FROM_A_THREAD_FORM,
         expect_test::expect![[r#""OK ((6.0 4) (1.5 1))""#]],
@@ -2105,7 +2036,6 @@ fn green_debug_on_exit_from_a_thread_function_and_its_callee() {
 /// `((6.0 0) (1.5 0))` against GNU's `((6.0 4) (1.5 1))`.
 #[test]
 fn green_debug_on_exit_from_a_thread_ignores_the_deleted_owner_engine_knob() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         DEBUG_ON_EXIT_FROM_A_THREAD_FORM,
         &[&[
@@ -2276,8 +2206,6 @@ fn assert_gnu_hangs_bounded(label: &str, marker: &str, form: &str) {
 fn green_main_deadlock_verdict_when_last_runnable_worker_exits_diverges_from_gnu_hang() {
     use std::process::Stdio;
     use std::time::{Duration, Instant};
-
-    return_if_neovm_enable_oracle_proptest_not_set!();
 
     // 1. Live attested GNU Emacs 31.1 marker-gated bounded hang contract (3/3 cases).
     assert_gnu_hangs_bounded(
@@ -2454,7 +2382,6 @@ fn green_main_deadlock_verdict_when_last_runnable_worker_exits_diverges_from_gnu
 /// instead of handing the raw event to Lisp.
 #[test]
 fn green_thread_signal_to_main_runs_thread_handle_event() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
 (let ((main (current-thread))

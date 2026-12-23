@@ -3,11 +3,9 @@
 //! hi-lock interactive highlighting with highlight-regexp.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx362_outline_mode_hide_show_subtree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t \"* Top\\n** Sub1\\n** Sub2\\n*** SubSub1\\n* Second\\nbody\\n\" \"* Top\\n** Sub1\\n** Sub2\\n*** SubSub1\\n* Second\\nbody\\n\")""#
     ]];
@@ -34,7 +32,6 @@ fn div_cx362_outline_mode_hide_show_subtree() {
 
 #[test]
 fn div_cx362_outline_hide_body_show_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* Top\\nhidden body 1\\n* Second\\nhidden body 2\\n\" \"* Top\\nhidden body 1\\n* Second\\nhidden body 2\\n\")""#
     ]];
@@ -57,7 +54,6 @@ fn div_cx362_outline_hide_body_show_all() {
 
 #[test]
 fn div_cx362_outline_minor_mode_custom_regexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-variable)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -81,7 +77,6 @@ fn div_cx362_outline_minor_mode_custom_regexp() {
 
 #[test]
 fn div_cx362_outline_promote_demote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -104,7 +99,6 @@ fn div_cx362_outline_promote_demote() {
 
 #[test]
 fn div_cx362_outline_next_prev_heading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (14 28 14 14)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -127,7 +121,6 @@ fn div_cx362_outline_next_prev_heading() {
 
 #[test]
 fn div_cx362_reveal_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -144,7 +137,6 @@ fn div_cx362_reveal_mode_availability() {
 
 #[test]
 fn div_cx362_hi_lock_highlight_regexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -164,7 +156,6 @@ fn div_cx362_hi_lock_highlight_regexp() {
 
 #[test]
 fn div_cx362_outline_level_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -187,7 +178,6 @@ fn div_cx362_outline_level_query() {
 
 #[test]
 fn div_cx362_allout_foldout_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -204,7 +194,6 @@ fn div_cx362_allout_foldout_availability() {
 
 #[test]
 fn div_cx362_outline_reveal_hilock_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

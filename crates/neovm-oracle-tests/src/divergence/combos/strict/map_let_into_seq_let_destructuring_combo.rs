@@ -2,11 +2,8 @@
 //! destructuring, map-into, seq-let, and seq-min-by/max-by with key.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_map_let_destructuring_into() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'map)
 (let ((m (list (cons 'a 1) (cons 'b 2) (cons 'c 3))))
@@ -26,7 +23,6 @@ fn div_v8_map_let_destructuring_into() {
 
 #[test]
 fn div_v8_seq_let_destructuring_min_max_by() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'seq)
 (require 'cl-lib)
@@ -45,7 +41,6 @@ fn div_v8_seq_let_destructuring_min_max_by() {
 
 #[test]
 fn div_v8_seq_zip_difference_intersection_sorted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'seq)
 (list (seq-mapn #'list '(1 2 3) '(a b c))

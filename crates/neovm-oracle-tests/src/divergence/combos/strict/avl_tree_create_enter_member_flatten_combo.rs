@@ -2,11 +2,8 @@
 //! compare function, enter/members/flatten, height, delete, and map.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_avl_tree_enter_member_flatten_height() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'avl-tree)
 (let ((tree (avl-tree-create (lambda (a b) (cond ((< a b) -1) ((> a b) 1) (t 0))))))
@@ -27,7 +24,6 @@ fn div_v8_avl_tree_enter_member_flatten_height() {
 
 #[test]
 fn div_v8_avl_tree_delete_root_min_max() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'avl-tree)
 (let ((tree (avl-tree-create (lambda (a b) (- a b)))))
@@ -45,7 +41,6 @@ fn div_v8_avl_tree_delete_root_min_max() {
 
 #[test]
 fn div_v8_avl_tree_map_copy_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'avl-tree)
 (let ((tree (avl-tree-create (lambda (a b) (- a b)))))

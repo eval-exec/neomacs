@@ -8,12 +8,9 @@
 //! function cell manipulation, symbol indirection, and dynamic dispatch.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_advice_around_defun_buffer_local_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -59,8 +56,6 @@ fn combo_advice_around_defun_buffer_local_marker_overlay_undo() {
 
 #[test]
 fn combo_advice_before_defun_textprop_marker_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -98,8 +93,6 @@ fn combo_advice_before_defun_textprop_marker_undo() {
 
 #[test]
 fn combo_advice_override_defun_with_buffer_local_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -142,8 +135,6 @@ fn combo_advice_override_defun_with_buffer_local_overlay() {
 
 #[test]
 fn combo_advice_defmacro_expansion_with_overlay_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -183,8 +174,6 @@ fn combo_advice_defmacro_expansion_with_overlay_marker() {
 
 #[test]
 fn combo_advice_chain_multiple_on_same_defun_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

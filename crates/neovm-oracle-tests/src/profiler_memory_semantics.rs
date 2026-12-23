@@ -5,12 +5,9 @@
 //! `profiler-memory-stop` returns whether the profiler had been running.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_profiler_memory_start_stop_running_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((initial (profiler-memory-running-p))
       (start (profiler-memory-start))

@@ -4,8 +4,6 @@
 //! Newman's lemma verification, reduction sequences, strongly normalizing terms,
 //! head reduction, leftmost-outermost strategy, and parallel reduction.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_ars_reduction_relation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Represent reduction relation as alist: ((from . (to1 to2 ...)) ...)
     // Compute one-step successors and check reducibility.
     let form = r#"(progn
@@ -60,8 +56,6 @@ fn oracle_prop_ars_reduction_relation() {
 
 #[test]
 fn oracle_prop_ars_reflexive_transitive_closure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute all terms reachable from a given start term (including itself).
     let form = r#"(progn
   (fset 'neovm--ars-successors
@@ -112,8 +106,6 @@ fn oracle_prop_ars_reflexive_transitive_closure() {
 
 #[test]
 fn oracle_prop_ars_normal_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find all normal forms (irreducible terms) in a relation.
     // Also compute all normal forms reachable from a given term.
     let form = r#"(progn
@@ -197,8 +189,6 @@ fn oracle_prop_ars_normal_forms() {
 
 #[test]
 fn oracle_prop_ars_church_rosser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Church-Rosser (confluence): if a ->* b and a ->* c, then exists d
     // such that b ->* d and c ->* d.
     // Test by checking all pairs of reachable terms share a common reduct.
@@ -283,8 +273,6 @@ fn oracle_prop_ars_church_rosser() {
 
 #[test]
 fn oracle_prop_ars_diamond_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Diamond property: if a -> b and a -> c (b != c), then exists d
     // such that b -> d and c -> d (all in one step).
     let form = r#"(progn
@@ -361,8 +349,6 @@ fn oracle_prop_ars_diamond_property() {
 
 #[test]
 fn oracle_prop_ars_newmans_lemma() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify Newman's lemma: a terminating, locally confluent ARS is confluent.
     // Local confluence: for every a -> b, a -> c, exists d: b ->* d, c ->* d.
     // Termination: no infinite reduction sequences (check via cycle detection).
@@ -469,8 +455,6 @@ fn oracle_prop_ars_newmans_lemma() {
 
 #[test]
 fn oracle_prop_ars_reduction_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find all reduction sequences from a start term to a normal form,
     // with a maximum depth to prevent infinite loops.
     let form = r#"(progn
@@ -524,8 +508,6 @@ fn oracle_prop_ars_reduction_sequences() {
 
 #[test]
 fn oracle_prop_ars_strongly_normalizing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A term is strongly normalizing (SN) if every reduction sequence
     // starting from it is finite. Equivalently: the term and all its
     // reducts are acyclic and eventually reach a normal form.
@@ -612,8 +594,6 @@ fn oracle_prop_ars_strongly_normalizing() {
 
 #[test]
 fn oracle_prop_ars_head_reduction_strategy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement leftmost-outermost (head) reduction: always pick the
     // first successor. Compare with rightmost (last successor) strategy.
     let form = r#"(progn
@@ -686,8 +666,6 @@ fn oracle_prop_ars_head_reduction_strategy() {
 
 #[test]
 fn oracle_prop_ars_parallel_reduction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parallel reduction on tree-structured terms: reduce all redexes
     // at every position simultaneously.
     // Terms: (node label left right) or (leaf val)
@@ -755,8 +733,6 @@ fn oracle_prop_ars_parallel_reduction() {
 
 #[test]
 fn oracle_prop_ars_reduction_graph_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute graph metrics: in-degree, out-degree, sources, sinks.
     let form = r#"(progn
   ;; Compute in-degree and out-degree for every term

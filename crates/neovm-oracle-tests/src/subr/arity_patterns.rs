@@ -5,8 +5,6 @@
 //! vs &rest (many), subrp predicate interaction, function arity validation
 //! systems, and dispatch mechanisms based on arity metadata.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_subr_arity_patterns_diverse_families() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test subr-arity across multiple function families: type predicates,
     // list operations, string operations, arithmetic, comparison, and
     // hash table functions. Verify return format is always (min . max).
@@ -73,8 +69,6 @@ fn oracle_prop_subr_arity_patterns_diverse_families() {
 
 #[test]
 fn oracle_prop_subr_arity_patterns_return_value_decomposition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Decompose subr-arity return values, verifying that car is always
     // a non-negative integer and cdr is either a non-negative integer
     // >= car or the symbol 'many. Test on a broad range of functions.
@@ -126,8 +120,6 @@ fn oracle_prop_subr_arity_patterns_return_value_decomposition() {
 
 #[test]
 fn oracle_prop_subr_arity_patterns_fixed_vs_variadic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Partition a large set of built-in functions into fixed, optional,
     // and variadic categories. Verify that the counts and membership
     // are consistent across evaluators.
@@ -208,8 +200,6 @@ fn oracle_prop_subr_arity_patterns_fixed_vs_variadic() {
 
 #[test]
 fn oracle_prop_subr_arity_patterns_subrp_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that subrp returns t for all objects that subr-arity can
     // handle, and that non-subr objects fail both predicates appropriately.
     let form = r#"(progn
@@ -270,8 +260,6 @@ fn oracle_prop_subr_arity_patterns_subrp_interaction() {
 
 #[test]
 fn oracle_prop_subr_arity_patterns_validation_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a validation system that checks whether a given argument count
     // is valid for a function, generates error messages, and provides
     // suggestions for valid argument counts.
@@ -354,8 +342,6 @@ Return (ok), (error MIN MAX ARGC), or (error MIN many ARGC)."
 
 #[test]
 fn oracle_prop_subr_arity_patterns_dispatch_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a function dispatch system that selects the best-matching
     // function from a candidate list based on the number of arguments.
     let form = r#"(progn
@@ -432,8 +418,6 @@ Prefer fixed > optional > variadic. Among equal specificity, prefer lower max."
 
 #[test]
 fn oracle_prop_subr_arity_patterns_boundary_calls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // For each function, verify we can call it at its minimum and maximum
     // arg counts, and that we get errors at min-1 and max+1.
     let form = r#"(progn

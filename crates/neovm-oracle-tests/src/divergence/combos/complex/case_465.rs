@@ -1,10 +1,8 @@
 /// Batch 465: process-lines, make-temp-file deep, backup ops, signal-process.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx465_process_lines_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -16,7 +14,6 @@ fn div_cx465_process_lines_basic() {
 
 #[test]
 fn div_cx465_process_lines_ignore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -28,7 +25,6 @@ fn div_cx465_process_lines_ignore() {
 
 #[test]
 fn div_cx465_signal_process_self() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -40,7 +36,6 @@ fn div_cx465_signal_process_self() {
 
 #[test]
 fn div_cx465_backup_file_ops_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (12 nil \"/tmp/test.el\" \"/tmp/test.el\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (backup-file-name-p "/tmp/test.el~")
@@ -53,7 +48,6 @@ fn div_cx465_backup_file_ops_deep() {
 
 #[test]
 fn div_cx465_file_name_split_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"\" \"a\" \"b\" \"c.d\") (\"a\" \"b\" \"c\") (\"\" \"\" \"\"))""#
     ]];
@@ -68,7 +62,6 @@ fn div_cx465_file_name_split_deep() {
 
 #[test]
 fn div_cx465_file_name_concat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"/tmp/sub/file.txt\" \"/tmp/file.txt\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (file-name-concat "/tmp" "sub" "file.txt")
@@ -79,7 +72,6 @@ fn div_cx465_file_name_concat() {
 
 #[test]
 fn div_cx465_make_temp_file_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t \"content\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-temp-file "neo-cx465-mtf-" nil ".txt" "content")))
@@ -94,7 +86,6 @@ fn div_cx465_make_temp_file_props() {
 
 #[test]
 fn div_cx465_file_writable_directory() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (file-writable-p "/tmp")
@@ -105,7 +96,6 @@ fn div_cx465_file_writable_directory() {
 
 #[test]
 fn div_cx465_directory_files_no_dots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((d (make-temp-file "neo-cx465-dir-" t)))
@@ -119,7 +109,6 @@ fn div_cx465_directory_files_no_dots() {
 
 #[test]
 fn div_cx465_format_time_string_fmt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"2024-06-16 14:30:00\" \"Sunday, 16 June 2024\" \"1718562600\")""#
     ]];
@@ -134,7 +123,6 @@ fn div_cx465_format_time_string_fmt() {
 
 #[test]
 fn div_cx465_decode_time_extended() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2024 6 16 14 30 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((dt (decode-time (encode-time 0 30 14 16 6 2024 nil))))
@@ -147,7 +135,6 @@ fn div_cx465_decode_time_extended() {
 
 #[test]
 fn div_cx465_time_elapse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function time-elapse)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((t1 (current-time)))
@@ -158,7 +145,6 @@ fn div_cx465_time_elapse() {
 
 #[test]
 fn div_cx465_process_file_dest() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hello world\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -170,7 +156,6 @@ fn div_cx465_process_file_dest() {
 
 #[test]
 fn div_cx465_call_process_to_string_dest() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"call-process-test\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -182,7 +167,6 @@ fn div_cx465_call_process_to_string_dest() {
 
 #[test]
 fn div_cx465_rename_buffer_no_unique() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \" *cx465-rn-new*\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((b (get-buffer-create " *cx465-rn*")))

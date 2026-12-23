@@ -6,12 +6,9 @@
 //! list arguments and permits a non-list final argument.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_append_copies_prefix_and_shares_final_tail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((prefix (list 'a 'b))
        (tail (list 'c 'd))
@@ -33,8 +30,6 @@ fn oracle_append_copies_prefix_and_shares_final_tail() {
 
 #[test]
 fn oracle_append_sequence_arguments_and_dotted_tail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((bv (make-bool-vector 4 nil)))
   (aset bv 1 t)
@@ -59,8 +54,6 @@ fn oracle_append_sequence_arguments_and_dotted_tail() {
 
 #[test]
 fn oracle_append_rejects_char_table_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU fns.c:concat_to_list accepts vectors, strings, bool-vectors,
     // closures, nil, and conses.  Char-tables are not accepted here even
     // though `copy-sequence` accepts them.
@@ -79,8 +72,6 @@ fn oracle_append_rejects_char_table_like_gnu() {
 
 #[test]
 fn oracle_append_vconcat_accept_byte_code_but_concat_rejects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:concat_to_list and concat_to_vector accept CLOSUREP
     // arguments, which includes byte-code functions.  concat_to_string does
     // not accept CLOSUREP and signals `wrong-type-argument' with `sequencep'.
@@ -104,8 +95,6 @@ fn oracle_append_vconcat_accept_byte_code_but_concat_rejects() {
 
 #[test]
 fn oracle_nconc_mutates_prefix_and_shares_tail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((a (list 'a1 'a2))
        (b (list 'b1 'b2))
@@ -127,8 +116,6 @@ fn oracle_nconc_mutates_prefix_and_shares_tail() {
 
 #[test]
 fn oracle_nconc_nil_arguments_and_dotted_tail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((a (list 'a))
        (b (list 'b))
@@ -151,8 +138,6 @@ fn oracle_nconc_nil_arguments_and_dotted_tail() {
 
 #[test]
 fn oracle_nconc_overwrites_dotted_nonfinal_tail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((dotted (cons 'head 'old-tail))
        (tail (list 'new-tail))

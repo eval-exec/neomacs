@@ -6,13 +6,11 @@
 //! Neomacs vs 2 in GNU. One focused #[test] per byte.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 macro_rules! sb {
     ($name:ident, $byte:expr) => {
         #[test]
         fn $name() {
-            return_if_neovm_enable_oracle_proptest_not_set!();
             crate::common::assert_oracle_parity(&format!(
                 "(string-bytes (decode-coding-string (unibyte-string {}) 'utf-8))",
                 $byte

@@ -3,8 +3,6 @@
 //! reduced product of domains, abstract interpretation of loops with
 //! widening, domain meet/join operations, transfer functions for arithmetic.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_abstract_domain_interval_lattice_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Interval domain: (lo . hi) where lo/hi are integers or 'neginf/'posinf.
     // bot = nil, top = (neginf . posinf).
     let form = r#"(progn
@@ -122,8 +118,6 @@ fn oracle_prop_abstract_domain_interval_lattice_ops() {
 
 #[test]
 fn oracle_prop_abstract_domain_sign_transfer_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Sign domain: bot, neg, zero, pos, top
   ;; Full transfer functions for add, sub, mul, div, mod, abs, negate
@@ -229,8 +223,6 @@ fn oracle_prop_abstract_domain_sign_transfer_functions() {
 
 #[test]
 fn oracle_prop_abstract_domain_congruence_domain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Congruence domain: (mod . rem) means value = rem (mod mod)
     // top = (0 . 0) meaning any value, bot = nil
     let form = r#"(progn
@@ -347,8 +339,6 @@ fn oracle_prop_abstract_domain_congruence_domain() {
 
 #[test]
 fn oracle_prop_abstract_domain_reduced_product() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Reduced product: (sign . interval). After each operation,
     // reduce by using sign info to narrow interval and vice versa.
     let form = r#"(progn
@@ -445,8 +435,6 @@ fn oracle_prop_abstract_domain_reduced_product() {
 
 #[test]
 fn oracle_prop_abstract_domain_loop_widening_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Interval domain helpers
   (fset 'neovm--lw-le
@@ -598,8 +586,6 @@ fn oracle_prop_abstract_domain_loop_widening_narrowing() {
 
 #[test]
 fn oracle_prop_abstract_domain_lattice_laws() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Test lattice algebraic laws on sign domain
   (fset 'neovm--ll-join
@@ -667,8 +653,6 @@ fn oracle_prop_abstract_domain_lattice_laws() {
 
 #[test]
 fn oracle_prop_abstract_domain_compound_transfer_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Evaluate compound expressions in the interval domain
     let form = r#"(progn
   (fset 'neovm--ctf-le

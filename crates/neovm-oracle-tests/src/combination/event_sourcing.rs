@@ -3,8 +3,6 @@
 //! snapshot with replay, event versioning/migration, saga/process manager,
 //! and command validation before event creation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_combination_event_sourcing_store() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-es-store nil)
   (defvar neovm--test-es-seq 0)
@@ -84,8 +80,6 @@ fn oracle_prop_combination_event_sourcing_store() {
 
 #[test]
 fn oracle_prop_combination_event_sourcing_aggregate_reconstruction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((events '((:type account-opened :payload (:name "Alice" :balance 0))
                           (:type deposited :payload (:amount 500))
                           (:type withdrawn :payload (:amount 100))
@@ -151,8 +145,6 @@ fn oracle_prop_combination_event_sourcing_aggregate_reconstruction() {
 
 #[test]
 fn oracle_prop_combination_event_sourcing_projection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((events '((:type user-registered :data (:user "alice" :email "a@x.com"))
                           (:type user-registered :data (:user "bob" :email "b@x.com"))
                           (:type order-placed :data (:user "alice" :item "book" :price 20))
@@ -205,8 +197,6 @@ fn oracle_prop_combination_event_sourcing_projection() {
 
 #[test]
 fn oracle_prop_combination_event_sourcing_snapshot_replay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* (;; All events in order with sequence numbers
                          (all-events '((:seq 1 :type add-item :data (:item "a" :qty 10))
                                        (:seq 2 :type add-item :data (:item "b" :qty 5))
@@ -268,8 +258,6 @@ fn oracle_prop_combination_event_sourcing_snapshot_replay() {
 
 #[test]
 fn oracle_prop_combination_event_sourcing_versioning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* (;; Mix of v1 and v2 events
                          (raw-events
                           '((:version 1 :type purchase :amount 100 :customer "alice")
@@ -333,8 +321,6 @@ fn oracle_prop_combination_event_sourcing_versioning() {
 
 #[test]
 fn oracle_prop_combination_event_sourcing_saga() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-saga-log nil)
   (unwind-protect
@@ -430,8 +416,6 @@ fn oracle_prop_combination_event_sourcing_saga() {
 
 #[test]
 fn oracle_prop_combination_event_sourcing_command_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* (;; Current aggregate state (account)
                          (make-account
                           (lambda (id name balance status)

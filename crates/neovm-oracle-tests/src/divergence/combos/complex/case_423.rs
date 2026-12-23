@@ -7,12 +7,10 @@
 //! overlay-recenter, and make-frame on tty deeper.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// process-send-eof: sending EOF to a process.
 #[test]
 fn div_cx423_process_send_eof() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hello\\n\\nProcess neo-cx423-eof finished\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +41,6 @@ fn div_cx423_process_send_eof() {
 /// overlay-recenter: rearranging overlay list.
 #[test]
 fn div_cx423_overlay_recenter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -61,7 +58,6 @@ fn div_cx423_overlay_recenter() {
 /// properties without font-lock interference.
 #[test]
 fn div_cx423_with_propertized_buffer_substring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (void-function with-propertized-buffer-substring)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -82,7 +78,6 @@ fn div_cx423_with_propertized_buffer_substring() {
 /// keymap-unset / keymap-canonicalize.
 #[test]
 fn div_cx423_keymap_unset_canonicalize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (keymap (98 . backward-char) (97))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -99,7 +94,6 @@ fn div_cx423_keymap_unset_canonicalize() {
 /// terminal-parameter / set-terminal-parameter.
 #[test]
 fn div_cx423_terminal_parameter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (test-val nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -115,7 +109,6 @@ fn div_cx423_terminal_parameter() {
 /// buffer-swap-text with narrowed regions.
 #[test]
 fn div_cx423_buffer_swap_text_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments buffer-swap-text 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -136,7 +129,6 @@ fn div_cx423_buffer_swap_text_narrow() {
 /// window-state-put with buffer parameter.
 #[test]
 fn div_cx423_window_state_put_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -153,7 +145,6 @@ fn div_cx423_window_state_put_buffer() {
 /// font-driver-available-p: checking font driver support.
 #[test]
 fn div_cx423_font_driver_available() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (void-function nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -167,7 +158,6 @@ fn div_cx423_font_driver_available() {
 /// encode-coding-region / decode-coding-region in buffer.
 #[test]
 fn div_cx423_encode_decode_coding_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 \"h\\303\\251llo\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -184,7 +174,6 @@ fn div_cx423_encode_decode_coding_region() {
 /// read with different readtables (standard vs custom).
 #[test]
 fn div_cx423_read_with_readtable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK '(a b c)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -200,7 +189,6 @@ fn div_cx423_read_with_readtable() {
 /// print-gensym: printing uninterned symbols with #: notation.
 #[test]
 fn div_cx423_print_gensym() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK \"#:test-sym\"""##]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -215,7 +203,6 @@ fn div_cx423_print_gensym() {
 /// eval-after-load: deferred evaluation after feature load.
 #[test]
 fn div_cx423_eval_after_load() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable emacs)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -233,7 +220,6 @@ fn div_cx423_eval_after_load() {
 /// process-send-string: sending data and checking process-status.
 #[test]
 fn div_cx423_process_send_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -258,7 +244,6 @@ fn div_cx423_process_send_string() {
 /// marker positioning through undo operations.
 #[test]
 fn div_cx423_marker_undo_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -277,7 +262,6 @@ fn div_cx423_marker_undo_position() {
 /// overlay evaporate on deletion: overlay auto-removal.
 #[test]
 fn div_cx423_overlay_evaporate_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function overlay-live-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -296,7 +280,6 @@ fn div_cx423_overlay_evaporate_delete() {
 /// make-frame on tty with different parameters.
 #[test]
 fn div_cx423_make_frame_tty_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -313,7 +296,6 @@ fn div_cx423_make_frame_tty_deep() {
 /// insert-buffer-substring with properties.
 #[test]
 fn div_cx423_insert_buffer_substring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -334,7 +316,6 @@ fn div_cx423_insert_buffer_substring() {
 /// function called with many arguments (apply with large arg list).
 #[test]
 fn div_cx423_apply_many_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1275""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -348,7 +329,6 @@ fn div_cx423_apply_many_args() {
 /// narrowing + widen + point restoration.
 #[test]
 fn div_cx423_narrow_widen_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 7""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

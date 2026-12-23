@@ -3,8 +3,6 @@
 //! funcall vs apply differences, meta-circular evaluation, function
 //! composition via apply, and dynamic dispatch using eval.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_eval_apply_quoted_forms_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; eval strips one level of quoting
   (eval '(+ 1 2))
@@ -40,8 +36,6 @@ fn oracle_prop_eval_apply_quoted_forms_deep() {
 
 #[test]
 fn oracle_prop_eval_dynamically_constructed_code() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build progressively complex forms and evaluate them
     let form = r#"(let ((results nil))
   ;; Build arithmetic expressions dynamically
@@ -80,8 +74,6 @@ fn oracle_prop_eval_dynamically_constructed_code() {
 
 #[test]
 fn oracle_prop_apply_variable_arg_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; apply with progressively longer trailing arg lists
   (apply #'+ '())
@@ -114,8 +106,6 @@ fn oracle_prop_apply_variable_arg_lists() {
 
 #[test]
 fn oracle_prop_funcall_vs_apply_differences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // funcall passes args directly; apply spreads the last arg
     let form = r#"(let ((fn (lambda (&rest args) args)))
   (list
@@ -148,8 +138,6 @@ fn oracle_prop_funcall_vs_apply_differences() {
 
 #[test]
 fn oracle_prop_eval_meta_circular_step() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a mini evaluator that handles a subset of Elisp
     // and compare its results with eval
     let form = r#"(progn
@@ -236,8 +224,6 @@ fn oracle_prop_eval_meta_circular_step() {
 
 #[test]
 fn oracle_prop_apply_function_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use apply to implement function composition, pipeline, and juxt
     let form = r#"(progn
   ;; compose: (compose f g) returns a function that applies g then f
@@ -300,8 +286,6 @@ fn oracle_prop_apply_function_composition() {
 
 #[test]
 fn oracle_prop_eval_dynamic_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a simple object system with method dispatch using eval/funcall
     let form = r#"(progn
   ;; Make an "object" as an alist of methods
@@ -355,8 +339,6 @@ fn oracle_prop_eval_dynamic_dispatch() {
 
 #[test]
 fn oracle_prop_eval_apply_function_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A function dispatch table where operations are looked up by name,
     // and args are dynamically assembled and applied.
     let form = r#"(let ((ops (list

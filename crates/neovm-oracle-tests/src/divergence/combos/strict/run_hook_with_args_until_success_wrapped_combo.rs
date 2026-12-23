@@ -3,11 +3,8 @@
 //! add-hook/remove-hook with append depth + buffer-local hooks.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_run_hook_with_args_until_success_failure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((probe-hook-rha nil))
   (add-hook 'probe-hook-rha (lambda (x) (and (> x 5) 'big)))
@@ -25,7 +22,6 @@ fn div_v8_run_hook_with_args_until_success_failure() {
 
 #[test]
 fn div_v8_run_hook_wrapped_add_hook_append_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((probe-hook-wrapped nil)
       (order nil))
@@ -46,7 +42,6 @@ fn div_v8_run_hook_wrapped_add_hook_append_depth() {
 
 #[test]
 fn div_v8_add_remove_hook_buffer_local_combination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((probe-hook-ar nil)
       (log nil))

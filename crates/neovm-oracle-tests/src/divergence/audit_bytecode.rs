@@ -7,11 +7,9 @@
 //! mutable capture), byte-compile-function-p, and dynamic let.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_abc_byte_compile_function_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil void-function void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_abc_byte_compile_function_p() {
 
 #[test]
 fn div_abc_lexical_closure_called() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 50""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -37,7 +34,6 @@ fn div_abc_lexical_closure_called() {
 
 #[test]
 fn div_abc_independent_closures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -51,7 +47,6 @@ fn div_abc_independent_closures() {
 
 #[test]
 fn div_abc_mutable_closure_counter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -64,7 +59,6 @@ fn div_abc_mutable_closure_counter() {
 
 #[test]
 fn div_abc_recursive_compiled_defun() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 120""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -79,7 +73,6 @@ fn div_abc_recursive_compiled_defun() {
 
 #[test]
 fn div_abc_condition_case_compiled_arith() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :caught""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -91,7 +84,6 @@ fn div_abc_condition_case_compiled_arith() {
 
 #[test]
 fn div_abc_unwind_protect_cleanup_on_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -105,7 +97,6 @@ fn div_abc_unwind_protect_cleanup_on_error() {
 
 #[test]
 fn div_abc_unwind_protect_throw_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:thrown nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -120,7 +111,6 @@ fn div_abc_unwind_protect_throw_cleanup() {
 
 #[test]
 fn div_abc_save_excursion_restores_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -136,7 +126,6 @@ fn div_abc_save_excursion_restores_point() {
 
 #[test]
 fn div_abc_save_restriction_restores() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 4""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -152,7 +141,6 @@ fn div_abc_save_restriction_restores() {
 
 #[test]
 fn div_abc_dynamic_let_many_vars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 15""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -164,7 +152,6 @@ fn div_abc_dynamic_let_many_vars() {
 
 #[test]
 fn div_abc_apply_spread_compiled() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 6""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -176,7 +163,6 @@ fn div_abc_apply_spread_compiled() {
 
 #[test]
 fn div_abc_compiled_loop_accumulate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 45""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -188,7 +174,6 @@ fn div_abc_compiled_loop_accumulate() {
 
 #[test]
 fn div_abc_compiled_and_or_short_circuit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -202,7 +187,6 @@ fn div_abc_compiled_and_or_short_circuit() {
 
 #[test]
 fn div_abc_compiled_cond_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :small""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

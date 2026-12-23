@@ -1,15 +1,11 @@
 //! Oracle parity tests for predicate primitives.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_err_kind, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_numberp_wrong_arity_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(numberp)";
     let (oracle, neovm) = eval_oracle_and_neovm(form);
 
@@ -18,8 +14,6 @@ fn oracle_prop_numberp_wrong_arity_error() {
 
 #[test]
 fn oracle_prop_null_fixed_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     for (form, expected) in [
         ("(null nil)", "OK t"),
         ("(null 1)", "OK nil"),
@@ -39,8 +33,6 @@ proptest! {
     fn oracle_prop_numberp_int(
         a in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(numberp {})", a);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
 
@@ -53,8 +45,6 @@ proptest! {
     fn oracle_prop_numberp_float(
         a in -100_000.0f64..100_000.0f64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(numberp {})", a);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
 
@@ -67,8 +57,6 @@ proptest! {
     fn oracle_prop_integerp_int(
         a in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(integerp {})", a);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
 
@@ -81,8 +69,6 @@ proptest! {
     fn oracle_prop_integerp_float(
         a in -100_000.0f64..100_000.0f64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(integerp {})", a);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
 
@@ -95,8 +81,6 @@ proptest! {
     fn oracle_prop_floatp_int(
         a in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(floatp {})", a);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
 
@@ -109,8 +93,6 @@ proptest! {
     fn oracle_prop_floatp_float(
         a in -100_000.0f64..100_000.0f64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(floatp {})", a);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
 
@@ -124,8 +106,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let checks = [
             (format!("(consp (cons {} {}))", a, b), "OK t"),
             (format!("(listp (cons {} {}))", a, b), "OK t"),

@@ -1,12 +1,9 @@
 //! Divergence tests: text property stickiness, rear-nonsticky, front-sticky deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_sticky_insert_between_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold italic italic)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -21,8 +18,6 @@ fn divergence_sticky_insert_between_props() {
 
 #[test]
 fn divergence_sticky_delete_at_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (bold italic #(\"AAABBBB\" 0 3 (face bold) 3 7 (face italic)))""#
     ]];
@@ -40,8 +35,6 @@ fn divergence_sticky_delete_at_boundary() {
 
 #[test]
 fn divergence_sticky_insert_with_default_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (nil bold nil nil #(\"_XX__\" 1 3 (face bold front-sticky t rear-nonsticky nil)))""#
     ]];
@@ -61,8 +54,6 @@ fn divergence_sticky_insert_with_default_props() {
 
 #[test]
 fn divergence_sticky_propagate_after_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold nil nil bold)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -79,8 +70,6 @@ fn divergence_sticky_propagate_after_insert() {
 
 #[test]
 fn divergence_text_props_after_replace_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (bold nil bold #(\"foo QUX baz\" 0 4 (face bold) 7 11 (face bold)))""#
     ]];
@@ -100,8 +89,6 @@ fn divergence_text_props_after_replace_match() {
 
 #[test]
 fn divergence_text_props_after_kill_yank() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (bold italic #(\"Hello World\" 0 6 (face bold) 6 10 (face italic) 10 11 (rear-nonsticky t face italic)))""#
     ]];
@@ -121,8 +108,6 @@ fn divergence_text_props_after_kill_yank() {
 
 #[test]
 fn divergence_text_props_substring_no_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold nil \"ell\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((s (propertize "Hello" 'face 'bold))
@@ -136,8 +121,6 @@ fn divergence_text_props_substring_no_props() {
 
 #[test]
 fn divergence_sticky_multi_prop_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold highlight nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -153,8 +136,6 @@ fn divergence_sticky_multi_prop_insert() {
 
 #[test]
 fn divergence_text_props_field() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (f1 nil nil 1 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -172,8 +153,6 @@ fn divergence_text_props_field() {
 
 #[test]
 fn divergence_text_props_intangibility() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t nil #(\"beforeintangibleafter\" 6 16 (intangible t)))""#
     ]];

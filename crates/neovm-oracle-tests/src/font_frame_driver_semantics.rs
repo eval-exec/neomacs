@@ -7,12 +7,8 @@
 //! display (`check_window_system (NULL)`), all in `src/font.c`,
 //! `src/frame.c` and `src/xfaces.c`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_font_primitives_on_a_frame_without_font_drivers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (font-family-list)
@@ -34,8 +30,6 @@ fn oracle_font_primitives_on_a_frame_without_font_drivers() {
 /// `src/xfaces.c:3956-3982`); the batch initial frame never has one.
 #[test]
 fn oracle_terminal_frame_has_no_font_parameter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list (assq 'font-parameter (frame-parameters))
       (frame-parameter nil 'font-parameter))

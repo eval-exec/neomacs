@@ -3,11 +3,9 @@
 //! `seq-reduce`, `seq-find`, `seq-contains-p` across types.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx194_seq_map_indexed_across_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((0 . a) (1 . b) (2 . c)) ((0 . 10) (1 . 20) (2 . 30)) ((0 . 97) (1 . 98) (2 . 99)))""#
     ]];
@@ -24,7 +22,6 @@ fn div_cx194_seq_map_indexed_across_types() {
 
 #[test]
 fn div_cx194_seq_sort_by_with_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((1 . \"a\") (1 . \"e\") (3 . \"c\") (4 . \"d\") (5 . \"b\")) ((1 . \"a\") (5 . \"b\") (3 . \"c\") (4 . \"d\") (1 . \"e\")) (9 6 5 4 3 2 1 1))""#
     ]];
@@ -41,7 +38,6 @@ fn div_cx194_seq_sort_by_with_key() {
 
 #[test]
 fn div_cx194_seq_group_by_partition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-evenp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -57,7 +53,6 @@ fn div_cx194_seq_group_by_partition() {
 
 #[test]
 fn div_cx194_seq_uniq_with_test() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 2 3 4) (\"A\" \"a\" \"B\" \"b\") (104 101 108 111) (1 2 3))""#
     ]];
@@ -74,7 +69,6 @@ fn div_cx194_seq_uniq_with_test() {
 
 #[test]
 fn div_cx194_seq_find_position_contains() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-evenp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -92,7 +86,6 @@ fn div_cx194_seq_find_position_contains() {
 
 #[test]
 fn div_cx194_seq_reduce_with_initial_and_into() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (15 (3 2 1) 9 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -107,7 +100,6 @@ fn div_cx194_seq_reduce_with_initial_and_into() {
 
 #[test]
 fn div_cx194_subseq_take_drop_nthcdr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((2 3 4 5) (2 3) (1 2 3 4) (1 2 3) (3 4 5) (1 2 3) (4 5))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -126,7 +118,6 @@ fn div_cx194_subseq_take_drop_nthcdr() {
 
 #[test]
 fn div_cx194_seq_concatenate_into_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 2 3 4 53 54) [1 2 3 4 53 54] \"ABcd\" [1 2 3] (1 2 3) (97 98 99))""#
     ]];
@@ -145,7 +136,6 @@ fn div_cx194_seq_concatenate_into_types() {
 
 #[test]
 fn div_cx194_seq_set_operations_with_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 3) 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -161,7 +151,6 @@ fn div_cx194_seq_set_operations_with_key() {
 
 #[test]
 fn div_cx194_seq_do_each_and_for_each() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((10 20 30) ((0 . 10) (1 . 20) (2 . 30)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -178,7 +167,6 @@ fn div_cx194_seq_do_each_and_for_each() {
 
 #[test]
 fn div_cx194_seq_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

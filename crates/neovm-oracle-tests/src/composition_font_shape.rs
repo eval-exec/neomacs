@@ -8,14 +8,10 @@
 //! oracle here exercises the composition plumbing both editors support
 //! without fonts: `compose-gstring-for-terminal`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_terminal_composition_fills_glyph_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(condition-case err
                       (let* ((gstring (composition-get-gstring 0 2 nil "->"))
                              (shaped (compose-gstring-for-terminal gstring 'L2R)))
@@ -37,8 +33,6 @@ fn oracle_prop_terminal_composition_fills_glyph_slots() {
 
 #[test]
 fn oracle_prop_terminal_composition_covers_the_whole_run() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(condition-case err
                       (let* ((gstring (composition-get-gstring 0 3 nil "-->"))
                              (shaped (compose-gstring-for-terminal gstring 'L2R)))
@@ -56,8 +50,6 @@ fn oracle_prop_terminal_composition_covers_the_whole_run() {
 
 #[test]
 fn oracle_find_composition_reuses_gstring_work_and_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((a (concat "e" (string #x0301)))
        (b (concat "a" (string #x0301))))
   (with-temp-buffer

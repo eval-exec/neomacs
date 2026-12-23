@@ -4,11 +4,9 @@
 //! overlays at boundaries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx188_next_property_change_text_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 8 12 18 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_cx188_next_property_change_text_only() {
 
 #[test]
 fn div_cx188_previous_property_change_text_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (18 18 12 8 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -48,7 +45,6 @@ fn div_cx188_previous_property_change_text_only() {
 
 #[test]
 fn div_cx188_next_single_property_change_with_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 7 9 13 17)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -69,7 +65,6 @@ fn div_cx188_next_single_property_change_with_overlay() {
 
 #[test]
 fn div_cx188_text_property_any_with_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 15 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -88,7 +83,6 @@ fn div_cx188_text_property_any_with_predicate() {
 
 #[test]
 fn div_cx188_text_property_not_all_with_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 5 nil 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -106,7 +100,6 @@ fn div_cx188_text_property_not_all_with_nil() {
 
 #[test]
 fn div_cx188_text_property_search_forward_with_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil 13 17)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -131,7 +124,6 @@ fn div_cx188_text_property_search_forward_with_value() {
 
 #[test]
 fn div_cx188_get_char_property_with_overlay_priority_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (bold italic underline underline italic bold bold)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -159,7 +151,6 @@ fn div_cx188_get_char_property_with_overlay_priority_chain() {
 
 #[test]
 fn div_cx188_set_text_properties_clear_then_re_add() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((face italic) (face italic) (face italic) nil 6)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -181,7 +172,6 @@ fn div_cx188_set_text_properties_clear_then_re_add() {
 
 #[test]
 fn div_cx188_sticky_props_after_insertion_at_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"abcdXefYghij\" 2 4 (p :core rear-nonsticky t front-sticky nil) 5 7 (p :core rear-nonsticky t front-sticky nil)) :core nil :core nil nil)""#
     ]];
@@ -209,7 +199,6 @@ fn div_cx188_sticky_props_after_insertion_at_boundary() {
 
 #[test]
 fn div_cx188_text_prop_interval_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

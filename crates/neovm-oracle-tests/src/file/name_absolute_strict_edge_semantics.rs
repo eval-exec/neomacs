@@ -4,12 +4,9 @@
 //! absolute, but `~USER` is absolute only when USER names an existing login.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_file_name_absolute_p_tilde_user_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((unlikely-user "~neomacs-oracle-user-that-should-not-exist-9f4e4f54b7"))
   (list

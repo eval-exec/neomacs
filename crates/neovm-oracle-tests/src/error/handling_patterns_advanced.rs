@@ -3,8 +3,6 @@
 //! Covers: retry with backoff, circuit breaker, error aggregation,
 //! timeout simulation, fallback chains, resource pools, transactions.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_err_adv_retry_exponential_backoff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate retry with exponential backoff: attempt counter doubles
     // each retry.  Succeeds on attempt 4.  Track delays.
     let form = r#"(let ((attempt 0)
@@ -43,8 +39,6 @@ fn oracle_prop_err_adv_retry_exponential_backoff() {
 
 #[test]
 fn oracle_prop_err_adv_circuit_breaker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Circuit breaker: after 3 consecutive failures, go to "open"
     // state and fail fast without attempting the operation.
     let form = r#"(let ((failure-count 0)
@@ -85,8 +79,6 @@ fn oracle_prop_err_adv_circuit_breaker() {
 
 #[test]
 fn oracle_prop_err_adv_aggregate_all_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Process all items, collect errors and successes separately,
     // then return both.  Validates division, type checks, bounds.
     let form = r#"(let ((items '((div 10 2) (div 10 0) (div 15 3)
@@ -123,8 +115,6 @@ fn oracle_prop_err_adv_aggregate_all_errors() {
 
 #[test]
 fn oracle_prop_err_adv_timeout_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a timeout: a "long-running" loop that throws 'timeout
     // after exceeding a step budget.
     let form = r#"(let ((budget 10)
@@ -158,8 +148,6 @@ fn oracle_prop_err_adv_timeout_simulation() {
 
 #[test]
 fn oracle_prop_err_adv_fallback_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Try multiple strategies in order; first success wins.
     let form = r#"(let ((strategies
                          (list
@@ -203,8 +191,6 @@ fn oracle_prop_err_adv_fallback_chain() {
 
 #[test]
 fn oracle_prop_err_adv_resource_pool() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pool of 3 resources.  Acquire, use (may fail), always release.
     // Track pool state and operation log.
     let form = r#"(let ((pool '(r1 r2 r3))
@@ -259,8 +245,6 @@ fn oracle_prop_err_adv_resource_pool() {
 
 #[test]
 fn oracle_prop_err_adv_transaction_savepoints() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a transaction log with savepoints.  On error, roll back
     // to the last savepoint (discard operations after it).
     let form = r#"(let ((tx-log nil)

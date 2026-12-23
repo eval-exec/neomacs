@@ -7,11 +7,8 @@
 //! float reaching a fixnum-only site, a handler reading unboxed floats, a
 //! collection in the middle of a chain, and a whole nbody run.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_prop_jit_flonum_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defalias 'neovm--jit-flonum-identity
     (byte-compile
@@ -37,7 +34,6 @@ fn oracle_prop_jit_flonum_identity() {
 
 #[test]
 fn oracle_prop_jit_flonum_fixnum_and_mixed_chains() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defalias 'neovm--jit-flonum-chain
     (byte-compile (lambda (a b c) (- (* (+ a b) c) (/ a c)))))
@@ -57,7 +53,6 @@ fn oracle_prop_jit_flonum_fixnum_and_mixed_chains() {
 
 #[test]
 fn oracle_prop_jit_flonum_signed_zero_and_nan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defalias 'neovm--jit-flonum-bits
     (byte-compile (lambda (a b c) (/ (- (* a b) c) b))))
@@ -84,7 +79,6 @@ fn oracle_prop_jit_flonum_signed_zero_and_nan() {
 
 #[test]
 fn oracle_prop_jit_flonum_into_a_cold_add1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // The `1+` never runs while warming, so its site stays fixnum-only.
     let form = r#"(progn
   (defalias 'neovm--jit-flonum-add1
@@ -100,7 +94,6 @@ fn oracle_prop_jit_flonum_into_a_cold_add1() {
 
 #[test]
 fn oracle_prop_jit_flonum_handler_reads_unboxed_floats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defalias 'neovm--jit-flonum-signal (lambda () (signal 'error '("boom"))))
   (defalias 'neovm--jit-flonum-handler
@@ -119,7 +112,6 @@ fn oracle_prop_jit_flonum_handler_reads_unboxed_floats() {
 
 #[test]
 fn oracle_prop_jit_flonum_collection_mid_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // The callee is called on every iteration and collects on the last.
     let form = r#"(progn
   (defvar neovm--jit-flonum-calls 0)
@@ -142,7 +134,6 @@ fn oracle_prop_jit_flonum_collection_mid_chain() {
 
 #[test]
 fn oracle_prop_jit_flonum_nbody_energy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // elisp-benchmarks' nbody with the struct accessors written as the
     // `aref`/`aset` they inline to: 1,000 steps, energy printed exactly.
     let form = r#"(progn

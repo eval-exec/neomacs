@@ -6,11 +6,9 @@
 //! and `with-silent-modifications` / `combine-change-calls` hook cadence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx60_char_property_search_overlay_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -37,7 +35,6 @@ fn div_cx60_char_property_search_overlay_priority() {
 
 #[test]
 fn div_cx60_text_property_not_all_and_any_ranges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 10 20 1 nil 6 10 20)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -61,7 +58,6 @@ fn div_cx60_text_property_not_all_and_any_ranges() {
 
 #[test]
 fn div_cx60_font_lock_append_prepend_keep_face_merger() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument buffer-or-string-p t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -83,7 +79,6 @@ fn div_cx60_font_lock_append_prepend_keep_face_merger() {
 
 #[test]
 fn div_cx60_sticky_front_rear_insertion_split_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"abcdXefYghij\" 2 4 (p core rear-nonsticky t front-sticky nil) 5 7 (p core rear-nonsticky t front-sticky nil)) core nil core nil nil)""#
     ]];
@@ -111,7 +106,6 @@ fn div_cx60_sticky_front_rear_insertion_split_merge() {
 
 #[test]
 fn div_cx60_remove_add_text_props_interval_merge_after_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (#(\"0126789\" 0 3 (q b p a) 3 6 (q d p c)) 7 a b a b 4)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -135,7 +129,6 @@ fn div_cx60_remove_add_text_props_interval_merge_after_delete() {
 
 #[test]
 fn div_cx60_with_silent_modifications_undo_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 1 (3) \"beforeMUTEDafter\" (:change))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -162,7 +155,6 @@ fn div_cx60_with_silent_modifications_undo_hooks() {
 
 #[test]
 fn div_cx60_combine_change_calls_hook_cadence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (((3 8 4)) \"ABXYYEFGHIJ\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -186,7 +178,6 @@ fn div_cx60_combine_change_calls_hook_cadence() {
 
 #[test]
 fn div_cx60_overlay_priority_overlap_face_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (bold italic italic (#<overlay in no buffer> #<overlay in no buffer>) 2)""#
     ]];
@@ -216,7 +207,6 @@ fn div_cx60_overlay_priority_overlap_face_merge() {
 
 #[test]
 fn div_cx60_char_property_overlay_rear_advance_on_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 6 3 7 \"ZabQRcdef\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -240,7 +230,6 @@ fn div_cx60_char_property_overlay_rear_advance_on_insert() {
 
 #[test]
 fn div_cx60_next_property_change_across_text_only_with_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 8 10 13 15 27)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -263,7 +252,6 @@ fn div_cx60_next_property_change_across_text_only_with_overlay() {
 
 #[test]
 fn div_cx60_set_text_properties_empty_value_vs_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold nil nil italic italic 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -285,7 +273,6 @@ fn div_cx60_set_text_properties_empty_value_vs_remove() {
 
 #[test]
 fn div_cx60_property_search_forward_backward_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil 13 17)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -312,7 +299,6 @@ fn div_cx60_property_search_forward_backward_types() {
 
 #[test]
 fn div_cx60_text_property_overlay_undo_replace_marker_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -351,7 +337,6 @@ fn div_cx60_text_property_overlay_undo_replace_marker_narrow_mega() {
 
 #[test]
 fn div_cx60_buffer_text_properties_via_buffer_substring_less_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"bcdefghijklmno\" 1 6 (face bold) 8 13 (face italic)) \"bcdefghijklmno\" 14 14 nil bold nil)""#
     ]];
@@ -377,7 +362,6 @@ fn div_cx60_buffer_text_properties_via_buffer_substring_less_props() {
 
 #[test]
 fn div_cx60_field_property_and_constrain_to_field() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (20 10 10 1 10 #(\"field-tw\" 0 8 (field b)) a b c)""#]];
     crate::common::assert_oracle_parity_expect(

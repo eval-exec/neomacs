@@ -4,12 +4,9 @@
 //! `lisp/subr.el`, so runtime calls must return the same object unchanged.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_purecopy_is_identity_alias_at_runtime() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((cons-cell (list (list 'a)))
        (vec (vector (list 'b)))

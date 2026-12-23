@@ -4,8 +4,6 @@
 //! syntax tables (various comment start/end chars), line vs block comments,
 //! comment counting/extraction, and code-vs-comment separation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_forward_comment_patterns_positive_n() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test forward-comment with N=1, N=2, N=3 in a buffer with exactly 3 comments.
     // Verify point positions and remaining text after each skip.
     let form = r####"(with-temp-buffer
@@ -57,8 +53,6 @@ fn oracle_prop_forward_comment_patterns_positive_n() {
 
 #[test]
 fn oracle_prop_forward_comment_patterns_negative_n() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Place point after multiple comments and skip backward.
     // Test N=-1, N=-2, N=-3, and N exceeding available comments.
     let form = r####"(with-temp-buffer
@@ -104,8 +98,6 @@ fn oracle_prop_forward_comment_patterns_negative_n() {
 
 #[test]
 fn oracle_prop_forward_comment_patterns_zero_n() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // forward-comment with N=0 should return t and not move point, regardless
     // of whether point is on a comment, whitespace, or code.
     let form = r####"(with-temp-buffer
@@ -147,8 +139,6 @@ fn oracle_prop_forward_comment_patterns_zero_n() {
 
 #[test]
 fn oracle_prop_forward_comment_patterns_custom_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set up custom comment syntax using # for line comments and { } for
     // block comments, then verify forward-comment handles them correctly.
     let form = r####"(with-temp-buffer
@@ -181,8 +171,6 @@ fn oracle_prop_forward_comment_patterns_custom_syntax() {
 
 #[test]
 fn oracle_prop_forward_comment_patterns_block_comments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set up C-style block comments and test forward-comment with multiple
     // block comments, mixed with line comments, and empty blocks.
     let form = r####"(with-temp-buffer
@@ -222,8 +210,6 @@ fn oracle_prop_forward_comment_patterns_block_comments() {
 
 #[test]
 fn oracle_prop_forward_comment_patterns_counting_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Walk through a buffer counting how many comments exist and extracting
     // the text content of each comment. Uses forward-comment to navigate
     // and skip-syntax-forward to identify comment boundaries.
@@ -273,8 +259,6 @@ fn oracle_prop_forward_comment_patterns_counting_extraction() {
 
 #[test]
 fn oracle_prop_forward_comment_patterns_code_comment_separation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse a buffer with mixed code and comments, using forward-comment
     // to skip comment regions and collect only the code portions.
     // Also handle inline comments after code on the same line.
@@ -327,8 +311,6 @@ fn oracle_prop_forward_comment_patterns_code_comment_separation() {
 
 #[test]
 fn oracle_prop_forward_comment_patterns_mixed_styles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set up both line comments (;) and block comments (/* */) in the same
     // syntax table. forward-comment should handle both seamlessly.
     let form = r####"(with-temp-buffer
@@ -377,8 +359,6 @@ fn oracle_prop_forward_comment_patterns_mixed_styles() {
 
 #[test]
 fn oracle_prop_forward_comment_patterns_whitespace_interleaved() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // forward-comment counts whitespace as part of the "comments" it skips.
     // Verify that blank lines, tabs, and spaces between comments are all
     // consumed as a single unit by forward-comment with count 1.

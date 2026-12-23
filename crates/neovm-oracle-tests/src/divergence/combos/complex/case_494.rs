@@ -1,10 +1,8 @@
 /// Batch 494: font-lock-add-keywords, font-lock-remove-keywords, font-lock-unfontify.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx494_font_lock_add_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'font-lock)
@@ -20,7 +18,6 @@ fn div_cx494_font_lock_add_remove() {
 
 #[test]
 fn div_cx494_font_lock_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'font-lock)
@@ -32,7 +29,6 @@ fn div_cx494_font_lock_defaults() {
 
 #[test]
 fn div_cx494_font_lock_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"unspecified-fg\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(face-attribute 'font-lock-keyword-face :foreground nil 'default)
@@ -43,7 +39,6 @@ fn div_cx494_font_lock_face() {
 
 #[test]
 fn div_cx494_font_lock_syntactic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'font-lock)
@@ -55,7 +50,6 @@ fn div_cx494_font_lock_syntactic() {
 
 #[test]
 fn div_cx494_font_lock_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'font-lock)
@@ -67,7 +61,6 @@ fn div_cx494_font_lock_mode() {
 
 #[test]
 fn div_cx494_font_lock_ensure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'font-lock)
@@ -82,7 +75,6 @@ fn div_cx494_font_lock_ensure() {
 
 #[test]
 fn div_cx494_font_lock_face_names() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified])""#
     ]];
@@ -102,7 +94,6 @@ fn div_cx494_font_lock_face_names() {
 
 #[test]
 fn div_cx494_font_lock_keyword_regexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'font-lock)
@@ -114,7 +105,6 @@ fn div_cx494_font_lock_keyword_regexp() {
 
 #[test]
 fn div_cx494_font_lock_preprocessor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]""#
     ]];
@@ -127,7 +117,6 @@ fn div_cx494_font_lock_preprocessor() {
 
 #[test]
 fn div_cx494_font_lock_doc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]""#
     ]];
@@ -140,7 +129,6 @@ fn div_cx494_font_lock_doc() {
 
 #[test]
 fn div_cx494_jit_lock_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'jit-lock)
@@ -152,7 +140,6 @@ fn div_cx494_jit_lock_mode() {
 
 #[test]
 fn div_cx494_jit_lock_refontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'jit-lock)
@@ -164,7 +151,6 @@ fn div_cx494_jit_lock_refontify() {
 
 #[test]
 fn div_cx494_lazy_lock_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"lazy-lock\")""#
     ]];
@@ -178,7 +164,6 @@ fn div_cx494_lazy_lock_mode() {
 
 #[test]
 fn div_cx494_font_lock_face_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified])""#
     ]];
@@ -192,7 +177,6 @@ fn div_cx494_font_lock_face_p() {
 
 #[test]
 fn div_cx494_font_lock_keyword_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'font-lock)

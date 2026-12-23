@@ -3,8 +3,6 @@
 //! rank optimization, connected-p predicate, Kruskal's MST algorithm,
 //! connected components counting, and equivalence class tracking.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_union_find_core() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Union-Find using a hash-table: parent[x] and rank[x].
     // find with path compression, union by rank.
     let form = r#"(progn
@@ -122,8 +118,6 @@ fn oracle_prop_union_find_core() {
 
 #[test]
 fn oracle_prop_union_find_component_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count the number of distinct connected components
     let form = r#"(progn
   (fset 'neovm--uf2-create
@@ -198,8 +192,6 @@ fn oracle_prop_union_find_component_count() {
 
 #[test]
 fn oracle_prop_union_find_kruskal_mst() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Kruskal's algorithm: sort edges by weight, greedily add if no cycle.
     // Graph: 6 vertices, 9 edges.
     let form = r#"(progn
@@ -294,8 +286,6 @@ fn oracle_prop_union_find_kruskal_mst() {
 
 #[test]
 fn oracle_prop_union_find_equivalence_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Track which elements belong to which equivalence class,
     // and enumerate all classes.
     let form = r#"(progn
@@ -385,8 +375,6 @@ fn oracle_prop_union_find_equivalence_classes() {
 
 #[test]
 fn oracle_prop_union_find_path_compression() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify path compression by checking parent pointers after find
     let form = r#"(progn
   (fset 'neovm--uf5-create
@@ -459,8 +447,6 @@ fn oracle_prop_union_find_path_compression() {
 
 #[test]
 fn oracle_prop_union_find_string_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use string keys to verify hash-table based UF works with non-numeric elements
     let form = r#"(progn
   (fset 'neovm--uf6-create
@@ -532,8 +518,6 @@ fn oracle_prop_union_find_string_keys() {
 
 #[test]
 fn oracle_prop_union_find_idempotent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that union is idempotent and self-union is a no-op
     let form = r#"(progn
   (fset 'neovm--uf7-create

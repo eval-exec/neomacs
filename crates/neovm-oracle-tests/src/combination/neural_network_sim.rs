@@ -4,8 +4,6 @@
 //! weight update (gradient descent step), multi-layer network, and batch
 //! processing. All matrices represented as lists of lists.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,7 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_nn_matrix_primitives() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Matrix as list-of-rows, each row is a list of numbers
 
@@ -106,7 +103,6 @@ fn oracle_prop_nn_matrix_primitives() {
 
 #[test]
 fn oracle_prop_nn_activation_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--nn-sigmoid
     (lambda (x)
@@ -173,7 +169,6 @@ fn oracle_prop_nn_activation_functions() {
 
 #[test]
 fn oracle_prop_nn_mse_loss() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Mean Squared Error: (1/n) * sum((predicted - actual)^2)
   (fset 'neovm--nn-mse
@@ -228,7 +223,6 @@ fn oracle_prop_nn_mse_loss() {
 
 #[test]
 fn oracle_prop_nn_numerical_gradient() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Numerical differentiation: df/dx ~ (f(x+h) - f(x-h)) / (2h)
   ;; Compute gradient of a scalar loss w.r.t. each weight in a matrix
@@ -344,7 +338,6 @@ fn oracle_prop_nn_numerical_gradient() {
 
 #[test]
 fn oracle_prop_nn_gradient_descent_step() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; weight_new = weight_old - learning_rate * gradient
 
@@ -410,7 +403,6 @@ fn oracle_prop_nn_gradient_descent_step() {
 
 #[test]
 fn oracle_prop_nn_multi_layer_forward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--nn-sigmoid-ml
     (lambda (x) (/ 1.0 (+ 1.0 (exp (- x))))))
@@ -501,7 +493,6 @@ fn oracle_prop_nn_multi_layer_forward() {
 
 #[test]
 fn oracle_prop_nn_batch_processing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--nn-sigmoid-bp
     (lambda (x) (/ 1.0 (+ 1.0 (exp (- x))))))

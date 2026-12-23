@@ -3,11 +3,9 @@
 //! file read/write, file-local-variables, and file locks.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx68_write_read_roundtrip_text_utf8() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (24 t \"Hello café 世界 😀\\n\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -30,7 +28,6 @@ fn div_cx68_write_read_roundtrip_text_utf8() {
 
 #[test]
 fn div_cx68_write_then_append_then_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"first part\\nsecond part\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -54,7 +51,6 @@ fn div_cx68_write_then_append_then_read() {
 
 #[test]
 fn div_cx68_file_name_operations_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"file.txt\" \"/path/to/\" \"file\" \"/path/to/file.txt\" \"gz\" \"file.tar\" \"file.txt\" \"foo/bar\" \"/home/user/foo/bar\" \"/home/user\" \"/home/user/\")""#
     ]];
@@ -79,7 +75,6 @@ fn div_cx68_file_name_operations_matrix() {
 
 #[test]
 fn div_cx68_directory_files_with_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"alpha.txt\" \"beta.dat\") (\"alpha.txt\" \"beta.dat\") nil)""#
     ]];
@@ -106,7 +101,6 @@ fn div_cx68_directory_files_with_attributes() {
 
 #[test]
 fn div_cx68_file_attributes_full_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function file-attribute-file-system)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -130,7 +124,6 @@ fn div_cx68_file_attributes_full_destructuring() {
 
 #[test]
 fn div_cx68_file_coding_roundtrip_latin1_unibyte_charset_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 3 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -157,7 +150,6 @@ fn div_cx68_file_coding_roundtrip_latin1_unibyte_charset_prop() {
 
 #[test]
 fn div_cx68_expand_file_name_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"/home/user/foo\" \"/var/foo\" \"[ORACLE-HOME]/foo\" \"/home/user/foo\" \"/home/user/foo\" \"/absolute/path\" \"/home/user/file with spaces\" \"/home/user\")""#
     ]];
@@ -180,7 +172,6 @@ fn div_cx68_expand_file_name_edge_cases() {
 
 #[test]
 fn div_cx68_make_temp_file_with_suffix_and_dir() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t \"tmp\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -204,7 +195,6 @@ fn div_cx68_make_temp_file_with_suffix_and_dir() {
 
 #[test]
 fn div_cx68_insert_file_contents_partial_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"56789ABCDE\" 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -224,7 +214,6 @@ fn div_cx68_insert_file_contents_partial_range() {
 
 #[test]
 fn div_cx68_file_modes_get_set_and_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Parse error in modes near ‘rwxr-xr-x’\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -244,7 +233,6 @@ fn div_cx68_file_modes_get_set_and_replace() {
 
 #[test]
 fn div_cx68_temp_file_read_write_buffer_local_undo_marker_overlay_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"header line\\nsecond line\\nthird line\\n\" 35 nil)""#]];
     crate::common::assert_oracle_parity_expect(

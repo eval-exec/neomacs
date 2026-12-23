@@ -1,12 +1,9 @@
 //! Divergence tests: real file & directory behavioral differences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_file_name_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"/foo/bar/\" \"baz.txt\" \"/foo/bar/baz\" \"txt\" \"gz\" \"baz\")""#
     ]];
@@ -24,8 +21,6 @@ fn divergence_file_name_ops() {
 
 #[test]
 fn divergence_expand_file_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"/tmp/foo.txt\" \"/var/foo.txt\" \"/var/foo.txt\" \"/var/log/foo.txt\")""#
     ]];
@@ -41,8 +36,6 @@ fn divergence_expand_file_name() {
 
 #[test]
 fn divergence_file_attributes_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -56,8 +49,6 @@ fn divergence_file_attributes_check() {
 
 #[test]
 fn divergence_path_concat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"/foo/bar\" \"/foo/\" \"/foo\" \"/foo\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -71,8 +62,6 @@ fn divergence_path_concat() {
 
 #[test]
 fn divergence_file_truename_tilde() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((h1 (expand-file-name \"~\"))
@@ -87,8 +76,6 @@ fn divergence_file_truename_tilde() {
 
 #[test]
 fn divergence_make_temp_files() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t \"hello\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((tmp1 (make-temp-file \"test-neovm-\")))
@@ -107,8 +94,6 @@ fn divergence_make_temp_files() {
 
 #[test]
 fn divergence_directory_listing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"a\" \"b\") 2)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((tmp (make-temp-file \"test-dir-\")))
@@ -129,8 +114,6 @@ fn divergence_directory_listing() {
 
 #[test]
 fn divergence_insert_file_contents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (11 \"Hello World\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((tmp (make-temp-file \"test-read-\")))
@@ -144,8 +127,6 @@ fn divergence_insert_file_contents() {
 
 #[test]
 fn divergence_write_region_append() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"line1\" \"line2\") 12)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((tmp (make-temp-file \"test-append-\")))
@@ -163,8 +144,6 @@ fn divergence_write_region_append() {
 
 #[test]
 fn divergence_file_symlink() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((tmp1 (make-temp-file \"test-link-target-\")))
@@ -183,8 +162,6 @@ fn divergence_file_symlink() {
 
 #[test]
 fn divergence_make_symbolic_link_ok_if_exists_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (:dir-nil (file-already-exists \"File already exists\" \"ROOT/adir\") :dir-t (file-already-exists \"File exists\" \"x\" \"ROOT/adir\") :lnk-no (file-already-exists \"File already exists\" \"ROOT/alink\") :lnk-after-no \"old\" :prompts-no (\"File ROOT/alink already exists; make it a link anyway? \") :lnk-yes nil :lnk-after-yes \"x\" :prompts-yes (\"File ROOT/alink already exists; make it a link anyway? \"))""#
     ]];

@@ -1,10 +1,8 @@
 /// Batch 480: info, man, woman, helpful, widget, wid-edit deep, customize deep.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx480_info_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'info)
@@ -16,7 +14,6 @@ fn div_cx480_info_deep() {
 
 #[test]
 fn div_cx480_man_background() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'man)
@@ -28,7 +25,6 @@ fn div_cx480_man_background() {
 
 #[test]
 fn div_cx480_widget_create_editable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"default\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'wid-edit)
@@ -42,7 +38,6 @@ fn div_cx480_widget_create_editable() {
 
 #[test]
 fn div_cx480_widget_value_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"updated\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'wid-edit)
@@ -57,7 +52,6 @@ fn div_cx480_widget_value_set() {
 
 #[test]
 fn div_cx480_customize_group() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'cus-edit)
@@ -69,7 +63,6 @@ fn div_cx480_customize_group() {
 
 #[test]
 fn div_cx480_customize_options() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'cus-edit)
@@ -81,7 +74,6 @@ fn div_cx480_customize_options() {
 
 #[test]
 fn div_cx480_widget_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'wid-edit)
@@ -93,7 +85,6 @@ fn div_cx480_widget_match() {
 
 #[test]
 fn div_cx480_widget_documentation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function widget-documentation)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'wid-edit)
@@ -105,7 +96,6 @@ fn div_cx480_widget_documentation() {
 
 #[test]
 fn div_cx480_custom_theme() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"custom-theme\")""#
     ]];
@@ -119,7 +109,6 @@ fn div_cx480_custom_theme() {
 
 #[test]
 fn div_cx480_custom_save() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'cus-edit)
@@ -131,7 +120,6 @@ fn div_cx480_custom_save() {
 
 #[test]
 fn div_cx480_widget_color() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK color""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'wid-edit)
@@ -143,7 +131,6 @@ fn div_cx480_widget_color() {
 
 #[test]
 fn div_cx480_widget_checkbox() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'wid-edit)
@@ -155,7 +142,6 @@ fn div_cx480_widget_checkbox() {
 
 #[test]
 fn div_cx480_widget_radio() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'wid-edit)
@@ -169,7 +155,6 @@ fn div_cx480_widget_radio() {
 
 #[test]
 fn div_cx480_widget_menu_choice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'wid-edit)
@@ -182,7 +167,6 @@ fn div_cx480_widget_menu_choice() {
 
 #[test]
 fn div_cx480_widget_link() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (link :args nil :value \"click me\" :button-prefix \"\" :button-suffix \"\" :button-overlay #<overlay from 1 to 9 in *scratch*> :from #<marker (moves after insertion) at 1 in *scratch*> :to #<marker at 9 in *scratch*>)""#
     ]];

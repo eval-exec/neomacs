@@ -3,11 +3,9 @@
 //! `mapatoms`, and feature-loading side effects.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx81_backtrace_frame_inside_catch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable fns)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -23,7 +21,6 @@ fn div_cx81_backtrace_frame_inside_catch() {
 
 #[test]
 fn div_cx81_mapatoms_collect_interned_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"neo-cx81-symbol-alpha\" \"neo-cx81-symbol-beta\" \"neo-cx81-symbol-gamma\")""#
     ]];
@@ -44,7 +41,6 @@ fn div_cx81_mapatoms_collect_interned_symbols() {
 
 #[test]
 fn div_cx81_features_after_require() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Compare the require transition, not the backend-dependent inventory
     // surrounding it in `features'.
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
@@ -66,7 +62,6 @@ fn div_cx81_features_after_require() {
 
 #[test]
 fn div_cx81_featurep_after_provide() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // `memq' returns the backend-dependent tail of `features'; normalize the
     // membership result to the boolean contract exposed by `featurep'.
     let expect = expect_test::expect![[r#""OK (t nil t nil)""#]];
@@ -84,7 +79,6 @@ fn div_cx81_featurep_after_provide() {
 
 #[test]
 fn div_cx81_autoload_resolve_on_call() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -101,7 +95,6 @@ fn div_cx81_autoload_resolve_on_call() {
 
 #[test]
 fn div_cx81_mapbacktrace_inside_signal_handler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -120,7 +113,6 @@ fn div_cx81_mapbacktrace_inside_signal_handler() {
 
 #[test]
 fn div_cx81_load_history_inspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-find-if)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -136,7 +128,6 @@ fn div_cx81_load_history_inspection() {
 
 #[test]
 fn div_cx81_documentation_for_subr_and_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Return the car of LIST.  If LIST is nil, return nil.\\nError if LIST is not nil and not a cons cell.  See also ‘car-safe’.\\n\\nSee Info node ‘(elisp)Cons Cells’ for a discussion of related basic\\nLisp concepts such as car, cdr, cons cell and list.\\n\\n(fn LIST)\" #(\"Move point N characters forward (backward if N is negative).\\nOn reaching end or beginning of buffer, stop and signal error.\\nInteractively, N is the numeric prefix argument.\\nIf N is omitted or nil, move point 1 character forward.\\n\\nDepending on the bidirectional context, the movement may be to the\\nright or to the left on the screen.  This is in contrast with\\n<right>, which see.\\n\\n(fn &optional N)\" 359 366 (font-lock-face help-key-binding face help-key-binding)) \"Return the car of LIST.  If LIST is nil, return nil.\\nError if LIST is not nil and not a cons cell.  See also ‘car-safe’.\\n\\nSee Info node ‘(elisp)Cons Cells’ for a discussion of related basic\\nLisp concepts such as car, cdr, cons cell and list.\\n\\n(fn LIST)\" \"doc for fn\" nil)""#
     ]];
@@ -155,7 +146,6 @@ fn div_cx81_documentation_for_subr_and_lambda() {
 
 #[test]
 fn div_cx81_help_function_arglist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((a b &optional c &rest d) (arg1) (&rest rest))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -172,7 +162,6 @@ fn div_cx81_help_function_arglist() {
 
 #[test]
 fn div_cx81_inner_backtrace_through_unwind_protect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"induced\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -193,7 +182,6 @@ fn div_cx81_inner_backtrace_through_unwind_protect() {
 
 #[test]
 fn div_cx81_profiler_memory_with_marker_overlay_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -225,7 +213,6 @@ fn div_cx81_profiler_memory_with_marker_overlay_narrow_mega() {
 
 #[test]
 fn div_cx81_symbol_plist_metadata() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function remprop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -248,7 +235,6 @@ fn div_cx81_symbol_plist_metadata() {
 
 #[test]
 fn div_cx81_obarray_hash_table_internals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function make-obarray)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

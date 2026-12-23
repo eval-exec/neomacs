@@ -4,8 +4,6 @@
 //! patterns, face properties, complex multi-property strings used
 //! in buffer operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_propertize_nested_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When propertize wraps another propertize, the outer properties
     // should override the inner ones for the same keys, and non-overlapping
     // keys from the inner call should be preserved.
@@ -46,8 +42,6 @@ fn oracle_prop_propertize_nested_override() {
 
 #[test]
 fn oracle_prop_propertize_concat_boundary_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a string from multiple propertized segments via concat,
     // then verify properties at exact boundary positions.
     let form = r#"(let* ((s1 (propertize "AB" 'face 'bold 'category 'cat-a))
@@ -86,8 +80,6 @@ fn oracle_prop_propertize_concat_boundary_properties() {
 
 #[test]
 fn oracle_prop_propertize_substring_property_preservation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Propertize a long string, take substrings, verify properties are
     // carried along correctly and boundaries are adjusted.
     let form = r#"(let* ((full (concat (propertize "AAA" 'x 1)
@@ -123,8 +115,6 @@ fn oracle_prop_propertize_substring_property_preservation() {
 
 #[test]
 fn oracle_prop_propertize_plist_manipulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Propertize with many properties, extract plist, manipulate it,
     // use plist-get/plist-put/plist-member to query.
     let form = r#"(let* ((s (propertize "test-string"
@@ -170,8 +160,6 @@ fn oracle_prop_propertize_plist_manipulation() {
 
 #[test]
 fn oracle_prop_propertize_buffer_insert_and_readback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insert propertized text into a temp buffer, read properties back,
     // then modify properties in-buffer and verify.
     let form = r#"(with-temp-buffer
@@ -210,8 +198,6 @@ fn oracle_prop_propertize_buffer_insert_and_readback() {
 
 #[test]
 fn oracle_prop_propertize_add_and_set_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test add-text-properties (merges) vs set-text-properties (replaces)
     // and their interaction with propertize.
     let form = r#"(let ((s (copy-sequence (propertize "abcdefgh" 'face 'bold 'x 1))))
@@ -251,8 +237,6 @@ fn oracle_prop_propertize_add_and_set_text_properties() {
 
 #[test]
 fn oracle_prop_propertize_syntax_highlight_walk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate building a syntax-highlighted code snippet with multiple
     // face properties, then walk the string collecting property change
     // boundaries and the face at each segment.
@@ -303,8 +287,6 @@ fn oracle_prop_propertize_syntax_highlight_walk() {
 
 #[test]
 fn oracle_prop_propertize_equality_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test how propertized strings interact with equal, string=,
     // and equal-including-properties.
     let form = r#"(let ((s1 (propertize "hello" 'face 'bold))

@@ -16,7 +16,6 @@
 //! `combination_limit` slot instead of the dynamic variable of the same name.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// Renders `(window-tree)` as `(h|v CHILD...)` with `(BUFFER LEFT RIGHT)` for
 /// each live window. Column spans only: GNU `--batch` and neomacs place the
@@ -57,7 +56,6 @@ fn tree_form(body: &str) -> String {
 /// target's parent is iso-combined.
 #[test]
 fn oracle_split_window_honors_dynamic_window_combination_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form(
         "(let ((window-combination-limit t))
            (split-window nil nil 'right)
@@ -73,7 +71,6 @@ fn oracle_split_window_honors_dynamic_window_combination_limit() {
 /// the combination stays flat.
 #[test]
 fn oracle_split_window_reuses_iso_combined_parent_when_limit_is_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form(
         "(let ((window-combination-limit nil))
            (split-window nil nil 'right)
@@ -89,7 +86,6 @@ fn oracle_split_window_reuses_iso_combined_parent_when_limit_is_nil() {
 /// values behave like nil by the time the split runs.
 #[test]
 fn oracle_split_window_treats_non_t_combination_limit_like_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form(
         "(let ((window-combination-limit 'window-size))
            (split-window nil nil 'right)
@@ -105,7 +101,6 @@ fn oracle_split_window_treats_non_t_combination_limit_like_nil() {
 /// interposed regardless of the variable.
 #[test]
 fn oracle_split_window_nests_when_parent_is_ortho_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form("(split-window nil nil 'right) (split-window nil nil 'below)");
     let expect = expect_test::expect![[
         r#""OK (h (v (\"*scratch*\" 0 40) (\"*scratch*\" 0 40)) (\"*scratch*\" 40 80))""#
@@ -118,7 +113,6 @@ fn oracle_split_window_nests_when_parent_is_ortho_combined() {
 /// side window is attached beside the frame's main-window group.
 #[test]
 fn oracle_split_window_reuses_iso_combined_parent_when_target_is_internal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form(
         "(split-window nil nil 'right)
          (let ((window-combination-limit t))
@@ -137,7 +131,6 @@ fn oracle_split_window_reuses_iso_combined_parent_when_target_is_internal() {
 /// dynamic variable was `t` (GNU src/window.c:5557-5560).
 #[test]
 fn oracle_new_parent_is_sealed_only_when_the_variable_was_t() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = format!(
         "{RENDERER}
 (list
@@ -163,7 +156,6 @@ fn oracle_new_parent_is_sealed_only_when_the_variable_was_t() {
 /// A `left` side window alone.
 #[test]
 fn oracle_left_side_window_occupies_the_frame_left_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form("(oracle--side \"*L*\" 'left 20)");
     let expect = expect_test::expect![[r#""OK (h (\"*L*\" 0 20) (\"*scratch*\" 20 80))""#]];
     assert_oracle_parity_expect(&form, expect);
@@ -173,7 +165,6 @@ fn oracle_left_side_window_occupies_the_frame_left_edge() {
 /// main area in its own combination rather than flatten it into the root.
 #[test]
 fn oracle_splitting_next_to_a_side_window_wraps_the_main_area() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form(
         "(oracle--side \"*L*\" 'left 20)
          (split-window (window-main-window) nil 'right)",
@@ -189,7 +180,6 @@ fn oracle_splitting_next_to_a_side_window_wraps_the_main_area() {
 /// combination — not between the main windows.
 #[test]
 fn oracle_right_side_window_lands_at_far_right_when_left_side_window_exists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form(
         "(oracle--side \"*L*\" 'left 20)
          (split-window (window-main-window) nil 'right)
@@ -204,7 +194,6 @@ fn oracle_right_side_window_lands_at_far_right_when_left_side_window_exists() {
 /// The mirror image: a `left` side window added when a `right` one exists.
 #[test]
 fn oracle_left_side_window_lands_at_far_left_when_right_side_window_exists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form(
         "(oracle--side \"*R*\" 'right 20)
          (split-window (window-main-window) nil 'right)
@@ -219,7 +208,6 @@ fn oracle_left_side_window_lands_at_far_left_when_right_side_window_exists() {
 /// Side windows on all four edges nest as vertical-outer / horizontal-inner.
 #[test]
 fn oracle_side_windows_on_all_four_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form(
         "(oracle--side \"*L*\" 'left 20) (oracle--side \"*R*\" 'right 20)
          (oracle--side \"*T*\" 'top 4) (oracle--side \"*B*\" 'bottom 4)",
@@ -233,7 +221,6 @@ fn oracle_side_windows_on_all_four_edges() {
 /// Splitting the main group again, orthogonally, after both side windows exist.
 #[test]
 fn oracle_orthogonal_split_of_the_main_group_between_side_windows() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form(
         "(oracle--side \"*L*\" 'left 20)
          (split-window (window-main-window) nil 'right)
@@ -260,7 +247,6 @@ fn oracle_orthogonal_split_of_the_main_group_between_side_windows() {
 /// left; the third window must not move.
 #[test]
 fn oracle_deleting_a_middle_window_gives_its_space_to_the_previous_sibling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form(
         "(let ((window-combination-limit nil))
            (split-window nil nil 'right) (split-window nil nil 'right))
@@ -273,7 +259,6 @@ fn oracle_deleting_a_middle_window_gives_its_space_to_the_previous_sibling() {
 /// Deleting the last of three siblings: the first window must not move.
 #[test]
 fn oracle_deleting_the_last_window_gives_its_space_to_the_previous_sibling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form(
         "(let ((window-combination-limit nil))
            (split-window nil nil 'right) (split-window nil nil 'right))
@@ -287,7 +272,6 @@ fn oracle_deleting_the_last_window_gives_its_space_to_the_previous_sibling() {
 /// the space and slides left; the third window must not move.
 #[test]
 fn oracle_deleting_the_first_window_gives_its_space_to_the_next_sibling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form(
         "(let ((window-combination-limit nil))
            (split-window nil nil 'right) (split-window nil nil 'right))
@@ -301,7 +285,6 @@ fn oracle_deleting_the_first_window_gives_its_space_to_the_next_sibling() {
 /// into its parent's slot, with the parent's geometry.
 #[test]
 fn oracle_deleting_from_a_nested_combination_promotes_the_survivor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form(
         "(split-window nil nil 'right)
          (let ((window-combination-limit t)) (split-window nil nil 'right))
@@ -315,7 +298,6 @@ fn oracle_deleting_from_a_nested_combination_promotes_the_survivor() {
 /// columns belong to the main group, not to every child of the root.
 #[test]
 fn oracle_deleting_a_right_side_window_keeps_the_left_side_window_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form(
         "(oracle--side \"*L*\" 'left 20)
          (split-window (window-main-window) nil 'right)
@@ -331,7 +313,6 @@ fn oracle_deleting_a_right_side_window_keeps_the_left_side_window_width() {
 /// Deleting the only side window hands the whole frame back to the main group.
 #[test]
 fn oracle_deleting_the_only_side_window_returns_its_space_to_the_main_group() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form(
         "(oracle--side \"*L*\" 'left 20)
          (split-window (window-main-window) nil 'right)
@@ -351,7 +332,6 @@ fn oracle_deleting_the_only_side_window_returns_its_space_to_the_main_group() {
 /// exercising the merge.
 #[test]
 fn oracle_deleting_recombines_the_promoted_child_into_an_iso_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form(
         "(let* ((w (selected-window)) (n1 (split-window w nil 'right)))
            (select-window n1)
@@ -371,7 +351,6 @@ fn oracle_deleting_recombines_the_promoted_child_into_an_iso_parent() {
 /// `window--make-major-side-window` relies on (Bug#80665).
 #[test]
 fn oracle_deleting_does_not_recombine_a_sealed_promoted_child() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = tree_form(
         "(let* ((w (selected-window)) (n1 (split-window w nil 'right)))
            (select-window n1)

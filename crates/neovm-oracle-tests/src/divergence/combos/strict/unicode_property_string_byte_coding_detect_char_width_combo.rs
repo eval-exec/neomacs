@@ -3,11 +3,8 @@
 //! string byte-level operations, coding detection, and combining char width.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_u0_unicode_property_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (get-char-code-property ?a 'general-category)
       (get-char-code-property ?1 'general-category)
@@ -27,7 +24,6 @@ fn div_u0_unicode_property_access() {
 
 #[test]
 fn div_u0_string_byte_level_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((uni "café")
       (raw (string-make-unibyte "café"))
@@ -54,7 +50,6 @@ fn div_u0_string_byte_level_ops() {
 
 #[test]
 fn div_u0_detect_coding_region_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((utf8 (encode-coding-string "café" 'utf-8))
       (sjis (encode-coding-string "日本" 'shift_jis)))
@@ -76,7 +71,6 @@ fn div_u0_detect_coding_region_patterns() {
 
 #[test]
 fn div_u0_combining_char_width_and_string_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (char-width 768)
       (char-width 769)
@@ -95,7 +89,6 @@ fn div_u0_combining_char_width_and_string_width() {
 
 #[test]
 fn div_u0_arithmetic_bignum_overflow_paths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (* most-positive-fixnum 2)
       (* most-positive-fixnum most-positive-fixnum)

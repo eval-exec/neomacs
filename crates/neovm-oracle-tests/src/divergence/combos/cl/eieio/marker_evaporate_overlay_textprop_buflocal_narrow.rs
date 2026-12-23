@@ -2,12 +2,9 @@
 //! Tests marker lifecycle and overlay evaporate behavior with EIEIO objects.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_marker_set_nil_evaporate_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function overlay-live-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -71,8 +68,6 @@ fn combo_eieio_marker_set_nil_evaporate_overlay() {
 
 #[test]
 fn combo_eieio_evaporate_overlay_with_textprops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function overlay-live-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -137,8 +132,6 @@ fn combo_eieio_evaporate_overlay_with_textprops() {
 
 #[test]
 fn combo_eieio_marker_relocation_after_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -211,8 +204,6 @@ fn combo_eieio_marker_relocation_after_edit() {
 
 #[test]
 fn combo_eieio_marker_copy_relocate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -281,8 +272,6 @@ fn combo_eieio_marker_copy_relocate() {
 
 #[test]
 fn combo_eieio_marker_in_deleted_overlay_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function marker-live-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

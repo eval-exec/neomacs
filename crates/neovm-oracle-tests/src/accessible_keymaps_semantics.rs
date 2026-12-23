@@ -1,11 +1,9 @@
 //! Oracle parity tests for GNU `accessible-keymaps`.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_accessible_keymaps_breadth_first_prefixes_and_filtering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/keymap.c:Faccessible_keymaps returns ([] . KEYMAP) first, then
     // walks reachable prefix keymaps breadth-first.  Normalize each entry to
     // its prefix vector/list and a few lookup probes so comparison does not
@@ -50,8 +48,6 @@ fn oracle_accessible_keymaps_breadth_first_prefixes_and_filtering() {
 
 #[test]
 fn oracle_accessible_keymaps_type_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((root (make-sparse-keymap)))
   (list

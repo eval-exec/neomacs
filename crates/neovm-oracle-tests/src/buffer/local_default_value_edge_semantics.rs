@@ -4,13 +4,10 @@
 //! `set`, `setq-default`, `make-local-variable`, `kill-local-variable`,
 //! `default-value`, `default-boundp`, and `buffer-local-value`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_err_kind, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_make_local_variable_then_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (200 100)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -26,7 +23,6 @@ fn oracle_make_local_variable_then_set() {
 
 #[test]
 fn oracle_set_in_buffer_after_make_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (99 50)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -42,7 +38,6 @@ fn oracle_set_in_buffer_after_make_local() {
 
 #[test]
 fn oracle_kill_local_restores_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (neovm--test-kill-local 10)""#]];
     // GNU: kill-local-variable returns the variable symbol.
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
@@ -61,7 +56,6 @@ fn oracle_kill_local_restores_default() {
 
 #[test]
 fn oracle_default_boundp_after_make_local_without_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -76,7 +70,6 @@ fn oracle_default_boundp_after_make_local_without_set() {
 
 #[test]
 fn oracle_buffer_local_value_returns_default_when_no_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 42""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -91,7 +84,6 @@ fn oracle_buffer_local_value_returns_default_when_no_local() {
 
 #[test]
 fn oracle_buffer_local_value_in_different_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (99 1)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -113,8 +105,6 @@ fn oracle_buffer_local_value_in_different_buffer() {
 
 #[test]
 fn oracle_make_variable_buffer_local_leaves_per_buffer_slot_alone() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/data.c:Fmake_variable_buffer_local returns a DEFVAR_PER_BUFFER
     // variable unchanged before its constant check: it already is
     // per-buffer, so `setq` still makes a buffer-local value and the default
@@ -134,8 +124,6 @@ fn oracle_make_variable_buffer_local_leaves_per_buffer_slot_alone() {
 
 #[test]
 fn oracle_local_variable_if_set_auto_local_alias_and_forwarded_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/data.c:Flocal_variable_if_set_p resolves variable aliases and
     // returns t for automatically buffer-local symbols before a local value is
     // present.  It differs from local-variable-p, which only reports an actual

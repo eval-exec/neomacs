@@ -3,7 +3,6 @@
 //! GNU Emacs a360712c9d: filelock.c:725-741 defaults NIL before testing
 //! modification state; Flock_file at filelock.c:676-698 forwards the same
 //! filename object to the handler. These are public Lisp boundary tests.
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 fn check(form: &str, expected: expect_test::Expect) {
     crate::common::assert_oracle_parity_under_envs_expect(
@@ -20,7 +19,6 @@ fn check(form: &str, expected: expect_test::Expect) {
 // during the padding investigation; the synthetic handler creates no lock.
 #[test]
 fn optional_lock_buffer_nil_defaults_to_visited_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r##"(progn
   (defvar itu-lock-seen nil)
@@ -48,7 +46,6 @@ fn optional_lock_buffer_nil_defaults_to_visited_file() {
 
 #[test]
 fn optional_lock_buffer_nil_adapters_preserve_filename_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r##"(progn
   (require 'bytecomp)
@@ -88,7 +85,6 @@ fn optional_lock_buffer_nil_adapters_preserve_filename_identity() {
 
 #[test]
 fn optional_lock_buffer_no_file_unmodified_and_invalid_controls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r##"(progn
   (defvar optional-lock-control-seen nil)

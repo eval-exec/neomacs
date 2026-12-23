@@ -2,12 +2,9 @@
 //! Tests buffer-display-table interactions with EIEIO objects and buffer editing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_display_table_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -73,8 +70,6 @@ fn combo_eieio_display_table_basic() {
 
 #[test]
 fn combo_eieio_display_table_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -136,8 +131,6 @@ fn combo_eieio_display_table_narrow() {
 
 #[test]
 fn combo_eieio_display_table_overlay_invisible() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function overlay-live-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -206,8 +199,6 @@ fn combo_eieio_display_table_overlay_invisible() {
 
 #[test]
 fn combo_eieio_display_table_multibyte_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -275,8 +266,6 @@ fn combo_eieio_display_table_multibyte_edit() {
 
 #[test]
 fn combo_eieio_display_table_undo_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

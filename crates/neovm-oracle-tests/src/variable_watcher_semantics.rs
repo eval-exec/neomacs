@@ -6,12 +6,9 @@
 //! value visibility, alias forwarding, and buffer-local WHERE reporting.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_variable_watchers_report_set_let_unlet_and_makunbound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((log nil))
   (defvar neomacs--oracle-vw-basic 'initial)
@@ -48,8 +45,6 @@ fn oracle_variable_watchers_report_set_let_unlet_and_makunbound() {
 
 #[test]
 fn oracle_variable_watcher_callbacks_do_not_reenter_recursively() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((log nil))
   (defvar neomacs--oracle-vw-reentrant 0)
@@ -77,8 +72,6 @@ fn oracle_variable_watcher_callbacks_do_not_reenter_recursively() {
 
 #[test]
 fn oracle_variable_watchers_follow_defvaralias_base_variable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((log nil))
   (defvar neomacs--oracle-vw-base 'base)
@@ -111,8 +104,6 @@ fn oracle_variable_watchers_follow_defvaralias_base_variable() {
 
 #[test]
 fn oracle_defvaralias_watcher_runs_before_alias_install_and_doc_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((log nil))
   (defvar neomacs--oracle-vw-order-base 'base-value)
@@ -168,8 +159,6 @@ fn oracle_defvaralias_watcher_runs_before_alias_install_and_doc_put() {
 
 #[test]
 fn oracle_variable_watchers_report_buffer_local_where() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((log nil)
       (buf (generate-new-buffer " *neomacs-oracle-vw-buffer*")))
@@ -208,8 +197,6 @@ fn oracle_variable_watchers_report_buffer_local_where() {
 
 #[test]
 fn oracle_variable_watchers_set_default_reports_set_operation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((log nil))
   (defvar neomacs--oracle-vw-default-base 'base)
@@ -255,8 +242,6 @@ fn oracle_variable_watchers_set_default_reports_set_operation() {
 
 #[test]
 fn oracle_variable_watchers_kill_local_variable_notifies_before_local_removal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((log nil)
       (buf (generate-new-buffer " *neomacs-oracle-vw-kill-local*")))

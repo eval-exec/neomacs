@@ -3,8 +3,6 @@
 //! interaction with narrowing/save-restriction, insert/delete point adjustment,
 //! marker interaction, error recovery, and multi-buffer scenarios.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_save_excursion_nested_independent_point_preservation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three levels of nesting: each save-excursion restores its own saved
     // point independently. Inner modifications should not corrupt outer
     // saved positions.
@@ -49,8 +45,6 @@ fn oracle_prop_save_excursion_nested_independent_point_preservation() {
 
 #[test]
 fn oracle_prop_save_excursion_buffer_switch_set_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // save-excursion saves and restores current-buffer. Using set-buffer
     // inside should be undone upon exit.
     let form = r#"(let ((buf-a (generate-new-buffer "neovm--se-comp-A"))
@@ -97,8 +91,6 @@ fn oracle_prop_save_excursion_buffer_switch_set_buffer() {
 
 #[test]
 fn oracle_prop_save_excursion_with_save_restriction_interleaved() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Interleave save-excursion and save-restriction in multiple orderings
     // to ensure each restores its own state without interfering.
     let form = r#"(with-temp-buffer
@@ -136,8 +128,6 @@ fn oracle_prop_save_excursion_with_save_restriction_interleaved() {
 
 #[test]
 fn oracle_prop_save_excursion_insert_point_adjustment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // save-excursion uses markers to track point. Insertions before the
     // saved point shift it forward; insertions after leave it unchanged.
     // Insertions AT the saved point: marker insertion type matters.
@@ -188,8 +178,6 @@ fn oracle_prop_save_excursion_insert_point_adjustment() {
 
 #[test]
 fn oracle_prop_save_excursion_delete_region_clamp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Deleting a region that encompasses the saved point should cause the
     // restored point to be clamped to the deletion boundary.
     let form = r#"(with-temp-buffer
@@ -232,8 +220,6 @@ fn oracle_prop_save_excursion_delete_region_clamp() {
 
 #[test]
 fn oracle_prop_save_excursion_marker_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Markers created inside save-excursion persist after it exits.
     // The saved point uses a marker internally. Test that user-created
     // markers and the internal point marker don't interfere.
@@ -276,8 +262,6 @@ fn oracle_prop_save_excursion_marker_interaction() {
 
 #[test]
 fn oracle_prop_save_excursion_error_recovery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // If an error occurs inside save-excursion and is caught by
     // condition-case (also inside), point should still be restored
     // when save-excursion exits normally.
@@ -335,8 +319,6 @@ fn oracle_prop_save_excursion_error_recovery() {
 
 #[test]
 fn oracle_prop_save_excursion_multi_buffer_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create three buffers, use save-excursion in each one with
     // cross-buffer operations (reading from one, writing to another),
     // and verify all points and buffers are correctly restored.
@@ -392,8 +374,6 @@ fn oracle_prop_save_excursion_multi_buffer_complex() {
 
 #[test]
 fn oracle_prop_save_excursion_loop_repeated_entry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use save-excursion in a while loop where each iteration modifies
     // the buffer. Verify point is correctly restored each time despite
     // cumulative buffer changes shifting positions.
@@ -429,8 +409,6 @@ fn oracle_prop_save_excursion_loop_repeated_entry() {
 
 #[test]
 fn oracle_prop_save_excursion_widen_inside_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When narrowed, save-excursion + widen should allow accessing the
     // full buffer, but on exit point is restored relative to the
     // (still-narrowed) buffer.

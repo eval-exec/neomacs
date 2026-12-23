@@ -6,8 +6,6 @@
 //! lambdas, hash-table-count/size/test, copy-hash-table independence,
 //! nested hash tables, and mixed key types.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_hash_table_all_keyword_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((h1 (make-hash-table :test 'eq :size 50
                                               :rehash-size 2.0 :rehash-threshold 0.8))
                         (h2 (make-hash-table :test 'equal :size 200
@@ -69,8 +65,6 @@ fn oracle_prop_hash_table_all_keyword_args() {
 
 #[test]
 fn oracle_prop_hash_table_test_function_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((h-eq (make-hash-table :test 'eq))
                         (h-eql (make-hash-table :test 'eql))
                         (h-equal (make-hash-table :test 'equal)))
@@ -127,8 +121,6 @@ fn oracle_prop_hash_table_test_function_semantics() {
 
 #[test]
 fn oracle_prop_hash_table_gethash_default_and_remhash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((h (make-hash-table :test 'equal)))
                     ;; Put some entries including nil as value
                     (puthash 'a 'val-a h)
@@ -166,8 +158,6 @@ fn oracle_prop_hash_table_gethash_default_and_remhash() {
 
 #[test]
 fn oracle_prop_hash_table_clrhash_and_reuse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((h (make-hash-table :test 'equal :size 20)))
                     (let ((snapshots nil))
                       ;; Phase 1: fill it up
@@ -217,8 +207,6 @@ fn oracle_prop_hash_table_clrhash_and_reuse() {
 
 #[test]
 fn oracle_prop_hash_table_maphash_complex_lambdas() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((h (make-hash-table :test 'equal)))
                     ;; Populate with numeric data
                     (puthash "alice" 85 h)
@@ -279,8 +267,6 @@ fn oracle_prop_hash_table_maphash_complex_lambdas() {
 
 #[test]
 fn oracle_prop_hash_table_copy_independence_thorough() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((orig (make-hash-table :test 'equal :size 30)))
                     ;; Populate with various types
                     (puthash 1 "one" orig)
@@ -334,8 +320,6 @@ fn oracle_prop_hash_table_copy_independence_thorough() {
 
 #[test]
 fn oracle_prop_hash_table_nested_tables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((outer (make-hash-table :test 'eq)))
                     ;; Create inner tables
                     (let ((inner1 (make-hash-table :test 'equal))
@@ -391,8 +375,6 @@ fn oracle_prop_hash_table_nested_tables() {
 
 #[test]
 fn oracle_prop_hash_table_mixed_key_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((h (make-hash-table :test 'equal)))
                     ;; Insert with diverse key types
                     (puthash 'sym-key 'symbol-value h)
@@ -446,8 +428,6 @@ fn oracle_prop_hash_table_mixed_key_types() {
 
 #[test]
 fn oracle_prop_hash_table_metadata_dynamic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((h (make-hash-table :test 'equal :size 5)))
                     (let ((trace nil))
                       ;; Track count as we add
@@ -485,8 +465,6 @@ fn oracle_prop_hash_table_metadata_dynamic() {
 
 #[test]
 fn oracle_prop_hash_table_frequency_counter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((freq (make-hash-table :test 'equal))
                         (words '("the" "quick" "brown" "fox" "the" "quick"
                                  "the" "lazy" "dog" "the" "brown" "fox"

@@ -4,11 +4,8 @@
 //! membership, and substring extraction edge cases (empty, full, mid).
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_buffer_substring_with_without_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "Hello World Foo Bar")
@@ -28,7 +25,6 @@ fn div_v8_buffer_substring_with_without_properties() {
 
 #[test]
 fn div_v8_filter_buffer_substring_filters_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "visible HIDDEN visible")
@@ -46,7 +42,6 @@ fn div_v8_filter_buffer_substring_filters_list() {
 
 #[test]
 fn div_v8_buffer_substring_edge_empty_full_mid() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "ABCDE")

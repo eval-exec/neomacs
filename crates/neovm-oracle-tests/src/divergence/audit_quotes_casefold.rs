@@ -8,27 +8,23 @@
 //!      in Neomacs (σ fails to match Σ, though Σ→σ works).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- format-message quote conversion ----------------------------------------
 
 #[test]
 fn div_aq_format_message_backtick_curly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"a ‘b’ c\"""#]];
     crate::common::assert_oracle_parity_expect(r##"(format-message "a `b' c")"##, expect);
 }
 
 #[test]
 fn div_aq_format_message_apostrophe_curly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"don’t ‘do’ it\"""#]];
     crate::common::assert_oracle_parity_expect(r##"(format-message "don't `do' it")"##, expect);
 }
 
 #[test]
 fn div_aq_error_message_quote_style() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"Invalid use of ‘\\\\’ in replacement text\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -40,7 +36,6 @@ fn div_aq_error_message_quote_style() {
 
 #[test]
 fn div_aq_user_error_quote_style() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"bad ‘foo’\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -52,7 +47,6 @@ fn div_aq_user_error_quote_style() {
 
 #[test]
 fn div_aq_signal_message_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK stringp""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -64,7 +58,6 @@ fn div_aq_signal_message_text() {
 
 #[test]
 fn div_aq_message_with_format_message() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"a `b'\" \"a ‘b’\")""#]];
     // message uses format (straight); format-message uses curly.
     crate::common::assert_oracle_parity_expect(
@@ -79,7 +72,6 @@ fn div_aq_message_with_format_message() {
 
 #[test]
 fn div_acf_sigma_lower_to_upper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((case-fold-search t)) (string-match "σ" "Σ"))"##,
@@ -89,7 +81,6 @@ fn div_acf_sigma_lower_to_upper() {
 
 #[test]
 fn div_acf_sigma_upper_to_lower() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((case-fold-search t)) (string-match "Σ" "σ"))"##,
@@ -99,7 +90,6 @@ fn div_acf_sigma_upper_to_lower() {
 
 #[test]
 fn div_acf_alpha_lower_to_upper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((case-fold-search t)) (string-match "α" "Α"))"##,
@@ -109,7 +99,6 @@ fn div_acf_alpha_lower_to_upper() {
 
 #[test]
 fn div_acf_omega_lower_to_upper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((case-fold-search t)) (string-match "ω" "Ω"))"##,
@@ -119,7 +108,6 @@ fn div_acf_omega_lower_to_upper() {
 
 #[test]
 fn div_acf_greek_lowercase_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     // Probe several Greek lowercase -> uppercase case-fold matches.
     crate::common::assert_oracle_parity_expect(
@@ -136,7 +124,6 @@ fn div_acf_greek_lowercase_loop() {
 
 #[test]
 fn div_acf_cyrillic_lower_to_upper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -149,7 +136,6 @@ fn div_acf_cyrillic_lower_to_upper() {
 
 #[test]
 fn div_acf_ascii_case_fold_control() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0)""#]];
     // ASCII case-fold should work in both directions.
     crate::common::assert_oracle_parity_expect(

@@ -4,8 +4,6 @@
 //! including domain representation, peer networks, elimination, assignment,
 //! 4x4 Sudoku solving, and contradiction detection.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cp_domain_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Domain is represented as a sorted list of possible values.
     // Operations: create, add, remove, contains, intersect, union, size.
     let form = r#"
@@ -85,8 +81,6 @@ fn oracle_prop_cp_domain_operations() {
 
 #[test]
 fn oracle_prop_cp_peer_network_and_eliminate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a peer network for a 4x4 grid (rows, columns, 2x2 boxes).
     // Eliminate: when a cell has a single value, remove it from all peers' domains.
     let form = r#"
@@ -207,8 +201,6 @@ fn oracle_prop_cp_peer_network_and_eliminate() {
 
 #[test]
 fn oracle_prop_cp_assign_and_propagate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Assign a value to a cell by eliminating all other values from its domain,
     // then propagate.
     let form = r#"
@@ -316,8 +308,6 @@ fn oracle_prop_cp_assign_and_propagate() {
 
 #[test]
 fn oracle_prop_cp_solve_4x4_sudoku() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--cp3-peers
@@ -502,8 +492,6 @@ fn oracle_prop_cp_solve_4x4_sudoku() {
 
 #[test]
 fn oracle_prop_cp_detect_contradiction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create an impossible constraint scenario: assign conflicting values
     // to cells that are peers, forcing a domain to become empty.
     let form = r#"
@@ -606,8 +594,6 @@ fn oracle_prop_cp_detect_contradiction() {
 
 #[test]
 fn oracle_prop_cp_minimal_clue_sudoku() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A 4x4 puzzle with only 2 clues — requires more backtracking.
     let form = r#"
 (progn
@@ -747,8 +733,6 @@ fn oracle_prop_cp_minimal_clue_sudoku() {
 
 #[test]
 fn oracle_prop_cp_arithmetic_constraint() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Variables A, B, C with domains {1..5}.
     // Constraints: A + B = C, A < B, all different.
     // Find all solutions via constraint propagation + enumeration.

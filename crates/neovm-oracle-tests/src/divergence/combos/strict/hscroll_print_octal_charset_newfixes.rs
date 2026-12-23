@@ -5,11 +5,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_s4_prin1_octal_escape_unibyte_high_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (list (prin1-to-string (string 200 201 202))
@@ -24,7 +22,6 @@ fn div_s4_prin1_octal_escape_unibyte_high_bytes() {
 
 #[test]
 fn div_s4_hscroll_window_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (let ((b (get-buffer-create " *probe-hscroll-state*")))
@@ -48,7 +45,6 @@ fn div_s4_hscroll_window_state() {
 
 #[test]
 fn div_s4_file_name_directory_drive_relative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (list (file-name-directory "/path/to/file.txt")
@@ -64,7 +60,6 @@ fn div_s4_file_name_directory_drive_relative() {
 
 #[test]
 fn div_s4_charset_resolution_at_runtime() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (list (charsetp 'ascii)
@@ -81,7 +76,6 @@ fn div_s4_charset_resolution_at_runtime() {
 
 #[test]
 fn div_s4_auto_hscroll_truncated_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (let ((b (get-buffer-create " *probe-auto-hscroll*")))

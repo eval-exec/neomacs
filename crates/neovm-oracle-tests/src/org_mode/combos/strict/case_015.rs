@@ -7,11 +7,9 @@
 //! :with-toc/:with-author/:with-date toggling.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn strict_element_set_contents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:para-count 1) (:para-text \"Replaced paragraph.\\n\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -42,7 +40,6 @@ fn strict_element_set_contents() {
 
 #[test]
 fn strict_element_insert_before() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:order (\"A\" \"B\" \"X\" \"C\")))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -70,7 +67,6 @@ fn strict_element_insert_before() {
 
 #[test]
 fn strict_element_adopt_elements_plural() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:p-children 4) (:p-child-names (\"P\" \"Kid1\" \"Kid2\" \"Kid3\")))""#
     ]];
@@ -102,7 +98,6 @@ fn strict_element_adopt_elements_plural() {
 
 #[test]
 fn strict_table_lisp_formula() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:after-lisp #(\"| a | b | -1 |\\n| 1 | 2 |  2 |\\n| 3 | 4 | 14 |\\n#+TBLFM: $3='(+ (* $1 $2) (1- $1));N\\n\" 0 14 (face org-table) 14 15 (face org-table-row) 15 16 (face org-table) 16 17 (face org-table rear-nonsticky t display (space :relative-width 1)) 17 18 (face org-table) 18 19 (face org-table display (space :relative-width 1.001)) 19 20 (face org-table) 20 21 (face org-table rear-nonsticky t display (space :relative-width 1)) 21 22 (face org-table) 22 23 (face org-table display (space :relative-width 1.001)) 23 24 (face org-table) 24 25 (face org-table rear-nonsticky t display (space :relative-width 1)) 25 26 (face org-table) 26 27 (face org-table) 27 28 (face org-table display (space :relative-width 1.001)) 28 29 (face org-table) 29 30 (face org-table-row) 30 44 (face org-table) 44 45 (face org-table-row))) (:lisp-formula-error t))""#
     ]];
@@ -130,7 +125,6 @@ fn strict_table_lisp_formula() {
 
 #[test]
 fn strict_babel_results_pp_wrap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"(a b c d e f g)\\n\" \"wrapped output\" (:result-count 0))""#
     ]];
@@ -155,7 +149,6 @@ fn strict_babel_results_pp_wrap() {
 
 #[test]
 fn strict_babel_comments_padline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (3 (:buffer \"#+begin_src emacs-lisp :results value :comments yes :padline yes\\n(+ 1 2)\\n#+end_src\\n\\n#+RESULTS:\\n: 3\\n\"))""##
     ]];
@@ -179,7 +172,6 @@ fn strict_babel_comments_padline() {
 
 #[test]
 fn strict_export_with_options_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:no-toc t :no-author t) (:has-author t :has-title t))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -212,7 +204,6 @@ fn strict_export_with_options_toggle() {
 
 #[test]
 fn strict_element_extract_deep_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:lineage-before (paragraph quote-block center-block section org-data)) (:tree-after-extract 0))""#
     ]];
@@ -246,7 +237,6 @@ fn strict_element_extract_deep_nesting() {
 
 #[test]
 fn strict_org_table_create_and_convert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:created t) :convert-error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -270,7 +260,6 @@ fn strict_org_table_create_and_convert() {
 
 #[test]
 fn strict_babel_exports_none() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (30 (:exports-param \":results value :exports none\"))""#]];
     crate::common::assert_oracle_parity_expect(

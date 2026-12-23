@@ -7,12 +7,9 @@
 //! FREE-SWAP)` in Kbytes (or `nil` on unsupported platforms).
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_memory_info_reports_system_ram_in_kbytes_and_honors_handlers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Portable structural parity + file-name-handler dispatch:
     let form = r#"(let* ((info (memory-info))
        (handler-result

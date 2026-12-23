@@ -5,11 +5,8 @@
 //! file-name-absolute-p / quoted-p, and convert-standard-filename.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_filename_decompose_extension_dotfiles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (file-name-directory "/a/b/c.txt")
       (file-name-nondirectory "/a/b/c.txt")
@@ -32,7 +29,6 @@ fn div_v8_filename_decompose_extension_dotfiles() {
 
 #[test]
 fn div_v8_directory_filename_as_directory_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (directory-file-name "/a/b/c/")
       (directory-file-name "/a/b/c")
@@ -50,7 +46,6 @@ fn div_v8_directory_filename_as_directory_roundtrip() {
 
 #[test]
 fn div_v8_expand_filename_relative_parent_abs_home() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((default-directory "/home/user/projects/app/")
       (home (concat (getenv "HOME") "/")))

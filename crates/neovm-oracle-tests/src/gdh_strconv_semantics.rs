@@ -3,12 +3,8 @@
 //! `string-as-multibyte` rejects a `C0`/`C1` raw-byte pair. `set-buffer-multibyte`
 //! keeps a valid UTF-8 sequence only when the flag is exactly `t`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_gdh_unibyte_multibyte_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (let ((s (string-as-multibyte (unibyte-string 192 128))))
     (list (length s) (string-bytes s) (append s nil)))

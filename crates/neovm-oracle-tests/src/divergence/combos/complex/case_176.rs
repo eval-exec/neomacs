@@ -2,11 +2,9 @@
 //! persistence to file and reload, round-trip format checks.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx176_register_to_string_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil \"text content\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -23,7 +21,6 @@ fn div_cx176_register_to_string_round_trip() {
 
 #[test]
 fn div_cx176_point_to_register_marker_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -42,7 +39,6 @@ fn div_cx176_point_to_register_marker_type() {
 
 #[test]
 fn div_cx176_window_config_register_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 1 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -61,7 +57,6 @@ fn div_cx176_window_config_register_round_trip() {
 
 #[test]
 fn div_cx176_bookmark_set_jump_back() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -83,7 +78,6 @@ fn div_cx176_bookmark_set_jump_back() {
 
 #[test]
 fn div_cx176_kmacro_define_run_save() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -102,7 +96,6 @@ fn div_cx176_kmacro_define_run_save() {
 
 #[test]
 fn div_cx176_kmacro_ring_push_pop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -120,7 +113,6 @@ fn div_cx176_kmacro_ring_push_pop() {
 
 #[test]
 fn div_cx176_register_keys_unicode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((945 . \"value-for-α\") (946 . \"value-for-β\") (947 . \"value-for-γ\") (948 . \"value-for-δ\"))""#
     ]];
@@ -137,7 +129,6 @@ fn div_cx176_register_keys_unicode() {
 
 #[test]
 fn div_cx176_bookmark_all_names_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -157,7 +148,6 @@ fn div_cx176_bookmark_all_names_query() {
 
 #[test]
 fn div_cx176_bookmark_default_file_path_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-variable)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -173,7 +163,6 @@ fn div_cx176_bookmark_default_file_path_query() {
 
 #[test]
 fn div_cx176_register_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

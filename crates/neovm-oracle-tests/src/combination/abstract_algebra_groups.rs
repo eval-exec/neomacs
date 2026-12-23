@@ -4,7 +4,6 @@
 //! symmetric group (permutation composition), dihedral group construction,
 //! and group center computation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,7 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_algebra_groups_cayley_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--grp-cayley-table
     (lambda (n op)
@@ -84,7 +82,6 @@ fn oracle_prop_algebra_groups_cayley_table() {
 
 #[test]
 fn oracle_prop_algebra_groups_cyclic_generation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--grp-generate-cyclic
     (lambda (generator n)
@@ -151,7 +148,6 @@ fn oracle_prop_algebra_groups_cyclic_generation() {
 
 #[test]
 fn oracle_prop_algebra_groups_subgroup_lagrange() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--grp-is-subgroup
     (lambda (H n)
@@ -240,7 +236,6 @@ fn oracle_prop_algebra_groups_subgroup_lagrange() {
 
 #[test]
 fn oracle_prop_algebra_groups_symmetric_s4_permutations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--grp-perm-compose
     (lambda (p q)
@@ -341,7 +336,6 @@ fn oracle_prop_algebra_groups_symmetric_s4_permutations() {
 
 #[test]
 fn oracle_prop_algebra_groups_dihedral_group() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; D_4 (symmetries of a square): 8 elements
   ;; Represented as (type . k): (r . k) = rotation by k*90 degrees,
@@ -436,7 +430,6 @@ fn oracle_prop_algebra_groups_dihedral_group() {
 
 #[test]
 fn oracle_prop_algebra_groups_center_computation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Compute center of D_4 (dihedral group of order 8)
   (fset 'neovm--grp-d4-mul
@@ -521,7 +514,6 @@ fn oracle_prop_algebra_groups_center_computation() {
 
 #[test]
 fn oracle_prop_algebra_groups_homomorphism_verification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; phi: Z/12Z -> Z/4Z x Z/3Z defined by phi(x) = (x mod 4, x mod 3)
   ;; This is an isomorphism by CRT since gcd(4,3)=1
@@ -591,7 +583,6 @@ fn oracle_prop_algebra_groups_homomorphism_verification() {
 
 #[test]
 fn oracle_prop_algebra_groups_coset_decomposition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--grp-left-cosets
     (lambda (H n)

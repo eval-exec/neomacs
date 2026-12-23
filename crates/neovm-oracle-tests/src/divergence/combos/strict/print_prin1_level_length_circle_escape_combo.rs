@@ -4,11 +4,8 @@
 //! vectors, dotted pairs, and print-quoted quoting control.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_print_level_length_truncation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((data '((1 2 3 (4 5 (6 7 8) 9) 10) (a b c d e f g h i j))))
   (list (let ((print-level 2)) (prin1-to-string data))
@@ -25,7 +22,6 @@ fn div_v8_print_level_length_truncation() {
 
 #[test]
 fn div_v8_print_circle_circular_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((print-circle t))
   (let ((x (list 1 2 3)))
@@ -38,7 +34,6 @@ fn div_v8_print_circle_circular_structure() {
 
 #[test]
 fn div_v8_print_escape_nonascii_newline_quoted_vectors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (let ((print-escape-nonascii t)) (prin1-to-string "héllo wörld"))
       (let ((print-escape-nonascii nil)) (prin1-to-string "héllo wörld"))

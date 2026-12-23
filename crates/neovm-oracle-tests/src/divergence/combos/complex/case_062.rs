@@ -4,11 +4,9 @@
 //! and `rx` macro evaluation.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx62_cl_defstruct_included_and_print_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -36,7 +34,6 @@ fn div_cx62_cl_defstruct_included_and_print_object() {
 
 #[test]
 fn div_cx62_cl_defstruct_with_named_conc_str_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -57,7 +54,6 @@ fn div_cx62_cl_defstruct_with_named_conc_str_prefix() {
 
 #[test]
 fn div_cx62_eieio_multiple_inheritance_method_resolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -84,7 +80,6 @@ fn div_cx62_eieio_multiple_inheritance_method_resolution() {
 
 #[test]
 fn div_cx62_eieio_method_qualifiers_before_after_around() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:around-enter :before :primary :after :around-exit)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -112,7 +107,6 @@ fn div_cx62_eieio_method_qualifiers_before_after_around() {
 
 #[test]
 fn div_cx62_add_function_before_until_after_while_combination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable neo-cx62-fn)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -131,7 +125,6 @@ fn div_cx62_add_function_before_until_after_while_combination() {
 
 #[test]
 fn div_cx62_format_spec_edge_percent_and_missing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -151,7 +144,6 @@ fn div_cx62_format_spec_edge_percent_and_missing() {
 
 #[test]
 fn div_cx62_rx_macro_evaluation_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable kw)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -178,7 +170,6 @@ fn div_cx62_rx_macro_evaluation_complex() {
 
 #[test]
 fn div_cx62_cl_loop_for_hash_destructure_sum_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -201,7 +192,6 @@ fn div_cx62_cl_loop_for_hash_destructure_sum_count() {
 
 #[test]
 fn div_cx62_cl_loop_with_destructuring_and_collect_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -223,7 +213,6 @@ fn div_cx62_cl_loop_with_destructuring_and_collect_pattern() {
 
 #[test]
 fn div_cx62_cl_destructuring_with_default_and_ignore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-destructuring-bind)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -242,7 +231,6 @@ fn div_cx62_cl_destructuring_with_default_and_ignore() {
 
 #[test]
 fn div_cx62_cl_setf_getf_pushnew_remf_plist_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-pushnew)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -262,7 +250,6 @@ fn div_cx62_cl_setf_getf_pushnew_remf_plist_ops() {
 
 #[test]
 fn div_cx62_defmacro_macroexpand_dotted_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -280,7 +267,6 @@ fn div_cx62_defmacro_macroexpand_dotted_eval() {
 
 #[test]
 fn div_cx62_eieio_cl_defmethod_dispatch_with_qualifiers_print_undo_textprop_marker_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -317,7 +303,6 @@ fn div_cx62_eieio_cl_defmethod_dispatch_with_qualifiers_print_undo_textprop_mark
 
 #[test]
 fn div_cx62_eieio_static_class_slots_class_allocated() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 5 10 10 :a :b)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -6,8 +6,6 @@
 //! case-fold-search simulation, camelCase/snake_case/kebab-case conversion,
 //! and title case with exception words.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_case_mixed_with_non_alpha() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Punctuation, digits, special chars should be preserved
     let form = r#"(list
       (upcase "Hello, World! 123 @#$%")
@@ -40,8 +36,6 @@ fn oracle_prop_case_mixed_with_non_alpha() {
 
 #[test]
 fn oracle_prop_capitalize_word_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Emacs capitalize treats hyphens, underscores, dots, etc. as word separators
     let form = r#"(list
       (capitalize "hello-world-foo")
@@ -68,8 +62,6 @@ fn oracle_prop_capitalize_word_boundaries() {
 
 #[test]
 fn oracle_prop_upcase_initials_multiword() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // upcase-initials capitalizes first letter of each word, keeps rest unchanged
     let form = r#"(list
       (upcase-initials "hello world foo bar")
@@ -96,8 +88,6 @@ fn oracle_prop_upcase_initials_multiword() {
 
 #[test]
 fn oracle_prop_case_char_integers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // upcase/downcase on char (integer) arguments return the cased char code
     let form = r#"(list
       (upcase ?a) (upcase ?z)
@@ -127,8 +117,6 @@ fn oracle_prop_case_char_integers() {
 
 #[test]
 fn oracle_prop_case_preserves_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that case conversion only affects alpha chars, preserving
     // all structure, whitespace, punctuation, and string length
     let form = r#"(let* ((original "  Hello, World! [Test_123] {Foo-Bar}  ")
@@ -160,8 +148,6 @@ fn oracle_prop_case_preserves_structure() {
 
 #[test]
 fn oracle_prop_case_fold_search_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate case-insensitive string operations using downcase
     let form = r#"(progn
   (fset 'neovm--test-ci-equal
@@ -217,8 +203,6 @@ fn oracle_prop_case_fold_search_simulation() {
 
 #[test]
 fn oracle_prop_case_style_converter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Split a string into word parts by detecting transitions:
   ;; - underscore or hyphen boundaries
@@ -304,8 +288,6 @@ fn oracle_prop_case_style_converter() {
 
 #[test]
 fn oracle_prop_title_case_with_exceptions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Title case: capitalize all words except small words (unless first/last)
   (fset 'neovm--test-title-case

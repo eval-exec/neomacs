@@ -69,18 +69,11 @@ fn neomacs_binary_mem_limit_bytes() -> Option<u64> {
 
 pub(crate) const ORACLE_PROP_CASES: u32 = 10;
 
-/// Whether a test that embeds a GNU expectation may run.
+/// Whether a live GNU-comparison test may run.
 ///
-/// Snapshot mode runs Neomacs only and needs no GNU.  Every other mode
-/// resolves the attested oracle here; a missing or mismatched oracle PANICS
-/// with the env var and the one-recipe build script.  There is deliberately no
-/// state in which this returns false.
-pub(crate) fn oracle_prop_enabled() -> bool {
-    OracleMode::from_env() == OracleMode::Snapshot || oracle_emacs_available()
-}
-
-/// Whether a GNU-comparison test may run.  Live modes resolve-or-panic for the
-/// same reason; the false branch is unreachable.
+/// Snapshot mode returns `false` without touching GNU.  Every other mode
+/// resolves the attested oracle here and panics if it is missing or
+/// mismatched, so live modes never return `false`.
 pub(crate) fn live_oracle_enabled() -> bool {
     OracleMode::from_env() != OracleMode::Snapshot && oracle_emacs_available()
 }
@@ -124,51 +117,6 @@ impl OracleMode {
         }
     }
 }
-
-/// The skip diagnostic for
-/// [`return_if_neovm_enable_oracle_proptest_not_set!`], carried by one
-/// function instead of one `tracing::info!` per call site.
-///
-/// The guard is expanded in ~39k tests.  `tracing::info!` is not a cheap
-/// macro: each expansion lowers to a callsite static, a metadata block and a
-/// registration call (about 2.3 KiB of expanded source, measured on tracing
-/// 0.1.44), so repeating it per test site made the `oracle` test target's
-/// expansion ~85 MB of AST on top of the crate's own 54 MB of forms -- the
-/// single largest contributor to that rustc's 13 GB check peak.  `#[cold]`
-/// and non-generic: nothing is inlined into, or instantiated per, a test.
-///
-/// The guard's false branch is unreachable today (`oracle_prop_enabled` is
-/// always true: live modes resolve-or-panic), but its behaviour is kept
-/// exactly: the same module/line and the same message text.
-#[cold]
-#[inline(never)]
-pub(crate) fn report_unavailable_oracle_proptest(module_path: &'static str, line: u32) {
-    tracing::info!(
-        "skipping {}:{}: set GNU_EMACS_ORACLE_BIN=/path/to/emacs",
-        module_path,
-        line
-    );
-}
-
-// Historical call-site marker.  `oracle_prop_enabled` is always true now:
-// snapshot mode needs no GNU, and every live mode resolves the attested oracle
-// or panics.  The guard cannot skip a test.
-macro_rules! return_if_neovm_enable_oracle_proptest_not_set {
-    () => {
-        if !$crate::common::oracle_prop_enabled() {
-            $crate::common::report_unavailable_oracle_proptest(module_path!(), line!());
-            return;
-        }
-    };
-    ($ret:expr) => {
-        if !$crate::common::oracle_prop_enabled() {
-            $crate::common::report_unavailable_oracle_proptest(module_path!(), line!());
-            return $ret;
-        }
-    };
-}
-
-pub(crate) use return_if_neovm_enable_oracle_proptest_not_set;
 
 /// The attested GNU this process may run.
 ///

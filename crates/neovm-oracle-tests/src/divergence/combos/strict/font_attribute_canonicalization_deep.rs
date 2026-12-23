@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_q5_font_weight_canonicalization_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:weight bold) (:weight light) (:weight black) (:weight extra-bold) (:weight semi-light) (:weight medium))""#
     ]];
@@ -36,7 +34,6 @@ fn div_q5_font_weight_canonicalization_variants() {
 
 #[test]
 fn div_q5_font_slant_and_width_canonicalization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:slant italic) (:slant oblique) (:slant normal) (:width condensed) (:width expanded) (:width normal))""#
     ]];
@@ -55,7 +52,6 @@ fn div_q5_font_slant_and_width_canonicalization() {
 
 #[test]
 fn div_q5_font_numeric_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"invalid font property\" (:weight . 100))""#]];
     crate::common::assert_oracle_parity_expect(

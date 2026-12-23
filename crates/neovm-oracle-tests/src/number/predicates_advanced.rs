@@ -3,8 +3,6 @@
 //! `booleanp` on edge cases -- large numbers, negative zero, type
 //! boundaries, combined predicate chains, and list filtering by predicate.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_number_predicates_advanced_zerop_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                    ;; Integer zero
                    (zerop 0)
@@ -54,8 +50,6 @@ fn oracle_prop_number_predicates_advanced_zerop_edges() {
 
 #[test]
 fn oracle_prop_number_predicates_advanced_natnump_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                    ;; Basic naturals
                    (natnump 0)
@@ -99,8 +93,6 @@ fn oracle_prop_number_predicates_advanced_natnump_comprehensive() {
 
 #[test]
 fn oracle_prop_number_predicates_advanced_type_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                    ;; fixnump on fixnum range
                    (fixnump 0)
@@ -151,8 +143,6 @@ fn oracle_prop_number_predicates_advanced_type_boundaries() {
 
 #[test]
 fn oracle_prop_number_predicates_advanced_numberp_discrimination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test numberp against a wide variety of Elisp types, and combine
     // with other predicates to build a full type classification.
     let form = r#"(let ((classify
@@ -194,8 +184,6 @@ fn oracle_prop_number_predicates_advanced_numberp_discrimination() {
 
 #[test]
 fn oracle_prop_number_predicates_advanced_booleanp_strict() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                    ;; Only t and nil are booleans
                    (booleanp t)
@@ -237,8 +225,6 @@ fn oracle_prop_number_predicates_advanced_booleanp_strict() {
 
 #[test]
 fn oracle_prop_number_predicates_advanced_filter_partition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use predicate chains to partition a heterogeneous list into
     // categories, computing statistics on each.
     let form = r#"(let ((data '(0 1 -5 3.14 -2.7 nil t 'sym "str"
@@ -289,8 +275,6 @@ fn oracle_prop_number_predicates_advanced_filter_partition() {
 
 #[test]
 fn oracle_prop_number_predicates_advanced_coercion_framework() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a type coercion/validation system using predicates.
     // Each rule has (predicate . coercion-fn) pairs.
     let form = r#"(progn
@@ -377,8 +361,6 @@ fn oracle_prop_number_predicates_advanced_coercion_framework() {
 
 #[test]
 fn oracle_prop_number_predicates_advanced_dispatch_accumulator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build an accumulator that tracks statistics separately for each
     // numeric type, using predicates for dispatch.
     let form = r#"(let ((int-count 0) (int-sum 0) (int-min most-positive-fixnum) (int-max most-negative-fixnum)

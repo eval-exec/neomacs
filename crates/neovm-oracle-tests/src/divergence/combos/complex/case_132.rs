@@ -2,11 +2,9 @@
 //! availability, `timeclock` operations, and basic computations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx132_calc_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx132_calc_availability() {
 
 #[test]
 fn div_cx132_calc_eval_basic_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"3\" \"12\" \"3.33333333333\" \"1024\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_cx132_calc_eval_basic_arithmetic() {
 
 #[test]
 fn div_cx132_calendar_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -61,7 +57,6 @@ fn div_cx132_calendar_availability() {
 
 #[test]
 fn div_cx132_calendar_gregorian_to_absolute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (738886 739251 738945 (7 29 2021))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -80,7 +75,6 @@ fn div_cx132_calendar_gregorian_to_absolute() {
 
 #[test]
 fn div_cx132_holidays_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -98,7 +92,6 @@ fn div_cx132_holidays_availability() {
 
 #[test]
 fn div_cx132_diary_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -116,7 +109,6 @@ fn div_cx132_diary_availability() {
 
 #[test]
 fn div_cx132_timeclock_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -135,7 +127,6 @@ fn div_cx132_timeclock_availability() {
 
 #[test]
 fn div_cx132_calendar_day_of_year_calc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +146,6 @@ fn div_cx132_calendar_day_of_year_calc() {
 
 #[test]
 fn div_cx132_calendar_leap_year_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -174,7 +164,6 @@ fn div_cx132_calendar_leap_year_predicate() {
 
 #[test]
 fn div_cx132_calendar_last_day_of_month() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (29 28 30 31)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -193,7 +182,6 @@ fn div_cx132_calendar_last_day_of_month() {
 
 #[test]
 fn div_cx132_calc_eval_radix_conversions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"16#FF\" \"16#A\" \"16#40\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -212,7 +200,6 @@ fn div_cx132_calc_eval_radix_conversions() {
 
 #[test]
 fn div_cx132_calc_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -7,11 +7,8 @@
 //! shell-quote-argument).
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_secure_hash_algorithm_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((s "The quick brown fox jumps over the lazy dog"))
   (list (secure-hash 'md5 s)
@@ -31,7 +28,6 @@ fn div_v8_secure_hash_algorithm_matrix() {
 
 #[test]
 fn div_v8_base64_roundtrip_multibyte_binary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((samples '("" "f" "fo" "foo" "foob" "fooba" "foobar"
                  "héllo wörld" "日本語のテスト" "a\\u0000b")))
@@ -50,7 +46,6 @@ fn div_v8_base64_roundtrip_multibyte_binary() {
 
 #[test]
 fn div_v8_format_time_string_fixed_time_explicit_tz() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((tz-saved (getenv "TZ")))
   (unwind-protect
@@ -76,7 +71,6 @@ fn div_v8_format_time_string_fixed_time_explicit_tz() {
 
 #[test]
 fn div_v8_number_sequence_edge_float_negative_singleton() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (number-sequence 1 5)
       (number-sequence 1 10 2)
@@ -97,7 +91,6 @@ fn div_v8_number_sequence_edge_float_negative_singleton() {
 
 #[test]
 fn div_v8_string_quoting_split_combine_shell() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (split-string "  a  b   c  ")
       (split-string "  a  b   c  " " " t)

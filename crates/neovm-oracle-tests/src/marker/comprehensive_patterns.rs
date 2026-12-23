@@ -5,8 +5,6 @@
 //! markers surviving buffer edits, `insert-before-markers`,
 //! multiple markers tracking, and markers across narrowing.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_marker_make_and_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that make-marker creates a marker with no position and no buffer,
     // then set-marker associates it, and set-marker nil detaches it.
     let form = r#"(with-temp-buffer
@@ -52,8 +48,6 @@ fn oracle_prop_marker_make_and_lifecycle() {
 
 #[test]
 fn oracle_prop_marker_copy_with_insertion_type_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // copy-marker's second arg controls insertion type of the new marker.
     // Test all combinations: source nil/t, copy-arg nil/t/omitted.
     let form = r#"(with-temp-buffer
@@ -100,8 +94,6 @@ fn oracle_prop_marker_copy_with_insertion_type_variants() {
 
 #[test]
 fn oracle_prop_marker_set_insertion_type_dynamic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Change insertion type dynamically and observe different behavior
     // on subsequent inserts at the marker's position.
     let form = r#"(with-temp-buffer
@@ -141,8 +133,6 @@ fn oracle_prop_marker_set_insertion_type_dynamic() {
 
 #[test]
 fn oracle_prop_marker_insert_before_markers_vs_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // insert-before-markers advances ALL markers at point, regardless
     // of insertion-type. Regular insert only advances markers with
     // insertion-type t.
@@ -176,8 +166,6 @@ fn oracle_prop_marker_insert_before_markers_vs_insert() {
 
 #[test]
 fn oracle_prop_marker_multiple_tracking_complex_edits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Place markers at various positions, perform insertions, deletions,
     // and replacements, then verify all marker positions.
     let form = r#"(with-temp-buffer
@@ -221,8 +209,6 @@ fn oracle_prop_marker_multiple_tracking_complex_edits() {
 
 #[test]
 fn oracle_prop_marker_survive_delete_insert_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate "replace" by delete-region + insert and check markers.
     let form = r#"(with-temp-buffer
   (insert "the quick brown fox jumps over the lazy dog")
@@ -262,8 +248,6 @@ fn oracle_prop_marker_survive_delete_insert_sequences() {
 
 #[test]
 fn oracle_prop_marker_across_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Markers exist independent of narrowing -- they track absolute positions.
     // Verify markers outside the narrowed region still report correct positions.
     let form = r#"(with-temp-buffer
@@ -305,8 +289,6 @@ fn oracle_prop_marker_across_narrowing() {
 
 #[test]
 fn oracle_prop_marker_position_clamping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // set-marker clamps positions to valid buffer range.
     // Also test marker-position on various edge positions.
     let form = r#"(with-temp-buffer
@@ -344,8 +326,6 @@ fn oracle_prop_marker_position_clamping() {
 
 #[test]
 fn oracle_prop_marker_gap_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use markers to track "gap" positions as text is edited.
     // Simulate a simple cursor-tracking system with before/after markers.
     let form = r#"(with-temp-buffer
@@ -394,8 +374,6 @@ fn oracle_prop_marker_gap_tracking() {
 
 #[test]
 fn oracle_prop_marker_insert_before_markers_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple markers (with different insertion types) all at the same
     // position. insert-before-markers should advance them all.
     let form = r#"(with-temp-buffer

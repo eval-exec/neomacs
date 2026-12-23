@@ -5,11 +5,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_f5_frame_parameter_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -30,7 +28,6 @@ fn div_f5_frame_parameter_sweep() {
 
 #[test]
 fn div_f5_explicit_name_frame_param() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK nil
@@ -47,7 +44,6 @@ fn div_f5_explicit_name_frame_param() {
 
 #[test]
 fn div_f5_window_parameter_obscure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -71,7 +67,6 @@ fn div_f5_window_parameter_obscure() {
 
 #[test]
 fn div_f5_buffer_local_var_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable right-margin)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -92,7 +87,6 @@ fn div_f5_buffer_local_var_defaults() {
 
 #[test]
 fn div_f5_face_attribute_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"unspecified-bg\" \"unspecified-bg\" \"unspecified-bg\" \"unspecified-fg\" \"unspecified-fg\" \"unspecified-fg\" \"unspecified-fg\" \"unspecified-fg\")""#
     ]];
@@ -113,7 +107,6 @@ fn div_f5_face_attribute_sweep() {
 
 #[test]
 fn div_f5_window_resize_config_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil window-size 10 4 tty t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -131,7 +124,6 @@ fn div_f5_window_resize_config_defaults() {
 
 #[test]
 fn div_f5_even_window_heights_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK t
@@ -148,7 +140,6 @@ fn div_f5_even_window_heights_default() {
 
 #[test]
 fn div_f5_line_number_face_and_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] \"unspecified-fg\" \"unspecified-fg\")""#
     ]];
@@ -165,7 +156,6 @@ fn div_f5_line_number_face_and_format() {
 
 #[test]
 fn div_f5_obarray_global_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t car defun nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

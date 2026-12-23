@@ -3,8 +3,6 @@
 //! copy cons cell, deep vs shallow copy semantics, copy alist with
 //! mutation isolation, and combined with sort (sort copy, original unchanged).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_copy_sequence_advanced_list_independence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Copy a list, mutate the copy at multiple positions (setcar, setcdr,
     // append), and verify the original is completely untouched.
     let form = r#"(let* ((orig (list 1 2 3 4 5))
@@ -41,8 +37,6 @@ fn oracle_prop_copy_sequence_advanced_list_independence() {
 
 #[test]
 fn oracle_copy_sequence_improper_list_tail_error_payload() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fcopy_sequence copies cons cells one by one and then
     // CHECK_LIST_END reports the offending non-list tail, not the original
     // dotted list.  This exact payload matters for condition-case consumers.
@@ -71,8 +65,6 @@ fn oracle_copy_sequence_improper_list_tail_error_payload() {
 
 #[test]
 fn oracle_prop_copy_sequence_advanced_vector_independence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Copy vector, mutate copy via aset, verify original unchanged.
     // Also test with nested mutable elements to show shallow semantics.
     let form = r#"(let* ((orig (vector 10 20 30 40 50))
@@ -101,8 +93,6 @@ fn oracle_prop_copy_sequence_advanced_vector_independence() {
 
 #[test]
 fn oracle_prop_copy_sequence_advanced_string_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Copy a string, mutate the copy via aset, verify original unchanged.
     // Also test with unicode content.
     let form = r#"(let* ((orig "hello world")
@@ -136,8 +126,6 @@ fn oracle_prop_copy_sequence_advanced_string_mutation() {
 
 #[test]
 fn oracle_prop_copy_sequence_advanced_shallow_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Demonstrate that copy-sequence is shallow: nested mutable objects
     // in the copy are the SAME objects as in the original.
     let form = r#"(let* ((inner1 (list 'a 'b))
@@ -174,8 +162,6 @@ fn oracle_prop_copy_sequence_advanced_shallow_semantics() {
 
 #[test]
 fn oracle_prop_copy_sequence_advanced_alist_isolation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Copy an alist, then add/remove entries from original.
     // The copy's top-level structure should be independent.
     // But since copy-sequence is shallow, the cons cells (key . value)
@@ -214,8 +200,6 @@ fn oracle_prop_copy_sequence_advanced_alist_isolation() {
 
 #[test]
 fn oracle_prop_copy_sequence_advanced_sort_copy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // sort is destructive. Copy first, sort the copy, verify original order.
     let form = r#"(let* ((orig (list 5 3 8 1 9 2 7 4 6 10))
                          (sorted (sort (copy-sequence orig) #'<))
@@ -248,8 +232,6 @@ fn oracle_prop_copy_sequence_advanced_sort_copy() {
 
 #[test]
 fn oracle_prop_copy_sequence_advanced_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a data processing pipeline that relies on copy-sequence
     // to create working copies at each stage.
     let form = r#"(let* ((data (list 42 17 93 8 55 31 76 64 22 49))
@@ -313,8 +295,6 @@ fn oracle_prop_copy_sequence_advanced_pipeline() {
 
 #[test]
 fn oracle_prop_copy_sequence_advanced_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test copy-sequence with nil, single element lists, and nested lists.
     // Also verify that copy-sequence of a copy is independent from both.
     let form = r#"(list
