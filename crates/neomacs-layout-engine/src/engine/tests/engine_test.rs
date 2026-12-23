@@ -210,6 +210,8 @@ mod scroll_back_engine_test;
 mod scroll_input_policy_test;
 #[path = "scroll_surface_test.rs"]
 mod scroll_surface_test;
+#[path = "shifted_position_below_viewport_test.rs"]
+mod shifted_position_below_viewport_test;
 #[path = "single_pass_whole_run_engine_test.rs"]
 mod single_pass_whole_run_engine_test;
 #[path = "text_extent_and_prepared_fonts_test.rs"]
