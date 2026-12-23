@@ -8961,12 +8961,40 @@ impl LayoutEngine {
 
     fn query_window_layout_observed_with_policy_in_font_access(
         &mut self,
-        _in_scope: InFrameFontScope,
+        in_scope: InFrameFontScope,
         evaluator: &mut neovm_core::emacs_core::Context,
         frame_id: neovm_core::window::FrameId,
         window_id: neovm_core::window::WindowId,
         scope: neovm_core::window::WindowLayoutQueryScope,
         policy: &RowsQueryPolicy,
+        #[cfg(test)] report_sink: Option<
+            &mut dyn FnMut(&mut neovm_core::emacs_core::Context, rows_lifetime::Report),
+        >,
+    ) -> Result<neovm_core::window::WindowLayoutQuery, neovm_core::window::WindowLayoutQueryFailure>
+    {
+        self.query_window_layout_observed_with_policy_and_prefix_mode(
+            in_scope,
+            evaluator,
+            frame_id,
+            window_id,
+            scope,
+            policy,
+            retained_rows_query::PartialDirtyTextExtentPolicy::AllowPrefixReuse,
+            #[cfg(test)]
+            report_sink,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn query_window_layout_observed_with_policy_and_prefix_mode(
+        &mut self,
+        in_scope: InFrameFontScope,
+        evaluator: &mut neovm_core::emacs_core::Context,
+        frame_id: neovm_core::window::FrameId,
+        window_id: neovm_core::window::WindowId,
+        scope: neovm_core::window::WindowLayoutQueryScope,
+        policy: &RowsQueryPolicy,
+        prefix_policy: retained_rows_query::PartialDirtyTextExtentPolicy,
         #[cfg(test)] mut report_sink: Option<
             &mut dyn FnMut(&mut neovm_core::emacs_core::Context, rows_lifetime::Report),
         >,
@@ -9052,6 +9080,74 @@ impl LayoutEngine {
             {
                 self.query_body_cache_state = QueryBodyCacheState::Reused;
                 return Ok(query);
+            }
+            if matches!(
+                prefix_policy,
+                retained_rows_query::PartialDirtyTextExtentPolicy::AllowPrefixReuse
+            ) && let neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                buffer,
+                start,
+                end,
+                width,
+                height,
+            } = scope
+                && let Some(prefix) = self.query_partial_dirty_gui_text_extent_prefix(
+                    evaluator, frame_id, window_id, buffer, start, end, width, height,
+                )
+            {
+                match prefix {
+                    retained_rows_query::PartialDirtyTextExtentPrefix::Complete(query) => {
+                        self.query_body_cache_state = QueryBodyCacheState::Reused;
+                        return Ok(query);
+                    }
+                    retained_rows_query::PartialDirtyTextExtentPrefix::NeedsTail {
+                        mut rows,
+                        top_y,
+                        prefix_height,
+                        tail_start,
+                        tail_end,
+                        remaining_height,
+                    } => {
+                        let tail = self.query_window_layout_observed_with_policy_and_prefix_mode(
+                            in_scope,
+                            evaluator,
+                            frame_id,
+                            window_id,
+                            neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                                buffer,
+                                start: tail_start,
+                                end: tail_end,
+                                width,
+                                height: remaining_height,
+                            },
+                            policy,
+                            retained_rows_query::PartialDirtyTextExtentPolicy::CanonicalTailOnly,
+                            #[cfg(test)]
+                            None,
+                        )?;
+                        let tail_reached = tail.end();
+                        if let Some(mut tail_snapshot) = tail.into_geometry() {
+                            let tail_y_origin = tail_snapshot.rows.first().map_or(top_y, |r| r.y);
+                            let tail_row_origin = tail_snapshot.rows.first().map_or(0, |r| r.row);
+                            let tail_dy = (top_y + prefix_height) - tail_y_origin;
+                            let tail_dr = rows.len() as i64 - tail_row_origin;
+                            for row in &mut tail_snapshot.rows {
+                                row.row += tail_dr;
+                                row.y += tail_dy;
+                            }
+                            rows.extend(tail_snapshot.rows);
+                            let snapshot =
+                                neovm_core::window::WindowDisplaySnapshot::gui_row_geometry_only(
+                                    window_id, rows,
+                                );
+                            self.query_body_cache_state = QueryBodyCacheState::Reused;
+                            return Ok(neovm_core::window::WindowLayoutQuery::new(
+                                tail_reached,
+                                Some(snapshot),
+                            ));
+                        }
+                    }
+                }
             }
             if matches!(scope, neovm_core::window::WindowLayoutQueryScope::Viewport)
                 && let Some(query) = self.query_published_motion_snapshot(
@@ -10197,6 +10293,12 @@ impl LayoutEngine {
             (replay, Some(span_newlines), Some(span_structure_safe))
         };
         let Some(mut replay) = replay else {
+            if let Some(mut edit_scroll) = prev.edit_scroll_replay(curr_key, positions) {
+                if crate::incremental_layout::chrome_memo::chrome_memo_mode().enabled() {
+                    edit_scroll.chrome_memo = prev.chrome_memo();
+                }
+                return Some(edit_scroll);
+            }
             if tracing::enabled!(tracing::Level::DEBUG) {
                 let body: Vec<&neomacs_display_protocol::glyph_matrix::GlyphRow> = prev
                     .matrix

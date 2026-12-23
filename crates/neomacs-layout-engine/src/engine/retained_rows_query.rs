@@ -111,6 +111,36 @@ struct ValidatedPublishedGuiMatrix<'a> {
     current: neovm_core::window::WindowDisplaySnapshotFreshness,
 }
 
+/// Controls whether a `TextExtentGeometry` query may reuse an unchanged prefix
+/// from the retained published GUI matrix after a localized buffer edit.
+/// Using a typed enum makes recursive prefix splitting statically impossible.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PartialDirtyTextExtentPolicy {
+    AllowPrefixReuse,
+    CanonicalTailOnly,
+}
+
+/// Result of scanning the retained published GUI matrix for an unchanged prefix
+/// of a `TextExtentGeometry` request after a localized buffer edit strictly
+/// after `start`.
+pub(super) enum PartialDirtyTextExtentPrefix {
+    /// The unchanged prefix already reached the requested `height` limit, so
+    /// no tail walk is required.
+    Complete(WindowLayoutQuery),
+    /// Reuse `rows` covering `[start .. tail_start)` (total height
+    /// `prefix_height`), then run canonical `TextExtentGeometry` on
+    /// `[tail_start .. tail_end]` with `remaining_height` and splice the
+    /// resulting rows.
+    NeedsTail {
+        rows: Vec<neovm_core::window::DisplayRowSnapshot>,
+        top_y: i64,
+        prefix_height: i64,
+        tail_start: neovm_core::buffer::LispCharPos1,
+        tail_end: neovm_core::buffer::LispCharPos1,
+        remaining_height: Option<std::num::NonZeroUsize>,
+    },
+}
+
 /// Typed motion-query scope eligible to reuse a window's complete published
 /// `redisplay_snapshot` verbatim when only `point` may have moved since
 /// publication.
@@ -857,6 +887,335 @@ impl LayoutEngine {
         snapshot.line_number_pixel_width = accepted.line_number_pixel_width;
         snapshot.line_number_row_capacity = accepted.line_number_row_capacity;
         Some(WindowLayoutQuery::new(reached_end, Some(snapshot)))
+    }
+
+    /// Extract the longest unchanged leading prefix of a `TextExtentGeometry`
+    /// request from the window's retained published GUI matrix when a localized
+    /// buffer edit occurred strictly after `start` (e.g. a terminal redraw
+    /// appending lines at EOB immediately followed by `window-text-pixel-size`
+    /// to anchor the bottom of the window).
+    ///
+    /// Returns `None` if any non-edit layout input changed, if `begv` moved, if
+    /// `buffer.unchanged_modified_tick()` no longer matches `retained`, or if
+    /// fewer than one clean row can be proven before `dirty_start`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn query_partial_dirty_gui_text_extent_prefix(
+        &self,
+        evaluator: &Context,
+        frame: FrameId,
+        window: WindowId,
+        buffer_id: neovm_core::buffer::BufferId,
+        request_start: neovm_core::buffer::LispCharPos1,
+        request_end: neovm_core::buffer::LispCharPos1,
+        width: Option<usize>,
+        height: Option<std::num::NonZeroUsize>,
+    ) -> Option<PartialDirtyTextExtentPrefix> {
+        if width == Some(0) {
+            return None;
+        }
+        let live_frame = evaluator.frame_manager().get(frame)?;
+        if live_frame.effective_window_system().is_none() {
+            return None;
+        }
+        let leaf = live_frame.find_window(window)?;
+        if leaf.buffer_id()? != buffer_id {
+            return None;
+        }
+        let buffer = evaluator.buffer_manager().get(buffer_id)?;
+        let window_id = DisplayWindowId::new(window.0 as i64);
+        let retained = self.retained_window_matrix(frame, window_id)?;
+        let published = live_frame.shared_redisplay_snapshot(window)?;
+        if retained.validity != MatrixValidity::Valid
+            || !std::ptr::eq(retained.display_snapshot.as_ref(), published.as_ref())
+            || published.window_id != window
+            || !published.regions_materialized
+            || retained.key.show_trailing_whitespace
+            || retained.key.display_line_numbers.enabled()
+            || retained.key.selective_display != 0
+            || retained.key.extra_line_spacing != 0.0
+        {
+            return None;
+        }
+        let accepted = retained.display_snapshot.as_ref();
+        if accepted.regions.header_line.is_some() || accepted.regions.tab_line.is_some() {
+            return None;
+        }
+        // Require a real tracked edit relative to `retained`:
+        // `unchanged_modified_tick` proves `changed_char_range()` bounds every
+        // character/property change since `retained` was published.
+        if retained.unchanged_modified_tick != Some(buffer.unchanged_modified_tick()) {
+            return None;
+        }
+        if retained.key.chars_modified_tick == buffer.chars_modified_tick()
+            && retained.key.props_modified_tick == buffer.props_modified_tick()
+        {
+            return None;
+        }
+        let (dirty_start_0, _dirty_end_0) = buffer.changed_char_range()?;
+        let dirty_start_lisp = neovm_core::buffer::LispCharPos1::from_one_based_usize(
+            usize::try_from(dirty_start_0).ok()?.checked_add(1)?,
+        );
+
+        let history = self.frame_visual_histories.get(frame)?;
+        if history.display_when_for(window_id)?.record != DisplayWhenRecord::NoSites {
+            return None;
+        }
+        let sources = history.cursor_sources_ref(window_id)?;
+        sources.ordinary_cursor_source_proof()?;
+        if !sources.can_replay() || !sources.unchanged() {
+            return None;
+        }
+
+        // Verify every non-edit freshness field matches `accepted`: only buffer
+        // char/prop ticks, buffer end/size (with `begv` fixed), window point,
+        // and `redisplay_generation` may differ.
+        let recorded = accepted.layout_freshness.as_ref()?;
+        let current = evaluator.window_display_snapshot_freshness(frame, window, buffer_id)?;
+        if recorded.buffer.accessible_chars.start() != current.buffer.accessible_chars.start()
+            || recorded.buffer.accessible_bytes.start() != current.buffer.accessible_bytes.start()
+            || current.window.hscroll != 0
+            || buffer.point_lisp_char_pos() != current.window.point
+            || point_breaks_static_composition(
+                buffer,
+                recorded.window.point.to_char_pos(),
+                current.window.point.to_char_pos(),
+            )
+        {
+            return None;
+        }
+        let mut expected = current.clone();
+        expected.window.point = recorded.window.point;
+        expected.window.preserve_vscroll_p = recorded.window.preserve_vscroll_p;
+        expected.redisplay_generation = recorded.redisplay_generation;
+        expected.buffer.modified_tick = recorded.buffer.modified_tick;
+        expected.buffer.chars_modified_tick = recorded.buffer.chars_modified_tick;
+        expected.buffer.props_modified_tick = recorded.buffer.props_modified_tick;
+        expected.buffer.accessible_chars = recorded.buffer.accessible_chars;
+        expected.buffer.accessible_bytes = recorded.buffer.accessible_bytes;
+        expected.buffer.total_chars = recorded.buffer.total_chars;
+        expected.buffer.total_emacs_bytes = recorded.buffer.total_emacs_bytes;
+        if recorded != &expected {
+            return None;
+        }
+
+        let live_face_remap = evaluator.buffer_face_remapping_alist_fingerprint(buffer_id);
+        if retained.key.display_vars != current.display_vars
+            || retained.key.face_remapping_alist != live_face_remap
+            || !super::scroll_coverage::inactive_overlay_arrows(evaluator, Some(buffer_id))
+            || [&LINE_PREFIX, &WRAP_PREFIX].into_iter().any(|property| {
+                visible_display_value(evaluator, buffer_id, property.id())
+                    .is_some_and(|value| !value.is_nil())
+                    || buffer.layout_text_prop_present_anywhere(Value::symbol(property))
+            })
+        {
+            return None;
+        }
+
+        let accessible = buffer.accessible_char_region();
+        let begv = accessible.start_lisp();
+        let zv = accessible.end_lisp();
+        let start = request_start.clamp(begv, zv);
+        let end = request_end.clamp(begv, zv);
+        if start >= end || start >= dirty_start_lisp {
+            return None;
+        }
+        if start != begv
+            && buffer.char_before_emacs_byte_pos(buffer.lisp_pos_to_emacs_byte_pos(start))
+                != Some('\n')
+        {
+            return None;
+        }
+
+        let first = accepted
+            .rows
+            .iter()
+            .position(|row| row.start_buffer_pos == Some(start))?;
+        if first > 0 {
+            let previous = accepted.rows.get(first - 1)?;
+            let previous_glyphs = retained
+                .matrix
+                .rows
+                .get(usize::try_from(previous.row).ok()?)?;
+            if previous_glyphs.continued
+                || previous_glyphs.next_buffer_row_start() != Some(start.to_char_pos().get())
+            {
+                return None;
+            }
+        }
+
+        let y_limit_px = height.map(|h| i64::try_from(h.get()).unwrap_or(i64::MAX));
+        let max_width_px = width.map(|w| i64::try_from(w).unwrap_or(i64::MAX));
+        let width_differs_from_body =
+            width.is_none_or(|w| (w as f32) != accepted.regions.text_body.width);
+
+        let available = accepted.rows.get(first..)?;
+        let mut count = 0usize;
+        let mut cum_height = 0i64;
+        let mut reached_end = start;
+        let mut stopped_by_y_limit = false;
+
+        for row in available {
+            let glyphs = retained.matrix.rows.get(usize::try_from(row.row).ok()?)?;
+            let row_start = row.start_buffer_pos?;
+            if row_start >= end || row_start >= dirty_start_lisp {
+                break;
+            }
+            if y_limit_px.is_some_and(|limit| cum_height >= limit) {
+                stopped_by_y_limit = true;
+                break;
+            }
+            if !glyphs.displays_text
+                || glyphs.reversed_p
+                || glyphs.continued
+                || glyphs.truncated_left
+                || glyphs.ends_at_zv
+                || row.truncated_end_buffer_pos.is_some()
+                || !row.end_source.is_buffer()
+                || row.height <= 0
+                || glyphs.height_px.fract() != 0.0
+                || glyphs.line_spacing_px.fract() != 0.0
+            {
+                break;
+            }
+            let mut exact_width_px = 0.0f32;
+            let mut row_valid = true;
+            for glyph in
+                &glyphs.glyphs[neomacs_display_protocol::glyph_matrix::GlyphArea::Text.index()]
+            {
+                if glyph.bidi_level != 0 {
+                    row_valid = false;
+                    break;
+                }
+                if width_differs_from_body
+                    && matches!(
+                        glyph.glyph_type,
+                        neomacs_display_protocol::glyph_matrix::GlyphType::Stretch { .. }
+                    )
+                {
+                    row_valid = false;
+                    break;
+                }
+                exact_width_px += glyph.pixel_width;
+            }
+            if !row_valid {
+                break;
+            }
+            if let Some(limit) = max_width_px
+                && (row.end_x > limit || exact_width_px > limit as f32)
+            {
+                break;
+            }
+            let Some(next_start_0) = glyphs.next_buffer_row_start() else {
+                break;
+            };
+            let Some(next_start_1) = next_start_0.checked_add(1) else {
+                break;
+            };
+            let next_start = neovm_core::buffer::LispCharPos1::from_one_based_usize(next_start_1);
+            if next_start >= end {
+                break;
+            }
+            // Box-run end ownership depends on the following character's face
+            // (GNU `end_of_box_run_p`), so a row with boxed glyphs must end
+            // strictly before `dirty_start_lisp` rather than abutting it.
+            let clean_boundary =
+                if crate::incremental_layout::edit_sync::row_has_boxed_glyph(glyphs) {
+                    next_start < dirty_start_lisp
+                } else {
+                    next_start <= dirty_start_lisp
+                };
+            if !clean_boundary {
+                break;
+            }
+            let Some(next_height) = cum_height.checked_add(row.height) else {
+                break;
+            };
+            count += 1;
+            cum_height = next_height;
+            reached_end = next_start;
+        }
+
+        if count == 0 || reached_end <= start || reached_end >= end {
+            return None;
+        }
+        // `reached_end` must begin a fresh line right after a literal newline
+        // so the canonical tail walk starts at a real display-line boundary.
+        if buffer.char_before_emacs_byte_pos(buffer.lisp_pos_to_emacs_byte_pos(reached_end))
+            != Some('\n')
+        {
+            return None;
+        }
+        // Prove no non-face overlay overlaps the reused prefix `[start, reached_end)`.
+        if !current.overlays_face_only {
+            let prefix_last = neovm_core::buffer::LispCharPos1::from_one_based_usize(
+                reached_end.to_char_pos().get(),
+            );
+            if !no_overlay_overlaps_inclusive(buffer, start, prefix_last) {
+                return None;
+            }
+        }
+        if visible_display_value(
+            evaluator,
+            buffer_id,
+            crate::fixed_symbols::FONTIFICATION_FUNCTIONS.id(),
+        )
+        .is_some_and(|value| !value.is_nil())
+        {
+            let fontified_sym = Value::symbol("fontified");
+            let mut pos = start.to_char_pos();
+            let end_pos = reached_end.to_char_pos();
+            while pos < end_pos {
+                let (val, _, run_end) = buffer.get_property_run_at_char_pos(pos, fontified_sym);
+                if val.is_none_or(Value::is_nil) || run_end <= pos {
+                    return None;
+                }
+                pos = run_end;
+            }
+        }
+        let selected = available.get(..count)?;
+        if selected
+            .windows(2)
+            .any(|pair| pair[0].y + pair[0].height != pair[1].y)
+        {
+            return None;
+        }
+        if !layout_query_plists_are_current(evaluator, buffer, accepted, start, reached_end) {
+            return None;
+        }
+
+        let first_row = selected.first()?;
+        let top_y = (accepted.regions.text_body.y - accepted.regions.outer.y).round() as i64;
+        let dy = top_y.checked_sub(first_row.y)?;
+        let dr = -first_row.row;
+        let mut rows = selected.to_vec();
+        for row in &mut rows {
+            row.row += dr;
+            row.y += dy;
+        }
+
+        if stopped_by_y_limit || y_limit_px.is_some_and(|limit| cum_height >= limit) {
+            let snapshot =
+                neovm_core::window::WindowDisplaySnapshot::gui_row_geometry_only(window, rows);
+            return Some(PartialDirtyTextExtentPrefix::Complete(
+                WindowLayoutQuery::new(reached_end, Some(snapshot)),
+            ));
+        }
+
+        let remaining_height = match y_limit_px {
+            Some(limit) => {
+                let rem = usize::try_from(limit.checked_sub(cum_height)?).ok()?;
+                Some(std::num::NonZeroUsize::new(rem)?)
+            }
+            None => None,
+        };
+        Some(PartialDirtyTextExtentPrefix::NeedsTail {
+            rows,
+            top_y,
+            prefix_height: cum_height,
+            tail_start: reached_end,
+            tail_end: end,
+            remaining_height,
+        })
     }
 
     /// Answer `WindowLayoutQueryScope::Viewport` or `WindowLayoutQueryScope::Position`

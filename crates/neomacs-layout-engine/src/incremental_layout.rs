@@ -2883,6 +2883,274 @@ impl RetainedWindowMatrix {
         self.localized_replay_with_source_proof(curr, damage, below, source_proof)
     }
 
+    /// Reuse unchanged leading rows when a localized bottom edit occurs
+    /// together with a forward `window_start` shift and/or a GUI `vscroll`
+    /// shift (e.g. a terminal redraw appending lines at EOB and re-anchoring
+    /// the bottom of the window).
+    ///
+    /// Aligned with GNU `try_window_id` (`src/xdisp.c:22585-22835`): when all
+    /// edits lie strictly after `curr.window_start` (`GIVE_UP (15)`), retained
+    /// rows `[s..reuse_end)` whose source extents and pointer identities sit
+    /// strictly before `damage.start()` are shifted by `dvpos` and kept, while
+    /// the partial walk only relays the dirty/newly-exposed tail from
+    /// `walk_start`.
+    pub(crate) fn edit_scroll_replay(
+        &self,
+        curr: &RetainedWindowKey,
+        damage: EditReplayPositions,
+    ) -> Option<ScrollReplay> {
+        if self.validity != MatrixValidity::Valid
+            || curr.show_trailing_whitespace
+            || !self.display_snapshot.regions_materialized
+            || !curr.scroll_margin.is_zero()
+            || curr.display_line_numbers.enabled()
+        {
+            return None;
+        }
+        let delta = WindowDelta::between(&self.key, curr);
+        let vscroll_shift = match delta.vscroll_change {
+            VscrollChange::Unchanged => None,
+            VscrollChange::ContentShift(shift) => Some(shift),
+            VscrollChange::ViewportGeometryChanged => return None,
+        };
+        if !(delta.text_changed || delta.properties_changed)
+            || delta.overlays_changed
+            || delta.other_changed
+            || !(delta.window_start_moved || vscroll_shift.is_some())
+        {
+            return None;
+        }
+        let dirty_start = damage.start();
+        // GNU `try_window_id` GIVE_UP (15): decline if window start lies at or
+        // past the beginning of the changed area.
+        if curr.window_start >= dirty_start {
+            return None;
+        }
+        let mut body: Vec<(usize, &MatrixRow)> = Vec::new();
+        for (idx, row) in self.matrix.rows.iter().enumerate() {
+            if !row.enabled || Self::is_chrome_role(row.role) {
+                continue;
+            }
+            if !row.glyphs[GlyphArea::LeftMargin.index()].is_empty()
+                || row.continued
+                || row.truncated_left
+            {
+                return None;
+            }
+            if (row.left_fringe_bitmap.is_some() || row.right_fringe_bitmap.is_some())
+                && row.displays_text
+            {
+                return None;
+            }
+            body.push((idx, row));
+        }
+        if body.len() < 2 {
+            return None;
+        }
+        let s = body.iter().position(|(_, row)| {
+            row.displays_text && row.start_charpos as i64 == curr.window_start
+        })?;
+        let row_extent_end = |index: usize| -> i64 {
+            let row = body[index].1;
+            let end = row.end_charpos as i64;
+            if row.ends_at_zv && row.displays_text {
+                return end.max(self.key.buffer_size);
+            }
+            match body.get(index + 1) {
+                Some((_, next)) if next.start_charpos > row.start_charpos => {
+                    end.max(next.start_charpos as i64 - 1)
+                }
+                _ => end,
+            }
+        };
+        let damage_first_by_charpos = (0..body.len())
+            .position(|index| row_extent_end(index) >= dirty_start)
+            .unwrap_or(body.len());
+        let topology_dirty_start = dirty_start.saturating_sub(1);
+        let mut first_dirty_by_charpos = (0..body.len())
+            .position(|index| row_extent_end(index) >= topology_dirty_start)
+            .unwrap_or(body.len());
+        if first_dirty_by_charpos < damage_first_by_charpos
+            && !edit_sync::row_has_boxed_glyph(body[first_dirty_by_charpos].1)
+        {
+            first_dirty_by_charpos = damage_first_by_charpos;
+        }
+        if first_dirty_by_charpos <= s {
+            return None;
+        }
+        let row_pointers_stable = |row: &GlyphRow| {
+            row.pointer_appearances().iter().all(|appearance| {
+                let identity = appearance.source;
+                let range_ok = identity.kind != GlyphPointerSourceKind::Buffer
+                    || (identity.range_end as i64) < dirty_start;
+                let anchor_ok = match identity.occurrence {
+                    GlyphPointerOccurrenceIdentity::BufferDisplayReplacement { anchor, .. } => {
+                        (anchor as i64) < dirty_start
+                    }
+                    _ => true,
+                };
+                range_ok && anchor_ok
+            })
+        };
+        let stable_len = body[s..first_dirty_by_charpos]
+            .iter()
+            .take_while(|(_, row)| row_pointers_stable(row))
+            .count();
+        let mut reuse_end = s + stable_len;
+
+        // Trim any trailing `!displays_text` empty-line fillers so the partial
+        // walk regenerates them accurately up to `visible_bottom`.
+        let before_trim = reuse_end;
+        while reuse_end > s && !body[reuse_end - 1].1.displays_text {
+            reuse_end -= 1;
+        }
+        if reuse_end < before_trim
+            && (!curr.line_prefix.is_empty()
+                || curr.prefixes.is_any_active()
+                || body[reuse_end..before_trim]
+                    .iter()
+                    .any(|(_, row)| row.total_glyphs() > 0))
+        {
+            return None;
+        }
+
+        let vscroll_delta = vscroll_shift.map_or(0.0, |shift| shift.get() as f32);
+        let dvpos = (body[0].1.pixel_y + vscroll_delta) - body[s].1.pixel_y;
+        let visible_bottom = self.display_snapshot.regions.text_body.bottom()
+            - self.display_snapshot.regions.outer.y;
+        if dvpos > 0.0 {
+            while reuse_end > s && body[reuse_end - 1].1.pixel_y + dvpos >= visible_bottom - 0.001 {
+                reuse_end -= 1;
+            }
+        }
+        if reuse_end <= s {
+            return None;
+        }
+        let last = reuse_end - 1;
+        let last_row = body[last].1;
+        if last_row.ends_at_zv {
+            return None;
+        }
+        let walk_start_pos = match body.get(reuse_end) {
+            Some((_, row)) => row.start_charpos as i64,
+            None => last_row.next_buffer_row_start()? as i64,
+        };
+        let exposed_text_y = last_row.pixel_y + dvpos + last_row.height_px;
+        let top_chrome = body[0].0;
+        let bottom_chrome = usize::from(self.display_snapshot.regions.mode_line.is_some());
+        let matrix_body_rows = curr
+            .smallest_opened_font_height
+            .and_then(|_| curr.glyph_matrix_rows)
+            .map(|cap| {
+                cap.saturating_sub(top_chrome.saturating_add(bottom_chrome))
+                    .max(curr.viewport_rows)
+            })
+            .unwrap_or(curr.viewport_rows);
+        let reused_count = reuse_end - s;
+        let exposes_tail = exposed_text_y < visible_bottom - 0.001;
+        let capacity_exceeded = if exposes_tail {
+            reused_count >= matrix_body_rows
+        } else {
+            reused_count > matrix_body_rows
+        };
+        let prefix_at_zv = walk_start_pos >= curr.buffer_size
+            && (!curr.line_prefix.is_empty() || curr.prefixes.is_any_active());
+        if prefix_at_zv || capacity_exceeded {
+            return None;
+        }
+
+        let dvpos_i64 = dvpos.round() as i64;
+        let mut remap: rustc_hash::FxHashMap<i64, i64> =
+            rustc_hash::FxHashMap::with_capacity_and_hasher(reused_count, Default::default());
+        let mut reused_rows = Vec::with_capacity(reused_count);
+        for p in s..=last {
+            let mut shifted = GlyphRow::clone(body[p].1);
+            shifted.pixel_y += dvpos;
+            shifted.cursor_col = None;
+            shifted.cursor_type = None;
+            shifted.keep_appearance_of(body[p].1);
+            remap.insert(body[p].0 as i64, body[p - s].0 as i64);
+            reused_rows.push((body[p - s].0, MatrixRow::new(shifted)));
+        }
+        let reused_row_snapshots = self
+            .display_snapshot
+            .rows
+            .iter()
+            .filter_map(|row| {
+                remap.get(&row.row).map(|&new_row| {
+                    let mut row = row.clone();
+                    row.row = new_row;
+                    row.y += dvpos_i64;
+                    row
+                })
+            })
+            .collect();
+        let reused_points = self
+            .display_snapshot
+            .points
+            .iter()
+            .filter_map(|point| {
+                remap.get(&point.row).map(|&new_row| {
+                    let mut point = point.clone();
+                    point.row = new_row;
+                    point.y += dvpos_i64;
+                    point
+                })
+            })
+            .collect();
+        let reused_point_rows = self.display_snapshot.point_rows.as_ref().map(|points| {
+            neovm_core::window::DisplayPointRows {
+                rows: points
+                    .rows
+                    .iter()
+                    .filter_map(|row| {
+                        let new_row = *remap.get(&row.row())?;
+                        Some(row.replaced_placement(new_row, row.y() + dvpos_i64, 0))
+                    })
+                    .collect(),
+            }
+        });
+        let reused_display_strings =
+            self.display_snapshot
+                .display_strings
+                .filter_map_glyphs(|mut glyph| {
+                    glyph.row = *remap.get(&glyph.row)?;
+                    Some(glyph)
+                });
+        let mut exposed_row_count = body.len().saturating_sub(reused_count);
+        if exposes_tail {
+            let remaining_rows = ((visible_bottom - exposed_text_y) / curr.char_height.max(1.0))
+                .ceil()
+                .max(1.0) as usize;
+            exposed_row_count = exposed_row_count
+                .max(remaining_rows)
+                .max(curr.viewport_rows.saturating_sub(reused_count));
+        }
+        Some(ScrollReplay {
+            dvpos,
+            reused_rows,
+            reused_row_snapshots,
+            reused_points,
+            reused_point_rows,
+            reused_display_strings,
+            walk_start: PartialBodyWalkStart::new(walk_start_pos),
+            exposed_row_base: body.get(last - s + 1).map_or(body[last].0 + 1, |row| row.0),
+            exposed_row_count,
+            exposed_text_y,
+            new_window_start: curr.window_start,
+            new_point: curr.point,
+            bound_walk: false,
+            expected_walk: None,
+            chrome: None,
+            chrome_memo: None,
+            one_line_contract: None,
+            sync: None,
+            edit: true,
+            face_generation: self.face_generation,
+            reused_line_number_pixel_width: self.display_snapshot.line_number_pixel_width,
+        })
+    }
+
     /// The text and its properties are unchanged. Rewalk the union of ALL old
     /// and new face-overlay spans, then synchronize with unchanged rows. Never
     /// use the monospace proof: a face can change font metrics and row height.
