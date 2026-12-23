@@ -9,6 +9,9 @@ pub(super) struct PopupSurface {
     pub(in crate::presentation) _parent: Arc<dyn Window>,
     pub(super) config: wgpu::SurfaceConfiguration,
     pub(super) submitted: bool,
+    /// Deduplicates shrink requests if a compositor refuses to shrink an
+    /// oversized popup surface.
+    pub(super) clamp_guard: super::limits::ClampedResizeGuard,
 }
 
 impl PopupSurface {
@@ -28,8 +31,19 @@ impl PopupSurface {
     }
 
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
-        (self.config.width, self.config.height) =
-            super::limits::surface_size(width, height, device.limits().max_texture_dimension_2d);
+        let scale =
+            crate::render_thread::surface_resize::observe_live_window_scale(self.window.as_ref())
+                .raw_scale;
+        let extent = super::limits::align_native_popup_surface(
+            super::limits::PopupSurfaceLimit::from_device(device),
+            width,
+            height,
+            scale,
+            &mut self.clamp_guard,
+            |size| self.window.request_surface_size(size),
+        );
+        self.config.width = extent.width();
+        self.config.height = extent.height();
         // SAFETY: this popup surface and device share the renderer instance; configure follows immediately.
         unsafe {
             neomacs_renderer_wgpu::native_presentation::prepare_surface(device, &self.surface);
