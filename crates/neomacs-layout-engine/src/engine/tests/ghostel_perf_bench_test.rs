@@ -4443,3 +4443,480 @@ fn bench_ghostel_redraw_pixel_anchor_and_edit_scroll_speedup() {
         avg(&cold_redisplay_us) as f64 / avg(&warm_redisplay_us).max(1) as f64
     );
 }
+
+#[test]
+fn partial_dirty_text_extent_revalidates_prefix_after_tail_fontification_mutation() {
+    // Regression test for Greptile/CodeRabbit finding: when the canonical tail
+    // walk runs `fontification-functions`, a hook may mutate a face/display
+    // property inside the already-fontified prefix while marking the tail
+    // fontified. `PendingTextExtentPrefixSplice::splice_if_still_valid` must
+    // reject the stale pre-hook prefix and fall back to a full canonical walk.
+    let mut text = String::new();
+    let mut line_starts = Vec::new();
+    let mut pos = 1usize;
+    for i in 0..40 {
+        line_starts.push(pos);
+        // Include a CJK character so `direct_text_extent` declines and
+        // `query_partial_dirty_gui_text_extent_prefix` is exercised directly.
+        let line = format!("row-{i:02} 汉字 alpha beta gamma\n");
+        pos += line.chars().count();
+        text.push_str(&line);
+    }
+
+    let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 800, 600);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    // Keep only 15 lines from `start_pos` to EOB so the entire `[start_pos .. EOB)`
+    // fits inside the 600px window without recentering `window-start`.
+    let start_pos = line_starts[25];
+    let prefix_line_start = line_starts[28];
+    let prefix_line_end = line_starts[29] - 1;
+    eval.eval_str(&format!(
+        "(progn
+           (put-text-property (point-min) (point-max) 'fontified t)
+           (make-local-variable 'fontification-functions)
+           (setq fontification-functions
+             (list (lambda (p)
+                     (put-text-property {prefix_line_start} {prefix_line_end} 'face '(:height 2.0))
+                     (put-text-property p (point-max) 'fontified t))))
+           (set-window-start (selected-window) {start_pos} t)
+           (goto-char (point-max)))"
+    ))
+    .expect("setup fontified buffer");
+
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+    let body_width = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .shared_redisplay_snapshot(win_id)
+        .expect("published")
+        .regions
+        .text_body
+        .width as usize;
+
+    // Append an unfontified line at EOB so the prefix `[start_pos .. old_eob)`
+    // is fontified while the tail triggers `fontification-functions`.
+    eval.eval_str("(progn (goto-char (point-max)) (insert \"unfontified-tail\\n\"))")
+        .expect("append unfontified tail");
+    let end_pos = eval
+        .buffer_manager()
+        .get(buf_id)
+        .expect("buf")
+        .accessible_char_region()
+        .end_lisp();
+    let scope = neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+        buffer: buf_id,
+        start: neovm_edit::buffer::LispCharPos1::new(start_pos as i64),
+        end: end_pos,
+        width: Some(body_width),
+        height: None,
+    };
+    assert!(
+        matches!(
+            warm.query_partial_dirty_gui_text_extent_prefix(
+                &eval,
+                frame_id,
+                win_id,
+                buf_id,
+                neovm_edit::buffer::LispCharPos1::new(start_pos as i64),
+                end_pos,
+                Some(body_width),
+                None,
+            ),
+            Some(retained_rows_query::PartialDirtyTextExtentPrefix::NeedsTail(_))
+        ),
+        "setup must enter NeedsTail so post-tail splice_if_still_valid is exercised"
+    );
+
+    let warm_q = warm
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("warm query");
+    assert_eq!(
+        warm.query_body_cache_state,
+        QueryBodyCacheState::Produced,
+        "post-tail prefix mutation by fontification-functions must invalidate splice and run full canonical walk"
+    );
+
+    let mut cold = crate::font::metrics::test_catalog::layout_engine();
+    let cold_q = cold
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("cold query");
+    let warm_heights: Vec<i64> = warm_q
+        .geometry()
+        .expect("warm geom")
+        .rows
+        .iter()
+        .map(|r| r.height)
+        .collect();
+    let cold_heights: Vec<i64> = cold_q
+        .geometry()
+        .expect("cold geom")
+        .rows
+        .iter()
+        .map(|r| r.height)
+        .collect();
+    assert_eq!(warm_heights, cold_heights);
+    assert!(
+        warm_heights[3] > warm_heights[0],
+        "mutated prefix row must reflect taller :height 2.0 face ({warm_heights:?})"
+    );
+}
+
+#[test]
+fn partial_dirty_text_extent_detects_direct_raw_text_prop_writes_and_widening() {
+    // 1. Direct `text_props_put_property_in_emacs_byte_range` write in an
+    //    earlier prefix row (which bypasses `props_modified_tick` and
+    //    `changed_char_range()`) followed by a bottom append must not reuse
+    //    the mutated prefix row — both directly and after an intervening
+    //    cursor-only replay that calls `reset_unchanged_region()`.
+    let mut text = String::new();
+    let mut line_starts = Vec::new();
+    let mut pos = 1usize;
+    for i in 0..35 {
+        line_starts.push(pos);
+        let line = format!("line-{i:02} content\n");
+        pos += line.chars().count();
+        text.push_str(&line);
+    }
+
+    for with_intervening_cursor_replay in [false, true] {
+        let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 800, 600);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        let start_pos = line_starts[2];
+        let mutated_start = line_starts[6];
+        let mutated_end = line_starts[7] - 1;
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start_pos} t) (goto-char {}))",
+            line_starts[10]
+        ))
+        .expect("setup");
+
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+        let body_width = eval
+            .frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .shared_redisplay_snapshot(win_id)
+            .expect("published")
+            .regions
+            .text_body
+            .width as usize;
+
+        // Direct internal property write bypassing `props_modified_tick` / `changed_char_range`.
+        let disp_str = Value::string("WIDE-REPLACEMENT-DISPLAY-STRING-XYZ");
+        {
+            let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buf");
+            let b0 = buf.lisp_pos_to_emacs_byte_pos(neovm_edit::buffer::LispCharPos1::new(
+                mutated_start as i64,
+            ));
+            let b1 = buf.lisp_pos_to_emacs_byte_pos(neovm_edit::buffer::LispCharPos1::new(
+                mutated_end as i64,
+            ));
+            buf.text_props_put_property_in_emacs_byte_range(
+                neovm_core::buffer::EmacsByteRange::new(b0, b1),
+                Value::symbol("display"),
+                disp_str,
+            );
+        }
+
+        if with_intervening_cursor_replay {
+            eval.eval_str(&format!("(goto-char {})", line_starts[11]))
+                .expect("move cursor");
+            warm.layout_frame_rust(&mut eval, frame_id);
+        }
+
+        eval.eval_str("(progn (goto-char (point-max)) (insert \"bottom-append\\n\"))")
+            .expect("bottom append");
+        let end_pos = eval
+            .buffer_manager()
+            .get(buf_id)
+            .expect("buf")
+            .accessible_char_region()
+            .end_lisp();
+        let scope = neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+            buffer: buf_id,
+            start: neovm_edit::buffer::LispCharPos1::new(start_pos as i64),
+            end: end_pos,
+            width: Some(body_width),
+            height: None,
+        };
+        let warm_q = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("warm query");
+        let mut cold = crate::font::metrics::test_catalog::layout_engine();
+        let cold_q = cold
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("cold query");
+        let warm_widths: Vec<i64> = warm_q
+            .geometry()
+            .expect("warm geom")
+            .rows
+            .iter()
+            .map(|r| r.end_x)
+            .collect();
+        let cold_widths: Vec<i64> = cold_q
+            .geometry()
+            .expect("cold geom")
+            .rows
+            .iter()
+            .map(|r| r.end_x)
+            .collect();
+        assert_eq!(
+            warm_widths, cold_widths,
+            "direct raw text_props mutation must match cold widths (intervening_cursor={with_intervening_cursor_replay})"
+        );
+        assert!(
+            warm_widths[4] > warm_widths[0],
+            "mutated row width must reflect display replacement string"
+        );
+    }
+
+    // 2. Widening at `zv` combined with a bottom edit must fail closed instead
+    //    of aligning away `accessible_chars.end()`.
+    {
+        let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 800, 600);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        let start_pos = line_starts[2];
+        let narrow_end = line_starts[20];
+        eval.eval_str(&format!(
+            "(progn
+               (narrow-to-region (point-min) {narrow_end})
+               (set-window-start (selected-window) {start_pos} t)
+               (goto-char (point-max)))"
+        ))
+        .expect("narrow setup");
+
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+        let body_width = eval
+            .frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .shared_redisplay_snapshot(win_id)
+            .expect("published")
+            .regions
+            .text_body
+            .width as usize;
+
+        eval.eval_str("(progn (widen) (goto-char (point-max)) (insert \"after-widen\\n\"))")
+            .expect("widen + append");
+        let end_pos = eval
+            .buffer_manager()
+            .get(buf_id)
+            .expect("buf")
+            .accessible_char_region()
+            .end_lisp();
+        assert!(
+            warm.query_partial_dirty_gui_text_extent_prefix(
+                &eval,
+                frame_id,
+                win_id,
+                buf_id,
+                neovm_edit::buffer::LispCharPos1::new(start_pos as i64),
+                end_pos,
+                Some(body_width),
+                None,
+            )
+            .is_none(),
+            "widening at zv must fail closed in query_partial_dirty_gui_text_extent_prefix"
+        );
+    }
+}
+
+#[test]
+fn edit_scroll_replay_fails_closed_on_selective_display_and_string_newline_boundaries() {
+    let summarize = |snap: &neovm_core::window::WindowDisplaySnapshot| {
+        snap.rows
+            .iter()
+            .map(|r| {
+                (
+                    r.row,
+                    r.y,
+                    r.height,
+                    r.end_x,
+                    r.start_buffer_pos,
+                    r.end_buffer_pos,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // 1. `selective-display > 0` must fail closed and match cold layout.
+    {
+        let mut text = String::new();
+        let mut line_starts = Vec::new();
+        let mut pos = 1usize;
+        for i in 0..40 {
+            line_starts.push(pos);
+            let line = if i == 30 {
+                format!("    indented-line-{i:02}\n")
+            } else {
+                format!("plain-line-{i:02}\n")
+            };
+            pos += line.chars().count();
+            text.push_str(&line);
+        }
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 800, 400);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn
+               (make-local-variable 'selective-display)
+               (setq selective-display 2)
+               (set-window-start (selected-window) {} t)
+               (goto-char (point-max)))",
+            line_starts[5]
+        ))
+        .expect("setup selective-display");
+
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+
+        eval.eval_str(&format!(
+            "(progn
+               (goto-char {})
+               (delete-char 4)
+               (set-window-start (selected-window) {} t)
+               (goto-char (point-max)))",
+            line_starts[30], line_starts[6]
+        ))
+        .expect("unindent + scroll");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 3.0, true, true)
+            .expect("vscroll 3");
+
+        warm.layout_frame_rust(&mut eval, frame_id);
+        assert_eq!(
+            warm.last_layout_stats().full_windows,
+            1,
+            "selective-display > 0 must fail closed in edit_scroll_replay"
+        );
+        let warm_snap = eval
+            .frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .shared_redisplay_snapshot(win_id)
+            .expect("warm snap");
+        let mut cold = crate::font::metrics::test_catalog::layout_engine();
+        cold.layout_frame_rust(&mut eval, frame_id);
+        let cold_snap = eval
+            .frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .shared_redisplay_snapshot(win_id)
+            .expect("cold snap");
+        assert_eq!(summarize(&warm_snap), summarize(&cold_snap));
+    }
+
+    // 2. Multiline `after-string` overlay at `s - 1` (ending at `curr.window_start`)
+    //    must fail closed when `window_start` shifts onto the overlay's end pos.
+    {
+        let mut text = String::new();
+        let mut line_starts = Vec::new();
+        let mut pos = 1usize;
+        for i in 0..40 {
+            line_starts.push(pos);
+            let line = format!("line-{i:02} body\n");
+            pos += line.chars().count();
+            text.push_str(&line);
+        }
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 800, 400);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        let start0 = line_starts[5];
+        // Place the overlay end BEFORE line 5's newline so the first row ends
+        // with `ends_in_newline_from_string` and the second row (`AFTER-2\n`)
+        // carries `start_charpos == ov_end - 1` (0-based), directly exercising
+        // `row_has_clean_buffer_newline_boundary` on `body[s - 1]` when
+        // `window-start` shifts onto `ov_end`.
+        let ov_end = line_starts[6] - 1;
+        eval.eval_str(&format!(
+            "(progn
+               (let ((ov (make-overlay {start0} {ov_end})))
+                 (overlay-put ov 'after-string \"AFTER-1\\nAFTER-2\"))
+               (set-window-start (selected-window) {start0} t)
+               (goto-char (point-max)))"
+        ))
+        .expect("setup multiline after-string overlay");
+
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+
+        eval.eval_str(&format!(
+            "(progn
+               (goto-char (point-max))
+               (insert \"appended-tail\\n\")
+               (set-window-start (selected-window) {ov_end} t)
+               (goto-char (point-max)))"
+        ))
+        .expect("append + scroll to overlay end");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 4.0, true, true)
+            .expect("vscroll 4");
+
+        warm.layout_frame_rust(&mut eval, frame_id);
+        assert_eq!(
+            warm.last_layout_stats().full_windows,
+            1,
+            "edit_scroll_replay must fail closed when body[s - 1] ended in a string-supplied newline"
+        );
+        let warm_snap = eval
+            .frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .shared_redisplay_snapshot(win_id)
+            .expect("warm snap");
+        let mut cold = crate::font::metrics::test_catalog::layout_engine();
+        cold.layout_frame_rust(&mut eval, frame_id);
+        let cold_snap = eval
+            .frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .shared_redisplay_snapshot(win_id)
+            .expect("cold snap");
+        assert_eq!(
+            summarize(&warm_snap),
+            summarize(&cold_snap),
+            "edit_scroll_replay after multiline after-string boundary must match cold layout"
+        );
+    }
+}

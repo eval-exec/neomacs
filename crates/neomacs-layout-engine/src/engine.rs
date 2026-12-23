@@ -9100,14 +9100,7 @@ impl LayoutEngine {
                         self.query_body_cache_state = QueryBodyCacheState::Reused;
                         return Ok(query);
                     }
-                    retained_rows_query::PartialDirtyTextExtentPrefix::NeedsTail {
-                        mut rows,
-                        top_y,
-                        prefix_height,
-                        tail_start,
-                        tail_end,
-                        remaining_height,
-                    } => {
+                    retained_rows_query::PartialDirtyTextExtentPrefix::NeedsTail(pending) => {
                         let tail = self.query_window_layout_observed_with_policy_and_prefix_mode(
                             in_scope,
                             evaluator,
@@ -9115,36 +9108,20 @@ impl LayoutEngine {
                             window_id,
                             neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
                                 buffer,
-                                start: tail_start,
-                                end: tail_end,
+                                start: pending.tail_start(),
+                                end: pending.tail_end(),
                                 width,
-                                height: remaining_height,
+                                height: pending.remaining_height(),
                             },
                             policy,
                             retained_rows_query::PartialDirtyTextExtentPolicy::CanonicalTailOnly,
                             #[cfg(test)]
                             None,
                         )?;
-                        let tail_reached = tail.end();
-                        if let Some(mut tail_snapshot) = tail.into_geometry() {
-                            let tail_y_origin = tail_snapshot.rows.first().map_or(top_y, |r| r.y);
-                            let tail_row_origin = tail_snapshot.rows.first().map_or(0, |r| r.row);
-                            let tail_dy = (top_y + prefix_height) - tail_y_origin;
-                            let tail_dr = rows.len() as i64 - tail_row_origin;
-                            for row in &mut tail_snapshot.rows {
-                                row.row += tail_dr;
-                                row.y += tail_dy;
-                            }
-                            rows.extend(tail_snapshot.rows);
-                            let snapshot =
-                                neovm_core::window::WindowDisplaySnapshot::gui_row_geometry_only(
-                                    window_id, rows,
-                                );
+                        if let Some(spliced) = pending.splice_if_still_valid(self, evaluator, tail)
+                        {
                             self.query_body_cache_state = QueryBodyCacheState::Reused;
-                            return Ok(neovm_core::window::WindowLayoutQuery::new(
-                                tail_reached,
-                                Some(snapshot),
-                            ));
+                            return Ok(spliced);
                         }
                     }
                 }
@@ -9702,7 +9679,9 @@ impl LayoutEngine {
         let buffer = evaluator
             .buffer_manager()
             .get(neovm_core::buffer::BufferId(params.buffer_id))?;
-        if prev.unchanged_modified_tick != Some(buffer.unchanged_modified_tick()) {
+        if prev.unchanged_modified_tick != Some(buffer.unchanged_modified_tick())
+            || prev.text_props_mutation_tick != Some(buffer.unchanged_text_props_mutation_tick())
+        {
             return None;
         }
         let Some((pre_start, _pre_end)) = *self
@@ -9713,9 +9692,12 @@ impl LayoutEngine {
             return None;
         };
         let mut dirty_start = match buffer.changed_char_range() {
-            Some((live_start, _)) => pre_start.min(live_start as i64),
+            Some((live_start, _)) => pre_start.min(live_start),
             None => pre_start,
         };
+        if let Some(effective_start) = buffer.effective_dirty_char_start() {
+            dirty_start = dirty_start.min(effective_start);
+        }
         if let Some(&beg) = self.pre_fontify_gnu_beg_unchanged.get(&params.buffer_id) {
             dirty_start = dirty_start.min(beg);
         }
@@ -10072,7 +10054,9 @@ impl LayoutEngine {
         // damage. The fontification pass has already run by now and widened
         // the live accumulator to the whole jit-lock chunk; using the live
         // range would relay every chunk row for identical faces.
-        if prev.unchanged_modified_tick != Some(buffer.unchanged_modified_tick()) {
+        if prev.unchanged_modified_tick != Some(buffer.unchanged_modified_tick())
+            || prev.text_props_mutation_tick != Some(buffer.unchanged_text_props_mutation_tick())
+        {
             return None;
         }
         let Some((dirty_start, dirty_end)) = *self
@@ -10089,6 +10073,35 @@ impl LayoutEngine {
         };
         let delta = curr_key.buffer_size - prev.key.buffer_size;
         use crate::incremental_layout::{EditReplayPositions, EditReplaySourceProof};
+        if RetainedWindowKey::edit_scroll_eligible(&prev.key, curr_key).is_some() {
+            if prev.key.point != curr_key.point
+                && crate::neovm_bridge::point_breaks_static_composition(
+                    buffer,
+                    neovm_core::buffer::CharPos0::new(prev.key.point.max(0) as usize),
+                    neovm_core::buffer::CharPos0::new(curr_key.point.max(0) as usize),
+                )
+            {
+                return None;
+            }
+            let mut edit_scroll_dirty_start = dirty_start;
+            if let Some(live_start) = buffer.effective_dirty_char_start() {
+                edit_scroll_dirty_start = edit_scroll_dirty_start.min(live_start);
+            }
+            if let Some(&beg) = self.pre_fontify_gnu_beg_unchanged.get(&params.buffer_id) {
+                edit_scroll_dirty_start = edit_scroll_dirty_start.min(beg);
+            }
+            if let Some(beg) = buffer.gnu_beg_unchanged() {
+                edit_scroll_dirty_start = edit_scroll_dirty_start.min(beg);
+            }
+            let edit_scroll_positions =
+                EditReplayPositions::new(edit_scroll_dirty_start, dirty_end, delta);
+            let mut edit_scroll =
+                prev.edit_scroll_replay(curr_key, edit_scroll_positions, Some(buffer))?;
+            if crate::incremental_layout::chrome_memo::chrome_memo_mode().enabled() {
+                edit_scroll.chrome_memo = prev.chrome_memo();
+            }
+            return Some(edit_scroll);
+        }
         let positions = EditReplayPositions::new(dirty_start, dirty_end, delta);
         let span_newlines = Self::span_source_newline_count(buffer, dirty_start, dirty_end);
         // The one-line-one-row ASCII proof is this engine's extra safety for
@@ -10293,12 +10306,6 @@ impl LayoutEngine {
             (replay, Some(span_newlines), Some(span_structure_safe))
         };
         let Some(mut replay) = replay else {
-            if let Some(mut edit_scroll) = prev.edit_scroll_replay(curr_key, positions) {
-                if crate::incremental_layout::chrome_memo::chrome_memo_mode().enabled() {
-                    edit_scroll.chrome_memo = prev.chrome_memo();
-                }
-                return Some(edit_scroll);
-            }
             if tracing::enabled!(tracing::Level::DEBUG) {
                 let body: Vec<&neomacs_display_protocol::glyph_matrix::GlyphRow> = prev
                     .matrix
