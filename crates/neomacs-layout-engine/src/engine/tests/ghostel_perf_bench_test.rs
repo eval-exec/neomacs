@@ -5134,3 +5134,377 @@ fn edit_scroll_replay_fails_closed_on_selective_display_and_string_newline_bound
         );
     }
 }
+
+#[test]
+fn shifted_viewport_reuses_retained_after_vscroll_and_offscreen_below_edit_matches_cold() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[800];
+    let pt0 = line_starts[810];
+
+    let summarize = |q: &neovm_core::window::WindowLayoutQuery| {
+        q.geometry()
+            .expect("geometry")
+            .rows
+            .iter()
+            .map(|r| {
+                (
+                    r.row,
+                    r.y,
+                    r.height,
+                    r.end_x,
+                    r.start_buffer_pos,
+                    r.end_buffer_pos,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+    eval.eval_str(&format!(
+        "(progn (set-window-start (selected-window) {start0} t) (goto-char {pt0}))"
+    ))
+    .expect("setup scrollback");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 10.0, true, true)
+        .expect("set vscroll 10");
+
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+
+    // Case 1: Pure vscroll shift UP (vscroll 10 -> 3, dy = +7) clears
+    // `live_frame.redisplay_snapshot`; `Viewport` (`posn-at-x-y`) must reuse
+    // the shifted retained snapshot and match cold canonical layout.
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 3.0, true, true)
+        .expect("set vscroll 3");
+    let vp_scope = neovm_core::window::WindowLayoutQueryScope::Viewport;
+    warm.query_body_cache_state = QueryBodyCacheState::Produced;
+    let warm_vp1 = warm
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            vp_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("warm shifted Viewport");
+    assert_eq!(
+        warm.query_body_cache_state,
+        QueryBodyCacheState::Reused,
+        "pure vscroll UP Viewport query must reuse shifted retained snapshot"
+    );
+    let mut cold1 = crate::font::metrics::test_catalog::layout_engine();
+    let cold_vp1 = cold1
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            vp_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("cold shifted Viewport");
+    assert_eq!(warm_vp1.end(), cold_vp1.end());
+    assert_eq!(summarize(&warm_vp1), summarize(&cold_vp1));
+
+    // Case 2: Live terminal output appends at EOB strictly below the scrollback
+    // viewport (`lines 800..850`); `Viewport` must still reuse retained rows!
+    eval.eval_str(
+        "(save-excursion
+           (goto-char (point-max))
+           (insert (propertize \"[live-eob] 终端输出行\\n\" 'face '(:foreground \"#50fa7b\"))))",
+    )
+    .expect("append at EOB");
+    warm.query_body_cache_state = QueryBodyCacheState::Produced;
+    let warm_vp2 = warm
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            vp_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("warm offscreen-edit Viewport");
+    assert_eq!(
+        warm.query_body_cache_state,
+        QueryBodyCacheState::Reused,
+        "Viewport query after offscreen-below EOB edit must reuse retained snapshot"
+    );
+    let mut cold2 = crate::font::metrics::test_catalog::layout_engine();
+    let cold_vp2 = cold2
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            vp_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("cold offscreen-edit Viewport");
+    assert_eq!(warm_vp2.end(), cold_vp2.end());
+    assert_eq!(summarize(&warm_vp2), summarize(&cold_vp2));
+}
+
+#[test]
+fn shifted_position_reuses_retained_during_offscreen_below_edit_and_matches_cold() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[800];
+    let start1 = line_starts[802];
+    let visible_target = neovm_edit::buffer::LispCharPos1::new(line_starts[815] as i64);
+    let below_target = neovm_edit::buffer::LispCharPos1::new(line_starts[1200] as i64);
+
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+    eval.eval_str(&format!(
+        "(progn (set-window-start (selected-window) {start0} t) (goto-char {}))",
+        visible_target.as_i64()
+    ))
+    .expect("setup scrollback");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 6.0, true, true)
+        .expect("set vscroll 6");
+
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+
+    // Live terminal output appends at EOB while user scrolls in scrollback.
+    eval.eval_str(
+        "(save-excursion
+           (goto-char (point-max))
+           (insert (propertize \"[live-eob] 终端新增输出\\n\" 'face '(:foreground \"#50fa7b\"))))",
+    )
+    .expect("append at EOB");
+
+    // 1. Unshifted Position query during offscreen-below edit.
+    let pos_vis_scope = neovm_core::window::WindowLayoutQueryScope::Position {
+        target: visible_target,
+    };
+    warm.query_body_cache_state = QueryBodyCacheState::Produced;
+    let warm_p1 = warm
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            pos_vis_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("warm unshifted Position");
+    assert_eq!(warm.query_body_cache_state, QueryBodyCacheState::Reused);
+    let mut cold1 = crate::font::metrics::test_catalog::layout_engine();
+    let cold_p1 = cold1
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            pos_vis_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("cold unshifted Position");
+    assert_eq!(
+        warm_p1
+            .geometry()
+            .expect("w")
+            .point_for_buffer_pos(visible_target),
+        cold_p1
+            .geometry()
+            .expect("c")
+            .point_for_buffer_pos(visible_target)
+    );
+
+    // 2. Forward scroll + vscroll + Position query during offscreen-below edit.
+    eval.eval_str(&format!("(set-window-start (selected-window) {start1} t)"))
+        .expect("forward scroll");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 2.0, true, true)
+        .expect("vscroll 2");
+    warm.query_body_cache_state = QueryBodyCacheState::Produced;
+    let warm_p2 = warm
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            pos_vis_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("warm forward-shifted Position");
+    assert_eq!(warm.query_body_cache_state, QueryBodyCacheState::Reused);
+    let mut cold2 = crate::font::metrics::test_catalog::layout_engine();
+    let cold_p2 = cold2
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            pos_vis_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("cold forward-shifted Position");
+    assert_eq!(
+        warm_p2
+            .geometry()
+            .expect("w")
+            .point_for_buffer_pos(visible_target),
+        cold_p2
+            .geometry()
+            .expect("c")
+            .point_for_buffer_pos(visible_target)
+    );
+
+    // 3. Strictly-below target after pure vscroll UP during offscreen-below edit.
+    eval.eval_str(&format!("(set-window-start (selected-window) {start0} t)"))
+        .expect("restore start0");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 1.0, true, true)
+        .expect("vscroll 1");
+    let pos_below_scope = neovm_core::window::WindowLayoutQueryScope::Position {
+        target: below_target,
+    };
+    warm.query_body_cache_state = QueryBodyCacheState::Produced;
+    let warm_p3 = warm
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            pos_below_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("warm strictly-below Position");
+    assert_eq!(warm.query_body_cache_state, QueryBodyCacheState::Reused);
+    assert!(
+        warm_p3
+            .geometry()
+            .expect("w")
+            .point_for_buffer_pos(below_target)
+            .is_none()
+    );
+}
+
+#[test]
+fn shifted_viewport_and_position_fail_closed_on_in_viewport_edit() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[800];
+    let in_vp = line_starts[810];
+
+    // Edit INSIDE the viewport must fail closed for both Viewport and Position
+    // (run on separate fresh warm engines so the first query's canonical walk
+    // does not populate QueryCache for the second).
+    for query_is_position in [false, true] {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        apply_ghostel_props(&mut eval);
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start0} t) (goto-char {in_vp}))"
+        ))
+        .expect("setup");
+
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+
+        eval.eval_str(&format!(
+            "(save-excursion (goto-char {in_vp}) (insert \"EDIT\"))"
+        ))
+        .expect("in-viewport edit");
+
+        warm.query_body_cache_state = QueryBodyCacheState::Produced;
+        let scope = if query_is_position {
+            neovm_core::window::WindowLayoutQueryScope::Position {
+                target: neovm_edit::buffer::LispCharPos1::new(in_vp as i64),
+            }
+        } else {
+            neovm_core::window::WindowLayoutQueryScope::Viewport
+        };
+        let _ = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("query after in-viewport edit");
+        assert_eq!(
+            warm.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "in-viewport edit must fail closed (query_is_position={query_is_position})"
+        );
+    }
+}
+
+#[test]
+fn shifted_viewport_and_position_fail_closed_on_narrowing_after_offscreen_edit() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[800];
+    let pt0 = line_starts[810];
+    let narrow_end = line_starts[815];
+
+    // Appending at EOB and then narrowing ZV into the visible rows (keeping BEGV
+    // unchanged) must fail closed for both Viewport and Position so inaccessible
+    // positions past the narrowed end are never projected.
+    for query_is_position in [false, true] {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        apply_ghostel_props(&mut eval);
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start0} t) (goto-char {pt0}))"
+        ))
+        .expect("setup");
+
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+
+        eval.eval_str(&format!(
+            "(progn
+               (save-excursion
+                 (goto-char (point-max))
+                 (insert (propertize \"[live-eob] 终端输出\\n\" 'face '(:foreground \"#50fa7b\"))))
+               (narrow-to-region (point-min) {narrow_end}))"
+        ))
+        .expect("append EOB and narrow");
+
+        warm.query_body_cache_state = QueryBodyCacheState::Produced;
+        let scope = if query_is_position {
+            neovm_core::window::WindowLayoutQueryScope::Position {
+                target: neovm_edit::buffer::LispCharPos1::new(pt0 as i64),
+            }
+        } else {
+            neovm_core::window::WindowLayoutQueryScope::Viewport
+        };
+        let warm_q = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("query after EOB append + narrow");
+        assert_eq!(
+            warm.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "narrowing ZV into retained rows after offscreen edit must fail closed (query_is_position={query_is_position})"
+        );
+        let mut cold = crate::font::metrics::test_catalog::layout_engine();
+        let cold_q = cold
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("cold query after EOB append + narrow");
+        assert_eq!(warm_q.end(), cold_q.end());
+    }
+}
