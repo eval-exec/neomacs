@@ -7155,6 +7155,18 @@ fn should_configure_webview_before_threads(mode: RuntimeMode, startup: &StartupO
         && (startup.frontend == FrontendKind::Gui || startup.daemon.is_some())
 }
 
+/// Whether this start discovers the system font catalog on a background
+/// thread at process entry. An interactive GUI start measures fonts as soon
+/// as Lisp builds its first frame, so the catalog's discovery would otherwise
+/// sit on the evaluator thread. Daemons, TTY and batch runs may never need a
+/// font catalog, so they discover it only on first use.
+fn should_discover_font_catalog_ahead(mode: RuntimeMode, startup: &StartupOptions) -> bool {
+    mode == RuntimeMode::FinalRun
+        && !startup.noninteractive
+        && startup.daemon.is_none()
+        && startup.frontend == FrontendKind::Gui
+}
+
 /// Entrypoint for the Neomacs binary.
 ///
 /// # Safety
@@ -7368,6 +7380,14 @@ pub unsafe fn run(mode: RuntimeMode) {
         mode.dump_image_kind()
     );
     tracing::info!("Startup frontend: {:?}", startup.frontend);
+    if should_discover_font_catalog_ahead(mode, &startup)
+        && let Err(error) = neomacs_font_materializer::discover_system_font_catalog_ahead()
+    {
+        tracing::warn!(
+            %error,
+            "font catalog discovery thread unavailable; the first font owner discovers it"
+        );
+    }
     if let Some(device) = startup.terminal_device.as_deref() {
         tracing::warn!(
             "terminal device {:?} requested; using current tty until explicit device handoff lands",

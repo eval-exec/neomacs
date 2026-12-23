@@ -172,6 +172,32 @@ impl<'a> CatalogSnapshots<'a> {
     }
 }
 
+/// Discover the current publication into SNAPSHOTS on a new thread.
+///
+/// The thread takes the slot like any owner, so an owner that arrives while
+/// it runs waits for this discovery instead of starting its own, and every
+/// later owner of the same publication shares the result. The handle yields
+/// what [`CatalogSnapshots::database`] returned; dropping it detaches the
+/// thread.
+pub(crate) fn spawn_discovery_ahead<E: Send + 'static>(
+    snapshots: &'static CatalogSnapshots<'static>,
+    discover: impl FnOnce() -> Result<fontdb::Database, E> + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<Result<Arc<fontdb::Database>, E>>> {
+    std::thread::Builder::new()
+        .name("font-catalog-ahead".into())
+        .spawn(move || {
+            let started = std::time::Instant::now();
+            let database = snapshots.database(discover);
+            tracing::debug!(
+                target: "font_catalog",
+                faces = database.as_ref().map(|database| database.len()).ok(),
+                elapsed_us = started.elapsed().as_micros(),
+                "font catalog discovered ahead of its first owner"
+            );
+            database
+        })
+}
+
 /// The process's change counter. Its only publisher is the monitor inside
 /// [`NativeCatalog`].
 static CHANGES: FontCatalogChangeCounter = FontCatalogChangeCounter::new();
@@ -219,6 +245,15 @@ impl NativeCatalog {
         discover: impl FnOnce() -> Result<fontdb::Database, E>,
     ) -> Result<Arc<fontdb::Database>, E> {
         SNAPSHOTS.database(discover)
+    }
+
+    /// Start discovering the current publication's catalog on a background
+    /// thread; see [`spawn_discovery_ahead`].
+    pub(crate) fn discover_ahead<E: Send + 'static>(
+        &self,
+        discover: impl FnOnce() -> Result<fontdb::Database, E> + Send + 'static,
+    ) -> std::io::Result<std::thread::JoinHandle<Result<Arc<fontdb::Database>, E>>> {
+        spawn_discovery_ahead(&SNAPSHOTS, discover)
     }
 
     /// Check the native catalog now instead of at the monitor's next

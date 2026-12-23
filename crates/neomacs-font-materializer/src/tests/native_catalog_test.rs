@@ -149,3 +149,86 @@ fn concurrent_first_owners_wait_for_one_discovery() {
             .all(|pair| Arc::ptr_eq(&pair[0], &pair[1]))
     );
 }
+
+/// A process-lifetime slot, like the real one, for discoveries run on their
+/// own thread.
+fn leaked_snapshots() -> &'static CatalogSnapshots<'static> {
+    let changes: &'static FontCatalogChangeCounter =
+        Box::leak(Box::new(FontCatalogChangeCounter::new()));
+    Box::leak(Box::new(CatalogSnapshots::new(changes)))
+}
+
+#[test]
+fn an_owner_adopts_the_discovery_run_ahead_of_it() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let snapshots = leaked_snapshots();
+    let discoveries = Arc::new(AtomicU32::new(0));
+
+    let counted = Arc::clone(&discoveries);
+    let ahead = super::spawn_discovery_ahead(snapshots, move || {
+        Ok::<_, ()>(discovered(counted.fetch_add(1, Ordering::Relaxed) + 1))
+    })
+    .expect("discovery thread")
+    .join()
+    .expect("discovery thread finished")
+    .expect("discovered");
+
+    let owner = snapshots
+        .database(|| Ok::<_, ()>(discovered(discoveries.fetch_add(1, Ordering::Relaxed) + 1)))
+        .expect("shared");
+    assert_eq!(discoveries.load(Ordering::Relaxed), 1);
+    assert!(Arc::ptr_eq(&ahead, &owner));
+    assert_eq!(serif(&owner), "1");
+}
+
+#[test]
+fn an_owner_arriving_during_the_discovery_ahead_waits_for_it() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::mpsc;
+    let snapshots = leaked_snapshots();
+    let discoveries = Arc::new(AtomicU32::new(0));
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+
+    let counted = Arc::clone(&discoveries);
+    let ahead = super::spawn_discovery_ahead(snapshots, move || {
+        counted.fetch_add(1, Ordering::Relaxed);
+        started_tx.send(()).expect("test waits for the start");
+        release_rx.recv().expect("test releases the discovery");
+        Ok::<_, ()>(discovered(1))
+    })
+    .expect("discovery thread");
+    started_rx.recv().expect("discovery started");
+
+    // The owner reaches the slot while the discovery ahead holds it.
+    let owner_discoveries = Arc::clone(&discoveries);
+    let owner = std::thread::spawn(move || {
+        snapshots.database(|| {
+            owner_discoveries.fetch_add(1, Ordering::Relaxed);
+            Ok::<_, ()>(discovered(2))
+        })
+    });
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    release_tx.send(()).expect("discovery is waiting");
+
+    let ahead = ahead.join().expect("discovery thread").expect("discovered");
+    let owner = owner.join().expect("owner thread").expect("shared");
+    assert_eq!(discoveries.load(Ordering::Relaxed), 1);
+    assert!(Arc::ptr_eq(&ahead, &owner));
+}
+
+#[test]
+fn a_failed_discovery_ahead_leaves_the_first_owner_to_retry() {
+    let snapshots = leaked_snapshots();
+    let ahead =
+        super::spawn_discovery_ahead(snapshots, || Err::<fontdb::Database, _>("unavailable"))
+            .expect("discovery thread")
+            .join()
+            .expect("discovery thread finished");
+    assert_eq!(ahead.err(), Some("unavailable"));
+
+    let owner = snapshots
+        .database(|| Ok::<_, &str>(discovered(3)))
+        .expect("the owner discovers");
+    assert_eq!(serif(&owner), "3");
+}

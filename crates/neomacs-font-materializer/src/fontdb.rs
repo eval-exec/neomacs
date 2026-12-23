@@ -54,6 +54,22 @@ pub fn shared_system_font_database() -> Arc<fontdb::Database> {
     }
 }
 
+/// Discover the current publication's system catalog on a background thread,
+/// ahead of its first owner.
+///
+/// Discovery parses every font file the native configuration approves: on
+/// Windows about 13 ms, on a Linux desktop 25-35 ms. A GUI start's first owner
+/// is the evaluator thread's layout measurement, well after process entry, so
+/// starting here takes that discovery off the evaluator. An owner that arrives
+/// while this thread is still discovering waits for it rather than
+/// discovering again. A discovery that fails stores nothing, and the first
+/// owner retries it.
+pub fn discover_system_font_catalog_ahead() -> std::io::Result<()> {
+    crate::native_catalog::native_catalog()
+        .discover_ahead(discover_system_font_database)
+        .map(drop)
+}
+
 /// An owned copy of [`shared_system_font_database`] for owners that add
 /// faces of their own. The copy shares the mapped font sources.
 fn system_font_database() -> fontdb::Database {

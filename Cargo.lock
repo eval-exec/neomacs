@@ -3827,6 +3827,7 @@ dependencies = [
  "neomacs-diagnostics",
  "neomacs-display-protocol",
  "neomacs-display-runtime",
+ "neomacs-font-materializer",
  "neomacs-infra",
  "neomacs-layout-engine",
  "neomacs-terminfo",
