@@ -14,7 +14,8 @@ use winit::{
 type Reply<T, E> = Receiver<Result<T, E>>;
 
 use super::gpu_prelude::{
-    DetachableReply, DeviceAdoption, GpuPrelude, PreludeStage, SpeculativeDevice, adopt_speculative,
+    DetachableReply, DeviceAdoption, DeviceGrant, FormatBuild, GpuPrelude, PipelineBuild,
+    PipelinePlan, PreludeStage, SpeculativeDevice, adopt_speculative, predicted_surface_format,
 };
 
 struct WorkerReply<T, E> {
@@ -145,24 +146,56 @@ enum AttemptStage {
     },
 }
 
-/// The surface format a renderer for CAPS targets: the first sRGB format,
-/// else the surface's preferred one.
+/// The surface format a renderer for CAPS targets; see
+/// [`preferred_surface_format`].
 pub(super) fn surface_format(caps: &wgpu::SurfaceCapabilities) -> wgpu::TextureFormat {
-    caps.formats
+    preferred_surface_format(&caps.formats)
+}
+
+/// The format a renderer picks from a surface's FORMATS, in the surface's
+/// preference order: the first sRGB format, else the preferred one.
+pub(super) fn preferred_surface_format(formats: &[wgpu::TextureFormat]) -> wgpu::TextureFormat {
+    formats
         .iter()
         .copied()
         .find(|format| format.is_srgb())
-        .unwrap_or(caps.formats[0])
+        .unwrap_or(formats[0])
 }
 
-/// Compile the renderer's pipelines for GPU's device and surface on a worker.
-fn spawn_pipeline_compile(
+/// The renderer's pipelines for GPU's device and surface: the build
+/// `early` started on that device before the window existed, when it targets
+/// this surface's format, else a compile on a worker now.
+fn start_pipelines(
     gpu: &PreparedGpu,
+    early: Option<PipelineBuild>,
     proxy: &EventLoopProxy,
 ) -> Result<Reply<RenderPipelineSet, std::convert::Infallible>, GpuStartupKind> {
     let format = surface_format(&gpu.surface.get_capabilities(&gpu.adapter));
-    let device = gpu.device.clone();
-    spawn("gpu-pipelines", proxy.clone(), move || {
+    match early.map(|build| build.for_format(format)) {
+        Some(Ok(reply)) => {
+            tracing::debug!(
+                ?format,
+                "using the pipelines built before the window existed"
+            );
+            return Ok(reply);
+        }
+        Some(Err(predicted)) => tracing::info!(
+            ?predicted,
+            actual = ?format,
+            "rebuilding the renderer's pipelines: the surface's format is not the predicted one"
+        ),
+        None => {}
+    }
+    spawn_pipeline_compile(gpu.device.clone(), format, proxy.clone())
+}
+
+/// Compile the renderer's pipelines for DEVICE and FORMAT on a worker.
+fn spawn_pipeline_compile(
+    device: wgpu::Device,
+    format: wgpu::TextureFormat,
+    proxy: EventLoopProxy,
+) -> Result<Reply<RenderPipelineSet, std::convert::Infallible>, GpuStartupKind> {
+    spawn("gpu-pipelines", proxy, move || {
         Ok(compile_pipeline_set(&device, format))
     })
 }
@@ -524,7 +557,11 @@ impl PendingGpuAttempt {
         let stage = match stage {
             AttemptStage::Acquiring(gpu) => match gpu.poll(proxy, now)? {
                 GpuPoll::Pending(gpu) => AttemptStage::Acquiring(gpu),
-                GpuPoll::Ready { gpu, choice } => match spawn_pipeline_compile(&gpu, proxy) {
+                GpuPoll::Ready {
+                    gpu,
+                    choice,
+                    pipelines,
+                } => match start_pipelines(&gpu, pipelines, proxy) {
                     Ok(pipelines) => AttemptStage::Compiling {
                         gpu,
                         choice,
@@ -614,6 +651,8 @@ pub(super) enum PendingGpu {
     SurfaceSize {
         prepared: PreparedGpu,
         choice: StartupAdapterChoice,
+        /// Building on `prepared`'s device since before the window existed.
+        pipelines: Option<PipelineBuild>,
     },
     Adapters {
         window: Arc<dyn Window>,
@@ -626,7 +665,7 @@ pub(super) enum PendingGpu {
     Device {
         window: Arc<dyn Window>,
         machine: StagedFallbackMachine<WgpuStageOps>,
-        reply: Reply<(wgpu::Device, wgpu::Queue), String>,
+        reply: Reply<DeviceGrant, String>,
         watch_started: EventTime,
         watch_warned: bool,
         /// The device-phase line already named this adapter. Enumeration may
@@ -640,6 +679,8 @@ pub(super) enum GpuPoll {
     Ready {
         gpu: PreparedGpu,
         choice: StartupAdapterChoice,
+        /// Building on `gpu`'s device since before the window existed.
+        pipelines: Option<PipelineBuild>,
     },
 }
 
@@ -713,7 +754,11 @@ impl PendingGpu {
         now: EventTime,
     ) -> Result<GpuPoll, GpuStartupError> {
         match self {
-            Self::SurfaceSize { prepared, choice } => Ok(Self::when_sized(prepared, choice)),
+            Self::SurfaceSize {
+                prepared,
+                choice,
+                pipelines,
+            } => Ok(Self::when_sized(prepared, choice, pipelines)),
             Self::Adapters {
                 reply,
                 window,
@@ -844,7 +889,11 @@ impl PendingGpu {
                         ));
                     }
                 };
-                let (device, queue) = ready;
+                let DeviceGrant {
+                    device,
+                    queue,
+                    pipelines,
+                } = ready;
                 neomacs_display_protocol::startup_timeline::record(
                     neomacs_display_protocol::startup_timeline::StartupMilestone::GpuDeviceReady,
                 );
@@ -869,6 +918,7 @@ impl PendingGpu {
                         queue,
                     },
                     choice,
+                    pipelines,
                 ))
             }
         }
@@ -950,19 +1000,28 @@ impl PendingGpu {
         proxy: &EventLoopProxy,
         machine: &StagedFallbackMachine<WgpuStageOps>,
         adapter: wgpu::Adapter,
-    ) -> Result<Reply<(wgpu::Device, wgpu::Queue), String>, GpuStartupError> {
-        spawn_device_request(proxy.clone(), adapter)
+    ) -> Result<Reply<DeviceGrant, String>, GpuStartupError> {
+        spawn_device_request(proxy.clone(), adapter, PipelinePlan::AfterSurface)
             .map_err(|kind| startup_err(machine.choice().clone(), kind))
     }
 
-    fn when_sized(prepared: PreparedGpu, choice: StartupAdapterChoice) -> GpuPoll {
+    fn when_sized(
+        prepared: PreparedGpu,
+        choice: StartupAdapterChoice,
+        pipelines: Option<PipelineBuild>,
+    ) -> GpuPoll {
         let size = prepared.window.surface_size();
         if size.width == 0 || size.height == 0 {
-            GpuPoll::Pending(Self::SurfaceSize { prepared, choice })
+            GpuPoll::Pending(Self::SurfaceSize {
+                prepared,
+                choice,
+                pipelines,
+            })
         } else {
             GpuPoll::Ready {
                 gpu: prepared,
                 choice,
+                pipelines,
             }
         }
     }
@@ -976,17 +1035,44 @@ struct StartupWatch {
     device_named: bool,
 }
 
-/// Request the renderer's device from `adapter` on a `gpu-device` worker.
+/// Request the renderer's device from `adapter` on a `gpu-device` worker,
+/// then do what `plan` says with it.
 pub(super) fn spawn_device_request(
     proxy: EventLoopProxy,
     adapter: wgpu::Adapter,
-) -> Result<Reply<(wgpu::Device, wgpu::Queue), String>, GpuStartupKind> {
+    plan: PipelinePlan,
+) -> Result<Reply<DeviceGrant, String>, GpuStartupKind> {
+    let pipelines_proxy = proxy.clone();
     spawn("gpu-device", proxy, move || {
-        pollster::block_on(neomacs_renderer_wgpu::request_renderer_device(
+        let (device, queue) = pollster::block_on(neomacs_renderer_wgpu::request_renderer_device(
             &adapter,
             "Neomacs Render Thread Device",
         ))
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+        let pipelines = match plan {
+            PipelinePlan::AfterSurface => None,
+            PipelinePlan::Predicted { cancelled } => {
+                let format = predicted_surface_format(adapter.get_info().backend);
+                match spawn_pipeline_compile(device.clone(), format, pipelines_proxy) {
+                    Ok(reply) => Some(FormatBuild::new(
+                        format,
+                        DetachableReply::new(reply, cancelled),
+                    )),
+                    Err(kind) => {
+                        tracing::warn!(
+                            %kind,
+                            "cannot build the renderer's pipelines before the window exists; the window's attempt will"
+                        );
+                        None
+                    }
+                }
+            }
+        };
+        Ok(DeviceGrant {
+            device,
+            queue,
+            pipelines,
+        })
     })
 }
 
