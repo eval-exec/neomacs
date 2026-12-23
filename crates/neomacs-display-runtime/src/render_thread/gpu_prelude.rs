@@ -16,6 +16,12 @@
 //! the machine requests a device exactly as it would have without a prelude.
 //! A prediction can therefore cost a wasted device, never a different
 //! adapter than the cold path.
+//!
+//! The speculative device also starts building the renderer's pipelines as
+//! soon as it exists, for the surface format the window will most likely
+//! have ([`predicted_surface_format`]). The window's attempt uses that build
+//! only if its real surface format is the same; otherwise it drops the build
+//! and compiles as it would have without a prelude.
 
 use std::sync::{
     Arc,
@@ -100,7 +106,74 @@ pub(super) struct Speculative<A, R> {
 }
 
 pub(super) type SpeculativeDevice =
-    Speculative<wgpu::Adapter, DetachableReply<(wgpu::Device, wgpu::Queue), String>>;
+    Speculative<wgpu::Adapter, DetachableReply<DeviceGrant, String>>;
+
+/// The surface format a window on `backend` most likely gets from
+/// [`surface_format`](super::gpu_startup::surface_format): its first sRGB
+/// format.
+///
+/// DX12 and Metal report fixed lists that start (after any non-sRGB
+/// entries) with `Bgra8UnormSrgb`; GL lists `Rgba8UnormSrgb` first. Vulkan's
+/// list comes from the driver, where `Bgra8UnormSrgb` is the usual first
+/// sRGB format. A wrong guess costs one discarded pipeline build.
+pub(super) const fn predicted_surface_format(backend: wgpu::Backend) -> wgpu::TextureFormat {
+    match backend {
+        wgpu::Backend::Gl => wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::Backend::Dx12
+        | wgpu::Backend::Metal
+        | wgpu::Backend::Vulkan
+        | wgpu::Backend::BrowserWebGpu
+        | wgpu::Backend::Noop => wgpu::TextureFormat::Bgra8UnormSrgb,
+    }
+}
+
+/// A build on a worker, for one surface format.
+pub(super) struct FormatBuild<T> {
+    format: wgpu::TextureFormat,
+    reply: DetachableReply<T, std::convert::Infallible>,
+}
+
+/// The renderer's pipelines, building since before the window existed.
+pub(super) type PipelineBuild = FormatBuild<neomacs_renderer_wgpu::RenderPipelineSet>;
+
+impl<T> FormatBuild<T> {
+    pub(super) fn new(
+        format: wgpu::TextureFormat,
+        reply: DetachableReply<T, std::convert::Infallible>,
+    ) -> Self {
+        Self { format, reply }
+    }
+
+    /// The build's reply if it targets `format`. Otherwise the build is
+    /// dropped (a still-running worker keeps the finalizer bypass on, see
+    /// [`DetachableReply`]) and the format it targeted is returned.
+    pub(super) fn for_format(
+        self,
+        format: wgpu::TextureFormat,
+    ) -> Result<Reply<T, std::convert::Infallible>, wgpu::TextureFormat> {
+        if self.format == format {
+            Ok(self.reply.into_reply())
+        } else {
+            Err(self.format)
+        }
+    }
+}
+
+/// A device, and the pipelines a speculative device started building.
+pub(super) struct DeviceGrant {
+    pub(super) device: wgpu::Device,
+    pub(super) queue: wgpu::Queue,
+    pub(super) pipelines: Option<PipelineBuild>,
+}
+
+/// What a device worker does once its device exists.
+pub(super) enum PipelinePlan {
+    /// Nothing: the window's attempt compiles for its surface's format.
+    AfterSurface,
+    /// Start building for [`predicted_surface_format`] of the adapter's
+    /// backend. `cancelled` is the run's finalizer-bypass flag.
+    Predicted { cancelled: Arc<AtomicBool> },
+}
 
 /// What became of a speculative device when the window's selection asked
 /// for a device from `selected`.
@@ -160,12 +233,16 @@ impl GpuPrelude {
         let display_is_x11 = stages.display_is_x11();
         let worker_proxy = proxy.clone();
         let worker_cancelled = cancelled.clone();
+        let pipelines_cancelled = cancelled.clone();
         let reply = spawn("gpu-adapters", proxy, move || {
             let choice = StartupAdapterChoice::Ranked;
             let opened = stages.open_next(&choice)?;
             let speculative = predict_startup_adapter(&opened.adapters, display_is_x11, &choice)
                 .and_then(|adapter| {
-                    match spawn_device_request(worker_proxy, adapter.clone()) {
+                    let plan = PipelinePlan::Predicted {
+                        cancelled: pipelines_cancelled,
+                    };
+                    match spawn_device_request(worker_proxy, adapter.clone(), plan) {
                         Ok(reply) => Some(Speculative {
                             adapter,
                             device: DetachableReply::new(reply, worker_cancelled),

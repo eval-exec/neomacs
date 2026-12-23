@@ -6,7 +6,7 @@ use std::sync::{
 use super::*;
 use crate::render_thread::gpu_startup::{
     StartupAdapterDecision, StartupBackendPolicy, StartupGpuScope, StartupOs,
-    StartupSelectionPolicy, X11LavapipeRule, decide_startup_adapter,
+    StartupSelectionPolicy, X11LavapipeRule, decide_startup_adapter, preferred_surface_format,
 };
 
 struct CountsDrops(Arc<AtomicUsize>);
@@ -254,4 +254,119 @@ fn the_prediction_applies_the_x11_lavapipe_rule_like_the_selection() {
     );
     let wayland = decide_startup_adapter(&adapters, &all, false, &ranked, policy);
     assert_eq!(chosen(&wayland), Some(0));
+}
+
+#[test]
+fn the_predicted_format_is_the_one_each_backend_s_surface_resolves_to() {
+    use wgpu::TextureFormat as F;
+    // The lists the pinned wgpu-hal reports, in its order: DX12 and Metal
+    // report them for every surface; GL for a surface that supports sRGB.
+    let reported = [
+        (
+            wgpu::Backend::Dx12,
+            &[
+                F::Bgra8UnormSrgb,
+                F::Bgra8Unorm,
+                F::Rgba8UnormSrgb,
+                F::Rgba8Unorm,
+                F::Rgb10a2Unorm,
+                F::Rgba16Float,
+            ][..],
+        ),
+        (
+            wgpu::Backend::Metal,
+            &[F::Bgra8Unorm, F::Bgra8UnormSrgb, F::Rgba16Float][..],
+        ),
+        (
+            wgpu::Backend::Gl,
+            &[
+                F::Rgba8Unorm,
+                F::Bgra8Unorm,
+                F::Rgba8UnormSrgb,
+                F::Bgra8UnormSrgb,
+                F::Rgba16Float,
+            ][..],
+        ),
+    ];
+    for (backend, formats) in reported {
+        assert_eq!(
+            predicted_surface_format(backend),
+            preferred_surface_format(formats),
+            "{backend:?}"
+        );
+    }
+    for backend in [
+        wgpu::Backend::Noop,
+        wgpu::Backend::Vulkan,
+        wgpu::Backend::Metal,
+        wgpu::Backend::Dx12,
+        wgpu::Backend::Gl,
+        wgpu::Backend::BrowserWebGpu,
+    ] {
+        assert!(
+            predicted_surface_format(backend).is_srgb(),
+            "{backend:?}: the renderer always picks an sRGB format when there is one"
+        );
+    }
+}
+
+/// A build worker's sender, the reply it answers, and the bypass flag.
+type BuildPair = (
+    crossbeam_channel::Sender<Result<u32, std::convert::Infallible>>,
+    Reply<u32, std::convert::Infallible>,
+    Arc<AtomicBool>,
+);
+
+fn build_pair() -> BuildPair {
+    let (sender, receiver) = crossbeam_channel::bounded(1);
+    (sender, receiver, Arc::new(AtomicBool::new(false)))
+}
+
+#[test]
+fn a_build_is_used_only_for_the_format_it_targets() {
+    use wgpu::TextureFormat as F;
+
+    // The target format: the caller gets the build's own reply, still
+    // running, and owns the bypass rule from here on.
+    let (worker, receiver, cancelled) = build_pair();
+    let build = FormatBuild::new(
+        F::Bgra8UnormSrgb,
+        DetachableReply::new(receiver, cancelled.clone()),
+    );
+    let Ok(reply) = build.for_format(F::Bgra8UnormSrgb) else {
+        panic!("a build for the surface's format is used");
+    };
+    worker.send(Ok(7)).unwrap();
+    assert!(matches!(reply.try_recv(), Ok(Ok(7))));
+    drop(reply);
+    assert!(!cancelled.load(Ordering::Relaxed));
+
+    // Another format: the build is dropped; its running worker is detached.
+    let (_running_worker, receiver, cancelled) = build_pair();
+    let build = FormatBuild::new(
+        F::Bgra8UnormSrgb,
+        DetachableReply::new(receiver, cancelled.clone()),
+    );
+    assert_eq!(
+        build.for_format(F::Rgba8UnormSrgb).err(),
+        Some(F::Bgra8UnormSrgb)
+    );
+    assert!(
+        cancelled.load(Ordering::Relaxed),
+        "a dropped build whose worker still runs keeps the finalizer bypass"
+    );
+
+    // Another format after the worker finished: nothing is detached.
+    let (worker, receiver, cancelled) = build_pair();
+    worker.send(Ok(7)).unwrap();
+    drop(worker);
+    let build = FormatBuild::new(
+        F::Bgra8UnormSrgb,
+        DetachableReply::new(receiver, cancelled.clone()),
+    );
+    assert_eq!(
+        build.for_format(F::Rgba8UnormSrgb).err(),
+        Some(F::Bgra8UnormSrgb)
+    );
+    assert!(!cancelled.load(Ordering::Relaxed));
 }

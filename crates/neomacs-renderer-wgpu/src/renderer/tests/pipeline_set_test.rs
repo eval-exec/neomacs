@@ -222,3 +222,23 @@ fn native_copy_recipe_switches_program_with_target_format() {
         "sRGB NativeCopy must lead its own fs_native program"
     );
 }
+
+#[test]
+fn a_compile_nobody_waits_for_leaves_most_cores_to_the_critical_path() {
+    for available in [1, 2, 4, 8, 12, 24, 64] {
+        let blocking = CompileUrgency::Blocking.threads(available);
+        let ahead = CompileUrgency::Ahead.threads(available);
+        assert!(
+            (1..=available).contains(&blocking),
+            "{available}: {blocking}"
+        );
+        assert!((1..=available).contains(&ahead), "{available}: {ahead}");
+        assert!(
+            ahead <= blocking,
+            "{available}: ahead {ahead} > blocking {blocking}"
+        );
+    }
+    assert_eq!(CompileUrgency::Blocking.threads(24), MAX_COMPILE_THREADS);
+    assert_eq!(CompileUrgency::Ahead.threads(24), AHEAD_COMPILE_THREADS);
+    assert!(AHEAD_COMPILE_THREADS < MAX_COMPILE_THREADS);
+}
