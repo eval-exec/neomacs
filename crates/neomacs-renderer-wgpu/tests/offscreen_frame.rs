@@ -3627,3 +3627,118 @@ fn bordered_inline_svg_at_fractional_scale_keeps_exact_border_and_stripes() {
     assert_eq!(px(&pixels, 15, 14), [0, 0, 255, 255]);
     assert_eq!(px(&pixels, 15, 26), [0, 0, 255, 255]);
 }
+
+/// A closed rounded red box over a blue fill, drawn in the Rainbow border
+/// style. Rainbow's hue is the angle around the box centre, so the right
+/// edge is cyan, where a solid border is red.
+fn rainbow_box_frame() -> FrameGlyphBuffer {
+    let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
+    frame.background = Color::BLACK;
+    let face_id = FaceId::new(23);
+    frame.set_face(
+        face_id,
+        Color::WHITE,
+        Some(Color::BLUE),
+        400,
+        false,
+        0,
+        None,
+        0,
+        None,
+        0,
+        None,
+    );
+    let face = frame.faces.get_mut(&face_id).unwrap();
+    face.attributes |= FaceAttributes::BOX;
+    face.box_type = BoxType::Line;
+    face.box_color = Some(Color::RED);
+    face.box_line_width = 2.into();
+    face.box_corner_radius = 6;
+    face.box_border_style = neomacs_display_protocol::face::BoxBorderStyle::Rainbow;
+    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame.add_stretch(20.0, 20.0, 48.0, 20.0, Color::BLUE, face_id, false);
+    frame
+}
+
+/// The box's right edge, half way down.
+fn right_border(buf: &[u8]) -> [u8; 4] {
+    px(buf, 67, 30)
+}
+
+fn is_red(pixel: [u8; 4]) -> bool {
+    pixel[0] > 180 && pixel[1] < 80 && pixel[2] < 80
+}
+
+fn is_cyan(pixel: [u8; 4]) -> bool {
+    pixel[0] < 140 && pixel[1] > 200 && pixel[2] > 200
+}
+
+/// The renderer starts with solid-only rounded-rect pipelines. The first
+/// frame with a styled border draws it solid and starts the styled
+/// pipelines' compile; once they exist the same frame draws in its style.
+fn assert_styled_border_draws_solid_until_compiled(
+    h: &mut Harness,
+    render: &dyn Fn(&mut Harness, &FrameGlyphBuffer),
+) {
+    let frame = rainbow_box_frame();
+    render(h, &frame);
+    let before = right_border(&read_back(h));
+    assert!(
+        is_red(before),
+        "before its pipeline exists a rainbow border must draw solid red, got {before:?}"
+    );
+    h.renderer.wait_for_pending_pipelines();
+    render(h, &frame);
+    let after = right_border(&read_back(h));
+    assert!(
+        is_cyan(after),
+        "once compiled the rainbow border's right edge must be cyan, got {after:?}"
+    );
+}
+
+#[test]
+fn primary_frame_styled_box_border_draws_solid_until_its_pipeline_compiles() {
+    let Some(mut h) = try_harness() else {
+        return;
+    };
+    assert_styled_border_draws_solid_until_compiled(&mut h, &|h, frame| {
+        h.renderer.render_frame_glyphs(
+            &h.view,
+            frame,
+            &mut h.atlas,
+            mapping_for(frame, W, H),
+            false,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+    });
+}
+
+#[test]
+fn child_frame_styled_box_border_draws_solid_until_its_pipeline_compiles() {
+    let Some(mut h) = try_harness() else {
+        return;
+    };
+    assert_styled_border_draws_solid_until_compiled(&mut h, &|h, frame| {
+        h.renderer.render_frame_content(
+            &h.view,
+            frame,
+            &mut h.atlas,
+            W,
+            H,
+            0.0,
+            0.0,
+            false,
+            None,
+            0.0,
+            None,
+            None,
+            1.0,
+            1.0,
+            [0.0; 2],
+        );
+    });
+}

@@ -1510,6 +1510,8 @@ impl WgpuRenderer {
             let mut sharp_border_vertices: Vec<RectVertex> = Vec::new();
             // Rounded box borders via SDF
             let mut rounded_border_vertices: Vec<RoundedRectVertex> = Vec::new();
+            // Whether any rounded border uses a style other than solid.
+            let mut styled_borders = false;
 
             // Filter spans for this overlay pass
             let pass_spans: Vec<usize> = box_spans
@@ -1533,8 +1535,13 @@ impl WgpuRenderer {
                     )
                 {
                     self.fx.has_animated_borders = true;
+                    styled_borders = true;
                 }
             }
+            self.prepare_box_border_batch(
+                styled_borders,
+                super::styled_borders::BorderClip::Unclipped,
+            );
 
             // Draw sharp box borders
             if let Some(upload) =
@@ -1553,7 +1560,11 @@ impl WgpuRenderer {
                     .rounded
                     .upload(&self.device, &self.queue, &rounded_border_vertices)
             {
-                render_pass.set_pipeline(&self.pipelines.rounded_rect);
+                render_pass.set_pipeline(self.styled_borders.batch_pipeline(
+                    &self.pipelines.rounded_rect,
+                    styled_borders,
+                    super::styled_borders::BorderClip::Unclipped,
+                ));
                 render_pass.set_vertex_buffer(0, upload.buffer_slice());
                 render_pass.draw(0..rounded_border_vertices.len() as u32, 0..1);
             }
